@@ -10,6 +10,7 @@ import { listTurns, turnsByMessage } from "../lib/checkpoints";
 import { findPane } from "../lib/layout";
 import { getController, switchToTerminal } from "../chat/mode-switch";
 import type { ChatItem } from "../chat/chat-model";
+import { fromDaemonEvent } from "../chat/chat-queue";
 import { describeTool, diffStats, unifiedFiles } from "../chat/tool-view";
 import type { Project } from "../lib/types";
 import { Icon } from "./icons";
@@ -198,7 +199,20 @@ function ChatBody(props: { sessionId: string; project: Project; focused: boolean
       if (d?.id === props.sessionId && !(d.dropped && d.by === "desktop")) ctrl.resolvedElsewhere(d.request_id, !!d.dropped);
     };
     window.addEventListener("kelpie:chat-resolved", onResolved);
+    // The daemon's queue of messages for this chat, and its offer of the next one to this window.
+    const onQueue = (e: Event) => {
+      const d = (e as CustomEvent).detail;
+      if (d?.id === props.sessionId) ctrl.applyQueue(fromDaemonEvent(d));
+    };
+    const onTurnReady = (e: Event) => {
+      const d = (e as CustomEvent).detail;
+      if (d?.handle === session()?.handle) ctrl.turnReady(String(d.qid), String(d.cid));
+    };
+    window.addEventListener("kelpie:chat-queue", onQueue);
+    window.addEventListener("kelpie:chat-turn-ready", onTurnReady);
     onCleanup(() => {
+      window.removeEventListener("kelpie:chat-queue", onQueue);
+      window.removeEventListener("kelpie:chat-turn-ready", onTurnReady);
       window.removeEventListener("kelpie:chat-resync", onResync);
       window.removeEventListener("kelpie:chat-resolved", onResolved);
       ctrl.detach();
@@ -305,6 +319,7 @@ function ChatBody(props: { sessionId: string; project: Project; focused: boolean
                                 </button>
                               )}
                             </For>
+                            <Show when={u.from}><span class="msg-time">{t("from {device}", { device: u.from! })}</span></Show>
                             <Stamp at={u.at} />
                           </div>
                           <div class="msg-user" style={{ opacity: u.pending ? 0.7 : 1 }}>{u.text}</div>

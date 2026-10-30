@@ -25,8 +25,8 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// older daemon that is still running and offer to restart it. 14: a run's task may run on an SSH
 /// host (`runs::TaskHost`); an older daemon would ignore the field and run it here, so the app asks for it only at 14. 15: automations can have event
 /// triggers and approved commands; an older daemon would ignore those fields, so the app offers them only at 15. 17: the phone protocol (`mobile.rs`: acknowledged
-/// screen frames, heartbeats, answer results, `load.status`, `chat.resolved` with its `by`); an older phone server speaks the old protocol, so the app and the phone page rely on it only at 17.
-pub const API_LEVEL: u32 = 17;
+/// screen frames, heartbeats, answer results, `load.status`, `chat.resolved` with its `by`); an older phone server speaks the old protocol, so the app and the phone page rely on it only at 17. 18: chat messages go through a queue the daemon owns (`chat.send`, `chat.write_turn`, `chat.queue_op`, the `chat.queue` and `chat.turn_ready` events; a phone's `chat_send`, `chat_cancel`, `chat_stop`, `chat_resume`); an older daemon has none of it, so the app keeps its own queue below 18 and the phone composes only at 18.
+pub const API_LEVEL: u32 = 18;
 /// Raised by a release that fixes a security problem in the daemon. Updates keep the previous
 /// daemon running with its sessions; an app whose level is higher keeps asking the user to switch
 /// (it never stops sessions by itself). Daemons that predate it report none: level 1.
