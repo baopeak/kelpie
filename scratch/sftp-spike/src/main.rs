@@ -17,6 +17,13 @@
 //!   list      remote=                names (and long names for a1) of a folder, with a lossy-name flag
 //!   kill      remote= local= after= how=kill|drop   kill the ssh child mid-download, time the error
 //!
+//! Upload diagnosis:
+//!   via=ssh|child|inproc  the server end: ssh (default), this binary as `sftp-spike serve` (a native SFTP sink on
+//!                         process pipes), or the sink on a thread over an in-memory duplex. `size=` is what a
+//!                         download sees, `rtt_ms=` delays each reply.
+//!   mem=<bytes>           upload generated data / download into nothing: no disk on this side.
+//!   raw stdin             ssh carries `mem=` bytes of stdin to a remote `cat > /dev/null`; `writer=tokio|thread|file`.
+//!
 //! Askpass: when ssh runs this binary as `SSH_ASKPASS`, `KELPIE_SPIKE_ASKPASS` names a file holding the test
 //! password. Password prompts get it; any other prompt (an unknown host key) is declined, as Kelpie's
 //! askpass does.
@@ -32,7 +39,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeekExt, AsyncWrite, AsyncWriteExt, ReadBuf};
-use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+use tokio::process::{Child, Command};
+
+mod sink;
 
 const BUF: usize = 1 << 20;
 
@@ -51,6 +60,16 @@ fn main() {
         std::process::exit(1);
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("serve") {
+        // `via=child`: the native SFTP sink on this process's own stdio, unbuffered handles.
+        let kv: BTreeMap<String, String> = args[1..].iter().filter_map(|a| a.split_once('=')).map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        let (r, w) = raw_stdio();
+        match sink::serve(r, w, sink_cfg(&kv)) {
+            Ok(stats) => eprintln!("{}", json!({"event": "sink", "written": stats.written, "read": stats.read, "requests": stats.requests})),
+            Err(e) => eprintln!("{}", json!({"event": "sink", "error": e.to_string()})),
+        }
+        std::process::exit(0);
+    }
     if args.len() < 2 {
         eprintln!("usage: sftp-spike <a1|a2> <op> cfg=<file> dest=<alias> [key=value ...]");
         std::process::exit(2);
@@ -76,6 +95,81 @@ fn main() {
     rt.shutdown_timeout(Duration::from_secs(2));
 }
 
+/// This process's stdin and stdout as plain files: no line buffering, one `ReadFile`/`WriteFile` per call.
+fn raw_stdio() -> (std::fs::File, std::fs::File) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsHandle;
+        let r = std::io::stdin().as_handle().try_clone_to_owned().expect("stdin handle");
+        let w = std::io::stdout().as_handle().try_clone_to_owned().expect("stdout handle");
+        (std::fs::File::from(r), std::fs::File::from(w))
+    }
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsFd;
+        let r = std::io::stdin().as_fd().try_clone_to_owned().expect("stdin fd");
+        let w = std::io::stdout().as_fd().try_clone_to_owned().expect("stdout fd");
+        (std::fs::File::from(r), std::fs::File::from(w))
+    }
+}
+
+/// The pipe-only test (`raw stdin`): how fast ssh.exe takes bytes on its stdin and carries them to a remote
+/// `cat > /dev/null`, with no SFTP. `writer=`:
+/// - `tokio` (default): tokio's `ChildStdin`, as the engines use it (with `npipe=`: an overlapped named pipe);
+/// - `thread`: plain blocking writes on a thread of our own;
+/// - `file`: ssh reads `stdin_file=` itself (no pipe from this process).
+async fn raw_stdin(kv: &BTreeMap<String, String>) -> Res<Value> {
+    let n = num(kv, "mem", 256 << 20);
+    let mut kv = kv.clone();
+    kv.entry("command".into()).or_insert_with(|| "cat > /dev/null".into());
+    let writer = kv.get("writer").cloned().unwrap_or_else(|| "tokio".into());
+    if writer == "file" && !kv.contains_key("stdin_file") {
+        return Err("writer=file needs stdin_file=".into());
+    }
+    let t = Instant::now();
+    let mut ssh = spawn_ssh(&kv).await?;
+    let sent = match writer.as_str() {
+        "file" => std::fs::metadata(&kv["stdin_file"]).map(|m| m.len()).unwrap_or(0),
+        "thread" => {
+            let child = ssh.child.as_mut().ok_or("no child")?;
+            let stdin = child.stdin.take().ok_or("stdin already taken")?;
+            #[cfg(windows)]
+            let owned = stdin.into_owned_handle().map_err(|e| e.to_string())?;
+            #[cfg(unix)]
+            let owned = stdin.into_owned_fd().map_err(|e| e.to_string())?;
+            let mut f = std::fs::File::from(owned);
+            tokio::task::spawn_blocking(move || {
+                use std::io::Write;
+                let buf = vec![0x5au8; BUF];
+                let mut left = n;
+                while left > 0 {
+                    let k = left.min(BUF as u64) as usize;
+                    f.write_all(&buf[..k])?;
+                    left -= k as u64;
+                }
+                Ok::<u64, io::Error>(n)
+            })
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| ssh_err(&ssh, "write", e))?
+        }
+        _ => {
+            let (mut w, _r) = ssh.stdio();
+            let mut src = tokio::io::repeat(0x5a).take(n);
+            let sent = pump(&mut src, &mut w, None).await.map_err(|e| ssh_err(&ssh, "write", e))?;
+            w.shutdown().await.map_err(|e| ssh_err(&ssh, "close", e))?;
+            drop(w);
+            sent
+        }
+    };
+    let status = ssh.child.as_mut().ok_or("no child")?.wait().await.map_err(|e| e.to_string())?;
+    let secs = t.elapsed().as_secs_f64();
+    if !status.success() {
+        return Err(ssh_err(&ssh, "ssh exit", status));
+    }
+    Ok(merge(rate(sent, secs), json!({"writer": writer})))
+}
+
 fn get<'a>(kv: &'a BTreeMap<String, String>, k: &str) -> Res<&'a str> {
     kv.get(k).map(String::as_str).ok_or_else(|| format!("missing {k}="))
 }
@@ -95,13 +189,18 @@ fn program(name: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
-/// The child the daemon will run for one SFTP session.
+/// The SFTP server end of one session (`via=`):
+/// - `ssh` (default): the child the daemon will run, `ssh -F <cfg> ... -s <dest> sftp`;
+/// - `child`: this binary as `sftp-spike serve`, a native SFTP sink on its stdio: the same process pipes, no ssh;
+/// - `inproc`: the sink on a thread over an in-memory duplex: no process and no OS pipe at all.
 struct Ssh {
-    child: Child,
+    child: Option<Child>,
     stderr: Arc<Mutex<Vec<u8>>>,
     pid: u32,
-    /// The write end of a stdin pipe made here (`pipe=<bytes>` or `npipe=<bytes>`), instead of the one `std` makes.
+    /// The write end of a stdin pipe made here (`pipe=<bytes>` or `npipe=<bytes>`), instead of the one `std` makes,
+    /// or the in-process duplex.
     stdin: Option<Writer>,
+    stdout: Option<Reader>,
 }
 
 /// An overlapped named pipe for the child's stdin, as `sftp.exe` gives `ssh.exe`: the child gets an
@@ -139,48 +238,88 @@ fn big_pipe(size: u32) -> Res<(Stdio, tokio::fs::File)> {
     Ok((Stdio::from(r), tokio::fs::File::from_std(std::fs::File::from(w))))
 }
 
+/// The sink's settings from the client's arguments: the size a download sees, and a simulated round trip.
+fn sink_cfg(kv: &BTreeMap<String, String>) -> sink::Cfg {
+    sink::Cfg { download_size: num(kv, "size", 256 << 20), rtt: Duration::from_millis(num(kv, "rtt_ms", 0)) }
+}
+
 async fn spawn_ssh(kv: &BTreeMap<String, String>) -> Res<Ssh> {
+    match kv.get("via").map(String::as_str).unwrap_or("ssh") {
+        "ssh" => {}
+        "inproc" => {
+            let (client, server) = tokio::io::duplex(1 << 20);
+            let (sr, sw) = tokio::io::split(server);
+            let (cfg, handle) = (sink_cfg(kv), tokio::runtime::Handle::current());
+            std::thread::spawn(move || {
+                let r = tokio_util::io::SyncIoBridge::new_with_handle(sr, handle.clone());
+                let w = tokio_util::io::SyncIoBridge::new_with_handle(sw, handle);
+                let _ = sink::serve(r, w, cfg);
+            });
+            let (cr, cw) = tokio::io::split(client);
+            return Ok(Ssh { child: None, stderr: Default::default(), pid: 0, stdin: Some(Box::new(cw)), stdout: Some(Box::new(cr)) });
+        }
+        "child" => {
+            let cfg = sink_cfg(kv);
+            let mut cmd = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
+            cmd.arg("serve").arg(format!("size={}", cfg.download_size)).arg(format!("rtt_ms={}", cfg.rtt.as_millis()));
+            return spawn_piped(cmd, kv).await;
+        }
+        other => return Err(format!("unknown via={other}")),
+    }
     let cfg = get(kv, "cfg")?;
     let dest = get(kv, "dest")?;
     let mut cmd = Command::new(program("ssh"));
     cmd.args(["-F", cfg])
-        .args(["-o", "NumberOfPasswordPrompts=1", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "-o", "LogLevel=ERROR"])
-        .args(["-s", dest, "sftp"])
-        .env("SSH_ASKPASS", std::env::current_exe().map_err(|e| e.to_string())?)
+        .args(["-o", "NumberOfPasswordPrompts=1", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "-o", "LogLevel=ERROR"]);
+    match kv.get("command") {
+        // The pipe-only test: ssh runs a remote command and only carries stdin to it.
+        Some(c) => cmd.args([dest.to_string(), c.clone()]),
+        None => cmd.args(["-s".to_string(), dest.to_string(), "sftp".to_string()]),
+    };
+    cmd.env("SSH_ASKPASS", std::env::current_exe().map_err(|e| e.to_string())?)
         .env("SSH_ASKPASS_REQUIRE", "force")
         .env("KELPIE_SPIKE_ASKPASS", std::env::var("SPIKE_PASSWORD_FILE").unwrap_or_default())
-        .env("DISPLAY", ":0")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
+        .env("DISPLAY", ":0");
+    spawn_piped(cmd, kv).await
+}
+
+/// Starts `cmd` with piped stdout and stderr and the stdin the arguments ask for (`pipe=`, `npipe=`, `stdin_file=`),
+/// keeping 16 KiB of stderr.
+async fn spawn_piped(mut cmd: Command, kv: &BTreeMap<String, String>) -> Res<Ssh> {
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000);
-    let mut own_stdin = None;
+    let mut own_stdin: Option<Writer> = None;
     #[cfg(windows)]
     let mut pipe_server = None;
-    match (num(kv, "pipe", 0), num(kv, "npipe", 0)) {
-        #[cfg(windows)]
-        (_, n) if n > 0 => {
-            let (child_end, server) = named_pipe(n as u32)?;
-            cmd.stdin(child_end);
-            pipe_server = Some(server);
-        }
-        #[cfg(windows)]
-        (n, _) if n > 0 => {
-            let (child_end, ours) = big_pipe(n as u32)?;
-            cmd.stdin(child_end);
-            own_stdin = Some(Box::new(ours) as Writer);
-        }
-        _ => {
-            cmd.stdin(Stdio::piped());
+    if let Some(f) = kv.get("stdin_file") {
+        // The child reads a file itself: no pipe from this process at all.
+        cmd.stdin(std::fs::File::open(f).map_err(|e| format!("stdin_file: {e}"))?);
+    } else {
+        match (num(kv, "pipe", 0), num(kv, "npipe", 0)) {
+            #[cfg(windows)]
+            (_, n) if n > 0 => {
+                let (child_end, server) = named_pipe(n as u32)?;
+                cmd.stdin(child_end);
+                pipe_server = Some(server);
+            }
+            #[cfg(windows)]
+            (n, _) if n > 0 => {
+                let (child_end, ours) = big_pipe(n as u32)?;
+                cmd.stdin(child_end);
+                own_stdin = Some(Box::new(ours));
+            }
+            _ => {
+                cmd.stdin(Stdio::piped());
+            }
         }
     }
-    let mut child = cmd.spawn().map_err(|e| format!("spawn ssh: {e}"))?;
+    let mut child = cmd.spawn().map_err(|e| format!("spawn: {e}"))?;
     #[cfg(windows)]
     if let Some(server) = pipe_server {
         // The client end is already open, so this completes at once.
         server.connect().await.map_err(|e| format!("pipe connect: {e}"))?;
-        own_stdin = Some(Box::new(server) as Writer);
+        own_stdin = Some(Box::new(server));
     }
     let pid = child.id().unwrap_or(0);
     let stderr = Arc::new(Mutex::new(Vec::new()));
@@ -198,33 +337,58 @@ async fn spawn_ssh(kv: &BTreeMap<String, String>) -> Res<Ssh> {
         }
     });
     eprintln!("{}", json!({"event": "ssh", "pid": pid}));
-    Ok(Ssh { child, stderr, pid, stdin: own_stdin })
+    let stdout: Reader = Box::new(child.stdout.take().unwrap());
+    let stdin = match own_stdin.take() {
+        Some(w) => Some(w),
+        // `raw stdin writer=thread` takes the pipe's handle itself.
+        None if kv.get("writer").map(String::as_str) == Some("thread") => None,
+        None => child.stdin.take().map(|w| Box::new(w) as Writer),
+    };
+    Ok(Ssh { child: Some(child), stderr, pid, stdin, stdout: Some(stdout) })
 }
 
 type Writer = Box<dyn AsyncWrite + Send + Unpin>;
+type Reader = Box<dyn AsyncRead + Send + Unpin>;
 
 impl Ssh {
-    fn stdio(&mut self) -> (Writer, ChildStdout) {
-        let w: Writer = match self.stdin.take() {
-            Some(w) => w,
-            None => Box::new(self.child.stdin.take().unwrap()),
-        };
-        (w, self.child.stdout.take().unwrap())
+    fn stdio(&mut self) -> (Writer, Reader) {
+        (self.stdin.take().expect("stdin taken once"), self.stdout.take().expect("stdout taken once"))
     }
     fn stderr_text(&self) -> String {
         String::from_utf8_lossy(&self.stderr.lock().unwrap()).trim().to_string()
     }
+    fn start_kill(&mut self) {
+        if let Some(c) = self.child.as_mut() {
+            let _ = c.start_kill();
+        }
+    }
+}
+
+/// Where an upload reads from: `mem=<bytes>` of generated data (no disk), else the `local=` file.
+async fn source(kv: &BTreeMap<String, String>) -> Res<Reader> {
+    match kv.get("mem").and_then(|v| v.parse::<u64>().ok()) {
+        Some(n) => Ok(Box::new(tokio::io::repeat(0x5a).take(n))),
+        None => Ok(Box::new(tokio::fs::File::open(get(kv, "local")?).await.map_err(|e| e.to_string())?)),
+    }
+}
+
+/// Where a download writes to: nowhere with `mem=` (no disk), else the `local=` file.
+async fn dest(kv: &BTreeMap<String, String>) -> Res<Writer> {
+    if kv.contains_key("mem") {
+        return Ok(Box::new(tokio::io::sink()));
+    }
+    Ok(Box::new(tokio::fs::File::create(get(kv, "local")?).await.map_err(|e| e.to_string())?))
 }
 
 /// The child's stdout and stdin as one stream (what russh-sftp wants).
 struct Duplex {
-    r: ChildStdout,
-    w: Box<dyn AsyncWrite + Send + Unpin>,
+    r: Reader,
+    w: Writer,
 }
 
 impl Duplex {
     /// `bufw=<bytes>` puts a write buffer before the pipe (fewer, larger pipe writes).
-    fn new(r: ChildStdout, w: Writer, kv: &BTreeMap<String, String>) -> Self {
+    fn new(r: Reader, w: Writer, kv: &BTreeMap<String, String>) -> Self {
         let cap = num(kv, "bufw", 0) as usize;
         let w: Writer = if cap > 0 { Box::new(tokio::io::BufWriter::with_capacity(cap, w)) } else { w };
         Self { r, w }
@@ -285,6 +449,7 @@ async fn pump<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(from: &mut R, to: &mu
 
 async fn run(engine: &str, op: &str, kv: &BTreeMap<String, String>) -> Res<Value> {
     match engine {
+        "raw" if op == "stdin" => raw_stdin(kv).await,
         #[cfg(feature = "a1")]
         "a1" => a1::run(op, kv).await,
         #[cfg(feature = "a2")]
@@ -340,7 +505,7 @@ mod a1 {
             }
             "upload" => {
                 let (ssh, s, init) = session(kv).await?;
-                let mut local = tokio::fs::File::open(get(kv, "local")?).await.map_err(|e| e.to_string())?;
+                let mut local = source(kv).await?;
                 let t = Instant::now();
                 let mut f = s.open_with_flags(get(kv, "remote")?, OpenFlags::CREATE | OpenFlags::TRUNCATE | OpenFlags::WRITE).await.map_err(|e| ssh_err(&ssh, "open", e))?;
                 let n = pump(&mut local, &mut f, None).await.map_err(|e| ssh_err(&ssh, "write", e))?;
@@ -351,7 +516,7 @@ mod a1 {
             }
             "download" => {
                 let (ssh, s, init) = session(kv).await?;
-                let mut local = tokio::fs::File::create(get(kv, "local")?).await.map_err(|e| e.to_string())?;
+                let mut local = dest(kv).await?;
                 let t = Instant::now();
                 let mut f = s.open(get(kv, "remote")?).await.map_err(|e| ssh_err(&ssh, "open", e))?;
                 let n = pump(&mut f, &mut local, None).await.map_err(|e| ssh_err(&ssh, "read", e))?;
@@ -478,7 +643,7 @@ mod a1 {
                 if how == "drop" {
                     drop(ssh); // kill_on_drop
                 } else {
-                    let _ = ssh.child.start_kill();
+                    ssh.start_kill();
                 }
                 let mut buf = vec![0u8; BUF];
                 let mut seen = 0u64;
@@ -529,7 +694,7 @@ mod a2 {
             }
             "upload" => {
                 let (ssh, s, init) = session(kv).await?;
-                let mut local = tokio::fs::File::open(get(kv, "local")?).await.map_err(|e| e.to_string())?;
+                let mut local = source(kv).await?;
                 let t = Instant::now();
                 let file = s.options().write(true).create(true).truncate(true).open(get(kv, "remote")?).await.map_err(|e| ssh_err(&ssh, "open", e))?;
                 let mut f = compat(file);
@@ -542,7 +707,7 @@ mod a2 {
             }
             "download" => {
                 let (ssh, s, init) = session(kv).await?;
-                let mut local = tokio::fs::File::create(get(kv, "local")?).await.map_err(|e| e.to_string())?;
+                let mut local = dest(kv).await?;
                 let t = Instant::now();
                 let file = s.open(get(kv, "remote")?).await.map_err(|e| ssh_err(&ssh, "open", e))?;
                 let mut f = compat(file);
@@ -659,7 +824,7 @@ mod a2 {
                 if how == "drop" {
                     drop(ssh);
                 } else {
-                    let _ = ssh.child.start_kill();
+                    ssh.start_kill();
                 }
                 let mut buf = vec![0u8; BUF];
                 let mut seen = 0u64;

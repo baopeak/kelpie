@@ -19,6 +19,13 @@ Sections (all by default):
   names      Unicode, spaces, a leading dash, a long name: do they round-trip
   kill       kill / drop the ssh child mid-download (key host and ProxyJump host): time to error, orphans
   crash      the spike process itself is killed mid-transfer (a daemon crash): is ssh left running
+Upload diagnosis (not in the default list; run with --only diag-inproc,diag-child,diag-stdin):
+  diag-inproc  A1 (and A2) against a native SFTP sink over an in-memory duplex: no process, no pipe, no disk, no
+               Python; also with a simulated 50 ms round trip
+  diag-child   the same sink as a child process (`sftp-spike serve`): the daemon's process pipes, no ssh, no Python
+  diag-stdin   pipe-only: ssh.exe carrying raw stdin to `cat > /dev/null` on the fixture, from tokio's pipe, a thread
+               of our own, an overlapped named pipe and a file; the sftp CLI upload in the same run
+  The decision rules are fixed beforehand in plans/reports/spike-261106-sftp-engine.md.
 Writes `<work>/results.json` and prints a markdown summary with the gate verdict.
 """
 import argparse
@@ -307,6 +314,81 @@ def crash_case(engine, dest, src_remote):
     print(json.dumps(row), flush=True)
 
 
+GIB, MIB256 = 1 << 30, 256 << 20
+REPS = 3
+
+
+def median_of(engine, op, dest, label, variant, **kv):
+    """`REPS` runs of one measurement; the median MB/s is kept on the first row (all rows are in results)."""
+    rows = []
+    for _ in range(REPS):
+        r = spike(engine, op, dest, timeout=900, **kv)
+        r.update(section=label, variant=variant)
+        rows.append(r)
+        if not r.get("ok"):
+            break
+    ok = [r["mbps"] for r in rows if r.get("ok")]
+    m = sorted(ok)[len(ok) // 2] if len(ok) == len(rows) else 0.0
+    rows[0]["median_mbps"] = m
+    print(f"  {label} {engine} {op} {variant or ''}: median {m:.1f} MB/s", flush=True)
+    return m
+
+
+def diagnose():
+    """Where the upload limit lives. Decision rules are fixed in plans/reports/spike-261106-sftp-engine.md
+    ("Upload diagnosis plan") before the run; this prints which one fired."""
+    d = results.setdefault("diag", {})
+    sink_remote = "/sink/file.bin"
+    if "diag-inproc" in only:
+        # No process, no OS pipe, no disk: the crate against a native sink.
+        d["I0"] = median_of("a1", "upload", "none", "diag-inproc", "rtt0", via="inproc", mem=GIB, remote=sink_remote)
+        d["D0"] = median_of("a1", "download", "none", "diag-inproc", "rtt0", via="inproc", mem=1, size=GIB, remote=sink_remote)
+        d["I50"] = median_of("a1", "upload", "none", "diag-inproc", "rtt50", via="inproc", mem=MIB256, rtt_ms=50, remote=sink_remote)
+        d["I0_a2"] = median_of("a2", "upload", "none", "diag-inproc", "rtt0", via="inproc", mem=GIB, remote=sink_remote)
+    if "diag-child" in only:
+        # The same sink in a child process: exactly the process pipes the daemon would use, no ssh, no Python.
+        d["P"] = median_of("a1", "upload", "none", "diag-child", "pipes", via="child", mem=GIB, remote=sink_remote)
+        d["P_npipe"] = median_of("a1", "upload", "none", "diag-child", "npipe", via="child", npipe=1 << 20, mem=GIB, remote=sink_remote)
+        d["PD"] = median_of("a1", "download", "none", "diag-child", "pipes", via="child", mem=1, size=GIB, remote=sink_remote)
+    if "diag-stdin" in only:
+        # Pipe-only: ssh.exe carrying raw stdin to `cat > /dev/null` on the fixture (no SFTP at all).
+        src = os.path.join(data, "stdin-256.bin")
+        make(src, 256)
+        for writer, extra in (("tokio", {}), ("thread", {}), ("npipe", {"npipe": 1 << 20}), ("file", {"stdin_file": src})):
+            d[f"S_{writer}"] = median_of("raw", "stdin", "spike-key", "diag-stdin", writer, writer="tokio" if writer == "npipe" else writer, mem=MIB256, **extra)
+        rows_c = []
+        for _ in range(REPS):
+            r = cli("up", "spike-key", src, posix(os.path.join(remote, "up.bin")))
+            r["section"] = "diag-stdin"
+            rows_c.append(r["mbps"] if r["ok"] else 0.0)
+        d["C"] = sorted(rows_c)[len(rows_c) // 2]
+        print(f"  diag-stdin cli upload: median {d['C']:.1f} MB/s", flush=True)
+    print("\n## Diagnosis\n" + json.dumps(d, indent=1), flush=True)
+    d["verdict"] = verdict(d)
+    print(f"\nDiagnosis rule fired: {d['verdict']}", flush=True)
+
+
+def verdict(d):
+    """The rules written down before the run. Missing figures (a section not run) leave the verdict open."""
+    I0, I50, P, Pn, St = (d.get(k) for k in ("I0", "I50", "P", "P_npipe", "S_tokio"))
+    best_stdin = max((v for k, v in d.items() if k.startswith("S_")), default=None)
+    if I0 is not None and (I0 < 30 or (I50 is not None and I50 < 29)):
+        return "R1 -> B: russh-sftp cannot upload fast even with no I/O at all"
+    if None in (I0, I50, P, St):
+        return "open: run diag-inproc, diag-child and diag-stdin"
+    if I0 >= 100 and I50 >= 29:
+        if P < 70:
+            if Pn is not None and Pn >= 70:
+                return "R2 -> A1 with an overlapped named pipe for the child's stdin (phase 2 pool)"
+            return "R2 -> B: the Windows process pipes cap uploads and no tested plumbing lifts them"
+        if St < 60:
+            if best_stdin is not None and best_stdin >= 60:
+                return "R3 -> A1 with the stdin writer that reached 60 MB/s into ssh.exe (phase 2 pool)"
+            return "open: ssh.exe takes stdin slowly from every writer; the fixture's exec path may be the limit"
+        return "R4 -> A1: the crate, the pipes and ssh.exe's stdin all carry far more; the limit is the Python fixture"
+    return "open: between the thresholds; numbers go to the owner"
+
+
 try:
     if "versions" in only:
         v = subprocess.run([tool("ssh"), "-V"], capture_output=True, text=True)
@@ -374,6 +456,9 @@ try:
             r["section"] = "tune-" + dest
             checked(r, small, up)
 
+    if only & {"diag-inproc", "diag-child", "diag-stdin"}:
+        diagnose()
+
     if "resume" in only:
         src_remote = os.path.join(remote, f"src-{args.rtt_mb}.bin")
         if not os.path.exists(src_remote):
@@ -438,6 +523,9 @@ finally:
 
 # ---- summary and gate ----
 rows = results["rows"]
+if not only & {"direct", "rtt", "auth", "resume", "kill", "tune"}:
+    # A diagnosis-only run has no gate rows; its verdict was printed above.
+    sys.exit(0)
 
 
 def find(section, engine, op, variant=None, **match):
