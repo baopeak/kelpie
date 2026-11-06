@@ -67,9 +67,35 @@ if os.name == "nt":
     # Windows' OpenSSH refuses a config or keys that others may write (as scripts/e2e/ssh_hosts.py does).
     subprocess.run(["icacls", ssh_dir, "/inheritance:r", "/grant:r", f"{os.environ['USERNAME']}:(OI)(CI)F", "/grant:r", "SYSTEM:(OI)(CI)F", "/grant:r", "Administrators:(OI)(CI)F"], capture_output=True, check=True)
 
-key, other = os.path.join(ssh_dir, "id_spike"), os.path.join(ssh_dir, "id_other")
-for k in (key, other):
-    subprocess.run([tool("ssh-keygen"), "-q", "-t", "ed25519", "-N", "", "-f", k], check=True)
+key, other, agent_key = (os.path.join(ssh_dir, n) for n in ("id_spike", "id_other", "id_agent"))
+for k in (key, other, agent_key):
+    subprocess.run([tool("ssh-keygen"), "-q", "-t", "ed25519", "-N", "", "-C", "kelpie-sftp-spike", "-f", k], check=True)
+# The fixture also accepts keys in its $HOME's authorized_keys: the agent key logs in from there.
+with open(os.path.join(home, ".ssh", "authorized_keys"), "w") as f:
+    f.write(open(agent_key + ".pub").read())
+AGENT_PIPE = r"\\.\pipe\openssh-ssh-agent"
+AGENT_ENV = dict(os.environ, SSH_AUTH_SOCK=AGENT_PIPE)
+
+
+def agent_running():
+    """Only an agent service that is already running is used: the spike never starts or changes a service."""
+    if os.name != "nt":
+        return False
+    out = subprocess.run(["sc.exe", "query", "ssh-agent"], capture_output=True, text=True).stdout
+    return "RUNNING" in out
+
+
+def agent_has_key():
+    """Whether the spike's key is in the agent. Compares in memory; the agent's key list is never printed."""
+    blob = open(agent_key + ".pub").read().split()[1]
+    out = subprocess.run([tool("ssh-add"), "-L"], capture_output=True, text=True, env=AGENT_ENV).stdout
+    return any(len(l.split()) > 1 and l.split()[1] == blob for l in out.splitlines())
+
+
+def agent_remove():
+    """Removes exactly the spike's key (by its public half), never any other."""
+    subprocess.run([tool("ssh-add"), "-d", agent_key + ".pub"], capture_output=True, env=AGENT_ENV)
+    return not agent_has_key()
 pw_file = os.path.join(ssh_dir, "password")
 with open(pw_file, "w") as f:
     f.write(secrets.token_urlsafe(18))
@@ -97,6 +123,9 @@ with open(cfg, "w") as f:
     f.write(f"\nHost spike-jump\n  HostName 127.0.0.1\n  Port {PORT}\n{key_auth}  ProxyJump spike-key\n")
     for name, port in (("spike-rtt1", RTT1_PORT), ("spike-rtt50", RTT50_PORT)):
         f.write(f"\nHost {name}\n  HostName 127.0.0.1\n  Port {port}\n  HostKeyAlias spike-proxied\n{key_auth}")
+    # The key lives only in the Windows ssh-agent service (added for this run, removed after it).
+    f.write(f"\nHost spike-agent\n  HostName 127.0.0.1\n  Port {PORT}\n  User tester\n  IdentityFile {q(agent_key + '.pub')}\n  IdentitiesOnly yes\n"
+            f"  IdentityAgent {AGENT_PIPE}\n")
     f.write(f"\nHost spike-unknown\n  HostName 127.0.0.1\n  Port {PORT}\n{key_auth}  UserKnownHostsFile {q(empty_known)}\n")
     f.write(f"\nMatch all\n  UserKnownHostsFile {q(known)}\n  GlobalKnownHostsFile {q(empty_known)}\nInclude {q(user_config)}\n")
 
@@ -124,6 +153,8 @@ def spike(engine, op, dest="spike-key", timeout=1800, **kv):
         row = json.loads(lines[-1]) if lines else {"ok": False, "error": f"no result (exit {out.returncode}): {out.stderr[-2000:]}"}
     except subprocess.TimeoutExpired:
         row = {"ok": False, "error": f"timed out after {timeout} s"}
+    except OSError as e:
+        row = {"ok": False, "error": f"cannot run the spike binary: {e}"}
     row.update(engine=engine, op=op, dest=dest)
     results["rows"].append(row)
     print(json.dumps(row)[:600], flush=True)
@@ -298,6 +329,23 @@ try:
         for engine in ("a1", "a2"):
             for dest in ("spike-key", "spike-pw", "spike-jump", "spike-unknown"):
                 spike(engine, "connect", dest, timeout=120)["section"] = "auth"
+        if agent_running():
+            added = False
+            try:
+                r = subprocess.run([tool("ssh-add"), agent_key], capture_output=True, text=True, env=AGENT_ENV)
+                added = r.returncode == 0
+                if added:
+                    for engine in ("a1", "a2"):
+                        spike(engine, "connect", "spike-agent", timeout=120)["section"] = "auth"
+                else:
+                    results["agent"] = "ssh-add failed: " + r.stderr.strip()[-200:]
+            finally:
+                # Also after a failure or Ctrl+C: the spike's key never stays in the agent.
+                results["agent_key_removed"] = agent_remove()
+                print(json.dumps({"agent_key_added": added, "agent_key_removed": results["agent_key_removed"]}), flush=True)
+        else:
+            results["agent"] = "skipped: the Windows ssh-agent service is not running (the spike does not start services)"
+            print(json.dumps({"agent": results["agent"]}), flush=True)
 
     big = os.path.join(data, f"big-{args.big_mb}.bin")
     small = os.path.join(data, f"rtt-{args.rtt_mb}.bin")
@@ -358,6 +406,8 @@ try:
                 for dest in ("spike-key", "spike-jump"):
                     crash_case(engine, dest, src_remote)
 finally:
+    if agent_running() and agent_has_key():
+        results["agent_key_removed"] = agent_remove()
     for p in started:
         p.terminate()
     for p in started:
@@ -398,7 +448,8 @@ def passes(engine):
     g3 = ok("resume", "resume-up") and ok("resume", "resume-down")
     auth = {d: find("auth", engine, "connect", dest=d) for d in ("spike-key", "spike-pw", "spike-jump", "spike-unknown")}
     unknown = auth["spike-unknown"]
-    g4 = all(auth[d] and auth[d].get("ok") for d in ("spike-key", "spike-pw", "spike-jump")) and bool(unknown and not unknown.get("ok") and unknown.get("wall_s", 99) < 20 and "host key" in str(unknown.get("error", "")).lower())
+    agent = find("auth", engine, "connect", dest="spike-agent")  # absent when the agent service is not running
+    g4 = all(auth[d] and auth[d].get("ok") for d in ("spike-key", "spike-pw", "spike-jump")) and (agent is None or bool(agent.get("ok"))) and bool(unknown and not unknown.get("ok") and unknown.get("wall_s", 99) < 20 and "host key" in str(unknown.get("error", "")).lower())
     kills = [r for r in rows if r.get("section") == "kill" and r.get("engine") == engine]
     # The engine must notice a dead child at once. Orphans (a ProxyJump's inner ssh) are the same child for
     # both engines: reported, and fixed by the daemon's process tree, not by the engine.
@@ -417,6 +468,9 @@ for e, g in gate.items():
     print(f"- {e}: {g}")
 verdict = "A1" if all(gate["a1"][k] for k in ("1_transfer", "3_resume", "4_auth", "8_kill", "throughput")) else ("A2" if all(gate["a2"][k] for k in ("1_transfer", "3_resume", "4_auth", "8_kill", "throughput")) else "B (ask the owner first)")
 print(f"\nVerdict on this machine: **{verdict}**")
+print("Basis: Windows 10 and the paramiko (Python) fixture only. No Windows 11, macOS or real OpenSSH server was measured; "
+      "the throughput gate compares engines against a Python server.")
+print(f"Agent-only key: {results.get('agent') or ('tested, key removed afterwards: ' + str(results.get('agent_key_removed')))}")
 crash = [r for r in rows if r.get("section") == "crash"]
 if crash:
     print("Crash orphans (not a gate; decides whether phase 2 needs a job object):", [(r["engine"], r["dest"], r["orphans"], r["tree"]) for r in crash])
