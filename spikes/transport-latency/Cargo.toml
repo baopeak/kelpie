@@ -1,0 +1,20 @@
+[package]
+name = "transport-latency-spike"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Measurement spike: WebSocket (TCP) vs WebTransport (QUIC) for a recorded H.264 screen clip"
+
+# Standalone: not a member of the Kelpie workspace.
+[workspace]
+
+[dependencies]
+anyhow = "1"
+axum = { version = "0.8", features = ["ws"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+serde_json = "1"
+tokio = { version = "1.54", features = ["full"] }
+wtransport = { version = "0.7.2", features = ["quinn"] }
+
+[profile.release]
+debug = 0
