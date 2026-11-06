@@ -351,7 +351,7 @@ try:
     small = os.path.join(data, f"rtt-{args.rtt_mb}.bin")
     if only & {"direct", "kill", "crash"}:
         make(big, args.big_mb)
-    if only & {"rtt", "resume"}:
+    if only & {"rtt", "resume", "tune"}:
         make(small, args.rtt_mb)
 
     if "direct" in only:
@@ -359,6 +359,20 @@ try:
     if "rtt" in only:
         matrix("rtt1", "spike-rtt1", small, args.rtt_mb)
         matrix("rtt50", "spike-rtt50", small, args.rtt_mb)
+
+    if "tune" in only:
+        # Uploads trail the CLI in both crates: try fewer, larger pipe writes (same run, same baseline).
+        up = os.path.join(remote, "up.bin")
+        for dest in ("spike-key", "spike-rtt50"):
+            # (A write buffer before the pipe deadlocks: russh-sftp never flushes. Measured once, dropped.)
+            # (A 1 MiB anonymous stdin pipe changed nothing either: measured once, dropped.)
+            for engine, extra in (("a1", {}), ("a1", {"npipe": 1048576}), ("a1", {"npipe": 1048576, "wpkt": 261120}), ("a2", {"npipe": 1048576})):
+                r = spike(engine, "upload", dest, timeout=600, local=small, remote=posix(up), **extra)
+                r.update(section="tune-" + dest, variant=",".join(f"{k}={v}" for k, v in extra.items()) or None)
+                checked(r, small, up)
+            r = cli("up", dest, small, posix(up))
+            r["section"] = "tune-" + dest
+            checked(r, small, up)
 
     if "resume" in only:
         src_remote = os.path.join(remote, f"src-{args.rtt_mb}.bin")
@@ -436,7 +450,7 @@ def find(section, engine, op, variant=None, **match):
 
 print("\n## Throughput (MB/s)\n\n| section | engine | variant | op | MB/s | sha ok | error |\n|---|---|---|---|---|---|---|")
 for r in rows:
-    if r.get("section") in ("direct", "rtt1", "rtt50"):
+    if r.get("section") in ("direct", "rtt1", "rtt50") or str(r.get("section")).startswith("tune"):
         print(f"| {r['section']} | {r['engine']} | {r.get('variant') or ''} | {r['op']} | {round(r.get('mbps', 0), 1)} | {r.get('sha_ok')} | {str(r.get('error') or '')[:80]} |")
 
 

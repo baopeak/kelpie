@@ -100,9 +100,46 @@ struct Ssh {
     child: Child,
     stderr: Arc<Mutex<Vec<u8>>>,
     pid: u32,
+    /// The write end of a stdin pipe made here (`pipe=<bytes>` or `npipe=<bytes>`), instead of the one `std` makes.
+    stdin: Option<Writer>,
 }
 
-fn spawn_ssh(kv: &BTreeMap<String, String>) -> Res<Ssh> {
+/// An overlapped named pipe for the child's stdin, as `sftp.exe` gives `ssh.exe`: the child gets an
+/// overlapped client handle, this side writes through tokio's IOCP pipe server.
+#[cfg(windows)]
+fn named_pipe(size: u32) -> Res<(Stdio, tokio::net::windows::named_pipe::NamedPipeServer)> {
+    use std::os::windows::fs::OpenOptionsExt;
+    static SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let name = format!(r"\\.\pipe\kelpie-sftp-spike-{}-{}", std::process::id(), SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+    let server = tokio::net::windows::named_pipe::ServerOptions::new()
+        .access_inbound(false)
+        .access_outbound(true)
+        .first_pipe_instance(true)
+        .reject_remote_clients(true)
+        .in_buffer_size(size)
+        .out_buffer_size(size)
+        .create(&name)
+        .map_err(|e| format!("named pipe: {e}"))?;
+    const FILE_FLAG_OVERLAPPED: u32 = 0x4000_0000;
+    let client = std::fs::OpenOptions::new().read(true).custom_flags(FILE_FLAG_OVERLAPPED).open(&name).map_err(|e| format!("pipe client: {e}"))?;
+    Ok((Stdio::from(client), server))
+}
+
+/// A stdin pipe with a `size`-byte buffer (`std` makes small ones on Windows). The child gets the read end.
+#[cfg(windows)]
+fn big_pipe(size: u32) -> Res<(Stdio, tokio::fs::File)> {
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
+    let (mut r, mut w) = (std::ptr::null_mut(), std::ptr::null_mut());
+    // SAFETY: out-pointers to two handles; no security attributes (not inheritable: std duplicates the child's end).
+    if unsafe { windows_sys::Win32::System::Pipes::CreatePipe(&mut r, &mut w, std::ptr::null(), size) } == 0 {
+        return Err(format!("CreatePipe: {}", io::Error::last_os_error()));
+    }
+    // SAFETY: both handles were just created and are owned here.
+    let (r, w) = unsafe { (OwnedHandle::from_raw_handle(r as _), OwnedHandle::from_raw_handle(w as _)) };
+    Ok((Stdio::from(r), tokio::fs::File::from_std(std::fs::File::from(w))))
+}
+
+async fn spawn_ssh(kv: &BTreeMap<String, String>) -> Res<Ssh> {
     let cfg = get(kv, "cfg")?;
     let dest = get(kv, "dest")?;
     let mut cmd = Command::new(program("ssh"));
@@ -113,13 +150,38 @@ fn spawn_ssh(kv: &BTreeMap<String, String>) -> Res<Ssh> {
         .env("SSH_ASKPASS_REQUIRE", "force")
         .env("KELPIE_SPIKE_ASKPASS", std::env::var("SPIKE_PASSWORD_FILE").unwrap_or_default())
         .env("DISPLAY", ":0")
-        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000);
+    let mut own_stdin = None;
+    #[cfg(windows)]
+    let mut pipe_server = None;
+    match (num(kv, "pipe", 0), num(kv, "npipe", 0)) {
+        #[cfg(windows)]
+        (_, n) if n > 0 => {
+            let (child_end, server) = named_pipe(n as u32)?;
+            cmd.stdin(child_end);
+            pipe_server = Some(server);
+        }
+        #[cfg(windows)]
+        (n, _) if n > 0 => {
+            let (child_end, ours) = big_pipe(n as u32)?;
+            cmd.stdin(child_end);
+            own_stdin = Some(Box::new(ours) as Writer);
+        }
+        _ => {
+            cmd.stdin(Stdio::piped());
+        }
+    }
     let mut child = cmd.spawn().map_err(|e| format!("spawn ssh: {e}"))?;
+    #[cfg(windows)]
+    if let Some(server) = pipe_server {
+        // The client end is already open, so this completes at once.
+        server.connect().await.map_err(|e| format!("pipe connect: {e}"))?;
+        own_stdin = Some(Box::new(server) as Writer);
+    }
     let pid = child.id().unwrap_or(0);
     let stderr = Arc::new(Mutex::new(Vec::new()));
     let mut err = child.stderr.take().unwrap();
@@ -136,12 +198,18 @@ fn spawn_ssh(kv: &BTreeMap<String, String>) -> Res<Ssh> {
         }
     });
     eprintln!("{}", json!({"event": "ssh", "pid": pid}));
-    Ok(Ssh { child, stderr, pid })
+    Ok(Ssh { child, stderr, pid, stdin: own_stdin })
 }
 
+type Writer = Box<dyn AsyncWrite + Send + Unpin>;
+
 impl Ssh {
-    fn stdio(&mut self) -> (ChildStdin, ChildStdout) {
-        (self.child.stdin.take().unwrap(), self.child.stdout.take().unwrap())
+    fn stdio(&mut self) -> (Writer, ChildStdout) {
+        let w: Writer = match self.stdin.take() {
+            Some(w) => w,
+            None => Box::new(self.child.stdin.take().unwrap()),
+        };
+        (w, self.child.stdout.take().unwrap())
     }
     fn stderr_text(&self) -> String {
         String::from_utf8_lossy(&self.stderr.lock().unwrap()).trim().to_string()
@@ -151,7 +219,16 @@ impl Ssh {
 /// The child's stdout and stdin as one stream (what russh-sftp wants).
 struct Duplex {
     r: ChildStdout,
-    w: ChildStdin,
+    w: Box<dyn AsyncWrite + Send + Unpin>,
+}
+
+impl Duplex {
+    /// `bufw=<bytes>` puts a write buffer before the pipe (fewer, larger pipe writes).
+    fn new(r: ChildStdout, w: Writer, kv: &BTreeMap<String, String>) -> Self {
+        let cap = num(kv, "bufw", 0) as usize;
+        let w: Writer = if cap > 0 { Box::new(tokio::io::BufWriter::with_capacity(cap, w)) } else { w };
+        Self { r, w }
+    }
 }
 
 impl AsyncRead for Duplex {
@@ -234,14 +311,19 @@ mod a1 {
 
     fn config(kv: &BTreeMap<String, String>) -> Config {
         let n = num(kv, "requests", 64) as usize;
-        Config { max_concurrent_reads: n, max_concurrent_writes: n, request_timeout_secs: num(kv, "timeout", 30), ..Default::default() }
+        let mut c = Config { max_concurrent_reads: n, max_concurrent_writes: n, request_timeout_secs: num(kv, "timeout", 30), ..Default::default() };
+        // `wpkt=<bytes>`: data per write request (the crate's default is 32 KiB; OpenSSH servers take up to 256 KiB messages).
+        if let Some(w) = kv.get("wpkt").and_then(|v| v.parse().ok()) {
+            c.max_write_packet_len = w;
+        }
+        c
     }
 
     async fn session(kv: &BTreeMap<String, String>) -> Res<(Ssh, SftpSession, f64)> {
-        let mut ssh = spawn_ssh(kv)?;
+        let mut ssh = spawn_ssh(kv).await?;
         let (w, r) = ssh.stdio();
         let t = Instant::now();
-        match tokio::time::timeout(Duration::from_secs(40), SftpSession::new_with_config(Duplex { r, w }, config(kv))).await {
+        match tokio::time::timeout(Duration::from_secs(40), SftpSession::new_with_config(Duplex::new(r, w, kv), config(kv))).await {
             Ok(Ok(s)) => Ok((ssh, s, t.elapsed().as_secs_f64())),
             Ok(Err(e)) => Err(ssh_err(&ssh, "sftp init", e)),
             Err(_) => Err(ssh_err(&ssh, "sftp init", "timed out after 40 s")),
@@ -318,9 +400,9 @@ mod a1 {
                 let dir = get(kv, "dir")?.trim_end_matches('/').to_string();
                 let (a, b) = (format!("{dir}/rename-a.txt"), format!("{dir}/rename-b.txt"));
                 // The raw session is the only way to see the server's VERSION packet.
-                let mut raw_ssh = spawn_ssh(kv)?;
+                let mut raw_ssh = spawn_ssh(kv).await?;
                 let (w, r) = raw_ssh.stdio();
-                let raw = RawSftpSession::new(Duplex { r, w });
+                let raw = RawSftpSession::new(Duplex::new(r, w, kv));
                 let version = raw.init().await.map_err(|e| ssh_err(&raw_ssh, "init", e))?;
                 let (ssh, s, _) = session(kv).await?;
                 let make = |p: String, body: &'static [u8]| {
@@ -362,9 +444,9 @@ mod a1 {
             }
             "list" => {
                 let dir = get(kv, "remote")?;
-                let mut raw_ssh = spawn_ssh(kv)?;
+                let mut raw_ssh = spawn_ssh(kv).await?;
                 let (w, r) = raw_ssh.stdio();
-                let raw = RawSftpSession::new(Duplex { r, w });
+                let raw = RawSftpSession::new(Duplex::new(r, w, kv));
                 raw.init().await.map_err(|e| ssh_err(&raw_ssh, "init", e))?;
                 let h = raw.opendir(dir).await.map_err(|e| ssh_err(&raw_ssh, "opendir", e))?;
                 let mut names = Vec::new();
@@ -423,7 +505,7 @@ mod a2 {
     use std::num::NonZeroUsize;
 
     async fn session(kv: &BTreeMap<String, String>) -> Res<(Ssh, Sftp, f64)> {
-        let mut ssh = spawn_ssh(kv)?;
+        let mut ssh = spawn_ssh(kv).await?;
         let (w, r) = ssh.stdio();
         let t = Instant::now();
         match tokio::time::timeout(Duration::from_secs(40), Sftp::new(w, r, SftpOptions::new())).await {
