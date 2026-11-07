@@ -71,14 +71,17 @@ class Proc:
 
 
 def stop_chrome(p: subprocess.Popen) -> None:
-    if p.poll() is not None:
-        return
-    subprocess.run(["taskkill", "/PID", str(p.pid), "/T"], capture_output=True)
-    try:
-        p.wait(5)
-    except subprocess.TimeoutExpired:
-        subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True)
-        p.wait(5)
+    """Stop our own Chrome by PID: politely, then forcibly. A slow exit never aborts the matrix."""
+    for force in (False, True):
+        if p.poll() is not None:
+            return
+        subprocess.run(["taskkill", "/PID", str(p.pid), "/T"] + (["/F"] if force else []), capture_output=True)
+        try:
+            p.wait(15)
+            return
+        except subprocess.TimeoutExpired:
+            pass
+    print(f"  chrome {p.pid} still exiting", flush=True)
 
 
 def wait_http(url: str, timeout: float) -> None:
@@ -173,17 +176,23 @@ def main() -> None:
             (out / "pids.json").write_text(json.dumps(pids))
             print(f"[{i}/{len(plan)}] {name}", flush=True)
             result = out / f"{name}.json"
-            deadline = time.time() + args.warm + args.dur + 40
-            while time.time() < deadline and not result.exists():
+            try:
+                deadline = time.time() + args.warm + args.dur + 40
+                while time.time() < deadline and not result.exists():
+                    time.sleep(1)
                 time.sleep(1)
-            time.sleep(1)
-            stop_chrome(chrome)
-            tcp.stop()
-            udp.stop()
+            finally:
+                stop_chrome(chrome)
+                tcp.stop()
+                udp.stop()
             proxy = {"udp": udp.last_json("udp final"), "tcp": tcp.last_json("tcp final"),
                      "loss_pct": loss, "added_rtt_ms": rtt}
             (out / f"{name}.proxy.json").write_text(json.dumps(proxy))
-            shutil.rmtree(profile, ignore_errors=True)
+            for _ in range(5):  # Chrome's helpers can hold the profile for a few seconds after exit
+                shutil.rmtree(profile, ignore_errors=True)
+                if not os.path.exists(profile):
+                    break
+                time.sleep(2)
             if not result.exists():
                 print(f"  no result for {name}", flush=True)
             else:
