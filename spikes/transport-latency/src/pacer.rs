@@ -27,6 +27,7 @@ impl Shared {
         self.acked.fetch_max(seq.saturating_add(1), Relaxed);
     }
 
+    #[cfg(test)]
     pub fn acked(&self) -> u32 {
         self.acked.load(Relaxed)
     }

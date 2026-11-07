@@ -44,18 +44,23 @@ def main() -> None:
         measured = f"{100 * drops / sent:.2f}" if sent and not t.startswith("ws") else "-"
         rows.append((ORDER.get(t, 9), c["fps"], rtt, loss, t, r, measured))
     rows.sort(key=lambda x: (x[1], x[0], x[2], x[3]))
-    print("| transport | fps | loss % (measured) | +RTT ms | interval p50 / p95 / p99 ms | stalls >100 / >300 | "
-          "frozen ms | age p95 ms | input RTT p95 ms (reliable / datagram) | fps shown | kbps | decode p95 | QUIC lost pkts |")
-    print("|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+    # "shown" = decoder output (what the user sees); "ready" = frame complete and next in order
+    # (the transport alone, before decode).
+    print("| transport | fps | loss % (measured) | +RTT ms | shown interval p50 / p95 / p99 ms | stalls >100 / >300 | "
+          "frozen ms | ready interval p95 ms, stalls >100 / >300 | age p95 ms (arrival / shown) | "
+          "input RTT p95 ms (reliable / datagram) | fps shown | kbps | decode p95 | QUIC lost pkts |")
+    print("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
     for _, fps, rtt, loss, t, r, measured in rows:
         s = r.get("summary")
         if not s:
             print(f"| {LABEL.get(t, t)} | {fps} | {loss} | {rtt} | error: {(r.get('error') or '')[:80]} |")
             continue
-        pi = s["present_interval_ms"]
+        pi, ri = s["present_interval_ms"], s["ready_interval_ms"]
         quic = ((r.get("server") or {}).get("quic") or {})
         print(f"| {LABEL.get(t, t)} | {fps} | {loss:g} ({measured}) | {rtt} | {pi['p50']} / {pi['p95']} / {pi['p99']} | "
-              f"{pi['over_100ms']} / {pi['over_300ms']} | {pi['frozen_ms']} | {s['age_at_present_ms']['p95']} | "
+              f"{pi['over_100ms']} / {pi['over_300ms']} | {pi['frozen_ms']} | "
+              f"{ri['p95']}, {ri['over_100ms']} / {ri['over_300ms']} | "
+              f"{s['age_at_arrival_ms']['p95']} / {s['age_at_present_ms']['p95']} | "
               f"{echo_p95(s, t)} | {s['delivered_fps']} | {s['received_kbps']} | {s['decode_ms']['p95']} | "
               f"{quic.get('lost_packets', '-')} |")
 
