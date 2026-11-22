@@ -101,6 +101,18 @@ jobs:
             cat "trial/$mode-run.txt"
             { echo "### $mode"; echo '```'; cat "trial/$mode-run.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           done
+          # On the helper's own desktop the app is gone within 2 s and leaves nothing in its data folder. Started there through the
+          # command interpreter, what it writes to its error output and the code it ends with are kept.
+          export KELPIE_WINDOW_SCOPE="trial-why" KELPIE_WINDOW_DESKTOP=hidden KELPIE_ENDPOINT="kelpie-helper-why" KELPIE_DATA_DIR="$(cygpath -w "$PWD/trial/data-why")" RUST_BACKTRACE=1
+          mkdir -p trial/data-why
+          OUT="$(cygpath -w "$PWD/trial/hidden-app-output.txt")"
+          "$KW" launch cmd.exe /v:on /c "\"$APP\" > \"$OUT\" 2>&1 & echo ended with code !errorlevel! >> \"$OUT\"" > trial/why-run.txt 2>&1
+          sleep 12
+          { echo "== the app's own output on the helper's desktop"; cat trial/hidden-app-output.txt 2>&1 | cut -c1-300 | head -60; echo "== data folder"; find trial/data-why -type f -printf "%s %P\n" 2>/dev/null | head -20; } >> trial/why-run.txt 2>&1
+          stop_all
+          cat trial/why-run.txt
+          { echo "### why"; echo '```'; cat trial/why-run.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          rm -rf trial/data-why
           rm -rf trial/data-visible trial/data-hidden
           exit 0
       - uses: actions/upload-artifact@v4
