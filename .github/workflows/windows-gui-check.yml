@@ -1,0 +1,99 @@
+name: windows-gui-check
+
+# A trial, started by hand and required by nothing: can a hosted Windows runner drive the real app window? It builds the release app,
+# runs the boot smoke five times and the split picker scenario once, and keeps times, results and the driver's output as an artifact.
+on:
+  # A workflow that is not on the default branch cannot be started by hand, so pushing this branch starts it too.
+  push:
+    branches: [ci/windows-gui-check]
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: How many times the boot smoke runs
+        default: "5"
+
+jobs:
+  gui:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Frontend and phone client
+        working-directory: app
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build:phone
+      - name: Release app without an installer
+        shell: bash
+        env:
+          KELPIE_KEEP_VERSION: "1"
+        run: scripts/build-release.sh --no-bundle
+      - name: Drivers
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo install tauri-driver --locked
+          python -m pip install psutil
+          # The runner ships msedgedriver for its Edge; the app's web view is WebView2, whose version may differ. Both are written down.
+          "$EDGEWEBDRIVER/msedgedriver.exe" --version | tee gui-versions.txt
+          powershell -NoProfile -Command "(Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}').pv" | tee -a gui-versions.txt
+      - name: Boot smoke, several times
+        shell: bash
+        env:
+          RUNS: ${{ inputs.runs || '5' }}
+        run: |
+          set -uo pipefail
+          export MSEDGEDRIVER="$EDGEWEBDRIVER/msedgedriver.exe"
+          mkdir -p gui
+          passed=0
+          for i in $(seq 1 "$RUNS"); do
+            start=$(date +%s)
+            if python scripts/e2e/boot_smoke.py "gui/smoke-$i" target/release/kelpie.exe --out "gui/smoke-$i.json" --idle 5 > "gui/smoke-$i.log" 2>&1; then
+              result=pass; passed=$((passed + 1))
+            else
+              result=FAIL
+            fi
+            echo "boot smoke $i: $result in $(( $(date +%s) - start )) s" | tee -a gui/summary.txt
+            tail -n 5 "gui/smoke-$i.log"
+          done
+          echo "boot smoke: $passed of $RUNS passed" | tee -a gui/summary.txt
+          cat gui/summary.txt >> "$GITHUB_STEP_SUMMARY"
+      # Untried on a runner: this scenario wants the driver and an isolated daemon set up by the caller, as on a developer's machine.
+      - name: Split picker scenario, once
+        shell: bash
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          export MSEDGEDRIVER="$EDGEWEBDRIVER/msedgedriver.exe"
+          export KELPIE_ENDPOINT="kelpie-gui-check" KELPIE_DATA_DIR="$PWD/gui/split-data"
+          export KELPIE_E2E_APP="$PWD/target/release/kelpie.exe"
+          mkdir -p "$KELPIE_DATA_DIR" gui/split-shots gui/split-scratch
+          tauri-driver --port 4444 --native-driver "$MSEDGEDRIVER" > gui/split-driver.log 2>&1 &
+          driver=$!
+          sleep 3
+          start=$(date +%s)
+          if python -X utf8 scripts/e2e/split_picker.py gui/split-shots gui/split-scratch > gui/split.log 2>&1; then result=pass; else result=FAIL; fi
+          echo "split picker: $result in $(( $(date +%s) - start )) s" | tee -a gui/summary.txt "$GITHUB_STEP_SUMMARY"
+          tail -n 15 gui/split.log
+          kill "$driver" 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-gui-check
+          path: |
+            gui-versions.txt
+            gui/summary.txt
+            gui/*.log
+            gui/*.json
+            gui/split-shots
+          if-no-files-found: warn
