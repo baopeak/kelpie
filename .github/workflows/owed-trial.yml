@@ -1,0 +1,53 @@
+name: owed-trial
+
+# A trial, required by nothing: the checks-still-owed record used through the real window on a hosted Windows runner. The boot check
+# opens a check with the daemon, finds it in Activity, closes it with evidence, and the daemon is asked what it holds. Pushing this
+# branch starts it.
+on:
+  push:
+    branches: [ci/owed-trial]
+
+jobs:
+  trial:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Frontend and phone client
+        working-directory: app
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build:phone
+      - name: Release app without an installer
+        shell: bash
+        env:
+          KELPIE_KEEP_VERSION: "1"
+        run: scripts/build-release.sh --no-bundle
+      - name: The window helper
+        shell: bash
+        run: cargo build --release -p kelpie-window
+      - name: Checks still owed, through the window
+        shell: bash
+        timeout-minutes: 10
+        run: |
+          set +e
+          mkdir -p owed
+          python scripts/e2e/window_boot.py owed target/release/kelpie.exe target/release/kelpie-window.exe --owed --out owed/window-boot.json > owed/run.txt 2>&1
+          echo "exit $?" >> owed/run.txt
+          cat owed/run.txt
+          { echo '```'; cat owed/run.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          rm -rf owed/data owed/repo
+          exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: owed-trial
+          path: owed
+          if-no-files-found: warn
