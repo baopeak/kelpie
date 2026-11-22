@@ -48,6 +48,28 @@ jobs:
           # The runner ships msedgedriver for its Edge (in the folder `EdgeWebDriver` names; the name is case-sensitive here); the app's web view is WebView2, whose version may differ. Both are written down.
           "$DRIVER_DIR/msedgedriver.exe" --version | tee gui-versions.txt
           powershell -NoProfile -Command "(Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}').pv" | tee -a gui-versions.txt
+      # The first trial could not open a driver session with the app ("DevToolsActivePort file doesn't exist"). This says whether the
+      # app starts at all on the runner, what is next to it, and which web view runtime is there.
+      - name: Does the app start by itself
+        shell: bash
+        run: |
+          set -uo pipefail
+          mkdir -p gui
+          {
+            echo "== beside the app"; ls -la target/release/*.exe target/release/*.dll 2>/dev/null
+            echo "== web view runtime"; ls "/c/Program Files (x86)/Microsoft/EdgeWebView/Application" 2>/dev/null
+            echo "== session"; powershell -NoProfile -Command "[Environment]::UserInteractive; (Get-Process -Id \$PID).SessionId; query session 2>&1 | Out-String"
+          } > gui/diagnosis.txt 2>&1
+          export KELPIE_ENDPOINT="kelpie-gui-diagnosis" KELPIE_DATA_DIR="$PWD/gui/diagnosis-data"
+          mkdir -p "$KELPIE_DATA_DIR"
+          ./target/release/kelpie.exe > gui/app-alone.log 2>&1 &
+          app=$!
+          sleep 20
+          if kill -0 "$app" 2>/dev/null; then echo "the app is still running after 20 s" >> gui/diagnosis.txt; else wait "$app"; echo "the app ended by itself with code $?" >> gui/diagnosis.txt; fi
+          powershell -NoProfile -Command "Get-Process kelpie,kelpied,msedgewebview2 -ErrorAction SilentlyContinue | Select-Object Name,Id,MainWindowTitle,SessionId | Format-Table -AutoSize | Out-String" >> gui/diagnosis.txt 2>&1
+          powershell -NoProfile -Command "Get-Process kelpie,kelpied,msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force" || true
+          cat gui/diagnosis.txt
+          cat gui/diagnosis.txt >> "$GITHUB_STEP_SUMMARY"
       - name: Boot smoke, several times
         shell: bash
         env:
@@ -59,7 +81,7 @@ jobs:
           passed=0
           for i in $(seq 1 "$RUNS"); do
             start=$(date +%s)
-            if python scripts/e2e/boot_smoke.py "gui/smoke-$i" target/release/kelpie.exe --out "gui/smoke-$i.json" --idle 5 > "gui/smoke-$i.log" 2>&1; then
+            if python scripts/e2e/boot_smoke.py "gui/smoke-$i" "$(cygpath -w "$PWD/target/release/kelpie.exe")" --out "gui/smoke-$i.json" --idle 5 > "gui/smoke-$i.log" 2>&1; then
               result=pass; passed=$((passed + 1))
             else
               result=FAIL
@@ -77,7 +99,7 @@ jobs:
           set -uo pipefail
           export MSEDGEDRIVER="${EdgeWebDriver:-${EDGEWEBDRIVER:-}}/msedgedriver.exe"
           export KELPIE_ENDPOINT="kelpie-gui-check" KELPIE_DATA_DIR="$PWD/gui/split-data"
-          export KELPIE_E2E_APP="$PWD/target/release/kelpie.exe"
+          export KELPIE_E2E_APP="$(cygpath -w "$PWD/target/release/kelpie.exe")"
           mkdir -p "$KELPIE_DATA_DIR" gui/split-shots gui/split-scratch
           tauri-driver --port 4444 --native-driver "$MSEDGEDRIVER" > gui/split-driver.log 2>&1 &
           driver=$!
@@ -94,6 +116,7 @@ jobs:
           path: |
             gui-versions.txt
             gui/summary.txt
+            gui/diagnosis.txt
             gui/*.log
             gui/*.json
             gui/split-shots
