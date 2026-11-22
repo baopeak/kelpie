@@ -53,6 +53,8 @@ jobs:
       - name: Does the app start by itself
         shell: bash
         run: |
+          # Nothing here may end the step: every line is something to write down.
+          set +e
           set -uo pipefail
           mkdir -p gui
           {
