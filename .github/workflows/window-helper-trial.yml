@@ -49,7 +49,10 @@ jobs:
             if [ "$mode" = hidden ]; then export KELPIE_WINDOW_DESKTOP=hidden; else unset KELPIE_WINDOW_DESKTOP; fi
             {
               echo "== launch"; "$KW" launch "$APP"; echo "exit $?"
-              sleep 20
+              for t in 2 4 6 8 12 16 20; do
+                sleep $(( t > 8 ? 4 : 2 ))
+                echo "after about $t s: $(powershell -NoProfile -Command "(Get-Process kelpie -ErrorAction SilentlyContinue | Measure-Object).Count") app, $(powershell -NoProfile -Command "(Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Measure-Object).Count") web view processes, $("$KW" list 2>/dev/null | grep -c kelpie.exe) windows in reach"
+              done
               echo "== list"; "$KW" list
             } > "trial/$mode-run.txt" 2>&1
             W=$("$KW" list 2>/dev/null | grep -v " dialog " | grep -m1 '"Kelpie' | cut -d' ' -f1)
@@ -58,6 +61,12 @@ jobs:
               start=$(date +%s%N)
               "$KW" tree "$W" --max 1500 > "trial/$mode-tree.txt" 2> "trial/$mode-tree-err.txt"
               echo "tree: exit $? in $(( ($(date +%s%N) - start) / 1000000 )) ms, $(wc -l < "trial/$mode-tree.txt") lines" >> "trial/$mode-run.txt"
+              for n in 2 3; do
+                sleep 4
+                "$KW" tree "$W" --max 1500 > "trial/$mode-tree-$n.txt" 2>> "trial/$mode-tree-err.txt"
+                echo "tree, read $n: $(wc -l < "trial/$mode-tree-$n.txt") lines" >> "trial/$mode-run.txt"
+              done
+              cp "trial/$mode-tree-3.txt" "trial/$mode-tree.txt"
               "$KW" shot "$W" "$(cygpath -w "$PWD/trial/$mode-1.png")" >> "trial/$mode-run.txt" 2>&1
               # Press the first thing that looks like the way into the settings, and look again.
               ID=$(id_of 'button "[^"]*settings' "trial/$mode-tree.txt")
@@ -75,6 +84,10 @@ jobs:
                 echo "== close"; "$KW" close "$W"
               } >> "trial/$mode-run.txt" 2>&1
             fi
+            {
+              echo "== what Windows recorded about programs that ended"
+              powershell -NoProfile -Command "Get-WinEvent -FilterHashtable @{LogName='Application'; Level=1,2; StartTime=(Get-Date).AddMinutes(-3)} -MaxEvents 6 -ErrorAction SilentlyContinue | ForEach-Object { \$_.ProviderName + ': ' + ((\$_.Message -split \"`n\")[0..5] -join ' | ') }"
+            } >> "trial/$mode-run.txt" 2>&1
             sleep 5
             echo "== left running: $(powershell -NoProfile -Command "(Get-Process kelpie,kelpied,msedgewebview2 -ErrorAction SilentlyContinue | Measure-Object).Count")" >> "trial/$mode-run.txt"
             stop_all
