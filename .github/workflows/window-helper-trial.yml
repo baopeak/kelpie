@@ -1,0 +1,91 @@
+name: window-helper-trial
+
+# A trial, required by nothing: on a hosted Windows runner, start the real release app with the window helper, read its window as an
+# outline, press something, and take its picture, on the visible desktop and on the helper's own. The outlines and pictures are the
+# artifact. A branch-only workflow cannot be started by hand, so pushing this branch starts it.
+on:
+  push:
+    branches: [ci/window-helper-trial]
+
+jobs:
+  trial:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Frontend and phone client
+        working-directory: app
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build:phone
+      - name: Release app without an installer
+        shell: bash
+        env:
+          KELPIE_KEEP_VERSION: "1"
+        run: scripts/build-release.sh --no-bundle
+      - name: The window helper
+        shell: bash
+        run: cargo build --release -p kelpie-window
+      - name: Use the app through the helper
+        shell: bash
+        run: |
+          # Nothing here may end the step: every line is something to write down.
+          set +e
+          mkdir -p trial
+          KW="$PWD/target/release/kelpie-window.exe"
+          APP="$(cygpath -w "$PWD/target/release/kelpie.exe")"
+          stop_all() { powershell -NoProfile -Command "Get-Process kelpie,kelpied,msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force" 2>/dev/null; }
+          id_of() { grep -i -m1 "$1" "$2" | grep -o '\[[0-9.-]*\]' | head -1 | tr -d '[]'; }
+          for mode in visible hidden; do
+            export KELPIE_WINDOW_SCOPE="trial-$mode" KELPIE_ENDPOINT="kelpie-helper-$mode" KELPIE_DATA_DIR="$(cygpath -w "$PWD/trial/data-$mode")"
+            mkdir -p "trial/data-$mode"
+            if [ "$mode" = hidden ]; then export KELPIE_WINDOW_DESKTOP=hidden; else unset KELPIE_WINDOW_DESKTOP; fi
+            {
+              echo "== launch"; "$KW" launch "$APP"; echo "exit $?"
+              sleep 20
+              echo "== list"; "$KW" list
+            } > "trial/$mode-run.txt" 2>&1
+            W=$("$KW" list 2>/dev/null | grep -v " dialog " | grep -m1 '"Kelpie' | cut -d' ' -f1)
+            echo "window: ${W:-none}" >> "trial/$mode-run.txt"
+            if [ -n "$W" ]; then
+              start=$(date +%s%N)
+              "$KW" tree "$W" --max 1500 > "trial/$mode-tree.txt" 2> "trial/$mode-tree-err.txt"
+              echo "tree: exit $? in $(( ($(date +%s%N) - start) / 1000000 )) ms, $(wc -l < "trial/$mode-tree.txt") lines" >> "trial/$mode-run.txt"
+              "$KW" shot "$W" "$(cygpath -w "$PWD/trial/$mode-1.png")" >> "trial/$mode-run.txt" 2>&1
+              # Press the first thing that looks like the way into the settings, and look again.
+              ID=$(id_of 'button "[^"]*settings' "trial/$mode-tree.txt")
+              echo "settings button: ${ID:-not found}" >> "trial/$mode-run.txt"
+              if [ -n "$ID" ]; then
+                "$KW" act "$W" "$ID" invoke >> "trial/$mode-run.txt" 2>&1
+                sleep 3
+                "$KW" tree "$W" --max 1500 > "trial/$mode-tree-after.txt" 2>> "trial/$mode-tree-err.txt"
+                echo "after: $(wc -l < "trial/$mode-tree-after.txt") lines" >> "trial/$mode-run.txt"
+                "$KW" shot "$W" "$(cygpath -w "$PWD/trial/$mode-2.png")" >> "trial/$mode-run.txt" 2>&1
+              fi
+              {
+                echo "== roles in the outline"; sed 's/^ *//' "trial/$mode-tree.txt" | cut -d' ' -f1 | sort | uniq -c | sort -rn | head -20
+                echo "== front window before closing"; powershell -NoProfile -Command "Add-Type 'using System;using System.Runtime.InteropServices;public class F{[DllImport(\"user32.dll\")]public static extern IntPtr GetForegroundWindow();}'; [F]::GetForegroundWindow().ToInt64()"
+                echo "== close"; "$KW" close "$W"
+              } >> "trial/$mode-run.txt" 2>&1
+            fi
+            sleep 5
+            echo "== left running: $(powershell -NoProfile -Command "(Get-Process kelpie,kelpied,msedgewebview2 -ErrorAction SilentlyContinue | Measure-Object).Count")" >> "trial/$mode-run.txt"
+            stop_all
+            cat "trial/$mode-run.txt"
+            { echo "### $mode"; echo '```'; cat "trial/$mode-run.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          done
+          rm -rf trial/data-visible trial/data-hidden
+          exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: window-helper-trial
+          path: trial
+          if-no-files-found: warn
