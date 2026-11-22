@@ -44,8 +44,9 @@ jobs:
           set -euo pipefail
           cargo install tauri-driver --locked
           python -m pip install psutil
-          # The runner ships msedgedriver for its Edge; the app's web view is WebView2, whose version may differ. Both are written down.
-          "$EDGEWEBDRIVER/msedgedriver.exe" --version | tee gui-versions.txt
+          DRIVER_DIR="${EdgeWebDriver:-${EDGEWEBDRIVER:-}}"
+          # The runner ships msedgedriver for its Edge (in the folder `EdgeWebDriver` names; the name is case-sensitive here); the app's web view is WebView2, whose version may differ. Both are written down.
+          "$DRIVER_DIR/msedgedriver.exe" --version | tee gui-versions.txt
           powershell -NoProfile -Command "(Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}').pv" | tee -a gui-versions.txt
       - name: Boot smoke, several times
         shell: bash
@@ -53,7 +54,7 @@ jobs:
           RUNS: ${{ inputs.runs || '5' }}
         run: |
           set -uo pipefail
-          export MSEDGEDRIVER="$EDGEWEBDRIVER/msedgedriver.exe"
+          export MSEDGEDRIVER="${EdgeWebDriver:-${EDGEWEBDRIVER:-}}/msedgedriver.exe"
           mkdir -p gui
           passed=0
           for i in $(seq 1 "$RUNS"); do
@@ -74,7 +75,7 @@ jobs:
         continue-on-error: true
         run: |
           set -uo pipefail
-          export MSEDGEDRIVER="$EDGEWEBDRIVER/msedgedriver.exe"
+          export MSEDGEDRIVER="${EdgeWebDriver:-${EDGEWEBDRIVER:-}}/msedgedriver.exe"
           export KELPIE_ENDPOINT="kelpie-gui-check" KELPIE_DATA_DIR="$PWD/gui/split-data"
           export KELPIE_E2E_APP="$PWD/target/release/kelpie.exe"
           mkdir -p "$KELPIE_DATA_DIR" gui/split-shots gui/split-scratch
