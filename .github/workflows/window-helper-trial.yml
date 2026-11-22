@@ -88,6 +88,13 @@ jobs:
               echo "== what Windows recorded about programs that ended"
               powershell -NoProfile -Command "Get-WinEvent -FilterHashtable @{LogName='Application'; Level=1,2; StartTime=(Get-Date).AddMinutes(-3)} -MaxEvents 6 -ErrorAction SilentlyContinue | ForEach-Object { \$_.ProviderName + ': ' + ((\$_.Message -split [char]10)[0..5] -join ' | ') }"
             } >> "trial/$mode-run.txt" 2>&1
+            {
+              echo "== what the app wrote in its data folder (names and sizes; logs with long values blanked)"
+              find "trial/data-$mode" -type f -printf "%s %P\n" 2>/dev/null | head -40
+              find "trial/data-$mode" -type f -name "*.log" 2>/dev/null | head -4 | while read -r f; do
+                echo "-- $f"; tail -n 25 "$f" | sed -E "s/[A-Za-z0-9+\/_=-]{24,}/[long value]/g" | cut -c1-220
+              done
+            } >> "trial/$mode-run.txt" 2>&1
             sleep 5
             echo "== left running: $(powershell -NoProfile -Command "(Get-Process kelpie,kelpied,msedgewebview2 -ErrorAction SilentlyContinue | Measure-Object).Count")" >> "trial/$mode-run.txt"
             stop_all
