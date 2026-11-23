@@ -1,0 +1,65 @@
+name: window-tools-trial
+
+# A trial, required by nothing: the daemon's window tools used by a program running inside a real session on a hosted Windows runner.
+# The program starts Notepad, reads it as an outline, sets its text, reads it back, takes a picture and closes it; the audit and a
+# restricted session are checked from the user's side. Pushing this branch starts it.
+on:
+  push:
+    branches: [ci/window-tools-trial]
+
+jobs:
+  trial:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Frontend and phone client
+        working-directory: app
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build:phone
+      - name: Release app without an installer
+        shell: bash
+        env:
+          KELPIE_KEEP_VERSION: "1"
+        run: scripts/build-release.sh --no-bundle
+      - name: The window helper
+        shell: bash
+        run: |
+          cargo build --release -p kelpie-window
+          # The daemon looks for the helper next to itself.
+          if [ ! -f target/release/kelpie-window.exe ]; then
+            echo "kelpie-window.exe was not built into target/release" >&2
+            exit 1
+          fi
+      - name: Window tools through a session
+        shell: bash
+        timeout-minutes: 15
+        run: |
+          set +e
+          mkdir -p wt
+          python scripts/e2e/window_tools.py wt target/release/kelpie.exe --out wt/window-tools.json > wt/run.txt 2>&1
+          echo "exit $?" >> wt/run.txt
+          cat wt/run.txt
+          { echo '```'; cat wt/run.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          for f in wt/session-full.json wt/session-restricted.json; do
+            if [ -f "$f" ]; then
+              { echo "### $f"; echo '```'; head -c 6000 "$f"; echo; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+          # The data folder holds the daemon's state, not a result.
+          rm -rf wt/data
+          exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: window-tools-trial
+          path: wt
+          if-no-files-found: warn
