@@ -75,7 +75,8 @@ def main():
 
     def button(outline, name, after=""):
         """The id of the first button with this name, looked for after a piece of text when one is given."""
-        start = outline.find(after) if after else 0
+        # A heading the interface shows in capitals reads in capitals in the outline.
+        start = outline.lower().find(after.lower()) if after else 0
         found = re.search(r'button "' + re.escape(name) + r'" \[([0-9.\-]+)\]', outline[max(start, 0):])
         return found.group(1) if found and start >= 0 else None
 
@@ -87,8 +88,16 @@ def main():
         if not check("the Activity bell can be pressed", bell):
             return
         kw("act", window, bell, "invoke", ok=False)
-        panel = outline_with(["Checks still owed", owed_what], 15)
-        shown = "Checks still owed" in panel and owed_what in panel
+        panel = ""
+        for _ in range(15):
+            panel = kw("tree", window, "--max", "1500", ok=False)
+            if "checks still owed" in panel.lower() and owed_what.lower() in panel.lower():
+                break
+            time.sleep(1)
+        shown = "checks still owed" in panel.lower() and owed_what.lower() in panel.lower()
+        if not shown:
+            with open(os.path.join(scratch, "window-boot-owed-outline.txt"), "w", encoding="utf-8") as f:
+                f.write(panel)
         kw("shot", window, os.path.join(scratch, "window-boot-owed.png"), ok=False)
         if not check("Activity shows the check still owed", shown, f"{len(panel.splitlines())} lines"):
             return
@@ -99,7 +108,7 @@ def main():
         kw("act", window, close, "invoke", ok=False)
         asking = outline_with(['button "Close check"'], 10)
         field = re.search(r'edit "Evidence[^"]*" \[([0-9.\-]+)\]', asking)
-        if not check("closing asks for the evidence", field, asking[asking.find("Checks still owed"):][:400]):
+        if not check("closing asks for the evidence", field, asking[max(asking.lower().find("checks still owed"), 0):][:400]):
             return
         check("the evidence is taken", "set" in kw("act", window, field.group(1), "set", evidence, ok=False))
         confirm = button(outline_with(['button "Close check"'], 5), "Close check")
@@ -108,7 +117,7 @@ def main():
         gone = False
         for _ in range(15):
             time.sleep(1)
-            if owed_what not in kw("tree", window, "--max", "1500", ok=False):
+            if owed_what.lower() not in kw("tree", window, "--max", "1500", ok=False).lower():
                 gone = True
                 break
         check("the entry leaves Activity", gone)
