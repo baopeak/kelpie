@@ -1,0 +1,101 @@
+name: phone-merge-trial
+
+# A trial on a branch of its own: it merges the sample pull request (a copy of this repository's master, merged into a sample base branch) from an
+# emulated phone through a real debug daemon. It never runs for master or for pull requests.
+on:
+  push:
+    branches: [ci/phone-merge-trial]
+
+env:
+  SAMPLE_NUMBER: "106"
+  SAMPLE_HEAD: test/phone-merge-head
+  SAMPLE_BASE: test/phone-merge-base
+
+jobs:
+  trial:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+      pull-requests: write
+      checks: read
+      statuses: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # The daemon embeds the phone client (app/dist-phone), so it is built first, and the Rust build refuses to go on without it.
+      - name: Phone client
+        shell: bash
+        working-directory: app
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build:phone
+      - name: Debug daemon with the phone client embedded
+        shell: bash
+        env:
+          KELPIE_REQUIRE_PHONE: "1"
+        run: cargo build -p kelpied
+      - name: Python packages the script needs
+        shell: bash
+        run: python -m pip install websockets cryptography
+      - name: Clone the sample's head branch and fetch its base
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          git clone --branch "$SAMPLE_HEAD" --no-tags "https://github.com/$GITHUB_REPOSITORY.git" sample-clone
+          git -C sample-clone fetch origin "$SAMPLE_BASE"
+          git -C sample-clone log -1 --format='head %H on %D'
+      - name: The sample pull request is still open
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          state=$(gh pr view "$SAMPLE_NUMBER" -R "$GITHUB_REPOSITORY" --json state --jq .state)
+          echo "pull request $SAMPLE_NUMBER is $state"
+          if [ "$state" != "OPEN" ]; then
+            msg="Pull request $SAMPLE_NUMBER is $state, not OPEN. A merged sample cannot be merged again: make a new sample pull request (head $SAMPLE_HEAD, base $SAMPLE_BASE) and set SAMPLE_NUMBER in this workflow."
+            echo "::error::$msg"
+            echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+      - name: Merge it from an emulated phone
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PYTHONUNBUFFERED: "1"
+        run: |
+          set +e
+          mkdir -p trial
+          python -X utf8 scripts/e2e/phone_merge.py target/debug/kelpied.exe sample-clone --number "$SAMPLE_NUMBER" --out trial/result.json 2>&1 | tee trial/output.txt
+          code=${PIPESTATUS[0]}
+          {
+            echo "## Phone merge trial (exit code $code)"
+            echo
+            echo '```'
+            cat trial/output.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$code"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phone-merge-trial
+          path: |
+            trial/result.json
+            trial/result.daemon.log
+            trial/output.txt
+          if-no-files-found: warn
+          retention-days: 7
