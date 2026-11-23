@@ -1,0 +1,73 @@
+name: merge-line-trial
+
+# A trial, required by nothing: the git panel's merge line in the real app, for a clone checked out at the branch of an open pull
+# request. Pushing this branch starts it.
+on:
+  push:
+    branches: [ci/merge-line-trial]
+
+permissions:
+  contents: read
+  pull-requests: read
+  checks: read
+  statuses: read
+
+jobs:
+  trial:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Frontend and phone client
+        working-directory: app
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build:phone
+      - name: Release app without an installer
+        shell: bash
+        env:
+          KELPIE_KEEP_VERSION: "1"
+        run: scripts/build-release.sh --no-bundle
+      - name: The window helper
+        shell: bash
+        run: cargo build --release -p kelpie-window
+      - name: A clone at the branch of an open pull request
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          branch=$(gh pr list --state open --json headRefName,number --jq 'map(select(.headRefName | startswith("ci/") | not)) | .[0].headRefName')
+          echo "branch: $branch"
+          echo "$branch" > branch.txt
+          git clone --quiet --no-tags --branch "$branch" "https://github.com/${{ github.repository }}.git" trial-repo
+          git -C trial-repo fetch --quiet origin master:refs/remotes/origin/master
+          gh pr view "$branch" --json number,state,mergeable,mergeStateStatus --jq '[(.number|tostring), .state, .mergeable, .mergeStateStatus] | join(" ")'
+      - name: The merge line, through the window
+        shell: bash
+        timeout-minutes: 10
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          mkdir -p ml
+          python scripts/e2e/merge_line_trial.py ml target/release/kelpie.exe target/release/kelpie-window.exe trial-repo --out ml/result.json > ml/run.txt 2>&1
+          echo "exit $?" >> ml/run.txt
+          cp branch.txt ml/ 2>/dev/null
+          cat ml/run.txt
+          { echo '```'; cat ml/run.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          rm -rf ml/data
+          exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: merge-line-trial
+          path: ml
+          if-no-files-found: warn
