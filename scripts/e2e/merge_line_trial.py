@@ -88,6 +88,18 @@ def main():
         lines = [l.strip() for l in panel.splitlines() if "merge" in l.lower()]
         check("the panel shows the pull request's merge line", any("can merge" in l.lower() or "cannot merge" in l.lower() for l in lines), " | ".join(lines)[:400])
         print("merge lines:", json.dumps(lines[:6]))
+        low = panel.lower()
+        check("a change to a workflow holds the merge", "a change needs a look" in low, " | ".join(lines)[:300])
+        check("the flagged file is listed as a workflow", "ci.yml" in low and "workflow" in low, "")
+        accept = button_id(panel, "Accept for this commit")
+        if check("the flags can be accepted for this commit", accept, ""):
+            kw("act", window, accept, "invoke")
+            after = outline_until(["it is a draft"], 20)
+            with open(os.path.join(scratch, "outline-accepted.txt"), "w", encoding="utf-8") as f:
+                f.write(after)
+            kw("shot", window, os.path.join(scratch, "merge-line-accepted.png"))
+            gone = "a change needs a look" not in after.lower() and "it is a draft" in after.lower()
+            check("once accepted the line moves on to the next reason (a draft)", gone, " | ".join(l.strip() for l in after.splitlines() if "merge" in l.lower())[:300])
     except Exception as e:  # noqa: BLE001 - a failed step is a failed check with its reason
         check("the trial ran to its end", False, str(e))
     finally:

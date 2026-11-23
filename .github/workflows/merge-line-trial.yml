@@ -44,7 +44,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          branch=$(gh pr list --state open --json headRefName,number --jq 'map(select(.headRefName | startswith("ci/") | not)) | .[0].headRefName')
+          # The sample pull request: one comment line in a workflow, so the git panel flags it.
+          branch=test/merge-line-flag-sample
           echo "branch: $branch"
           echo "$branch" > branch.txt
           git clone --quiet --no-tags --branch "$branch" "https://github.com/${{ github.repository }}.git" trial-repo
