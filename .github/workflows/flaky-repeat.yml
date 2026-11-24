@@ -1,0 +1,129 @@
+name: flaky-repeat
+
+# A trial, not for merging: runs the daemon's whole test suite twenty times on Windows (where the notify, files
+# queue and takeover tests failed on time bounds) and the Linux smoke twenty times (where the WebDriver connection
+# ended with RemoteDisconnected), counting failures instead of stopping at the first.
+on:
+  push:
+    branches: [ci/flaky-repeat]
+
+jobs:
+  windows-daemon-tests:
+    runs-on: windows-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Phone client (the daemon embeds it)
+        working-directory: app
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build:phone
+      - name: Build the daemon's tests once
+        shell: bash
+        env:
+          KELPIE_REQUIRE_PHONE: "1"
+        run: cargo test -p kelpied --no-run
+      - name: Twenty runs of the daemon's tests
+        shell: bash
+        env:
+          KELPIE_REQUIRE_PHONE: "1"
+        run: |
+          set +e
+          mkdir -p repeat
+          fails=0
+          for i in $(seq 1 20); do
+            start=$(date +%s)
+            cargo test -p kelpied > "repeat/run-$i.log" 2>&1
+            code=$?
+            took=$(( $(date +%s) - start ))
+            if [ $code -ne 0 ]; then
+              fails=$((fails + 1))
+              echo "run $i: FAILED in ${took}s"
+              grep -E "^test .* FAILED|panicked at" "repeat/run-$i.log" | head -20
+            else
+              echo "run $i: passed in ${took}s ($(grep -Eo '[0-9]+ passed' "repeat/run-$i.log" | tail -1))"
+            fi
+          done
+          echo "windows daemon tests: $fails of 20 runs failed"
+          echo "$fails" > repeat/failures.txt
+          [ $fails -eq 0 ]
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-daemon-repeat
+          path: repeat/
+          retention-days: 3
+
+  linux-smoke:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Linux system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev patchelf \
+            libasound2-dev xdg-utils libfuse2 file \
+            webkit2gtk-driver xvfb xauth dbus-x11
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Phone client (the daemon embeds it)
+        working-directory: app
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build:phone
+      - name: Release app without bundles
+        shell: bash
+        env:
+          KELPIE_KEEP_VERSION: "1"
+        run: scripts/build-release.sh --no-bundle
+      - name: Twenty Linux smokes under Xvfb
+        timeout-minutes: 120
+        shell: bash
+        env:
+          WEBKIT_DISABLE_DMABUF_RENDERER: "1"
+          WEBKIT_DISABLE_COMPOSITING_MODE: "1"
+        run: |
+          cargo install tauri-driver --locked
+          python -m pip install psutil
+          set +e
+          mkdir -p smoke
+          fails=0
+          for i in $(seq 1 20); do
+            dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1000x24" \
+              python scripts/e2e/boot_smoke.py "smoke/run-$i" target/release/kelpie \
+                --out "smoke/run-$i.json" --idle 5 > "smoke/run-$i.log" 2>&1
+            code=$?
+            if [ $code -ne 0 ]; then
+              fails=$((fails + 1))
+              echo "smoke $i: FAILED"
+              grep -nE "RemoteDisconnected|FAIL|Error" "smoke/run-$i.log" | head -20
+            else
+              echo "smoke $i: passed"
+            fi
+          done
+          echo "linux smoke: $fails of 20 runs failed"
+          echo "$fails" > smoke/failures.txt
+          [ $fails -eq 0 ]
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-smoke-repeat
+          path: smoke/
+          retention-days: 3
