@@ -17,7 +17,7 @@ jobs:
       checks: read
       statuses: read
     env:
-      SAMPLE_NUMBER: "113"
+      SAMPLE_NUMBER: "115"
       SAMPLE_BASE: test/phone-page-base
       SAMPLE_HEAD: test/phone-page-head
     steps:
@@ -78,8 +78,9 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$code"
+      # Only once it merged: after a failure the sample stays for the next run.
       - name: Remove the sample
-        if: always()
+        if: success()
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
