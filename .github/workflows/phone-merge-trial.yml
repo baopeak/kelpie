@@ -1,6 +1,6 @@
 name: phone-merge-trial
 
-# A trial on a branch of its own: it makes a sample pull request (a copy of master as the base, one sample file on the head), merges it from
+# A trial on a branch of its own: it merges a sample pull request (made beforehand by a person: GitHub Actions may not create one here) from
 # the phone's page in a phone-sized Chromium through a real debug daemon, then deletes the sample branches. It never runs for master or for
 # pull requests, and it never touches master.
 on:
@@ -17,8 +17,9 @@ jobs:
       checks: read
       statuses: read
     env:
-      SAMPLE_BASE: test/phone-page-base-${{ github.run_id }}
-      SAMPLE_HEAD: test/phone-page-head-${{ github.run_id }}
+      SAMPLE_NUMBER: "113"
+      SAMPLE_BASE: test/phone-page-base
+      SAMPLE_HEAD: test/phone-page-head
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -48,27 +49,17 @@ jobs:
         run: |
           python -m pip install playwright cryptography websockets
           python -m playwright install chromium
-      - name: Make the sample pull request
-        id: sample
+      - name: Clone the sample's head branch
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           gh auth setup-git
-          git clone --no-tags "https://github.com/$GITHUB_REPOSITORY.git" sample-clone
-          cd sample-clone
-          git config user.name "kelpie-trial"
-          git config user.email "kelpie-trial@users.noreply.github.com"
-          git push origin "HEAD:refs/heads/$SAMPLE_BASE"
-          git switch -c "$SAMPLE_HEAD"
-          echo "A sample change for a trial of merging from the phone's page; its base is $SAMPLE_BASE, never master." > phone-merge-sample.txt
-          git add phone-merge-sample.txt
-          git commit -q -m "test: a sample change to merge from the phone's page"
-          git push -u origin "$SAMPLE_HEAD"
-          url=$(gh pr create -R "$GITHUB_REPOSITORY" --base "$SAMPLE_BASE" --head "$SAMPLE_HEAD" --title "Sample: merge from the phone's page" --body "A sample pull request for a trial run; its base is a sample branch, not master. Merged by the trial, then its branches are deleted.")
-          echo "number=${url##*/}" >> "$GITHUB_OUTPUT"
-          echo "sample pull request $url"
+          git clone --branch "$SAMPLE_HEAD" --no-tags "https://github.com/$GITHUB_REPOSITORY.git" sample-clone
+          state=$(gh pr view "$SAMPLE_NUMBER" -R "$GITHUB_REPOSITORY" --json state --jq .state)
+          echo "sample pull request $SAMPLE_NUMBER is $state"
+          [ "$state" = "OPEN" ] || { echo "::error::the sample pull request is $state; make a new one (GitHub Actions may not create pull requests in this repository)"; exit 1; }
       - name: Merge it from the phone's page
         shell: bash
         env:
@@ -77,7 +68,7 @@ jobs:
         run: |
           set +e
           mkdir -p trial
-          python -X utf8 scripts/e2e/phone_merge_page.py target/debug/kelpied.exe sample-clone --number "${{ steps.sample.outputs.number }}" --out trial 2>&1 | tee trial/output.txt
+          python -X utf8 scripts/e2e/phone_merge_page.py target/debug/kelpied.exe sample-clone --number "$SAMPLE_NUMBER" --out trial 2>&1 | tee trial/output.txt
           code=${PIPESTATUS[0]}
           {
             echo "## Phone page merge trial (exit code $code)"
@@ -93,7 +84,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          n="${{ steps.sample.outputs.number }}"
+          n="$SAMPLE_NUMBER"
           if [ -n "$n" ] && [ "$(gh pr view "$n" -R "$GITHUB_REPOSITORY" --json state --jq .state)" = "OPEN" ]; then gh pr close "$n" -R "$GITHUB_REPOSITORY"; fi
           git push "https://github.com/$GITHUB_REPOSITORY.git" --delete "$SAMPLE_HEAD" "$SAMPLE_BASE" || true
       - uses: actions/upload-artifact@v4
