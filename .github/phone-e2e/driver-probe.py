@@ -75,9 +75,57 @@ for name, var in (("webview2-exact", "WV2_DRIVER"), ("runner-edge", "EDGE_DRIVER
         chosen = driver
         break
 
+def powershell(command):
+    return subprocess.run(["powershell", "-NoProfile", "-Command", command], capture_output=True, text=True).stdout
+
+
+def manual_launch(tag, extra_env):
+    """The app started by hand with a fixed debugging port in WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS, as msedgedriver does with port 0:
+    does the web view take the argument, does its port answer, and where is DevToolsActivePort written?"""
+    import urllib.request
+
+    port = 9333
+    data = tempfile.mkdtemp(prefix="kelpie-launch-")
+    env = dict(os.environ, KELPIE_ENDPOINT=f"kelpie-launch-{tag}", KELPIE_DATA_DIR=data, KELPIE_E2E="1",
+               WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=f"--remote-debugging-port={port} --enable-logging --log-level=0", **extra_env)
+    out = open(os.path.join(OUT, f"launch-{tag}-app.log"), "w", encoding="utf-8")
+    app_proc = subprocess.Popen([app], env=env, stdout=out, stderr=subprocess.STDOUT)
+    answer, began = None, time.time()
+    while time.time() - began < 45 and answer is None:
+        time.sleep(1)
+        if app_proc.poll() is not None:
+            answer = f"the app ended with {app_proc.returncode}"
+            break
+        try:
+            answer = urllib.request.urlopen(f"http://127.0.0.1:{port}/json/version", timeout=2).read().decode()[:300]
+        except Exception:  # noqa: BLE001 - not up yet
+            pass
+    report = {"tag": tag, "debug port answer": answer, "seconds": round(time.time() - began, 1)}
+    desktop_picture(os.path.join(OUT, f"launch-{tag}-desktop.png"))
+    report["webview processes"] = powershell(
+        "Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe' or Name='kelpie.exe'\" | "
+        "ForEach-Object { '{0} {1} {2}' -f $_.ProcessId, $_.ParentProcessId, $_.CommandLine }")[:6000]
+    report["DevToolsActivePort files"] = powershell(
+        "Get-ChildItem -Path $env:LOCALAPPDATA, $env:TEMP, '" + data + "' -Recurse -Filter DevToolsActivePort -ErrorAction SilentlyContinue | "
+        "ForEach-Object { $_.FullName + ' ' + $_.LastWriteTime }")
+    subprocess.run(["taskkill", "/F", "/T", "/PID", str(app_proc.pid)], capture_output=True)
+    kill("kelpie.exe", "kelpied.exe", "msedgewebview2.exe")
+    out.close()
+    print(json.dumps(report, indent=1), flush=True)
+    return report
+
+
+launches = []
 if chosen is None:
-    chosen = os.environ.get("WV2_DRIVER") if os.path.isfile(os.environ.get("WV2_DRIVER", "")) else os.environ.get("EDGE_DRIVER", "")
+    launches.append(manual_launch("plain", {}))
+    launches.append(manual_launch("own-profile", {"WEBVIEW2_USER_DATA_FOLDER": tempfile.mkdtemp(prefix="wv2-profile-")}))
+    launches.append({"policies": powershell("reg query HKLM\\SOFTWARE\\Policies\\Microsoft /s 2>&1 | Out-String; reg query HKCU\\SOFTWARE\\Policies\\Microsoft /s 2>&1 | Out-String")[:6000]})
+    launches.append({"webview2 runtimes": powershell("Get-ChildItem 'C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application' | Select-Object -ExpandProperty Name | Out-String")})
+    print(launches[-2]["policies"], flush=True)
+
+if chosen is None:
+    chosen =os.environ.get("WV2_DRIVER") if os.path.isfile(os.environ.get("WV2_DRIVER", "")) else os.environ.get("EDGE_DRIVER", "")
 with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as f:
     f.write(f"MSEDGEDRIVER={chosen}\n")
-json.dump({"chosen": chosen, "tries": results}, open(os.path.join(OUT, "driver-probe.json"), "w"), indent=1)
+json.dump({"chosen": chosen, "tries": results, "launches": launches},open(os.path.join(OUT, "driver-probe.json"), "w"), indent=1)
 print(f"MSEDGEDRIVER={chosen}")
