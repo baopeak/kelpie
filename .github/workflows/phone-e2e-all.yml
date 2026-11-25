@@ -163,8 +163,8 @@ jobs:
           } catch { "no driver for WebView2 $wv : $_" }
           "EDGE_DRIVER=$edge" >> $env:GITHUB_ENV
           "WV2_DRIVER=$(Join-Path $dir 'msedgedriver.exe')" >> $env:GITHUB_ENV
-      # The GUI steps run as a basic user (run-deelevated.py): an elevated app's WebView2 drops WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS, so
-      # msedgedriver never gets its debugging port. That user needs to write the workspace and the runner's files.
+      # The screen steps run as a basic user (E2E_DEELEVATE, run-deelevated.py): an app running as administrator, as the runner's user is,
+      # does not share the screen. That user needs to write the workspace and the runner's files.
       - name: Let the basic user write the workspace
         shell: pwsh
         run: |
@@ -188,22 +188,32 @@ jobs:
       - name: screen
         continue-on-error: true
         timeout-minutes: 25
+        env:
+          E2E_DEELEVATE: "1"
         run: python .github/phone-e2e/run-deelevated.py screen 1440 python -X utf8 scripts/e2e/screen.py e2e-work/screen target/debug/kelpie.exe
       - name: screen_phone (the phone page as an iPhone in Chromium)
         continue-on-error: true
         timeout-minutes: 30
+        env:
+          E2E_DEELEVATE: "1"
         run: python .github/phone-e2e/run-deelevated.py screen_phone 1740 python -X utf8 scripts/e2e/screen_phone.py e2e-work/screen-phone target/debug/kelpie.exe --json e2e-out/screen_phone.json
       - name: screen_relay
         continue-on-error: true
         timeout-minutes: 25
+        env:
+          E2E_DEELEVATE: "1"
         run: python .github/phone-e2e/run-deelevated.py screen_relay 1440 python -X utf8 scripts/e2e/screen_relay.py e2e-work/screen-relay target/debug/kelpie.exe
       - name: screen_rtc (Chromium and Firefox peers)
         continue-on-error: true
         timeout-minutes: 25
+        env:
+          E2E_DEELEVATE: "1"
         run: python .github/phone-e2e/run-deelevated.py screen_rtc 1440 python -X utf8 scripts/e2e/screen_rtc.py e2e-work/screen-rtc target/debug/kelpie.exe
       - name: screen_net (20 s per condition)
         continue-on-error: true
         timeout-minutes: 30
+        env:
+          E2E_DEELEVATE: "1"
         run: python .github/phone-e2e/run-deelevated.py screen_net 1740 python -X utf8 scripts/e2e/screen_net.py e2e-work/screen-net target/debug/kelpie.exe --seconds 20 --label ci
       - name: Keep the scripts' own results
         if: always()
