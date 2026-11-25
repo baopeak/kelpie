@@ -89,6 +89,7 @@ parser.add_argument("kelpied", help="a debug build of kelpied")
 parser.add_argument("--edgedriver", default=os.environ.get("KELPIE_EDGEDRIVER") or shutil.which("msedgedriver"))
 parser.add_argument("--gui", metavar="APP", help="also the desktop part, with this debug app (pnpm tauri build --debug --no-bundle)")
 parser.add_argument("--tauri-driver", default=shutil.which("tauri-driver"))
+parser.add_argument("--native-driver", help="the msedgedriver tauri-driver hands the app to, when WebView2 and Edge differ in version (default: --edgedriver)")
 parser.add_argument("--real-agent", action="store_true", help="also start a real Claude Code session from the hosted page (one tiny prompt: model calls, on this machine's Claude sign-in)")
 args = parser.parse_args()
 if args.real_agent:
@@ -1295,7 +1296,7 @@ def gui():
                 "KELPIE_RELAY_TEST_URL": RELAY_URL, "KELPIE_RELAY_TEST_CA": CA_FILE, "KELPIE_DAEMON_PATH": exe,
                 # Its own WebView2 profile: the installed app's (by the same identifier) is never shared.
                 "WEBVIEW2_USER_DATA_FOLDER": webview})
-    driver_proc = start("tauri-driver", [args.tauri_driver, "--port", str(TAURI_PORT), "--native-port", str(NATIVE_PORT), "--native-driver", args.edgedriver], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    driver_proc = start("tauri-driver", [args.tauri_driver, "--port", str(TAURI_PORT), "--native-port", str(NATIVE_PORT), "--native-driver", args.native_driver or args.edgedriver], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     wait_for(lambda: not port_free(TAURI_PORT), 20)
     d = None
     phone = None

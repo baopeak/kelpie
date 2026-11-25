@@ -1,10 +1,9 @@
 """Can a WebDriver session be opened with the debug app on this runner? Tries tauri-driver with the msedgedriver matching the WebView2
-runtime exactly (wrapped so that it writes a verbose log). msedgedriver hands the web view its debugging port through
-WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS; when no session opens, the same arguments are tried through the WebView2 loader's registry override
-for kelpie.exe (HKCU\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments, this runner's own registry), first by hand
-with a fixed port (does the web view take it?), then with tauri-driver again. A registry value that made a session work is left for the
-GUI steps after this one; otherwise it is removed. Writes MSEDGEDRIVER to GITHUB_ENV. Results: e2e-out/driver-probe.json, the drivers'
-logs and pictures of the desktop. Everything runs on an endpoint and data folder of its own.
+runtime exactly (wrapped so that it writes a verbose log), then the attach stand-in (scripts/e2e/tauri-driver.cmd, which starts the app
+itself with a debugging port and attaches msedgedriver). Writes MSEDGEDRIVER and TAURI_DRIVER to GITHUB_ENV, and puts the stand-in first
+on PATH when only it works. When neither works, the app is started by hand with a fixed port in WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS to
+show whether the web view takes it. Results: e2e-out/driver-probe.json, the drivers' logs and pictures of the desktop. Everything runs on
+an endpoint and data folder of its own.
 """
 import json
 import os
@@ -24,7 +23,6 @@ os.makedirs(OUT, exist_ok=True)
 os.makedirs(WORK, exist_ok=True)
 app = os.path.abspath(os.path.join("target", "debug", "kelpie.exe"))
 tauri_driver = shutil.which("tauri-driver") or os.path.join(os.path.expanduser("~"), ".cargo", "bin", "tauri-driver.exe")
-REG_KEY = r"HKCU\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments"
 
 
 def kill(*images):
@@ -45,15 +43,7 @@ def powershell(command):
     return subprocess.run(["powershell", "-NoProfile", "-Command", command], capture_output=True, text=True).stdout
 
 
-def registry_args(value):
-    if value is None:
-        subprocess.run(["reg", "delete", REG_KEY, "/v", "kelpie.exe", "/f"], capture_output=True)
-    else:
-        r = subprocess.run(["reg", "add", REG_KEY, "/v", "kelpie.exe", "/t", "REG_SZ", "/d", value, "/f"], capture_output=True, text=True)
-        print(f"registry override for kelpie.exe = {value!r}: {r.stdout.strip()} {r.stderr.strip()}", flush=True)
-
-
-def try_session(name, driver):
+def try_session(name, driver, program=None):
     version = subprocess.run([driver, "--version"], capture_output=True, text=True).stdout.strip()
     log = os.path.join(OUT, f"probe-{name}-msedgedriver.log")
     wrapper = os.path.join(WORK, f"probe-{name}.cmd")
@@ -61,7 +51,7 @@ def try_session(name, driver):
         f.write(f'@"{driver}" --verbose --log-path="{log}" %*\r\n')
     env = dict(os.environ, KELPIE_ENDPOINT=f"kelpie-probe-{name}", KELPIE_DATA_DIR=tempfile.mkdtemp(prefix="kelpie-probe-"), KELPIE_E2E="1")
     driver_log = open(os.path.join(OUT, f"probe-{name}-tauri-driver.log"), "w", encoding="utf-8")
-    td = subprocess.Popen([tauri_driver, "--port", "4444", "--native-driver", wrapper], env=env, stdout=driver_log, stderr=subprocess.STDOUT)
+    td = subprocess.Popen([program or tauri_driver, "--port", "4444", "--native-driver", wrapper], env=env, stdout=driver_log, stderr=subprocess.STDOUT)
     time.sleep(3)
     ok, detail, began = False, "", time.time()
     try:
@@ -84,12 +74,13 @@ def try_session(name, driver):
     return result
 
 
-def manual_launch(tag, port):
-    """The app started by hand, its debugging port given by the registry override only: does the web view's command line carry it,
+def manual_launch(tag, port, extra_env=None):
+    """The app started by hand, its debugging port given in `extra_env`: does the web view's command line carry it,
     and does the port answer?"""
     data = tempfile.mkdtemp(prefix="kelpie-launch-")
     env = dict(os.environ, KELPIE_ENDPOINT=f"kelpie-launch-{tag}", KELPIE_DATA_DIR=data, KELPIE_E2E="1")
     env.pop("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", None)
+    env.update(extra_env or {})
     out = open(os.path.join(OUT, f"launch-{tag}-app.log"), "w", encoding="utf-8")
     app_proc = subprocess.Popen([app], env=env, stdout=out, stderr=subprocess.STDOUT)
     answer, began = None, time.time()
@@ -115,18 +106,22 @@ def manual_launch(tag, port):
 results, launches = [], []
 exact = os.environ.get("WV2_DRIVER", "")
 driver = exact if os.path.isfile(exact) else os.environ.get("EDGE_DRIVER", "")
+program = tauri_driver
 results.append(try_session("webview2-exact", driver))
 ok = results[-1]["ok"]
 if not ok:
-    registry_args("--remote-debugging-port=9333")
-    launches.append(manual_launch("registry-port", 9333))
-    registry_args("--remote-debugging-port=0")
-    results.append(try_session("webview2-exact-registry", driver))
+    # The attach stand-in (scripts/e2e/attach_driver.py behind tauri-driver.cmd) starts the app itself with a debugging port.
+    shim = os.path.join(os.getcwd(), "scripts", "e2e", "tauri-driver.cmd")
+    results.append(try_session("attach-shim", driver, shim))
     ok = results[-1]["ok"]
-    if not ok:
-        registry_args(None)
+    if ok:
+        program = shim
+        with open(os.environ["GITHUB_PATH"], "a", encoding="utf-8") as f:
+            f.write(os.path.dirname(shim) + "\n")  # the scripts' shutil.which("tauri-driver") finds the stand-in first
+    else:
+        launches.append(manual_launch("env-port", 9333, {"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": "--remote-debugging-port=9333"}))
 
 with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as f:
-    f.write(f"MSEDGEDRIVER={driver}\n")
-json.dump({"chosen": driver, "session opened": ok, "tries": results, "launches": launches}, open(os.path.join(OUT, "driver-probe.json"), "w"), indent=1)
-print(f"MSEDGEDRIVER={driver}; a session opened: {ok}")
+    f.write(f"MSEDGEDRIVER={driver}\nTAURI_DRIVER={program}\n")
+json.dump({"chosen": driver, "tauri-driver": program, "session opened": ok, "tries": results, "launches": launches}, open(os.path.join(OUT, "driver-probe.json"), "w"), indent=1)
+print(f"MSEDGEDRIVER={driver}; TAURI_DRIVER={program}; a session opened: {ok}")

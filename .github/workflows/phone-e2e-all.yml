@@ -136,6 +136,17 @@ jobs:
           pnpm build:selfhost
       - name: tauri-driver
         run: cargo install tauri-driver --locked
+      - name: WebView2 runtime, updated to the newest
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $key = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          "before: $((Get-ItemProperty $key).pv)"
+          $setup = Join-Path $env:RUNNER_TEMP 'wv2-setup.exe'
+          Invoke-WebRequest 'https://go.microsoft.com/fwlink/?linkid=2124701' -OutFile $setup
+          Start-Process $setup -ArgumentList '/silent','/install' -Wait
+          "after: $((Get-ItemProperty $key).pv)"
+          Get-ChildItem 'C:\Program Files (x86)\Microsoft\EdgeWebView\Application' | Select-Object -ExpandProperty Name
       - name: Drivers (Edge's, and one matching the WebView2 runtime exactly)
         shell: pwsh
         run: |
@@ -170,18 +181,23 @@ jobs:
           export KELPIE_PUSH_TEST_BASE=http://127.0.0.1:47391
           export KELPIE_DAEMON_PATH="$root\\target\\debug\\kelpied.exe"
           export KELPIE_E2E_APP="$root\\target\\debug\\kelpie.exe"
-          tauri-driver --port 4444 --native-driver "$MSEDGEDRIVER" > e2e-out/mobile-tauri-driver.log 2>&1 &
+          case "$TAURI_DRIVER" in
+            *.cmd) python -X utf8 scripts/e2e/attach_driver.py --port 4444 --native-driver "$MSEDGEDRIVER" > e2e-out/mobile-tauri-driver.log 2>&1 & ;;
+            *) tauri-driver --port 4444 --native-driver "$MSEDGEDRIVER" > e2e-out/mobile-tauri-driver.log 2>&1 & ;;
+          esac
           sleep 3
           bash .github/phone-e2e/run-one.sh mobile python -X utf8 scripts/e2e/mobile.py "$root\\e2e-out\\mobile-shots" "$root\\e2e-work\\mobile" --edgedriver "$EDGE_DRIVER"
           code=$?
           MSYS_NO_PATHCONV=1 taskkill /F /T /IM tauri-driver.exe
+          MSYS_NO_PATHCONV=1 taskkill /F /T /IM msedgedriver.exe
+          pkill -f attach_driver.py
           MSYS_NO_PATHCONV=1 taskkill /F /T /IM kelpie.exe
           MSYS_NO_PATHCONV=1 taskkill /F /T /IM kelpied.exe
           exit $code
       - name: mobile_hosted --gui
         continue-on-error: true
         timeout-minutes: 30
-        run: bash .github/phone-e2e/run-one.sh mobile_hosted_gui python -X utf8 scripts/e2e/mobile_hosted.py target/debug/kelpied.exe --edgedriver "$MSEDGEDRIVER" --gui target/debug/kelpie.exe --tauri-driver "$(cygpath -w "$(which tauri-driver)")"
+        run: bash .github/phone-e2e/run-one.sh mobile_hosted_gui python -X utf8 scripts/e2e/mobile_hosted.py target/debug/kelpied.exe --edgedriver "$EDGE_DRIVER" --native-driver "$MSEDGEDRIVER" --gui target/debug/kelpie.exe --tauri-driver "$TAURI_DRIVER"
       - name: takeover (a browser pane taken over from the phone)
         continue-on-error: true
         timeout-minutes: 25
