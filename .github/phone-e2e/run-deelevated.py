@@ -18,6 +18,21 @@ log, rc = os.path.join(out, f"{name}.log"), os.path.join(work, f"{name}.rc")
 for path in (log, rc):
     if os.path.exists(path):
         os.remove(path)
+if os.environ.get("E2E_DEELEVATE") != "1":
+    # A debug app now hands WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS to WebView2 through its own window options, which an elevated
+    # WebView2 keeps: the script runs as the runner's own user, in this process.
+    print(f"== {name}: {subprocess.list2cmdline(cmd)}", flush=True)
+    began = time.time()
+    with open(log, "w", encoding="utf-8") as f:
+        try:
+            code = subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT, timeout=timeout).returncode
+        except subprocess.TimeoutExpired:
+            code = 124
+    print(open(log, encoding="utf-8", errors="replace").read()[-20000:], flush=True)
+    with open(os.path.join(out, f"{name}.exit"), "w") as f:
+        f.write(f"{code} {int(time.time() - began)}\n")
+    print(f"== {name}: exit {code}", flush=True)
+    sys.exit(code)
 bat = os.path.join(work, f"deelevated-{name}.cmd")
 with open(bat, "w", encoding="utf-8") as f:
     f.write(f'@echo off\r\ncd /d "{os.getcwd()}"\r\nwhoami /groups | findstr /C:"Mandatory Label" > "{log}"\r\n'
