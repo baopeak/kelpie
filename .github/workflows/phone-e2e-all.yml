@@ -163,65 +163,48 @@ jobs:
           } catch { "no driver for WebView2 $wv : $_" }
           "EDGE_DRIVER=$edge" >> $env:GITHUB_ENV
           "WV2_DRIVER=$(Join-Path $dir 'msedgedriver.exe')" >> $env:GITHUB_ENV
+      # The GUI steps run as a basic user (run-deelevated.py): an elevated app's WebView2 drops WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS, so
+      # msedgedriver never gets its debugging port. That user needs to write the workspace and the runner's files.
+      - name: Let the basic user write the workspace
+        shell: pwsh
+        run: |
+          foreach ($dir in @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP)) { icacls $dir /grant "$($env:USERNAME):(OI)(CI)F" /Q }
       - name: Driver probe (a WebDriver session with the app)
         continue-on-error: true
         timeout-minutes: 10
-        run: python -X utf8 .github/phone-e2e/driver-probe.py
+        run: python .github/phone-e2e/run-deelevated.py driver-probe 540 python -X utf8 .github/phone-e2e/driver-probe.py
       - name: mobile (desktop and phone, tauri-driver started here)
         continue-on-error: true
         timeout-minutes: 40
-        run: |
-          set +e
-          root="$(cygpath -w "$PWD")"
-          mkdir -p e2e-work/mobile e2e-work/mobile-data e2e-out/mobile-shots
-          export KELPIE_ENDPOINT=kelpie-e2e-mobile-ci
-          export KELPIE_DATA_DIR="$root\\e2e-work\\mobile-data"
-          export KELPIE_LOAD_FORCE=L0:calm KELPIE_TEST_USER_PRESENCE=approve KELPIE_E2E=1
-          export KELPIE_TAILSCALE_BIN="$root\\e2e-work\\mobile\\fake-tailscale.cmd"
-          export KELPIE_PUSH_TEST_BASE=http://127.0.0.1:47391
-          export KELPIE_DAEMON_PATH="$root\\target\\debug\\kelpied.exe"
-          export KELPIE_E2E_APP="$root\\target\\debug\\kelpie.exe"
-          case "$TAURI_DRIVER" in
-            *.cmd) python -X utf8 scripts/e2e/attach_driver.py --port 4444 --native-driver "$MSEDGEDRIVER" > e2e-out/mobile-tauri-driver.log 2>&1 & ;;
-            *) tauri-driver --port 4444 --native-driver "$MSEDGEDRIVER" > e2e-out/mobile-tauri-driver.log 2>&1 & ;;
-          esac
-          sleep 3
-          bash .github/phone-e2e/run-one.sh mobile python -X utf8 scripts/e2e/mobile.py "$root\\e2e-out\\mobile-shots" "$root\\e2e-work\\mobile" --edgedriver "$EDGE_DRIVER"
-          code=$?
-          MSYS_NO_PATHCONV=1 taskkill /F /T /IM tauri-driver.exe
-          MSYS_NO_PATHCONV=1 taskkill /F /T /IM msedgedriver.exe
-          pkill -f attach_driver.py
-          MSYS_NO_PATHCONV=1 taskkill /F /T /IM kelpie.exe
-          MSYS_NO_PATHCONV=1 taskkill /F /T /IM kelpied.exe
-          exit $code
+        run: python .github/phone-e2e/run-deelevated.py mobile 2300 "C:\\Program Files\\Git\\bin\\bash.exe" .github/phone-e2e/mobile-step.sh
       - name: mobile_hosted --gui
         continue-on-error: true
         timeout-minutes: 30
-        run: bash .github/phone-e2e/run-one.sh mobile_hosted_gui python -X utf8 scripts/e2e/mobile_hosted.py target/debug/kelpied.exe --edgedriver "$EDGE_DRIVER" --native-driver "$MSEDGEDRIVER" --gui target/debug/kelpie.exe --tauri-driver "$TAURI_DRIVER"
+        run: python .github/phone-e2e/run-deelevated.py mobile_hosted_gui 1740 python -X utf8 scripts/e2e/mobile_hosted.py target/debug/kelpied.exe --edgedriver "$EDGE_DRIVER" --native-driver "$MSEDGEDRIVER" --gui target/debug/kelpie.exe --tauri-driver "$TAURI_DRIVER"
       - name: takeover (a browser pane taken over from the phone)
         continue-on-error: true
         timeout-minutes: 25
-        run: bash .github/phone-e2e/run-one.sh takeover python -X utf8 scripts/e2e/takeover.py e2e-work/takeover target/debug/kelpie.exe
+        run: python .github/phone-e2e/run-deelevated.py takeover 1440 python -X utf8 scripts/e2e/takeover.py e2e-work/takeover target/debug/kelpie.exe
       - name: screen
         continue-on-error: true
         timeout-minutes: 25
-        run: bash .github/phone-e2e/run-one.sh screen python -X utf8 scripts/e2e/screen.py e2e-work/screen target/debug/kelpie.exe
+        run: python .github/phone-e2e/run-deelevated.py screen 1440 python -X utf8 scripts/e2e/screen.py e2e-work/screen target/debug/kelpie.exe
       - name: screen_phone (the phone page as an iPhone in Chromium)
         continue-on-error: true
         timeout-minutes: 30
-        run: bash .github/phone-e2e/run-one.sh screen_phone python -X utf8 scripts/e2e/screen_phone.py e2e-work/screen-phone target/debug/kelpie.exe --json e2e-out/screen_phone.json
+        run: python .github/phone-e2e/run-deelevated.py screen_phone 1740 python -X utf8 scripts/e2e/screen_phone.py e2e-work/screen-phone target/debug/kelpie.exe --json e2e-out/screen_phone.json
       - name: screen_relay
         continue-on-error: true
         timeout-minutes: 25
-        run: bash .github/phone-e2e/run-one.sh screen_relay python -X utf8 scripts/e2e/screen_relay.py e2e-work/screen-relay target/debug/kelpie.exe
+        run: python .github/phone-e2e/run-deelevated.py screen_relay 1440 python -X utf8 scripts/e2e/screen_relay.py e2e-work/screen-relay target/debug/kelpie.exe
       - name: screen_rtc (Chromium and Firefox peers)
         continue-on-error: true
         timeout-minutes: 25
-        run: bash .github/phone-e2e/run-one.sh screen_rtc python -X utf8 scripts/e2e/screen_rtc.py e2e-work/screen-rtc target/debug/kelpie.exe
+        run: python .github/phone-e2e/run-deelevated.py screen_rtc 1440 python -X utf8 scripts/e2e/screen_rtc.py e2e-work/screen-rtc target/debug/kelpie.exe
       - name: screen_net (20 s per condition)
         continue-on-error: true
         timeout-minutes: 30
-        run: bash .github/phone-e2e/run-one.sh screen_net python -X utf8 scripts/e2e/screen_net.py e2e-work/screen-net target/debug/kelpie.exe --seconds 20 --label ci
+        run: python .github/phone-e2e/run-deelevated.py screen_net 1740 python -X utf8 scripts/e2e/screen_net.py e2e-work/screen-net target/debug/kelpie.exe --seconds 20 --label ci
       - name: Keep the scripts' own results
         if: always()
         run: |
