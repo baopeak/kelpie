@@ -568,9 +568,12 @@ fn move_legacy_webview_profile() {
 /// a program of the same user could drive the window.
 #[cfg(all(windows, debug_assertions))]
 fn with_test_browser_args<R: tauri::Runtime>(mut context: tauri::Context<R>) -> tauri::Context<R> {
-    for window in &mut context.config_mut().app.windows {
-        if let Some(args) = test_browser_args(window.additional_browser_args.as_deref()) {
-            window.additional_browser_args = Some(args);
+    let extra = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").unwrap_or_default();
+    if !extra.trim().is_empty() {
+        for window in &mut context.config_mut().app.windows {
+            // Tauri's arguments when a window names none.
+            let base = window.additional_browser_args.clone().unwrap_or_else(|| "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection".into());
+            window.additional_browser_args = Some(format!("{base} {}", extra.trim()));
         }
     }
     context
@@ -579,21 +582,6 @@ fn with_test_browser_args<R: tauri::Runtime>(mut context: tauri::Context<R>) -> 
 #[cfg(not(all(windows, debug_assertions)))]
 fn with_test_browser_args<R: tauri::Runtime>(context: tauri::Context<R>) -> tauri::Context<R> {
     context
-}
-
-/// The arguments a debug build's webview is made with when `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` is set: `base` (Tauri's own when None) and
-/// the variable's. Every webview the app makes on its profile (browser panes too) takes the same ones: WebView2 refuses a second environment
-/// on one profile with other arguments.
-#[cfg(all(windows, debug_assertions))]
-pub(crate) fn test_browser_args(base: Option<&str>) -> Option<String> {
-    let extra = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").unwrap_or_default();
-    let base = base.unwrap_or("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection");
-    (!extra.trim().is_empty()).then(|| format!("{base} {}", extra.trim()))
-}
-
-#[cfg(not(all(windows, debug_assertions)))]
-pub(crate) fn test_browser_args(_base: Option<&str>) -> Option<String> {
-    None
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

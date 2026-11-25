@@ -350,11 +350,6 @@ pub async fn browser_open(app: AppHandle, state: tauri::State<'_, Browsers>, lab
             }
             NewWindowResponse::Deny
         });
-    // A debug build's test arguments, the main window's own: the pane shares its profile.
-    let builder = match crate::test_browser_args(None) {
-        Some(args) => builder.additional_browser_args(&args),
-        None => builder,
-    };
     let wv = match window.add_child(builder, LogicalPosition::new(rect.x, rect.y), LogicalSize::new(rect.width.max(1.0), rect.height.max(1.0))) {
         Ok(wv) => wv,
         Err(e) => {
