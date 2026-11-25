@@ -1,0 +1,230 @@
+name: phone-e2e-all
+
+# Every phone end-to-end script on a hosted Windows runner, each in a step of its own that may fail without stopping the
+# others. Outputs go to e2e-out (uploaded); the last job prints a table of what passed. Only for the branch below.
+on:
+  push:
+    branches: [ci/phone-e2e-all]
+
+env:
+  KELPIE_REQUIRE_PHONE: "1"
+  PYTHONUNBUFFERED: "1"
+  PYTHONUTF8: "1"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # The daemon-only scripts: no app, phones are Python clients or a headless browser.
+  daemon:
+    runs-on: windows-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Python packages and Playwright's Chromium
+        run: |
+          python -m pip install websockets cryptography psutil Pillow playwright
+          python -m playwright install chromium
+      - name: Phone client
+        working-directory: app
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build:phone
+      - name: Debug daemon
+        run: cargo build -p kelpied
+      - name: Release daemon (for the perf gate)
+        run: cargo build --release -p kelpied
+      - name: Relay, self-hosted bundle
+        working-directory: relay
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build:selfhost
+      - name: Edge's driver
+        shell: pwsh
+        run: |
+          $edge = Join-Path $env:EdgeWebDriver 'msedgedriver.exe'
+          & $edge --version
+          try { (Get-Item 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe').VersionInfo.ProductVersion } catch { 'no Edge version' }
+          "EDGE_DRIVER=$edge" >> $env:GITHUB_ENV
+      - name: link_noise (the phone's kelpie-link against the Rust vectors)
+        continue-on-error: true
+        timeout-minutes: 5
+        run: bash .github/phone-e2e/run-one.sh link_noise python -X utf8 scripts/e2e/link_noise.py
+      - name: mobile_protocol
+        continue-on-error: true
+        timeout-minutes: 30
+        run: bash .github/phone-e2e/run-one.sh mobile_protocol python -X utf8 scripts/e2e/mobile_protocol.py target/debug/kelpied.exe
+      - name: mobile_resilience (full)
+        continue-on-error: true
+        timeout-minutes: 30
+        run: bash .github/phone-e2e/run-one.sh mobile_resilience python -X utf8 scripts/e2e/mobile_resilience.py target/debug/kelpied.exe
+      - name: mobile_relay
+        continue-on-error: true
+        timeout-minutes: 20
+        run: bash .github/phone-e2e/run-one.sh mobile_relay python -X utf8 scripts/e2e/mobile_relay.py target/debug/kelpied.exe
+      - name: mobile_hosted (no app)
+        continue-on-error: true
+        timeout-minutes: 30
+        run: bash .github/phone-e2e/run-one.sh mobile_hosted python -X utf8 scripts/e2e/mobile_hosted.py target/debug/kelpied.exe --edgedriver "$EDGE_DRIVER"
+      - name: phone_tour (screenshots, no assertions)
+        continue-on-error: true
+        timeout-minutes: 25
+        run: bash .github/phone-e2e/run-one.sh phone_tour python -X utf8 scripts/e2e/phone_tour.py target/debug/kelpied.exe e2e-out/phone-tour
+      - name: mobile_perf (release daemon, paired by the debug one)
+        continue-on-error: true
+        timeout-minutes: 30
+        run: bash .github/phone-e2e/run-one.sh mobile_perf python -X utf8 scripts/e2e/mobile_perf.py target/release/kelpied.exe --pair-with target/debug/kelpied.exe
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phone-e2e-daemon
+          path: e2e-out/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # The scripts that drive the app through tauri-driver: the desktop side of pairing and the remote screen.
+  gui:
+    runs-on: windows-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Python packages and Playwright's Chromium and Firefox
+        run: |
+          python -m pip install websockets cryptography psutil Pillow playwright
+          python -m playwright install chromium firefox
+      - name: Phone client
+        working-directory: app
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build:phone
+      - name: Debug daemon and screen helper
+        run: cargo build -p kelpied -p kelpie-screen
+      - name: Debug app with its frontend embedded
+        working-directory: app
+        run: pnpm tauri build --debug --no-bundle
+      - name: Relay, self-hosted bundle
+        working-directory: relay
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build:selfhost
+      - name: tauri-driver
+        run: cargo install tauri-driver --locked
+      - name: Drivers (Edge's, and one matching the WebView2 runtime exactly)
+        shell: pwsh
+        run: |
+          $edge = Join-Path $env:EdgeWebDriver 'msedgedriver.exe'
+          & $edge --version
+          $wv = (Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}').pv
+          "WebView2 runtime $wv"
+          $dir = Join-Path $env:RUNNER_TEMP 'wv2-driver'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          try {
+            Invoke-WebRequest "https://msedgedriver.microsoft.com/$wv/edgedriver_win64.zip" -OutFile (Join-Path $dir 'd.zip')
+            Expand-Archive (Join-Path $dir 'd.zip') $dir -Force
+            & (Join-Path $dir 'msedgedriver.exe') --version
+          } catch { "no driver for WebView2 $wv : $_" }
+          "EDGE_DRIVER=$edge" >> $env:GITHUB_ENV
+          "WV2_DRIVER=$(Join-Path $dir 'msedgedriver.exe')" >> $env:GITHUB_ENV
+      - name: Driver probe (a WebDriver session with the app)
+        continue-on-error: true
+        timeout-minutes: 10
+        run: python -X utf8 .github/phone-e2e/driver-probe.py
+      - name: mobile (desktop and phone, tauri-driver started here)
+        continue-on-error: true
+        timeout-minutes: 40
+        run: |
+          set +e
+          root="$(cygpath -w "$PWD")"
+          mkdir -p e2e-work/mobile e2e-work/mobile-data e2e-out/mobile-shots
+          export KELPIE_ENDPOINT=kelpie-e2e-mobile-ci
+          export KELPIE_DATA_DIR="$root\\e2e-work\\mobile-data"
+          export KELPIE_LOAD_FORCE=L0:calm KELPIE_TEST_USER_PRESENCE=approve KELPIE_E2E=1
+          export KELPIE_TAILSCALE_BIN="$root\\e2e-work\\mobile\\fake-tailscale.cmd"
+          export KELPIE_PUSH_TEST_BASE=http://127.0.0.1:47391
+          export KELPIE_DAEMON_PATH="$root\\target\\debug\\kelpied.exe"
+          export KELPIE_E2E_APP="$root\\target\\debug\\kelpie.exe"
+          tauri-driver --port 4444 --native-driver "$MSEDGEDRIVER" > e2e-out/mobile-tauri-driver.log 2>&1 &
+          sleep 3
+          bash .github/phone-e2e/run-one.sh mobile python -X utf8 scripts/e2e/mobile.py "$root\\e2e-out\\mobile-shots" "$root\\e2e-work\\mobile" --edgedriver "$EDGE_DRIVER"
+          code=$?
+          MSYS_NO_PATHCONV=1 taskkill /F /T /IM tauri-driver.exe
+          MSYS_NO_PATHCONV=1 taskkill /F /T /IM kelpie.exe
+          MSYS_NO_PATHCONV=1 taskkill /F /T /IM kelpied.exe
+          exit $code
+      - name: mobile_hosted --gui
+        continue-on-error: true
+        timeout-minutes: 30
+        run: bash .github/phone-e2e/run-one.sh mobile_hosted_gui python -X utf8 scripts/e2e/mobile_hosted.py target/debug/kelpied.exe --edgedriver "$MSEDGEDRIVER" --gui target/debug/kelpie.exe --tauri-driver "$(cygpath -w "$(which tauri-driver)")"
+      - name: screen
+        continue-on-error: true
+        timeout-minutes: 25
+        run: bash .github/phone-e2e/run-one.sh screen python -X utf8 scripts/e2e/screen.py e2e-work/screen target/debug/kelpie.exe
+      - name: screen_phone (the phone page as an iPhone in Chromium)
+        continue-on-error: true
+        timeout-minutes: 30
+        run: bash .github/phone-e2e/run-one.sh screen_phone python -X utf8 scripts/e2e/screen_phone.py e2e-work/screen-phone target/debug/kelpie.exe --json e2e-out/screen_phone.json
+      - name: screen_relay
+        continue-on-error: true
+        timeout-minutes: 25
+        run: bash .github/phone-e2e/run-one.sh screen_relay python -X utf8 scripts/e2e/screen_relay.py e2e-work/screen-relay target/debug/kelpie.exe
+      - name: screen_rtc (Chromium and Firefox peers)
+        continue-on-error: true
+        timeout-minutes: 25
+        run: bash .github/phone-e2e/run-one.sh screen_rtc python -X utf8 scripts/e2e/screen_rtc.py e2e-work/screen-rtc target/debug/kelpie.exe
+      - name: screen_net (20 s per condition)
+        continue-on-error: true
+        timeout-minutes: 30
+        run: bash .github/phone-e2e/run-one.sh screen_net python -X utf8 scripts/e2e/screen_net.py e2e-work/screen-net target/debug/kelpie.exe --seconds 20 --label ci
+      - name: Keep the scripts' own results
+        if: always()
+        run: |
+          set +e
+          mkdir -p e2e-out/work
+          cd e2e-work && /usr/bin/find . \( -name '*.png' -o -name '*.json' -o -name '*.md' -o -name '*.log' \) -size -5M -exec cp --parents {} ../e2e-out/work/ \;
+          exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phone-e2e-gui
+          path: e2e-out/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  summary:
+    needs: [daemon, gui]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: results
+      - name: Table
+        run: python3 .github/phone-e2e/summary.py results/phone-e2e-daemon results/phone-e2e-gui
