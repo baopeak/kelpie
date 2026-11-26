@@ -33,3 +33,13 @@ pub fn from_wide(buf: &[u16]) -> String {
     let end = buf.iter().position(|c| *c == 0).unwrap_or(buf.len());
     String::from_utf16_lossy(&buf[..end])
 }
+
+/// Diagnostics for the hosted-runner e2e only: appends `what` to the file named by KELPIE_SCREEN_DIAG.
+pub fn diag(what: &str) {
+    if let Ok(path) = std::env::var("KELPIE_SCREEN_DIAG") {
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            let _ = writeln!(f, "{} {what}", wall_ms());
+        }
+    }
+}

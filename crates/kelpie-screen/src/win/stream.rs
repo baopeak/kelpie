@@ -374,8 +374,8 @@ impl Backend for WinBackend {
                 self.src = src;
                 Ok(())
             }
-            (Err(e), _) => Err(e.to_string()),
-            (_, Err(e)) => Err(e.to_string()),
+            (Err(e), _) => { super::diag(&format!("resize converter: {e}")); Err(e.to_string()) }
+            (_, Err(e)) => { super::diag(&format!("resize encoder {}x{}: {e}", params.w, params.h)); Err(e.to_string()) }
         }
     }
 
@@ -410,15 +410,15 @@ impl Backend for WinBackend {
 
     fn convert(&mut self, picture: &ID3D11Texture2D) -> Result<Frame, String> {
         let read_whole = std::mem::take(&mut self.read_whole);
-        self.conv.convert(&self.d, &mut self.readback, read_whole, picture).map_err(|e| e.to_string())
+        self.conv.convert(&self.d, &mut self.readback, read_whole, picture).map_err(|e| { super::diag(&format!("convert: {e}")); e.to_string() })
     }
 
     fn encode(&mut self, input: &Frame, time: i64, key: bool) -> Result<bool, String> {
-        self.encoder.encode(&self.d, input, time, key).map_err(|e| e.to_string())
+        self.encoder.encode(&self.d, input, time, key).map_err(|e| { super::diag(&format!("encode: {e}")); e.to_string() })
     }
 
     fn poll(&mut self) -> Result<Vec<Encoded>, String> {
-        let done = self.encoder.poll().map_err(|e| e.to_string())?;
+        let done = self.encoder.poll().map_err(|e| { super::diag(&format!("poll: {e}")); e.to_string() })?;
         Ok(done.into_iter().map(|e| Encoded { data: e.data, key: e.key, time: e.time, qp: e.qp }).collect())
     }
 
@@ -529,6 +529,7 @@ fn run(opts: Opts, cmds: Receiver<Cmd>, input_rx: Receiver<InputCmd>, out: SyncS
         let (shared, out, stopping) = (shared.clone(), out.clone(), stopping.clone());
         InputGuard { stopping: stopping.clone(), thread: Some(std::thread::spawn(move || input_loop(input_rx, shared, outcome_tx, out, stopping))) }
     };
+    super::diag(&format!("start: video {} encoder {} hw {} params {}x{}@{} {}kbps cpu {}", d.video, encoder.name, encoder.hardware, params.w, params.h, params.fps, params.kbps, conv.cpu()));
     let mut backend = WinBackend { input_guard: Some(input_guard), border: Some(border), shared: Some(shared), hk_rx, outcome_rx, stopping, readback: Readback::new(), read_whole: false, looker: Looker::new(), window_handle, desktop, src, conv, encoder, source, d };
     stream_core::run(cfg, ctl, &mut backend, cmds, out, started);
 }

@@ -101,6 +101,8 @@ jobs:
   # The scripts that drive the app through tauri-driver: the desktop side of pairing and the remote screen.
   gui:
     runs-on: windows-latest
+    env:
+      KELPIE_SCREEN_DIAG: ${{ github.workspace }}\e2e-out\screen-diag.log
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
@@ -206,6 +208,10 @@ jobs:
         continue-on-error: true
         timeout-minutes: 25
         run: python .github/phone-e2e/run-deelevated.py takeover 1440 python -X utf8 scripts/e2e/takeover.py e2e-work/takeover target/debug/kelpie.exe
+      - name: software_encode (the helper's converter and the inbox H.264 encoder, on this runner's graphics)
+        continue-on-error: true
+        timeout-minutes: 15
+        run: cargo test -p kelpie-screen --test software_encode -- --ignored --nocapture
       - name: screen
         continue-on-error: true
         timeout-minutes: 25

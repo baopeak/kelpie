@@ -67,6 +67,7 @@ impl Dxgi {
     pub fn grab(&mut self, d: &Device, timeout_ms: u32, into: &ID3D11Texture2D) -> Grab {
         if self.dup.is_none() {
             if let Err(e) = self.reopen(d) {
+                super::diag(&format!("dxgi reopen: {e}"));
                 if e.code() == E_ACCESSDENIED {
                     std::thread::sleep(std::time::Duration::from_millis(u64::from(timeout_ms)));
                 }
@@ -83,7 +84,8 @@ impl Dxgi {
                 self.dup = None;
                 return if self.unchanged() { Grab::Unavailable } else { Grab::Changed };
             }
-            Err(_) => {
+            Err(e) => {
+                super::diag(&format!("dxgi acquire: {e}"));
                 self.dup = None;
                 return Grab::Unavailable;
             }
