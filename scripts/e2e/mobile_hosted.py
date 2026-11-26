@@ -1319,6 +1319,11 @@ def gui():
         d.js("window.confirm = () => true")
         d.js("window.__kelpie.store.openSettings('mobile')")
         d.wait("return !!document.querySelector('[data-setting=\"mobile-access\"] .switch')", 30)
+        # The other rows come once the page has the daemon's status; the switch is there before it (and turning it on then is not a new setup).
+        try:
+            d.wait("return !!document.querySelector('[data-setting=\"mobile-hosted\"]')", 30)
+        except TimeoutError:
+            pass
         no_relay = d.js("return document.querySelector('[data-setting=\"mobile-hosted\"]')?.textContent ?? ''")
         if not check("before: the hosted row says what comes first, and offers no pairing", ("Turn on the relay first" in no_relay or "Turn on phone access first" in no_relay) and not d.js("return !!document.querySelector('[data-hosted-pair]')"), no_relay[:200]):
             # What the page showed instead: the rows of Settings → Mobile, and a screenshot where the caller keeps results (KELPIE_E2E_SHOTS).
