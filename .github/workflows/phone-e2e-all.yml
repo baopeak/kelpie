@@ -170,6 +170,7 @@ jobs:
         shell: pwsh
         run: |
           "EnableLUA: $((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System').EnableLUA)"
+          Get-CimInstance Win32_VideoController | ForEach-Object { "display adapter: $($_.Name), driver $($_.DriverVersion), $($_.CurrentHorizontalResolution)x$($_.CurrentVerticalResolution)" }
           $user = 'kelpie-e2e'
           $pw = 'Kp1!' + [guid]::NewGuid().ToString('N')
           "::add-mask::$pw"
@@ -193,6 +194,8 @@ jobs:
       - name: mobile_hosted --gui
         continue-on-error: true
         timeout-minutes: 30
+        env:
+          KELPIE_E2E_SHOTS: e2e-out/mobile-hosted-shots
         run: python .github/phone-e2e/run-deelevated.py mobile_hosted_gui 1740 python -X utf8 scripts/e2e/mobile_hosted.py target/debug/kelpied.exe --edgedriver "$EDGE_DRIVER" --native-driver "$MSEDGEDRIVER" --gui target/debug/kelpie.exe --tauri-driver "$TAURI_DRIVER"
       - name: takeover (a browser pane taken over from the phone)
         continue-on-error: true

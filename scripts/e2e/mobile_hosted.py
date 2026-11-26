@@ -1320,7 +1320,12 @@ def gui():
         d.js("window.__kelpie.store.openSettings('mobile')")
         d.wait("return !!document.querySelector('[data-setting=\"mobile-access\"] .switch')", 30)
         no_relay = d.js("return document.querySelector('[data-setting=\"mobile-hosted\"]')?.textContent ?? ''")
-        check("before: the hosted row says what comes first, and offers no pairing", ("Turn on the relay first" in no_relay or "Turn on phone access first" in no_relay) and not d.js("return !!document.querySelector('[data-hosted-pair]')"), no_relay[:200])
+        if not check("before: the hosted row says what comes first, and offers no pairing", ("Turn on the relay first" in no_relay or "Turn on phone access first" in no_relay) and not d.js("return !!document.querySelector('[data-hosted-pair]')"), no_relay[:200]):
+            # What the page showed instead: the rows of Settings → Mobile, and a screenshot where the caller keeps results (KELPIE_E2E_SHOTS).
+            print("  rows:", d.js("return [...document.querySelectorAll('[data-setting]')].map((r) => r.dataset.setting).join(' ')"), flush=True)
+            if os.environ.get("KELPIE_E2E_SHOTS"):
+                os.makedirs(os.environ["KELPIE_E2E_SHOTS"], exist_ok=True)
+                d.screenshot(os.path.join(os.environ["KELPIE_E2E_SHOTS"], "hosted-before.png"))
         d.js("document.querySelector('[data-setting=\"mobile-access\"] .switch').click()")
         # A new setup lands on Pair a phone with the relay first; the relay's way is offered once Kelpie has found the app served.
         try:
