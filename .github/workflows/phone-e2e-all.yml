@@ -4,7 +4,7 @@ name: phone-e2e-all
 # others. Outputs go to e2e-out (uploaded); the last job prints a table of what passed. Only for the branch below.
 on:
   push:
-    branches: [ci/phone-e2e-all]
+    branches: [ci/phone-e2e-no-gpu]
 
 env:
   KELPIE_REQUIRE_PHONE: "1"
@@ -18,6 +18,8 @@ defaults:
 jobs:
   # The daemon-only scripts: no app, phones are Python clients or a headless browser.
   daemon:
+    # Not run on this branch: only the screen scripts are of interest here.
+    if: false
     runs-on: windows-latest
     timeout-minutes: 180
     steps:
@@ -188,16 +190,19 @@ jobs:
         timeout-minutes: 10
         run: python .github/phone-e2e/run-deelevated.py driver-probe 540 python -X utf8 .github/phone-e2e/driver-probe.py
       - name: mobile (desktop and phone, tauri-driver started here)
+        if: false
         continue-on-error: true
         timeout-minutes: 40
         run: python .github/phone-e2e/run-deelevated.py mobile 2300 "C:\\Program Files\\Git\\bin\\bash.exe" .github/phone-e2e/mobile-step.sh
       - name: mobile_hosted --gui
+        if: false
         continue-on-error: true
         timeout-minutes: 30
         env:
           KELPIE_E2E_SHOTS: e2e-out/mobile-hosted-shots
         run: python .github/phone-e2e/run-deelevated.py mobile_hosted_gui 1740 python -X utf8 scripts/e2e/mobile_hosted.py target/debug/kelpied.exe --edgedriver "$EDGE_DRIVER" --native-driver "$MSEDGEDRIVER" --gui target/debug/kelpie.exe --tauri-driver "$TAURI_DRIVER"
       - name: takeover (a browser pane taken over from the phone)
+        if: false
         continue-on-error: true
         timeout-minutes: 25
         run: python .github/phone-e2e/run-deelevated.py takeover 1440 python -X utf8 scripts/e2e/takeover.py e2e-work/takeover target/debug/kelpie.exe
