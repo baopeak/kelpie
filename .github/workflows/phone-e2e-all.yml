@@ -211,7 +211,7 @@ jobs:
       - name: software_encode (the helper's converter and the inbox H.264 encoder, on this runner's graphics)
         continue-on-error: true
         timeout-minutes: 15
-        run: cargo test -p kelpie-screen --test software_encode -- --ignored --nocapture
+        run: cargo test -p kelpie-screen --test software_encode -- --nocapture
       - name: screen
         continue-on-error: true
         timeout-minutes: 25
