@@ -528,6 +528,11 @@ impl Daemon {
             "sub.inbox" => self.sub_inbox(params),
             "sub.close" => self.sub_close(params),
             "sub.pair" => self.sub_pair(params),
+            // The person's: what waits for a session idle past its cache goes now.
+            "sub.deliver_now" => {
+                let to = param(params, "to")?.as_str().unwrap_or_default().to_string();
+                Ok(json!({"mails": self.subs.mail.lock().deliver_now(&to)}))
+            }
             other => bail!("unknown method {other}"),
         }
     }
@@ -580,7 +585,9 @@ impl Daemon {
                     self.session_tag(&target)
                 );
                 let urgent = self.effective_priority(sender).is_some_and(|e| e.boosted || e.tier == crate::resource_policy::Tier::Critical);
-                may_wait = !now_asked && !urgent;
+                // Between a session and its own sub-session one may be waiting on the other: never held.
+                let family = target.spec.parent.as_deref() == Some(sender) || info.spec.parent.as_deref() == Some(target.spec.id.as_str());
+                may_wait = !now_asked && !urgent && !family;
                 (sender.to_string(), self.session_tag(&info))
             }
             None => ("user".to_string(), "a program run by the user".to_string()),

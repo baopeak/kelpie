@@ -131,7 +131,8 @@ impl Daemon {
             .filter(|i| usage_agent(&i.spec.kind).is_some() && only.is_none_or(|o| o == Self::usage_project(&i.spec)))
             .map(|i| {
                 let t = self.usage.session_totals(&i.spec.id);
-                let v = json!({"tokens": t.tokens_in + t.tokens_out, "usd": t.cost, "cache_ttl_ms": cache_ttl_ms(&i.spec.kind), "cold": Self::cache_cold(&i, now)});
+                let held_mail = if Self::cache_cold(&i, now) && self.subs.mail.lock().all_may_wait(&i.spec.id) { self.subs.mail.lock().waiting(&i.spec.id) } else { 0 };
+                let v = json!({"tokens": t.tokens_in + t.tokens_out, "usd": t.cost, "cache_ttl_ms": cache_ttl_ms(&i.spec.kind), "cold": Self::cache_cold(&i, now), "held_mail": held_mail});
                 (i.spec.id.clone(), v)
             })
             .collect();

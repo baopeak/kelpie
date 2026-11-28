@@ -39,6 +39,23 @@ pub(super) fn gate_enabled() -> bool {
     gate::enabled()
 }
 
+/// A command the gate holds now, as the person sees it (`gate.holds`), and whether they said to run it now (`gate.run_now`).
+#[derive(Debug, Clone, serde::Serialize)]
+pub(crate) struct Held {
+    pub session: String,
+    pub call: String,
+    /// What it is (`cargo build`), never the whole command line.
+    pub command: String,
+    pub why: String,
+    /// When it began to wait (ms).
+    pub since: u64,
+    #[serde(skip)]
+    pub run_now: bool,
+}
+
+/// The commands held now, by `session/call`.
+pub(crate) static HELD: std::sync::LazyLock<parking_lot::Mutex<std::collections::BTreeMap<String, Held>>> = std::sync::LazyLock::new(Default::default);
+
 /// A command the gate let through.
 pub(super) struct Granted {
     pub running: Running,
@@ -129,7 +146,9 @@ impl Daemon {
             }
             machine.pending_mb = grants.values().filter(|g| g.at.elapsed() < PENDING_FOR).map(|g| g.running.ram_mb).sum();
             let running: Vec<Running> = grants.values().map(|g| g.running.clone()).collect();
-            let verdict = match decide_or_give_up(&ask, &running, &machine, began.elapsed() >= limit) {
+            // The person said to run it now: it runs as if its wait were over.
+            let run_now = HELD.lock().get(&format!("{session}/{call}")).is_some_and(|h| h.run_now);
+            let verdict = match decide_or_give_up(&ask, &running, &machine, run_now || began.elapsed() >= limit) {
                 Verdict::Hold(why) => {
                     drop(grants);
                     if !holding {
@@ -140,6 +159,10 @@ impl Daemon {
                         }
                         holding = true;
                         tracing::info!(session = %session, command = %f.key, why = %why, "command held");
+                        HELD.lock().insert(format!("{session}/{call}"), Held { session: session.clone(), call: call.clone(), command: f.key.clone(), why: why.clone(), since: now_millis(), run_now: false });
+                        self.broadcast_holds();
+                    } else if let Some(h) = HELD.lock().get_mut(&format!("{session}/{call}")) {
+                        h.why = why.clone();
                     }
                     held_for = Some(why);
                     std::thread::sleep(LOOK_EVERY);
@@ -183,8 +206,33 @@ impl Daemon {
         };
         if holding {
             HOLDS.fetch_sub(1, Ordering::SeqCst);
+            HELD.lock().remove(&format!("{session}/{call}"));
+            self.broadcast_holds();
         }
         result
+    }
+
+    /// The windows learn the commands held now (`gate.holds`, also the answer to that method).
+    pub(crate) fn holds_json() -> Value {
+        json!({"holds": HELD.lock().values().cloned().collect::<Vec<_>>()})
+    }
+
+    fn broadcast_holds(&self) {
+        self.broadcast("gate.holds", Self::holds_json());
+    }
+
+    /// `gate.holds` and `gate.run_now {session, call}` (the user's): what waits, and running one now.
+    pub(super) fn gate_user_rpc(&self, method: &str, params: &Value) -> Result<Value> {
+        match method {
+            "gate.holds" => Ok(Self::holds_json()),
+            "gate.run_now" => {
+                let key = format!("{}/{}", param(params, "session")?.as_str().unwrap_or_default(), param(params, "call")?.as_str().unwrap_or_default());
+                let found = HELD.lock().get_mut(&key).map(|h| h.run_now = true).is_some();
+                anyhow::ensure!(found, "that command is no longer held");
+                Ok(json!(true))
+            }
+            other => bail!("unknown method {other}"),
+        }
     }
 
     /// Whether `command` is one the gate looks at (a heavy one, with the gate on).

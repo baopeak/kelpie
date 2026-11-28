@@ -251,5 +251,6 @@
   " at this rate": " với tốc độ hiện tại",
   "this project's usage budget (": "hạn mức sử dụng của dự án này (",
   ") is spent until ": ") đã dùng hết, đến ",
-  "; finish with the sessions you have, or ask the user to raise it on the Priorities page": "; hãy làm tiếp với các phiên đang có, hoặc nhờ người dùng nâng hạn mức ở trang Ưu tiên"
+  "; finish with the sessions you have, or ask the user to raise it on the Priorities page": "; hãy làm tiếp với các phiên đang có, hoặc nhờ người dùng nâng hạn mức ở trang Ưu tiên",
+  " tokens": " token"
 }

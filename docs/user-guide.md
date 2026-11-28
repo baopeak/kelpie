@@ -348,6 +348,14 @@ model that plans and reviews, and a cheaper sidekick that implements.
   once; after that, it is yours to decide.
 - Kelpie records what each seat cost per task done, and `kelpie_agents` shows it.
 
+**Watching it all** (the Priorities page, or the memory meter in the status bar, which also counts held commands):
+- what each resource is doing, the memory free and what is kept for the system;
+- the commands the gate holds, with why, and **Run now**;
+- the run tasks waiting to start, with why;
+- on each session its memory now and at its peak, its cost, whether its prompt cache has gone cold, and the messages held
+  for it (**Deliver now**);
+- **Park**, **Resume**, and **Stop** for a sub-session.
+
 **A model per tier** ("Model for new sub-sessions…" under a tier) sets the model a sub-session or run task of that tier
 starts with when it names none, for example a smaller model for background projects. A running conversation keeps its
 model.

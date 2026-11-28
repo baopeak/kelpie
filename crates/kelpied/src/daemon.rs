@@ -909,6 +909,11 @@ impl Daemon {
                 Action::Capture { run, task, session } => me.capture_task(&run, &task, &session),
                 Action::Release { session } => me.release_session(&session),
                 Action::Waiting { .. } => {}
+                Action::Close { session } => {
+                    if let Some(handle) = me.sessions.read().iter().find(|(_, e)| e.spec().id == session).map(|(h, _)| *h) {
+                        let _ = me.close(handle);
+                    }
+                }
             });
         }
     }
@@ -956,7 +961,12 @@ impl Daemon {
             },
         };
         let task_args = self.with_tier_model(task_args, &task.kind, run.project_id.as_deref().unwrap_or(&run.cwd), run.creator.as_deref());
-        let prepared = if task.worktree { create_task_worktree(&run, &task).map(Some) } else { Ok(None) };
+        let prepared = match (&task.cwd, &task.branch) {
+            // Run again (a review sent it back): it goes on in the folder and branch it had.
+            (Some(cwd), Some(branch)) if task.worktree && std::path::Path::new(cwd).is_dir() => Ok(Some(TaskWorktree { path: cwd.clone(), branch: branch.clone(), base: task.base.clone(), brought: task.brought.clone() })),
+            _ if task.worktree => create_task_worktree(&run, &task).map(Some),
+            _ => Ok(None),
+        };
         // The session id is the task's before its process starts: an agent that reports at once
         // must find its task.
         let sid = uuid::Uuid::new_v4().to_string();
@@ -2585,6 +2595,7 @@ impl Daemon {
             m if m.starts_with("process.") => return self.process_rpc(tx, id, m, params),
             m if m.starts_with("resources.") => self.resource_rpc(m, &params)?,
             m if m.starts_with("usage.") => self.usage_rpc(m, &params)?,
+            "gate.holds" | "gate.run_now" => self.gate_user_rpc(method, &params)?,
             m if m.starts_with("policy.resources.") || m == "session.priority.set" => self.priority_rpc(m, &params)?,
             // Undo, its preview and drop wait for the repository's snapshots and run git: they
             // answer from their own thread so this client's other requests are not held up.

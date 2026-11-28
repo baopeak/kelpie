@@ -38,7 +38,7 @@ export interface ProjectUsage {
 
 export interface UsageSnapshot {
   projects: Record<string, ProjectUsage>;
-  sessions: Record<string, { tokens: number; usd: number; cache_ttl_ms: number; cold: boolean }>;
+  sessions: Record<string, { tokens: number; usd: number; cache_ttl_ms: number; cold: boolean; held_mail?: number }>;
   day_start: number;
 }
 

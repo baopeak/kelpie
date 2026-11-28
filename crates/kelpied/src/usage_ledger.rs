@@ -15,7 +15,7 @@
 //! An agent caches the conversation for a while (Claude's main conversations an hour, others five minutes): a session idle
 //! longer reads it all again on its next turn, which [`cache_ttl_ms`] lets the mail hold avoid.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
@@ -66,7 +66,10 @@ pub fn find_transcript(agent: UsageAgent, root: &Path, id: &str, cwd: &str, hook
     match agent {
         UsageAgent::Claude => {
             let file = format!("{id}.jsonl");
-            let hooked = hook_path.map(PathBuf::from).filter(|p| p.file_name().and_then(|n| n.to_str()) == Some(file.as_str()) && p.starts_with(root.join("projects")) && p.is_file());
+            let hooked = hook_path
+                .filter(|p| !p.split(['/', '\\']).any(|part| part == ".."))
+                .map(PathBuf::from)
+                .filter(|p| p.file_name().and_then(|n| n.to_str()) == Some(file.as_str()) && p.starts_with(root.join("projects")) && p.is_file());
             hooked.or_else(|| Some(kelpie_proto::usage::claude_project_dir(root, cwd).join(&file)).filter(|p| p.is_file())).or_else(|| {
                 std::fs::read_dir(root.join("projects")).ok()?.filter_map(|e| e.ok()).map(|e| e.path().join(&file)).find(|p| p.is_file())
             })
@@ -100,6 +103,9 @@ struct Tracked {
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct State {
     files: BTreeMap<String, Tracked>,
+    /// Something was counted since the last save.
+    #[serde(skip)]
+    dirty: bool,
 }
 
 /// A project's 5-hour window now.
@@ -133,8 +139,8 @@ pub struct Standing {
 pub struct UsageLedger {
     path: Option<PathBuf>,
     state: Mutex<State>,
-    /// Files being read now: a second turn end meanwhile does not read one twice.
-    busy: Mutex<HashSet<String>>,
+    /// Files being read now, and whether another turn ended meanwhile (the reader then reads once more).
+    busy: Mutex<std::collections::HashMap<String, bool>>,
 }
 
 fn epoch_hour(key: &str) -> Option<u64> {
@@ -147,12 +153,17 @@ fn tokens(t: &Totals) -> u64 {
 
 impl UsageLedger {
     pub fn open(path: Option<PathBuf>) -> UsageLedger {
-        let state = path
-            .as_deref()
-            .and_then(|p| std::fs::read(p).ok())
-            .and_then(|b| serde_json::from_slice::<State>(&b).map_err(|e| tracing::warn!("usage ledger not read, starting over: {e}")).ok())
-            .unwrap_or_default();
-        UsageLedger { path, state: Mutex::new(state), busy: Mutex::new(HashSet::new()) }
+        // The previous save when the file is damaged; a ledger that cannot be read at all is not overwritten by an empty one
+        // (`path` is then dropped: nothing is saved until the daemon starts again).
+        let (state, path) = match path.as_deref().map(crate::persist::load_state::<State>) {
+            None => (State::default(), None),
+            Some(Ok(state)) => (state.unwrap_or_default(), path),
+            Some(Err(e)) => {
+                tracing::warn!("usage ledger not read, and not written until the daemon starts again: {e}");
+                (State::default(), None)
+            }
+        };
+        UsageLedger { path, state: Mutex::new(state), busy: Mutex::new(std::collections::HashMap::new()) }
     }
 
     /// Writes the ledger, without the hours older than what is kept.
@@ -160,6 +171,9 @@ impl UsageLedger {
         let Some(path) = &self.path else { return };
         let bytes = {
             let mut s = self.state.lock();
+            if !std::mem::take(&mut s.dirty) {
+                return;
+            }
             let oldest = now / HOUR_MS - KEEP_HOURS.min(now / HOUR_MS);
             for t in s.files.values_mut() {
                 t.usage.buckets.retain(|k, _| epoch_hour(k).is_some_and(|h| h >= oldest));
@@ -190,20 +204,39 @@ impl UsageLedger {
 
     fn read_file(&self, agent: UsageAgent, file: &Path, session: &str, project: &str) -> bool {
         let key = file.to_string_lossy().into_owned();
-        if !self.busy.lock().insert(key.clone()) {
-            return false;
+        {
+            let mut busy = self.busy.lock();
+            if let Some(again) = busy.get_mut(&key) {
+                // Being read: its reader reads once more when it is done, so this turn's lines are not lost.
+                *again = true;
+                return false;
+            }
+            busy.insert(key.clone(), false);
         }
-        let prev = self.state.lock().files.get(&key).cloned();
-        let read = advance(agent, file, prev.as_ref().map(|t| &t.usage));
-        self.busy.lock().remove(&key);
-        let Some(usage) = read else { return false };
-        let changed = prev.as_ref().is_none_or(|p| p.usage.offset != usage.offset);
         let name = match agent {
             UsageAgent::Claude => "claude",
             UsageAgent::Codex => "codex",
             UsageAgent::Omp => "omp",
         };
-        self.state.lock().files.insert(key, Tracked { agent: name.into(), session: session.into(), project: project.into(), usage });
+        let mut changed = false;
+        loop {
+            let prev = self.state.lock().files.get(&key).cloned();
+            if let Some(usage) = advance(agent, file, prev.as_ref().map(|t| &t.usage)) {
+                if prev.as_ref().is_none_or(|p| p.usage.offset != usage.offset) {
+                    changed = true;
+                    let mut s = self.state.lock();
+                    s.files.insert(key.clone(), Tracked { agent: name.into(), session: session.into(), project: project.into(), usage });
+                    s.dirty = true;
+                }
+            }
+            let mut busy = self.busy.lock();
+            if busy.get(&key) == Some(&true) {
+                busy.insert(key.clone(), false);
+                continue;
+            }
+            busy.remove(&key);
+            break;
+        }
         changed
     }
 
@@ -265,9 +298,10 @@ impl UsageLedger {
 /// The window that holds `now` among `hours` (epoch hour → totals): windows start at the hour of the first use after the
 /// last window ended, and last [`WINDOW_MS`].
 pub fn window_of(hours: &BTreeMap<u64, Totals>, now: u64) -> Window {
-    let from = (now.saturating_sub(2 * WINDOW_MS)) / HOUR_MS;
+    // From the first hour kept: in continuous use every window follows the last, so where this one starts depends on the
+    // first (at most 35 days of hours).
     let mut start: Option<u64> = None;
-    for (&h, t) in hours.range(from..=now / HOUR_MS) {
+    for (&h, t) in hours.range(..=now / HOUR_MS) {
         if tokens(t) == 0 && t.cost == 0.0 {
             continue;
         }
@@ -349,8 +383,18 @@ fn advance(agent: UsageAgent, file: &Path, prev: Option<&FileUsage>) -> Option<F
     let meta = std::fs::metadata(file).ok()?;
     let len = meta.len();
     let mtime = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64);
+    // Where it stopped must still be the end of a line: a file written anew (shorter, or other lines) is counted afresh.
+    let at_line_end = |offset: u64| {
+        offset == 0
+            || std::fs::File::open(file).ok().and_then(|mut f| {
+                f.seek(SeekFrom::Start(offset - 1)).ok()?;
+                let mut b = [0u8; 1];
+                f.read_exact(&mut b).ok()?;
+                Some(b[0] == b'\n')
+            }) == Some(true)
+    };
     let mut usage = match prev {
-        Some(p) if p.offset <= len => p.clone(),
+        Some(p) if p.offset <= len && at_line_end(p.offset) => p.clone(),
         _ => FileUsage::empty(mtime, len),
     };
     if usage.offset == len {
@@ -401,6 +445,9 @@ mod tests {
         assert_eq!((w.start, w.tokens), (Some((base + 6) * H), 50));
         // Five quiet hours later: none.
         assert_eq!(window_of(&hours, (base + 12) * H), Window::default());
+        // In continuous use each window follows the last: hours 0..14 used make windows at 0, 5 and 10.
+        let busy = hours_from(&(0..14).map(|i| (base + i, 10, 0.1)).collect::<Vec<_>>());
+        assert_eq!(window_of(&busy, (base + 13) * H).start, Some((base + 10) * H));
     }
 
     #[test]
@@ -453,6 +500,10 @@ mod tests {
         assert_eq!(again.session_totals("s").tokens_out, 15);
         assert!(!again.read(UsageAgent::Claude, &file, "s", "p"));
         assert_eq!(again.projects(), vec!["p".to_string()]);
+        // Written anew (another conversation in the same file): counted afresh, not from the old offset.
+        std::fs::write(&file, format!("{}\n", line("n1", 3))).unwrap();
+        assert!(again.read(UsageAgent::Claude, &file, "s", "p"));
+        assert_eq!(again.session_totals("s").tokens_out, 3);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -465,6 +516,8 @@ mod tests {
         assert_eq!(find_transcript(UsageAgent::Claude, &dir, "abc-1", "D:\\Work\\app", None).as_deref(), Some(claude.as_path()));
         assert_eq!(find_transcript(UsageAgent::Claude, &dir, "abc-1", "elsewhere", None).as_deref(), Some(claude.as_path()), "by id in any folder");
         assert!(find_transcript(UsageAgent::Claude, &dir, "../x", "D:\\Work\\app", None).is_none());
+        let sneaky = format!("{}/projects/../abc-1.jsonl", dir.display());
+        assert_eq!(find_transcript(UsageAgent::Claude, &dir, "abc-1", "D:\\Work\\app", Some(&sneaky)).as_deref(), Some(claude.as_path()), "a path with .. is not taken");
         // A hook's path outside the config home is not taken.
         assert_eq!(find_transcript(UsageAgent::Claude, &dir, "abc-1", "D:\\Work\\app", Some("C:/elsewhere/abc-1.jsonl")).as_deref(), Some(claude.as_path()));
         let codex = dir.join("sessions").join("2026").join("11").join("28").join("rollout-2026-11-28T10-00-00-0193f1c2-aaaa-7bbb-8ccc-000000000001.jsonl");

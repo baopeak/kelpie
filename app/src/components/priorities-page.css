@@ -73,3 +73,54 @@
   align-items: center;
   gap: 4px 10px;
 }
+
+.orch-machine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin: 4px 0 10px;
+  font-size: 12px;
+}
+
+.orch-gauge {
+  padding: 1px 7px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.orch-gauge.g-busy,
+.orch-meter.g-busy {
+  color: var(--warn, #c98a00);
+}
+
+.orch-gauge.g-saturated,
+.orch-meter.g-saturated {
+  color: var(--danger, #d64545);
+}
+
+.orch-section {
+  margin: 0 0 10px;
+}
+
+.orch-section h3 {
+  margin: 0 0 4px;
+  font-size: 12px;
+}
+
+.orch-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  font-size: 12px;
+  padding: 2px 0;
+}
+
+.orch-session {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font-size: 12px;
+}
