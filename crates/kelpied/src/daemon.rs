@@ -186,6 +186,12 @@ impl Entry {
             Entry::Chat(c) => c.kill(),
         }
     }
+    fn focused(&self) -> bool {
+        match self {
+            Entry::Term(s) => s.focused(),
+            Entry::Chat(c) => c.focused(),
+        }
+    }
     /// The process the session runs and its job (see `procs`); `None` once it has ended.
     fn proc_root(&self) -> Option<crate::procs::Root> {
         match self {

@@ -51,6 +51,8 @@ export interface Priorities {
     sessions: Record<string, SessionPolicy>;
     max_agents: number;
     max_agents_per_project: number | null;
+    /** Per tier, what Kelpie may do to its work when resources run short. */
+    switches?: Record<Tier, { rewrite: boolean; demote: boolean; park: boolean }>;
   };
   effective: Record<string, Effective>;
   boosted: string[];
@@ -75,6 +77,9 @@ export const setSessionPriority = (id: string, change: { tier?: Tier | "project"
   daemon<Priorities>("session.priority.set", { id, ...change });
 export const setProjectPolicy = (id: string, change: { tier?: Tier; rank?: number; reserve?: Reserve | null }) =>
   daemon<Priorities>("policy.resources.set", { projects: { [id]: change } });
+export type TierSwitch = "rewrite" | "demote" | "park";
+/** Turns one of a tier's switches on or off (the daemon merges it into the others). */
+export const setTierSwitch = (tier: Tier, name: TierSwitch, on: boolean) => daemon<Priorities>("policy.resources.set", { switches: { [tier]: { [name]: on } } });
 /** Puts the projects of `tier` in this order, the top first (dragging in the Priorities page). */
 export const orderTier = (tier: Tier, ids: string[]) => daemon<Priorities>("policy.resources.set", { order: { tier, ids } });
 

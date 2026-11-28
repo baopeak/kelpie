@@ -642,6 +642,10 @@ function createAppStore() {
       case "notify.event":
         onNotifyEvent(p as NotifyEvent);
         break;
+      case "resources.pressure":
+        // Read by lib/resource-pressure.ts (the store must not import it: it imports the store).
+        window.dispatchEvent(new CustomEvent("kelpie:pressure", { detail: p }));
+        break;
       case "page.open":
         // Read by lib/agent-web-pages.ts (the store must not import it: it imports the store).
         window.dispatchEvent(new CustomEvent("kelpie:open-page", { detail: p }));

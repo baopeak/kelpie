@@ -298,6 +298,15 @@ are a Rust or web build, a test suite, a package install, a Docker build, video 
 - Kelpie learns what each command takes in each project, so the second run of a build is judged on what the first
   really used.
 
+**When the computer is short of CPU or memory**, the builds and tests of lower-ranked sessions give way.
+- Background projects' builds and tests are given way first. If it lasts 30 seconds, normal projects' are given way too.
+  They get their priority back as soon as it eases.
+- Kelpie never touches the agents themselves, critical projects, or boosted, reserved or on-screen sessions.
+- Nothing is stopped: on Windows the process gets a lower processor and memory priority.
+- Activity says what ran short and who uses it most.
+- If memory stays short for 30 seconds, idle background agents are put to sleep, and they resume when you open them. You
+  can turn this off for the background tier on the Priorities page.
+
 ### Context, tokens and cost
 
 Each Claude Code, Codex and OMP session shows a small **context ring** on its sidebar row, pane

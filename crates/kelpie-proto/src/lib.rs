@@ -137,7 +137,9 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// 30m|1h|2h|turn|off, replace?, reserve?|null}` answer the same, refuse a third boost (naming the two) unless `replace` names one, and refuse
 /// reservations that together would leave the system less than its share; the `policy.resources.changed` event carries the same. The user's
 /// only. An older daemon has none of it, so a client shows priorities only at 52.
-pub const API_LEVEL: u32 = 52;
+/// 53: the contention ladder: the `resources.pressure` event `{cpu, ram, disk, space, gpu, demoted}` says which resources are saturated and how
+/// many processes are demoted, sent when either changes. An older daemon sends none, so the window's Activity card waits for 53.
+pub const API_LEVEL: u32 = 53;
 /// Raised by a release that fixes a security problem in the daemon. Updates keep the previous
 /// daemon running with its sessions; an app whose level is higher keeps asking the user to switch
 /// (it never stops sessions by itself). Daemons that predate it report none: level 1.

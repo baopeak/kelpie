@@ -47,6 +47,7 @@ import { openChatFile } from "./chat-open-file";
 import { sessionFiles } from "./path-menu";
 import { isLocalUrl, openBrowser } from "../lib/browser";
 import "../lib/agent-web-pages";
+import "../lib/resource-pressure";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { daemonPalette, findTerminalTheme, setCustomThemes } from "../lib/terminal-themes";
 import { checkThemes } from "../lib/theme-io";

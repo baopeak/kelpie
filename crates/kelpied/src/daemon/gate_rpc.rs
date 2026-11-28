@@ -118,12 +118,7 @@ impl Daemon {
             }
             let effective = self.effective_priority(&session);
             let (weight, critical, tier) = effective.as_ref().map_or((2.0, false, crate::resource_policy::Tier::Normal), |e| (e.weight, e.boosted || e.tier == crate::resource_policy::Tier::Critical, e.tier));
-            let switches = self.priorities.lock().file.switches.clone();
-            let tier_rewrites = match tier {
-                crate::resource_policy::Tier::Critical => switches.critical.rewrite,
-                crate::resource_policy::Tier::Normal => switches.normal.rewrite,
-                crate::resource_policy::Tier::Background => switches.background.rewrite,
-            };
+            let tier_rewrites = self.priorities.lock().file.switches.of(tier).rewrite;
             let ask = Ask { fingerprint: &f, profile, learned: learned.as_ref(), weight, critical, may_rewrite: mode_rewrites && tier_rewrites && rewritable };
             let mut machine = self.gate_machine(&owners);
             // Decided and granted under one lock, so two asks in the same moment cannot both take the same room.

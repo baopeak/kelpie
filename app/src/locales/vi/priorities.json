@@ -40,5 +40,20 @@
   "Two sessions are boosted already: {a} and {b}. End the boost of {a} and boost {name} instead?": "Đã có hai phiên được ưu tiên tạm thời: {a} và {b}. Dừng ưu tiên của {a} để ưu tiên {name} thay vào?",
   "Not boosted.": "Chưa ưu tiên được.",
   "<1 min": "<1 phút",
-  "{h} h {m} min": "{h} giờ {m} phút"
+  "{h} h {m} min": "{h} giờ {m} phút",
+  "{n} cores": "{n} lõi",
+  "The processor is saturated": "Bộ xử lý đang quá tải",
+  "Memory is running out": "Bộ nhớ sắp cạn",
+  "Disk space is running out": "Ổ đĩa sắp hết chỗ trống",
+  "Using it most: {list}": "Dùng nhiều nhất: {list}",
+  "{n} builds or tests of lower-ranked sessions get less priority until it eases.": "{n} lệnh build hoặc test của các phiên xếp hạng thấp hơn đang được hạ ưu tiên cho đến khi tải giảm.",
+  "Heavy disk writers wait their turn; free some space to let them run.": "Các lệnh ghi đĩa nặng sẽ chờ đến lượt, bạn hãy giải phóng bớt dung lượng để chúng chạy tiếp.",
+  "1 idle background agent was put to sleep to free memory; it resumes when you open it.": "Một agent nền đang rảnh đã được cho ngủ để giải phóng bộ nhớ, và nó sẽ chạy lại khi bạn mở nó.",
+  "{n} idle background agents were put to sleep to free memory; they resume when you open them.": "{n} agent nền đang rảnh đã được cho ngủ để giải phóng bộ nhớ, và chúng sẽ chạy lại khi bạn mở chúng.",
+  "Fewer parallel jobs": "Giảm số luồng song song",
+  "A heavy command runs with fewer jobs when the computer has no room for more.": "Lệnh nặng sẽ chạy với ít luồng hơn khi máy không còn đủ chỗ cho nhiều luồng.",
+  "Give way when short": "Nhường khi thiếu tài nguyên",
+  "Builds and tests get a lower processor and memory priority while either is saturated.": "Các lệnh build và test được hạ ưu tiên bộ xử lý và bộ nhớ trong lúc một trong hai bị quá tải.",
+  "Sleep when memory is short": "Cho ngủ khi thiếu bộ nhớ",
+  "Idle agents are put to sleep when memory stays short; they resume when you open them.": "Các agent đang rảnh sẽ được cho ngủ khi bộ nhớ thiếu kéo dài, và chúng chạy lại khi bạn mở chúng."
 }

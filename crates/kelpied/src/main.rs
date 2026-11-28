@@ -47,6 +47,7 @@ mod owed;
 mod peer_identity;
 mod persist;
 mod ports;
+mod pressure;
 mod proc_tree;
 mod procs;
 mod resource_policy;

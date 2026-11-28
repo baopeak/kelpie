@@ -327,6 +327,9 @@ pub struct TreeUsage {
     pub id: String,
     /// The session's own process first when it runs, then everything in its tree and its job.
     pub procs: Vec<Proc>,
+    /// Its own program among them: the root, and in an agent session the agent and what it runs directly (see
+    /// [`keep_set`]). Empty when the root is not running: then nothing of it is the contention ladder's to act on.
+    pub keep: HashSet<u32>,
 }
 
 /// Reads the table of processes for the resource sampler. It has a reader of its own (its CPU use is measured since its own
@@ -353,7 +356,12 @@ impl Sampler {
                         pids.push(pid);
                     }
                 }
-                TreeUsage { id: t.id.clone(), procs: pids.iter().filter_map(|pid| table.get(pid).cloned()).collect() }
+                let procs: Vec<Proc> = pids.iter().filter_map(|pid| table.get(pid).cloned()).collect();
+                let keep = match root.and_then(|r| procs.iter().find(|p| p.pid == r)) {
+                    Some(r) => keep_set(Some(r), &procs, t.agent.as_deref()),
+                    None => HashSet::new(),
+                };
+                TreeUsage { id: t.id.clone(), procs, keep }
             })
             .collect();
         (table.into_values().collect(), trees)
