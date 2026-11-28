@@ -102,6 +102,100 @@ pub struct ProjectPolicy {
     /// Place inside its tier: 0 is the top.
     pub rank: u32,
     pub reserve: Option<Reserve>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub budget: Option<Budget>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pair: Option<Pair>,
+}
+
+/// What a project's agents may spend: per local day and per 5-hour window (the agents' own usage windows), as an estimate at
+/// API prices (`usd`) or in tokens. Unset: no limit. See `usage_ledger` for how it is counted and what happens at the limit.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Budget {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub day_usd: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub day_tokens: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window_usd: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window_tokens: Option<u64>,
+}
+
+impl Budget {
+    pub fn is_empty(&self) -> bool {
+        self.day_usd.is_none() && self.day_tokens.is_none() && self.window_usd.is_none() && self.window_tokens.is_none()
+    }
+
+    pub fn check(&self) -> Result<(), String> {
+        for usd in [self.day_usd, self.window_usd].into_iter().flatten() {
+            if !(usd.is_finite() && usd > 0.0 && usd <= 100_000.0) {
+                return Err("a budget in dollars is above 0 and at most 100000".into());
+            }
+        }
+        for tokens in [self.day_tokens, self.window_tokens].into_iter().flatten() {
+            if tokens == 0 {
+                return Err("a budget in tokens is above 0".into());
+            }
+        }
+        Ok(())
+    }
+}
+
+/// One seat of a lead/sidekick pair: the agent and, when set, its model.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Seat {
+    pub agent: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+}
+
+/// A lead that plans and reviews, and a cheaper sidekick that implements (after Devin's Fusion): a sub-session opened with
+/// a `role` gets the seat's agent and model.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Pair {
+    pub lead: Seat,
+    pub sidekick: Seat,
+}
+
+/// What a sub-session or run task does, for the pair: `plan` and `review` are the lead's, `implement` the sidekick's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    Plan,
+    Implement,
+    Review,
+}
+
+impl Role {
+    pub fn parse(s: &str) -> Option<Role> {
+        match s {
+            "plan" => Some(Role::Plan),
+            "implement" => Some(Role::Implement),
+            "review" => Some(Role::Review),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Role::Plan => "plan",
+            Role::Implement => "implement",
+            Role::Review => "review",
+        }
+    }
+}
+
+impl Pair {
+    pub fn seat(&self, role: Role) -> &Seat {
+        match role {
+            Role::Implement => &self.sidekick,
+            Role::Plan | Role::Review => &self.lead,
+        }
+    }
 }
 
 /// How long a boost lasts.
@@ -192,6 +286,10 @@ pub struct File {
     pub max_agents: u32,
     pub max_agents_per_project: Option<u32>,
     pub switches: TierSwitches,
+    /// The model a sub-session or run task of each tier starts with, per agent, when it names none (`background` →
+    /// `{claude: "haiku"}`). Applied only when a session starts: a model changed mid-conversation re-reads it all.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub models: BTreeMap<Tier, BTreeMap<String, String>>,
 }
 
 /// What a session needs for its effective priority.
@@ -415,6 +513,26 @@ impl Policy {
             p.reserve = r.filter(|r| !r.is_empty());
         }
         Ok(())
+    }
+
+    /// Sets or clears a project's budget and pair (`None`: as it is; `Some(None)`: cleared).
+    pub fn set_project_spend(&mut self, id: &str, budget: Option<Option<Budget>>, pair: Option<Option<Pair>>) -> Result<(), String> {
+        if !self.file.projects.contains_key(id) && self.file.sessions.len() + self.file.projects.len() >= MAX_ENTRIES {
+            return Err("too many sessions and projects have a priority of their own".into());
+        }
+        let p = self.file.projects.entry(id.to_string()).or_default();
+        if let Some(b) = budget {
+            p.budget = b.filter(|b| !b.is_empty());
+        }
+        if let Some(pair) = pair {
+            p.pair = pair;
+        }
+        Ok(())
+    }
+
+    /// The model a new session of `agent` in a tier starts with when it names none.
+    pub fn tier_model(&self, tier: Tier, agent: &str) -> Option<String> {
+        self.file.models.get(&tier).and_then(|m| m.get(agent)).cloned()
     }
 
     /// Puts the projects of one tier in this order (the top first), keeping the others' ranks.

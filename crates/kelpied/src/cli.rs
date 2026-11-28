@@ -456,23 +456,30 @@ fn parse_sub(args: &[String]) -> Result<(&'static str, Value, bool)> {
     let number = |v: Option<String>, flag: &str| v.map(|n| n.parse::<u64>().map_err(|_| anyhow!("{flag} takes a whole number"))).transpose();
     let parsed = match sub.as_str() {
         "spawn" => {
-            let text = "spawn [--name N] [--cwd DIR] [--worktree] [--model M] <agent> \"<task>\"";
-            let (lead, task, mut opts) = text_command(&mut args, 1, &["--name", "--cwd", "--model"], &["--worktree", "--json"])?;
+            let text = "spawn [--name N] [--cwd DIR] [--worktree] [--model M] [--role plan|implement|review] <agent|-> \"<task>\"";
+            let (lead, task, mut opts) = text_command(&mut args, 1, &["--name", "--cwd", "--model", "--role"], &["--worktree", "--json"])?;
             json_out |= opts.remove("json").is_some();
             if lead.is_empty() || task.is_empty() {
                 return Err(usage(text));
             }
-            opts.insert("agent".into(), json!(lead[0]));
+            // `-`: the agent of the pair's seat for `--role`.
+            if lead[0] != "-" {
+                opts.insert("agent".into(), json!(lead[0]));
+            }
             opts.insert("task".into(), json!(task));
             ("kelpie_spawn", Value::Object(opts))
         }
         "send" => {
-            let (lead, text, mut opts) = text_command(&mut args, 1, &[], &["--json"])?;
+            let (lead, text, mut opts) = text_command(&mut args, 1, &[], &["--json", "--now"])?;
             json_out |= opts.remove("json").is_some();
             if lead.is_empty() || text.is_empty() {
-                return Err(usage("send <session> <text…>"));
+                return Err(usage("send [--now] <session> <text…>"));
             }
-            ("kelpie_message", json!({"to": lead[0], "text": text}))
+            let mut params = json!({"to": lead[0], "text": text});
+            if opts.remove("now").is_some() {
+                params["now"] = json!(true);
+            }
+            ("kelpie_message", params)
         }
         "report" => {
             let (lead, summary, mut opts) = text_command(&mut args, 1, &["--owes"], &["--json"])?;
@@ -729,6 +736,8 @@ mod tests {
         assert_eq!(parse("list").unwrap().1, json!({"scope": "children"}));
         assert_eq!(parse("list --all").unwrap().1, json!({"scope": "all"}));
         assert_eq!(parse("send 3 please rebase now").unwrap(), ("kelpie_message", json!({"to": "3", "text": "please rebase now"}), false));
+        assert_eq!(parse("send --now 3 rebase").unwrap().1, json!({"to": "3", "text": "rebase", "now": true}));
+        assert_eq!(parse("spawn --role implement - write the parser").unwrap().1, json!({"role": "implement", "task": "write the parser"}), "the pair's sidekick");
         assert_eq!(parse("read api --lines 40").unwrap().1, json!({"session": "api", "lines": 40}));
         assert_eq!(parse("wait a b --timeout-s 90").unwrap().1, json!({"sessions": ["a", "b"], "timeout_s": 90}));
         assert_eq!(parse("wait").unwrap().1, json!({"sessions": [], "timeout_s": null}));

@@ -331,6 +331,32 @@ Settings → Usage & Resources has an optional **cost cap per session** (US doll
 session over it (all its conversations together) gets a red cost chip and an Activity entry, and can
 optionally be interrupted with Esc.
 
+**Budgets per project** (the Priorities page, "Budget…" on a project) cap what a project's agents spend, in dollars per day
+and per 5-hour window. The window starts at the first use after a quiet one, as the agents' own usage windows do.
+- The numbers come from the daemon, which reads each Claude Code and Codex conversation when a turn ends, so they count
+  with the window closed too. They are estimates at API prices.
+- At 80 % Activity says so.
+- When the window's pace would spend its budget before the window ends, Activity says at what time.
+- Once a budget is spent, or would be at this pace, the project's background work waits: its queued run tasks wait, and its
+  clock automations are skipped with the reason.
+- A spent budget also refuses the project's new sub-sessions. A session that is working is never stopped.
+
+**Lead and sidekick** (after Devin's Fusion): give a project a pair on the Priorities page ("Pair…"), a lead agent and
+model that plans and reviews, and a cheaper sidekick that implements.
+- An agent that opens a sub-session with the role "implement" gets the sidekick; "plan" and "review" get the lead.
+- The New run page has a **Plan → Implement → Review** template. A failed review sends its findings back to the sidekick
+  once; after that, it is yours to decide.
+- Kelpie records what each seat cost per task done, and `kelpie_agents` shows it.
+
+**A model per tier** ("Model for new sub-sessions…" under a tier) sets the model a sub-session or run task of that tier
+starts with when it names none, for example a smaller model for background projects. A running conversation keeps its
+model.
+
+**Messages and the prompt cache:** an agent keeps its conversation cached for a while (Claude Code an hour, others five
+minutes). A message from another session to an agent idle longer than that waits until that agent next works, so it
+does not re-read its whole conversation just for the message. A sub-session's report to the session that opened it never
+waits, and a critical or boosted sender's message does not either. The sender can also insist (`now`).
+
 ### Turns and undo
 
 Settings -> Agents -> **Turn snapshots** (off by default; it costs a few hundred milliseconds per turn on a

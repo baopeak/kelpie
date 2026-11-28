@@ -19,10 +19,26 @@ export interface Reserve {
   vram_mb: number;
 }
 
+/** What a project may spend (daemon API 54): an estimate at API prices per local day and per 5-hour window, or tokens. */
+export interface Budget {
+  day_usd?: number;
+  day_tokens?: number;
+  window_usd?: number;
+  window_tokens?: number;
+}
+
+/** A lead that plans and reviews and a cheaper sidekick that implements: a sub-session opened for a role gets its seat. */
+export interface Pair {
+  lead: { agent: string; model?: string };
+  sidekick: { agent: string; model?: string };
+}
+
 export interface ProjectPolicy {
   tier: Tier;
   rank: number;
   reserve?: Reserve | null;
+  budget?: Budget | null;
+  pair?: Pair | null;
 }
 
 export interface SessionPolicy {
@@ -53,6 +69,8 @@ export interface Priorities {
     max_agents_per_project: number | null;
     /** Per tier, what Kelpie may do to its work when resources run short. */
     switches?: Record<Tier, { rewrite: boolean; demote: boolean; park: boolean }>;
+    /** Per tier and agent, the model new sub-sessions and run tasks start with when they name none. */
+    models?: Partial<Record<Tier, Record<string, string>>>;
   };
   effective: Record<string, Effective>;
   boosted: string[];
@@ -75,8 +93,10 @@ export function applyPriorities(p: Priorities | null) {
 export const loadPriorities = () => daemon<Priorities>("policy.resources.get");
 export const setSessionPriority = (id: string, change: { tier?: Tier | "project"; boost?: BoostLength | "off"; replace?: string; reserve?: Reserve | null }) =>
   daemon<Priorities>("session.priority.set", { id, ...change });
-export const setProjectPolicy = (id: string, change: { tier?: Tier; rank?: number; reserve?: Reserve | null }) =>
+export const setProjectPolicy = (id: string, change: { tier?: Tier; rank?: number; reserve?: Reserve | null; budget?: Budget | null; pair?: Pair | null }) =>
   daemon<Priorities>("policy.resources.set", { projects: { [id]: change } });
+/** The model a tier's new sub-sessions of `agent` start with (null: the agent's own). */
+export const setTierModel = (tier: Tier, agent: string, model: string | null) => daemon<Priorities>("policy.resources.set", { models: { [tier]: { [agent]: model } } });
 export type TierSwitch = "rewrite" | "demote" | "park";
 /** Turns one of a tier's switches on or off (the daemon merges it into the others). */
 export const setTierSwitch = (tier: Tier, name: TierSwitch, on: boolean) => daemon<Priorities>("policy.resources.set", { switches: { [tier]: { [name]: on } } });

@@ -399,6 +399,8 @@ struct Inbox {
     recent: Vec<(String, String, Instant)>,
     /// When each sender last added mail, for [`MAX_MAILS_PER_MINUTE`].
     rate: HashMap<String, VecDeque<Instant>>,
+    /// Mails whose sender lets them wait until the recipient works again, rather than wake it with its cache gone cold.
+    may_wait: HashSet<u64>,
 }
 
 /// One delivery: all of it is committed (or none) with [`Mailboxes::commit`].
@@ -446,6 +448,21 @@ impl Mailboxes {
             inbox.dropped += 1;
         }
         Ok(Added::Queued)
+    }
+
+    /// The mail just added for `to` may wait until `to` works again (see [`Self::all_may_wait`]).
+    pub fn let_wait(&mut self, to: &str) {
+        if let Some(inbox) = self.boxes.get_mut(to) {
+            if let Some(id) = inbox.mails.back().map(|m| m.id) {
+                inbox.may_wait.insert(id);
+            }
+        }
+    }
+
+    /// Whether everything waiting for `to` may wait: a recipient idle past its agent's cache gets it once it has worked
+    /// again (the next turn reads the conversation anew anyway), unless something else for it may not wait.
+    pub fn all_may_wait(&self, to: &str) -> bool {
+        self.boxes.get(to).is_some_and(|b| !b.mails.is_empty() && b.mails.iter().all(|m| b.may_wait.contains(&m.id)))
     }
 
     /// Recipients that have mail: what the delivery tick looks at (nothing when nobody has any).
@@ -499,6 +516,7 @@ impl Mailboxes {
         if let Some(inbox) = self.boxes.get_mut(to) {
             inbox.mails.retain(|m| m.id > delivery.through);
             inbox.dropped = inbox.dropped.saturating_sub(delivery.dropped);
+            inbox.may_wait.retain(|id| *id > delivery.through);
         }
     }
 
@@ -909,6 +927,8 @@ pub struct Subs {
     pub stats: crate::sub_stats::SubStats,
     /// When the daemon first saw each sub-session work: its time is counted from here, so downtime is not.
     pub births: Mutex<HashMap<String, Instant>>,
+    /// What each sub-session was opened as: its role in a pair and the model asked for (for `sub_stats`).
+    pub seats: Mutex<HashMap<String, (Option<String>, Option<String>)>>,
     /// Sessions the user allowed to open sub-sessions without asking again (until the daemon restarts).
     granted: Mutex<HashSet<String>>,
     /// Spawns approved and under way, per caller: they count against the caps before the session exists.
@@ -946,6 +966,7 @@ impl Subs {
             watch: Mutex::new(ChildWatch::default()),
             stats: Default::default(),
             births: Mutex::new(HashMap::new()),
+            seats: Mutex::new(HashMap::new()),
             granted: Mutex::new(HashSet::new()),
             slots: Mutex::new(HashMap::new()),
             handovers: Mutex::new(HashMap::new()),
@@ -1005,6 +1026,10 @@ impl Subs {
         if let Some(born) = births.remove(from) {
             births.insert(to.to_string(), born);
         }
+        let mut seats = self.seats.lock();
+        if let Some(seat) = seats.remove(from) {
+            seats.insert(to.to_string(), seat);
+        }
     }
 
     /// The app is about to stop `session` to continue its conversation in the other view (`on`), or says it did not happen.
@@ -1034,6 +1059,7 @@ impl Subs {
         self.watch.lock().forget(session);
         self.granted.lock().remove(session);
         self.births.lock().remove(session);
+        self.seats.lock().remove(session);
         self.handovers.lock().remove(session);
         self.pending.lock().forget_session(session)
     }

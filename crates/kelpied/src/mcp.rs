@@ -345,14 +345,15 @@ pub fn tool_list() -> Vec<Value> {
             "kelpie_spawn",
             "Open a sub-session: a new agent session in this project's Kelpie, started with your task. It works on its own and its report comes back to you as a new message once you are idle, so after spawning end your turn unless you have other work. The user may be asked to allow it. The child never gets more permission than you have. Refused with the reason when a limit is reached.",
             json!({
-                "agent": {"type": "string", "description": "An id from kelpie_agents, e.g. claude, codex, gemini."},
+                "agent": {"type": "string", "description": "An id from kelpie_agents, e.g. claude, codex, gemini. May be left out with `role` when the project has a lead/sidekick pair (kelpie_agents says so)."},
+                "role": {"type": "string", "enum": ["plan", "implement", "review"], "description": "Its part in the project's lead/sidekick pair: implement opens the cheaper sidekick, plan and review the lead. Without `agent` or `model`, the pair's are used."},
                 "task": {"type": "string", "description": "A self-contained task: the goal, what done means with the evidence to give (tests run, files changed), and the paths it may write. The child sees none of your conversation."},
                 "name": {"type": "string", "description": "A short name for the session's row. Default: the first line of the task."},
                 "cwd": {"type": "string", "description": "Project folder; default is yours. Relative paths are relative to yours."},
                 "worktree": {"type": "boolean", "description": "Give it its own git worktree and branch, for children that write code in parallel with others. Closing never removes the worktree."},
-                "model": {"type": "string", "description": "The agent's model name; the only launch option you can choose."},
+                "model": {"type": "string", "description": "The agent's model name; the only launch option you can choose. Default: the pair's for the role, else what the user set for the project's tier, else the agent's own."},
             }),
-            &["agent", "task"],
+            &["task"],
             false,
         ),
         tool(
@@ -368,6 +369,7 @@ pub fn tool_list() -> Vec<Value> {
             json!({
                 "to": {"type": "string", "description": "A handle (number), id or name from kelpie_sessions."},
                 "text": {"type": "string", "description": "What to tell it."},
+                "now": {"type": "boolean", "description": "Deliver even if that session has been idle past its prompt cache (an hour for Claude, five minutes for others): it then re-reads its whole conversation at full price. Default: such a message waits until that session next works."},
             }),
             &["to", "text"],
             false,
@@ -564,6 +566,8 @@ fn str_of<'a>(v: &'a Value, key: &str) -> &'a str {
 
 async fn agents<B: Backend>(b: &mut B) -> Result<ToolOut, String> {
     let presets = ask(b, "agent.presets", json!({})).await?;
+    // An older daemon has no pairs: nothing to say then.
+    let pair = ask(b, "sub.pair", json!({})).await.ok().map(|r| r["pair"].clone()).filter(|p| p.is_object());
     let rows: Vec<Value> = presets
         .as_array()
         .into_iter()
@@ -577,10 +581,23 @@ async fn agents<B: Backend>(b: &mut B) -> Result<ToolOut, String> {
                 "judged": o["judged"].as_u64().unwrap_or(0),
                 "done_share": o.get("done_share").cloned().unwrap_or(Value::Null),
                 "median_minutes": o.get("median_minutes").cloned().unwrap_or(Value::Null),
+                "usd_per_done": o.get("usd_per_done").cloned().unwrap_or(Value::Null),
             })
         })
         .collect();
-    Ok(ToolOut::ok(agents_text(&rows), json!({"agents": rows})))
+    let mut text = agents_text(&rows);
+    if let Some(pair) = &pair {
+        let seat = |s: &Value| match s["model"].as_str() {
+            Some(m) => format!("{} ({m})", str_of(s, "agent")),
+            None => str_of(s, "agent").to_string(),
+        };
+        text.push_str(&format!(
+            "\nThis project has a lead/sidekick pair: lead {}, sidekick {}. Hand mechanical implementation to a sub-session with role \"implement\" (it opens the sidekick), give it a brief, not your conversation, and review its diff yourself.",
+            seat(&pair["lead"]),
+            seat(&pair["sidekick"])
+        ));
+    }
+    Ok(ToolOut::ok(text, json!({"agents": rows, "pair": pair})))
 }
 
 fn agents_text(rows: &[Value]) -> String {
@@ -594,7 +611,8 @@ fn agents_text(rows: &[Value]) -> String {
             n => {
                 let share = r["done_share"].as_f64().map_or("no verdict yet".to_string(), |s| format!("{:.0}% of {} judged done", s * 100.0, r["judged"]));
                 let time = r["median_minutes"].as_f64().map_or(String::new(), |m| format!(", median {m} min"));
-                format!("{n} finished, {share}{time}")
+                let cost = r["usd_per_done"].as_f64().map_or(String::new(), |u| format!(", about ${u:.2} per task done"));
+                format!("{n} finished, {share}{time}{cost}")
             }
         };
         lines.push(format!("- {} - {}: {record}", str_of(r, "id"), str_of(r, "label")));
@@ -603,8 +621,8 @@ fn agents_text(rows: &[Value]) -> String {
 }
 
 async fn spawn<B: Backend>(b: &mut B, args: &Value) -> Result<ToolOut, String> {
-    let mut params = json!({"agent": req_str(args, "agent")?, "task": req_str(args, "task")?});
-    for key in ["name", "cwd", "model"] {
+    let mut params = json!({"task": req_str(args, "task")?});
+    for key in ["agent", "role", "name", "cwd", "model"] {
         if let Some(v) = opt_str(args, key)? {
             params[key] = json!(v);
         }
@@ -681,9 +699,19 @@ async fn resolve<B: Backend>(b: &mut B, target: &str) -> Result<Value, String> {
 }
 
 async fn message<B: Backend>(b: &mut B, args: &Value) -> Result<ToolOut, String> {
-    let r = ask(b, "sub.message", json!({"to": req_session(args, "to")?, "text": req_str(args, "text")?})).await?;
+    let mut params = json!({"to": req_session(args, "to")?, "text": req_str(args, "text")?});
+    if let Some(now) = opt_bool(args, "now")? {
+        params["now"] = json!(now);
+    }
+    let r = ask(b, "sub.message", params).await?;
     let to = &r["to"];
-    let text = if r["queued"].as_bool() == Some(true) {
+    let text = if r["held"].as_bool() == Some(true) {
+        format!(
+            "Queued for #{} {}, which has been idle past its prompt cache: it is delivered when that session next works, so it does not re-read its whole conversation for this. Send it again with now: true if it cannot wait.",
+            to["handle"],
+            str_of(to, "label")
+        )
+    } else if r["queued"].as_bool() == Some(true) {
         format!("Queued for #{} {}. It is delivered as a new turn when that session is idle.", to["handle"], str_of(to, "label"))
     } else {
         format!("Not queued: #{} {} already has this same message.", to["handle"], str_of(to, "label"))

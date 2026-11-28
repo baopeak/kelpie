@@ -7,7 +7,8 @@ import { kindInfo, launchableAgents } from "../lib/agents";
 import { relTimeShort } from "../lib/platform";
 import { errorText, formatRelative, t } from "../lib/i18n";
 import { LoadBar } from "./load-bar";
-import { STATUS_LABEL, broughtText, cancelRun, createRun, deleteRun, finishedTask, lanes, planTasks, runList, runsById, taskAction, type Run, type RunTask, type TaskDraft } from "../lib/runs";
+import { STATUS_LABEL, broughtText, cancelRun, createRun, deleteRun, finishedTask, lanes, pairTasks, planTasks, runList, runsById, taskAction, type Run, type RunTask, type TaskDraft } from "../lib/runs";
+import { priorities } from "../lib/priorities";
 import { Icon, KindGlyph } from "./icons";
 import { confirmDialog } from "../lib/confirm-dialog";
 
@@ -182,7 +183,11 @@ function RunEditor(props: { onDone: (id?: string) => void }) {
       const run = await createRun({
         name: name().trim(), objective: objective().trim(), cwd: project()!.path, project_id: project()!.id, idle_done_secs: idle(),
         // Each task runs with its agent profile's flags and the active account.
-        tasks: tasks().map((t) => ({ ...t, ...store.profileLaunch(t.kind) })),
+        tasks: tasks().map((t) => {
+          const launch = store.profileLaunch(t.kind);
+          // A seat's model comes after the profile's flags.
+          return { ...t, ...launch, args: [...launch.args, ...(t.args ?? [])] };
+        }),
         // Only what the user approved in `.kelpie.yaml`; nothing for a repository whose file was not.
         ...(worktreeTasks() && bringing()?.plan.approved ? { materialize: { copy: bringing()!.plan.copy, link: bringing()!.plan.link } } : {}),
       });
@@ -216,6 +221,10 @@ function RunEditor(props: { onDone: (id?: string) => void }) {
           <Icon name="sparkle" size={13} /> {planning() ? t("Planning…") : t("Plan tasks with AI")}
         </button>
         <span class="muted-inline">{t("Splits the objective into tasks you can edit before starting.")}</span>
+        <button class="btn" title={t("The lead plans and reviews, a cheaper sidekick implements in its own worktree; a failed review goes back to the sidekick once. Set the pair on the Priorities page.")}
+          onClick={() => setTasks(pairTasks(objective(), priorities()?.policy.projects[projectId()]?.pair, firstAgent()))}>
+          {t("Plan → Implement → Review")}
+        </button>
       </div>
       <div class="run-editor-tasks">
         {/* Index, not For: editing a field replaces the task object, and the row (with the

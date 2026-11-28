@@ -228,26 +228,6 @@ fn cached_find(key: String, miss_ttl: Duration, search: impl FnOnce() -> Option<
     found
 }
 
-/// The newest file under `dir` (date folders descending) named `rollout-*<suffix>`.
-pub(crate) fn find_rollout(dir: &Path, suffix: &str, depth: u8) -> Option<PathBuf> {
-    if depth > 5 {
-        return None;
-    }
-    let mut entries: Vec<_> = std::fs::read_dir(dir).ok()?.filter_map(|e| e.ok()).collect();
-    entries.sort_by_key(|e| std::cmp::Reverse(e.file_name()));
-    for e in entries {
-        let path = e.path();
-        if e.file_type().is_ok_and(|t| t.is_dir()) {
-            if let Some(found) = find_rollout(&path, suffix, depth + 1) {
-                return Some(found);
-            }
-        } else if path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("rollout-") && n.ends_with(suffix)) {
-            return Some(path);
-        }
-    }
-    None
-}
-
 /// Separators unified, trailing ones dropped, lower case on Windows: paths compared as text.
 fn path_key(p: &str) -> String {
     let flat = p.replace('\\', "/");
@@ -276,31 +256,7 @@ fn claude_hook_path(path: &str, id: &str, root: &Path) -> Option<PathBuf> {
     real.starts_with(inside).then(|| p.to_path_buf())
 }
 
-/// Days since 1970-01-01 → (year, month, day) (Howard Hinnant's civil-from-days).
-fn civil_from_days(z: i64) -> (i64, i64, i64) {
-    let z = z + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    (yoe + era * 400 + i64::from(m <= 2), m, d)
-}
-
-/// Codex thread ids are UUIDv7: the first 48 bits are the creation time. The rollout sits in the
-/// day folder of that time (the folder uses local time: a day either side is looked at too), so
-/// a few stats find it without walking the whole tree.
-pub(crate) fn find_rollout_by_date(root: &Path, id: &str, suffix: &str) -> Option<PathBuf> {
-    let ms = u64::from_str_radix(id.replace('-', "").get(..12)?, 16).ok()?;
-    let day = (ms / 86_400_000) as i64;
-    [day, day - 1, day + 1].into_iter().find_map(|d| {
-        let (y, m, dd) = civil_from_days(d);
-        let folder = root.join("sessions").join(format!("{y:04}")).join(format!("{m:02}")).join(format!("{dd:02}"));
-        std::fs::read_dir(folder).ok()?.filter_map(|e| e.ok()).map(|e| e.path()).find(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("rollout-") && n.ends_with(suffix)))
-    })
-}
+pub(crate) use kelpie_proto::usage::{find_rollout, find_rollout_by_date};
 
 /// The transcript of conversation `id` under an agent's `root` (Claude / Codex: the config home;
 /// OMP: its sessions folder). `None` when there is none yet.
@@ -590,15 +546,15 @@ mod tests {
         let ms: u64 = 1_792_806_368_000;
         let hex = format!("{ms:012x}");
         let id = format!("{}-{}-7012-b903-fbdc6330f661", &hex[..8], &hex[8..]);
-        let (y, m, d) = civil_from_days((ms / 86_400_000) as i64);
+        let (y, m, d) = kelpie_proto::usage::civil_from_days((ms / 86_400_000) as i64);
         let root = temp_dir("codex-date");
         let day = root.join("sessions").join(format!("{y:04}/{m:02}/{d:02}"));
         std::fs::create_dir_all(&day).unwrap();
         let file = day.join(format!("rollout-x-{id}.jsonl"));
         std::fs::write(&file, lines(&[CODEX_T1])).unwrap();
         assert_eq!(find_rollout_by_date(&root, &id, &format!("-{id}.jsonl")), Some(file));
-        assert_eq!(civil_from_days(20_750), (2026, 10, 24));
-        assert_eq!(civil_from_days(0), (1970, 1, 1));
+        assert_eq!(kelpie_proto::usage::civil_from_days(20_750), (2026, 10, 24));
+        assert_eq!(kelpie_proto::usage::civil_from_days(0), (1970, 1, 1));
         std::fs::remove_dir_all(&root).ok();
     }
 }

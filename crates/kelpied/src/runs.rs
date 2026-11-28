@@ -74,6 +74,13 @@ pub struct Task {
     /// Run on a saved SSH host, in a folder there, instead of on this computer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host: Option<TaskHost>,
+    /// The task this one reviews (a lead reviewing its sidekick's work): when this review fails, its findings go back to that
+    /// task once, which runs again with them, and then this review again. A second failure is the person's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reviews: Option<String>,
+    /// The findings were sent back once already.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub revised: bool,
     #[serde(default = "pending")]
     pub status: TaskStatus,
     #[serde(default)]
@@ -193,6 +200,43 @@ pub struct Run {
     pub idle_done_secs: u64,
 }
 
+/// The longest review findings added to the prompt of the task they send back.
+const MAX_FINDINGS: usize = 4000;
+
+/// A review that failed for the first time sends its findings back to the task it reviews, when that task is done: the task
+/// runs again with them added to its prompt, and the review waits for it again.
+fn send_back_review(run: &mut Run, now: u64) {
+    let failed: Vec<(usize, String, String)> = run
+        .tasks
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| t.status == TaskStatus::Failed && !t.revised)
+        .filter_map(|(i, t)| Some((i, t.reviews.clone()?, t.summary.clone().or_else(|| t.error.clone()).unwrap_or_default())))
+        .collect();
+    for (review, target, findings) in failed {
+        let Some(work) = run.tasks.iter().position(|t| t.id == target && t.status == TaskStatus::Done) else { continue };
+        let findings: String = findings.chars().take(MAX_FINDINGS).collect();
+        let t = &mut run.tasks[work];
+        t.prompt.push_str(&format!("\n\nA review of this work found problems. Fix them, then report again:\n{findings}"));
+        reset(t);
+        let r = &mut run.tasks[review];
+        reset(r);
+        r.revised = true;
+        let _ = now;
+    }
+}
+
+/// A task back to waiting, as a retry leaves it (its folder and branch stay: it goes on where it was).
+fn reset(t: &mut Task) {
+    t.status = TaskStatus::Pending;
+    t.session_id = None;
+    t.error = None;
+    t.summary = None;
+    t.finished_at = 0;
+    t.worked = false;
+    t.approved = false;
+}
+
 fn default_idle() -> u64 {
     300
 }
@@ -305,6 +349,9 @@ pub struct NewTask {
     /// they can still start an ssh session of their own through `session.create`.
     #[serde(default)]
     pub host: Option<TaskHost>,
+    /// The task this one reviews; it must depend on it (see [`Task::reviews`]).
+    #[serde(default)]
+    pub reviews: Option<String>,
 }
 
 /// Validates ids and dependencies (known, no cycles) of a new run.
@@ -345,6 +392,8 @@ pub fn build_run(new: NewRun, id: String, now: u64) -> Result<Run> {
             approve: t.approve,
             worktree: t.worktree,
             host: t.host,
+            reviews: t.reviews.filter(|r| !r.is_empty()),
+            revised: false,
             status: TaskStatus::Pending,
             approved: false,
             waiting_since: 0,
@@ -369,6 +418,9 @@ pub fn build_run(new: NewRun, id: String, now: u64) -> Result<Run> {
             if d == &t.id {
                 bail!("task `{}` depends on itself", t.id);
             }
+        }
+        if let Some(r) = &t.reviews {
+            anyhow::ensure!(t.deps.contains(r), "task `{}` reviews `{r}`, so it must depend on it", t.id);
         }
     }
     if let Some(cycle) = find_cycle(&tasks) {
@@ -603,6 +655,7 @@ impl Runs {
                     }
                 }
             }
+            send_back_review(run, now);
             // Waiting tasks, until nothing changes: a failure skips its whole chain at once.
             loop {
                 let status_of: HashMap<String, TaskStatus> = run.tasks.iter().map(|t| (t.id.clone(), t.status)).collect();
@@ -720,7 +773,7 @@ mod tests {
     use super::*;
 
     fn new_task(id: &str, deps: &[&str]) -> NewTask {
-        NewTask { id: Some(id.into()), title: id.into(), prompt: format!("do {id}"), kind: None, args: vec![], env: BTreeMap::new(), deps: deps.iter().map(|s| s.to_string()).collect(), approve: false, worktree: false, host: None }
+        NewTask { id: Some(id.into()), title: id.into(), prompt: format!("do {id}"), kind: None, args: vec![], env: BTreeMap::new(), deps: deps.iter().map(|s| s.to_string()).collect(), approve: false, worktree: false, host: None, reviews: None }
     }
 
     fn run_of(tasks: Vec<NewTask>) -> Run {
@@ -873,6 +926,37 @@ mod tests {
 
     fn host() -> TaskHost {
         TaskHost { dest: "devbox".into(), port: Some(2222), config: Some("/cfg/ssh_config".into()), path: "/srv/app".into() }
+    }
+
+    #[test]
+    fn a_failed_review_sends_its_findings_back_once_then_it_is_the_persons() {
+        let mut runs = Runs { path: PathBuf::new(), list: vec![] };
+        let mut review = new_task("review", &["impl"]);
+        review.reviews = Some("impl".into());
+        runs.list.push(run_of(vec![new_task("impl", &[]), review]));
+        let r = &mut runs.list[0];
+        r.tasks[0].status = TaskStatus::Done;
+        r.tasks[1].status = TaskStatus::Failed;
+        r.tasks[1].summary = Some("1. the parser drops the last line".into());
+        runs.step(10, |_| None);
+        let r = &runs.list[0];
+        assert!(!r.tasks[0].status.finished() && r.tasks[1].status == TaskStatus::Pending, "the work runs again, the review waits for it");
+        assert!(r.tasks[0].prompt.contains("the parser drops the last line"));
+        assert!(r.tasks[1].revised);
+        // The second failure stays: the person decides.
+        let r = &mut runs.list[0];
+        r.tasks[0].status = TaskStatus::Done;
+        r.tasks[1].status = TaskStatus::Failed;
+        runs.step(20, |_| None);
+        assert_eq!(runs.list[0].tasks[1].status, TaskStatus::Failed);
+        assert_eq!(runs.list[0].tasks[0].prompt.matches("A review of this work found problems").count(), 1);
+    }
+
+    #[test]
+    fn a_review_must_depend_on_what_it_reviews() {
+        let mut review = new_task("review", &[]);
+        review.reviews = Some("impl".into());
+        assert!(build_run(NewRun { name: "R".into(), objective: "o".into(), cwd: ".".into(), project_id: None, tasks: vec![new_task("impl", &[]), review], idle_done_secs: None, materialize: None }, "r".into(), 0).unwrap_err().to_string().contains("must depend on it"));
     }
 
     fn hosted(id: &str) -> NewTask {

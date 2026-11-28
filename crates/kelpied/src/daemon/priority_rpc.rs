@@ -17,6 +17,30 @@ fn parse_reserve(v: &Value) -> Result<Option<Reserve>> {
     Ok(Some(r))
 }
 
+fn parse_budget(v: &Value) -> Result<Option<crate::resource_policy::Budget>> {
+    if v.is_null() {
+        return Ok(None);
+    }
+    let b: crate::resource_policy::Budget = serde_json::from_value(v.clone()).map_err(|e| anyhow!("a budget is {{day_usd?, day_tokens?, window_usd?, window_tokens?}}: {e}"))?;
+    b.check().map_err(|e| anyhow!(e))?;
+    Ok(Some(b))
+}
+
+/// A pair's seats name installed agents' ids and plain model names (checked again when a session starts).
+fn parse_pair(v: &Value) -> Result<Option<crate::resource_policy::Pair>> {
+    if v.is_null() {
+        return Ok(None);
+    }
+    let p: crate::resource_policy::Pair = serde_json::from_value(v.clone()).map_err(|e| anyhow!("a pair is {{lead: {{agent, model?}}, sidekick: {{agent, model?}}}}: {e}"))?;
+    for seat in [&p.lead, &p.sidekick] {
+        anyhow::ensure!(!seat.agent.is_empty() && seat.agent.len() <= 40 && seat.agent.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'), "a pair's agent is an agent id, e.g. claude");
+        if let Some(m) = &seat.model {
+            crate::subs::model_args(&seat.agent, m).map_err(|e| anyhow!(e))?;
+        }
+    }
+    Ok(Some(p))
+}
+
 fn parse_tier(v: &Value) -> Result<Tier> {
     v.as_str().and_then(Tier::parse).ok_or_else(|| anyhow!("a tier is critical, normal or background"))
 }
@@ -165,6 +189,11 @@ impl Daemon {
                             let rank = p.get("rank").map(|r| r.as_u64().map(|r| r as u32).ok_or_else(|| anyhow!("a rank is a whole number"))).transpose()?;
                             let reserve = p.get("reserve").map(parse_reserve).transpose()?;
                             policy.set_project(id, tier, rank, reserve).map_err(|e| anyhow!(e))?;
+                            let budget = p.get("budget").map(parse_budget).transpose()?;
+                            let pair = p.get("pair").map(parse_pair).transpose()?;
+                            if budget.is_some() || pair.is_some() {
+                                policy.set_project_spend(id, budget, pair).map_err(|e| anyhow!(e))?;
+                            }
                         }
                     }
                     if let Some(order) = params.get("order") {
@@ -188,6 +217,25 @@ impl Daemon {
                             }
                         }
                         policy.file.switches = serde_json::from_value::<TierSwitches>(merged).map_err(|e| anyhow!("switches: {e}"))?;
+                    }
+                    if let Some(m) = params.get("models").and_then(Value::as_object) {
+                        // `{background: {claude: "haiku"}}`; a null model takes that agent's default out.
+                        for (key, agents) in m {
+                            let tier = parse_tier(&json!(key))?;
+                            for (agent, model) in agents.as_object().ok_or_else(|| anyhow!("models: {key} must be an object"))? {
+                                let entry = policy.file.models.entry(tier).or_default();
+                                match model.as_str() {
+                                    Some(model) => {
+                                        crate::subs::model_args(agent, model).map_err(|e| anyhow!(e))?;
+                                        entry.insert(agent.clone(), model.to_string());
+                                    }
+                                    None => {
+                                        entry.remove(agent);
+                                    }
+                                }
+                            }
+                            policy.file.models.retain(|_, m| !m.is_empty());
+                        }
                     }
                     policy.check_reservations(&machine).map_err(|e| anyhow!(e))
                 })();

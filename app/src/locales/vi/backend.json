@@ -243,5 +243,13 @@
   "not enough memory is free beyond what is kept for the system": "không đủ bộ nhớ trống ngoài phần giữ cho hệ thống",
   "too little memory is available, even for critical work": "bộ nhớ còn quá ít, kể cả cho việc quan trọng",
   "Skipped: ": "Đã bỏ qua: ",
-  " stayed busy for 30 minutes, and this is a background project.": " bận suốt 30 phút, mà đây là dự án hạng nền."
+  " stayed busy for 30 minutes, and this is a background project.": " bận suốt 30 phút, mà đây là dự án hạng nền.",
+  "today's ": "hạn mức hôm nay ",
+  "this window's ": "hạn mức của khung 5 giờ này ",
+  " is spent until ": " đã dùng hết, đến ",
+  " would be spent at ": " sẽ dùng hết lúc ",
+  " at this rate": " với tốc độ hiện tại",
+  "this project's usage budget (": "hạn mức sử dụng của dự án này (",
+  ") is spent until ": ") đã dùng hết, đến ",
+  "; finish with the sessions you have, or ask the user to raise it on the Priorities page": "; hãy làm tiếp với các phiên đang có, hoặc nhờ người dùng nâng hạn mức ở trang Ưu tiên"
 }

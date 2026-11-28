@@ -61,7 +61,7 @@ One `effective()` priority feeds admission, the optimizer, the ladder and the to
 | 3 | [One admission queue for sessions, run tasks, sub-sessions and automations](phase-03-admission-queue.md) — **implemented** | 2 | +1 |
 | 4 | [Command gate and parallelism optimizer (Claude, Codex, Gemini, Devin, ACP)](phase-04-command-ram-gate.md) — **implemented** (4a Claude, 4b Codex, Gemini, Devin, chat) | 1, 3 | +1 |
 | 5 | [Contention ladder per resource](phase-05-pressure-ladder.md) — **implemented** (API 53) | 2, 4 | +1 |
-| 6 | [Token ledger, budgets, cache-aware idling, lead/sidekick routing](phase-06-token-ledger-budgets.md) | 2 | +1 |
+| 6 | [Token ledger, budgets, cache-aware idling, lead/sidekick routing](phase-06-token-ledger-budgets.md) — **implemented** (API 54) | 2 | +1 |
 | 7 | [Orchestrator view, docs, real-app e2e](phase-07-orchestrator-view-e2e.md) | 1–6 | — |
 
 Order: 1 → 2 → 3 → 4 → 5; phase 6 may start after 2. Each phase gets its own branch off master, its own PR and its own API level, and passes a full review-and-fix loop.

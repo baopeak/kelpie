@@ -151,6 +151,7 @@ impl Daemon {
                 if saved.elapsed() >= SAVE_EVERY {
                     saved = Instant::now();
                     d.resources.save();
+                    d.usage.save(now_millis());
                 }
                 let pause = if working || d.resources.commands_running() { BUSY_EVERY } else { IDLE_EVERY };
                 let resources = d.resources.clone();

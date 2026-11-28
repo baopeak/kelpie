@@ -457,10 +457,13 @@ impl Daemon {
     }
 
     /// Which resource is busy, when work of a background project should wait for it (`None`: go ahead).
+    /// A project's own tier (normal when it has none).
+    pub(super) fn project_tier(&self, project: &str) -> crate::resource_policy::Tier {
+        self.priorities.lock().file.projects.get(project).map_or(crate::resource_policy::Tier::Normal, |q| q.tier)
+    }
+
     pub(super) fn busy_for_background(&self, project: Option<&str>) -> Option<&'static str> {
-        if crate::resource_policy::Tier::Background != project.map_or(crate::resource_policy::Tier::Normal, |p| {
-            self.priorities.lock().file.projects.get(p).map_or(crate::resource_policy::Tier::Normal, |q| q.tier)
-        }) {
+        if project.is_none_or(|p| self.project_tier(p) != crate::resource_policy::Tier::Background) {
             return None;
         }
         let gauges = self.resources.snapshot(false, Some(""))["gauges"].clone();
@@ -485,6 +488,10 @@ impl Daemon {
             for id in due {
                 // A background project's automation waits while the computer is busy (see `defer_background`).
                 let project = me.automations.lock().list.iter().find(|a| a.id == id).and_then(|a| a.project_id.clone());
+                if let Some(why) = project.as_deref().filter(|p| me.project_tier(p) == crate::resource_policy::Tier::Background).and_then(|p| me.budget_hold(p)) {
+                    me.automations.lock().record(&id, now_millis(), None, Some(format!("Skipped: {why}.")), None);
+                    continue;
+                }
                 if me.busy_for_background(project.as_deref()).is_some() {
                     me.defer_background(id, project);
                     continue;

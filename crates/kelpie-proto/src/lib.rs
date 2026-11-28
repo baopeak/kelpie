@@ -140,7 +140,13 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// only. An older daemon has none of it, so a client shows priorities only at 52.
 /// 53: the contention ladder: the `resources.pressure` event `{cpu, ram, disk, space, gpu, demoted}` says which resources are saturated and how
 /// many processes are demoted, sent when either changes. An older daemon sends none, so the window's Activity card waits for 53.
-pub const API_LEVEL: u32 = 53;
+/// 54: the token ledger and what it decides: `usage.get {project?}` answers `{projects: {id: {today: {tokens, usd, unpriced}, window: {start,
+/// end, tokens, usd, tokens_per_hour, usd_per_hour}, budget, standing: {level: ok|warn|pace|over, share, what, spent_at, until}}}, sessions: {id:
+/// {tokens, usd, cache_ttl_ms, cold}}, day_start}` and `usage.changed {session, project}` follows a read; `policy.resources.set` takes
+/// `projects.<id>.budget {day_usd?, day_tokens?, window_usd?, window_tokens?}|null`, `projects.<id>.pair {lead, sidekick}|null` and `models
+/// {tier: {agent: model|null}}`; `sub.spawn {role?: plan|implement|review}` may leave `agent` out for the pair's seat, `sub.pair` names the
+/// caller's project's pair, `sub.message {now?}` answers `held`, and a run task may have `reviews`. The user's only, but `sub.*`.
+pub const API_LEVEL: u32 = 54;
 /// Raised by a release that fixes a security problem in the daemon. Updates keep the previous
 /// daemon running with its sessions; an app whose level is higher keeps asking the user to switch
 /// (it never stops sessions by itself). Daemons that predate it report none: level 1.
