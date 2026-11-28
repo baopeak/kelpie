@@ -18,6 +18,7 @@ pub mod materialize;
 pub mod procs;
 pub mod redact;
 pub mod ssh;
+pub mod usage;
 pub mod worktree_lock;
 pub use redact::redact;
 

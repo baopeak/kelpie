@@ -7,6 +7,7 @@ edition.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
+tracing.workspace = true
 tokio.workspace = true
 interprocess.workspace = true
 regex = "1"

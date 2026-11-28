@@ -58,33 +58,7 @@ fn window_label(minutes: u64) -> String {
     }
 }
 
-/// RFC 3339 / ISO-8601 UTC timestamp → ms (enough of the format for these APIs).
-pub(crate) fn parse_iso_ms(s: &str) -> Option<u64> {
-    let (date, rest) = s.split_once('T')?;
-    let mut d = date.split('-').map(|x| x.parse::<i64>().ok());
-    let (y, mo, da) = (d.next()??, d.next()??, d.next()??);
-    let time: String = rest.chars().take_while(|c| c.is_ascii_digit() || *c == ':' || *c == '.').collect();
-    let mut t = time.split(':');
-    let (h, mi) = (t.next()?.parse::<i64>().ok()?, t.next()?.parse::<i64>().ok()?);
-    let sec: f64 = t.next().unwrap_or("0").parse().ok()?;
-    let offset = &rest[time.len()..];
-    let off_min = match offset {
-        "" | "Z" | "z" => 0,
-        o => {
-            let sign = if o.starts_with('-') { -1 } else { 1 };
-            let mut p = o.get(1..)?.split(':');
-            sign * (p.next()?.parse::<i64>().ok()? * 60 + p.next().unwrap_or("0").parse::<i64>().ok()?)
-        }
-    };
-    // Days from civil (Howard Hinnant's algorithm).
-    let (y2, m2) = if mo <= 2 { (y - 1, mo + 9) } else { (y, mo - 3) };
-    let era = y2.div_euclid(400);
-    let yoe = y2 - era * 400;
-    let doy = (153 * m2 + 2) / 5 + da - 1;
-    let days = era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468;
-    let secs = days * 86400 + h * 3600 + mi * 60 - off_min * 60;
-    u64::try_from(secs).ok().map(|s| s * 1000 + (sec * 1000.0) as u64)
-}
+pub(crate) use kelpie_proto::usage::parse_iso_ms;
 
 // ---------- Claude ----------
 
