@@ -34,5 +34,8 @@
     !insertmacro KELPIE_STOP_DAEMON install
   ${Else}
     !insertmacro KELPIE_STOP_DAEMON uninstall
+    ; The command gate's entries in Gemini's and Devin's settings run this folder's kelpied: they go with it.
+    nsExec::Exec '"$INSTDIR\kelpied.exe" gate-hooks off'
+    Pop $R9
   ${EndIf}
 !macroend

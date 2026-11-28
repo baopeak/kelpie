@@ -2496,39 +2496,68 @@ counts as the user's consent. Rules live in `crates/kelpied/src/subs.rs` (pure, 
   - **Release:** a command is released at its `PostToolUse`, at a turn boundary, when its session goes, or after the tool's
     timeout and a minute (ten minutes without one), so a call stuck at a permission prompt or denied holds no share.
   - **Off switch:** `KELPIE_COMMAND_GATE=0` turns the gate off.
-  - **Other agents (`gate_hooks.rs`):** Codex, Gemini and Devin read hooks only from their own files.
-    - **Where Kelpie installs the entries**, when it starts a local session of one of these agents:
-      - Codex: `$CODEX_HOME/hooks.json`, `PreToolUse`/`PostToolUse` on `^Bash$`;
-      - Gemini: `~/.gemini/settings.json`, `BeforeTool`/`AfterTool` on `run_shell_command`, timeout in ms;
-      - Devin: `%APPDATA%\devin\config.json` (Windows) or `~/.config/devin/config.json`, `PreToolUse`/`PostToolUse` on `^exec$`.
-    - **The entries** run `kelpied hook <cli>-gate` / `-gate-end` and do nothing outside a Kelpie session. They are recognised by
-      their command.
-    - **How they are written:** merged beside the person's own hooks. The first change keeps a `.kelpie-backup` copy, a file that
-      is not plain JSON is left alone, and the entries are removed with `KELPIE_COMMAND_GATE=0`.
-    - **Only held:** these agents' commands are only held, never changed (`gate.acquire {rewrite: false}`), because Codex needs
-      `allow` to change one and Gemini and Devin do not say. Codex also reads the note.
-    - **Codex trust:** Codex runs a hook only once it is trusted in its `/hooks` view.
-    - **Release:** `gate.release {call?}` (the after-tool hook) frees the command's share.
-  - **Chat sessions:** an answer that approves a heavy shell command waits for the gate on a thread of its own, then is written.
-    This covers the window's input (`ChatSession::approved_command`) and a phone's `chat_answer` (answered at once).
+  - **Codex (`agents::codex_gate_args`):** given its hooks for one run, as Claude is: `-c hooks.PreToolUse=…` and
+    `-c hooks.PostToolUse=…`, Codex's session-flags layer, matcher `Bash`. The person's `hooks.json` and `config.toml` are not
+    changed, so the positions Codex keys trust by never move.
+    - **Trust:** Codex runs the hooks once the person trusts them in its `/hooks` view (keys
+      `<session-flags>/config.toml:pre_tool_use:0:0` and `…:post_tool_use:0:0`). The trust holds while the daemon's path does.
+    - **Command:** `commandWindows` is the PowerShell form, since Codex runs a hook through PowerShell on Windows.
+    - **No `cmd` symbols:** the values hold none of `& | < > ^`, because a Codex that is a batch file is started through `cmd /c`.
+    - **Checked with real Codex:** 0.169, `hooks/list`, started through `codex.CMD`.
+  - **Gemini and Devin (`gate_hooks.rs`):** read hooks only from their own files.
+    - **Where:** Gemini's `settings.json` in `$GEMINI_CLI_HOME/.gemini` or `~/.gemini`, `BeforeTool`/`AfterTool` on
+      `run_shell_command`, timeout in ms. Devin's `%APPDATA%\devin\config.json` (Windows) or `~/.config/devin/config.json`,
+      `PreToolUse`/`PostToolUse` on `^exec$`.
+    - **Writing:** Kelpie's group is recognised by its command and updated where it is. It is never moved, a group that is all
+      Kelpie's is the only thing taken out, and a `.kelpie-backup` copy is kept. A file that is not plain JSON is left alone
+      (logged), and its keys come back sorted.
+    - **Who writes:** only the real daemon: not a debug build or a `KELPIE_DATA_DIR` daemon, unless `KELPIE_GATE_HOOK_FILES=1`.
+    - **Removal:** the entries go with `KELPIE_COMMAND_GATE=0` and on uninstall (`kelpied gate-hooks off`, from the NSIS hook).
+  - **The command line:** every entry runs the installed `kelpied` (`gate_hooks::stable_exe`, the folder a runtime slot's
+    `source.txt` names), whose path stays the same across updates. It is run as `kelpied hook <cli>-gate` / `-gate-end` and
+    does nothing outside a Kelpie session. On Windows a bare path is used, or `. "path"` when it has spaces, since Gemini and
+    Codex run hooks with PowerShell `-Command`. Elsewhere the path is single-quoted. A test runs each form in PowerShell,
+    `cmd` and `sh`.
+  - **Only held:** these agents' commands are only held, never changed (`gate.acquire {rewrite: false}`). Codex needs `allow` to
+    change one, and that is a decision Kelpie never makes. Codex also reads the note.
+  - **Release:** `gate.release {call?}` (the after-tool hook) frees the command's share. Gemini and Devin name no call, so
+    theirs frees the session's grants.
+  - **Chat sessions (`Daemon::hold_chat_approval`):** an answer that approves a heavy shell command waits for the gate on a
+    thread of its own, then is written.
+    - **Where from:** the window's input (`ChatSession::approved_command`) and a phone's `chat_answer`. The phone is answered
+      at once, and the answer is given only if it may still answer (not revoked, read-only or locked).
+    - **Not held:** a remote chat, and Gemini's and Devin's chats, whose own hooks gate them.
+    - **Gone:** the hold ends when the session goes.
+    - **Grant:** it is freed 30 s after the answer, once the command's memory is in the readings, or at once when nothing was
+      given.
   - **Turn end:** the end of any agent's turn frees its session's grants.
-  - **Out of memory:** a command whose output says it ran out of memory is learned with a fifth more memory and as failed.
-    The signatures: a JS heap, an allocation failure, LLVM, `signal: 9`/SIGKILL, `0xC0000017`.
+  - **Out of memory:** a failed command (`PostToolUseFailure`: its `error`, or its response) whose output says it ran out of
+    memory is learned with a fifth more memory and as failed. The signatures are what a dying process prints: a JS heap, an
+    allocation failure, LLVM, cargo's `signal: 9, SIGKILL: kill`, `0xC0000017`, and "out of memory" unless it is a GPU's.
 - **Contention ladder** (`pressure.rs`, `Daemon::pressure_step`, API 53): while the CPU or memory is saturated, the builds and tests
-  of lower-ranked sessions give way.
-  - **Who is demoted:** after each sample, the processes of background-tier sessions are demoted on each saturated resource. After
-    30 s of saturation, normal-tier sessions' processes are demoted too. Everything is given back when the resource is no longer
-    saturated.
-  - **Never touched:** critical work; boosted, reserved and on-screen sessions; a tier whose `demote` switch is off; and every
-    session's own program (the root, the agent and what the agent runs directly, as `procs::keep_set` keeps).
-  - **How:** on Windows, EcoQoS for the CPU and memory priority low for memory. On Linux, `oom_score_adj` 500 for memory; it
-    cannot be lowered back, and it ends with the process. macOS: nothing. Priority classes are never lowered, and nothing is
-    killed or suspended. Each change checks the process's start time first, so a reused pid is left alone.
-  - **Event:** `resources.pressure {cpu, ram, disk, space, gpu, demoted}`, sent when it changes.
-  - **The window** (`lib/resource-pressure.ts`) adds an Activity card per short resource, at most one per 10 minutes, naming
-    who uses it most. Once memory has stayed short for 30 s, and while the background tier's `park` switch is on, it puts idle
-    background agents to sleep: alive, idle at least 5 minutes, resumable, not on screen and not boosted. They resume when
-    opened.
+  of lower-ranked agent sessions give way.
+  - **Who is demoted:** after each sample, the processes of background-tier agent sessions are demoted on each saturated
+    resource. After 30 s of saturation, normal-tier sessions' processes are demoted too. Everything is given back when the
+    resource is no longer saturated, when a process leaves its session, and when its session comes on screen. A change of focus
+    wakes the sampler.
+  - **Never touched:**
+    - critical work; boosted, reserved and on-screen sessions; a tier whose `demote` switch is off;
+    - shell and command sessions, since what runs in them is the person's;
+    - every agent session's own program: the root, the agent and what the agent runs directly, as `procs::keep_set` keeps.
+  - **How:**
+    - **Windows:** EcoQoS for the CPU, given back to the system's choice (no mask), not kept out of EcoQoS. Memory priority low
+      for memory. EcoQoS is not inherited, and on a processor without efficient cores it may slow a process little.
+    - **Linux:** `oom_score_adj` 500 for memory, and the value the process had is written back.
+    - **macOS:** nothing.
+    - **Never:** priority classes are never lowered, and nothing is killed or suspended. Each change checks the process's start
+      time first, so a reused pid is left alone.
+  - **Event:** `resources.pressure {cpu, ram, disk, space, gpu, demoted}` (`demoted`: processes the ladder wants demoted), sent
+    when it changes. It is logged when what is saturated changes.
+  - **The window** (`lib/resource-pressure.ts`):
+    - adds an Activity card per short resource, at most one per 10 minutes, naming who uses it most;
+    - when the person has turned on the background tier's `park` switch (off by default), and memory has stayed short for 30 s,
+      puts idle background agents to sleep: alive, idle at least 5 minutes, resumable, not on screen, not boosted and with no
+      live sub-session. They resume when opened.
 - **Automations** (`automations.rs`, `automation.*`, `automations.json`): hourly / daily /
   weekdays / weekly in local time (chrono). The ticker checks every 10 s and starts each due run on its own
   thread (never awaited: ten due runs cost the ticker about 2 ms); a run creates an ordinary session with

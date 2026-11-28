@@ -290,22 +290,25 @@ are a Rust or web build, a test suite, a package install, a Docker build, video 
   - The share of CPU and memory follows the ranking: a boosted session's build gets more than a background one's.
 - If even one job does not fit, the command waits up to 90 seconds, then runs anyway (with one job where it can).
 - Only Claude Code's commands are given fewer jobs; the other agents' commands, and an approval in a chat, can only wait.
-- For Codex, Gemini and Devin, Kelpie adds its hook to the agent's own settings file, next to yours. It keeps a copy of the
-  file as it was, and the hook does nothing outside Kelpie. Codex asks you once to trust it (`/hooks`).
+- Codex is given Kelpie's hook for each session it starts, and your Codex files are not changed. Codex runs it once you
+  trust it in its `/hooks` view, and you do that once.
+- For Gemini and Devin, Kelpie adds its hook to the agent's own settings file, next to yours. It keeps a copy of the file as
+  it was, and the hook does nothing outside Kelpie. Uninstalling Kelpie takes the hook out again.
 - Two heavy disk writers, or two GPU jobs, take turns.
 - The agent is told what changed and why. Kelpie never approves a command for you: your permission prompts and rules
   apply to the command as it runs.
 - Kelpie learns what each command takes in each project, so the second run of a build is judged on what the first
   really used.
 
-**When the computer is short of CPU or memory**, the builds and tests of lower-ranked sessions give way.
+**When the computer is short of CPU or memory**, the builds and tests that lower-ranked agents run give way.
 - Background projects' builds and tests are given way first. If it lasts 30 seconds, normal projects' are given way too.
   They get their priority back as soon as it eases.
-- Kelpie never touches the agents themselves, critical projects, or boosted, reserved or on-screen sessions.
-- Nothing is stopped: on Windows the process gets a lower processor and memory priority.
+- Kelpie never touches the agents themselves, what you run in a terminal, critical projects, or boosted, reserved or
+  on-screen sessions.
+- Builds and tests are not stopped: on Windows they get a lower processor and memory priority.
 - Activity says what ran short and who uses it most.
-- If memory stays short for 30 seconds, idle background agents are put to sleep, and they resume when you open them. You
-  can turn this off for the background tier on the Priorities page.
+- If you turn on "Sleep when memory is short" for the background tier on the Priorities page, idle background agents are
+  put to sleep once memory has stayed short for 30 seconds. They resume when you open them.
 
 ### Context, tokens and cost
 

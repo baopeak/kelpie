@@ -56,7 +56,7 @@ describe("resource pressure", () => {
 
   it("puts to sleep only idle, resumable background agents nobody looks at", () => {
     const eff: Record<string, Effective> = {};
-    for (const id of ["bg", "shown", "fresh-chat", "busy", "recent", "boosted", "far"]) eff[id] = { tier: "background", boosted: id === "boosted" } as Effective;
+    for (const id of ["bg", "shown", "fresh-chat", "busy", "recent", "boosted", "far", "lead"]) eff[id] = { tier: "background", boosted: id === "boosted" } as Effective;
     eff.normal = { tier: "normal", boosted: false } as Effective;
     const sessions = [
       idle("bg"),
@@ -67,6 +67,8 @@ describe("resource pressure", () => {
       idle("boosted"),
       idle("far", { remote: { dest: "h", tmux: true } }),
       idle("normal"),
+      idle("lead"),
+      idle("helper", { status: "working", parent: "lead" }),
     ];
     const ids = parkable(sessions, eff, { now, visible: (id) => id === "shown", resumable: (s) => s.id !== "fresh-chat" });
     expect(ids).toEqual(["bg"]);
@@ -82,6 +84,7 @@ describe("resource pressure", () => {
     h.sessions.bg = idle("bg");
     h.sessions.a = { id: "a" };
     h.effective.bg = { tier: "background", boosted: false };
+    h.switches = { critical: { rewrite: true, demote: false, park: false }, normal: { rewrite: true, demote: true, park: false }, background: { rewrite: true, demote: true, park: true } };
     window.dispatchEvent(new CustomEvent("kelpie:pressure", { detail: { ...calm, ram: true, demoted: 2 } }));
     await vi.advanceTimersByTimeAsync(0);
     expect(h.addInbox).toHaveBeenCalledTimes(1);
@@ -92,9 +95,14 @@ describe("resource pressure", () => {
     expect(h.addInbox).toHaveBeenCalledTimes(2);
   });
 
-  it("parks nothing when memory eases first, or when the person turned parking off", async () => {
+  it("parks nothing when memory eases first, or while parking is not turned on", async () => {
     h.sessions.bg = idle("bg");
     h.effective.bg = { tier: "background", boosted: false };
+    onPressure({ ...calm, ram: true });
+    await vi.advanceTimersByTimeAsync(PARK_AFTER_MS);
+    expect(h.hibernateSessions).not.toHaveBeenCalled();
+    onPressure(calm);
+    h.switches = { critical: { rewrite: true, demote: false, park: false }, normal: { rewrite: true, demote: true, park: false }, background: { rewrite: true, demote: true, park: true } };
     onPressure({ ...calm, ram: true });
     onPressure(calm);
     await vi.advanceTimersByTimeAsync(PARK_AFTER_MS);

@@ -36,7 +36,7 @@ const MAX_HOLDS: usize = 16;
 const REWRITE_MODES: [&str; 3] = ["default", "acceptEdits", "bypassPermissions"];
 
 pub(super) fn gate_enabled() -> bool {
-    std::env::var("KELPIE_COMMAND_GATE").map_or(true, |v| v != "0")
+    gate::enabled()
 }
 
 /// A command the gate let through.
@@ -192,24 +192,51 @@ impl Daemon {
         gate_enabled() && fingerprint(command).is_some_and(|f| gate::profile(&f).heavy)
     }
 
-    /// Input for session `entry` (`id`): written at once, except an answer in a chat that approves a heavy shell command,
-    /// which waits on a thread of its own for the command gate (only held, never changed) and is written then. A second click
-    /// meanwhile is dropped by the chat as an answer given twice.
-    pub(crate) fn input_gated(self: &Arc<Self>, entry: Entry, bytes: Vec<u8>) {
-        let held = match &entry {
-            Entry::Chat(c) => c.approved_command(&bytes).filter(|cmd| Self::gate_wants(cmd)),
-            Entry::Term(_) => None,
-        };
-        let Some(command) = held else { return entry.input(bytes) };
-        let (me, id) = (self.clone(), entry.spec().id);
+    /// Whether a chat's approval of `command` waits for the gate: a heavy command, in a chat on this computer (a remote one runs
+    /// it on the other host), of an agent whose own hooks do not gate it already (Gemini's and Devin's do, from their files).
+    pub(crate) fn chat_hold_wanted(spec: &SessionSpec, command: &str) -> bool {
+        spec.remote.is_none() && !crate::gate_hooks::FILE_AGENTS.contains(&spec.kind.as_str()) && Self::gate_wants(command)
+    }
+
+    /// Holds a chat's approval of `command` in session `id` on a thread of its own until the gate lets it through (only held,
+    /// never changed; given up when the session goes), then runs `give`, which says whether the answer was given. The grant
+    /// is freed once the command's memory is in the readings (`PENDING_FOR`), or at once when nothing was given: a chat
+    /// reports no end of the command, and a grant left until the turn ends would hold up the turn's next approval.
+    pub(crate) fn hold_chat_approval(self: &Arc<Self>, id: String, command: String, give: impl FnOnce() -> bool + Send + 'static) {
+        let give = Arc::new(Mutex::new(Some(give)));
+        let (me, held) = (self.clone(), give.clone());
         let spawned = std::thread::Builder::new().name("kelpie-gate-chat".into()).spawn(move || {
-            let params = json!({"session_id": id, "call": format!("chat-{}", uuid::Uuid::new_v4()), "command": command, "rewrite": false});
-            let _ = me.gate_acquire(&params, &|| false);
-            entry.input(bytes);
+            let call = format!("chat-{}", uuid::Uuid::new_v4());
+            let params = json!({"session_id": id, "call": call, "command": command, "rewrite": false});
+            let _ = me.gate_acquire(&params, &|| me.by_id(&id).is_none());
+            let given = held.lock().take().is_some_and(|give| give());
+            if given {
+                std::thread::sleep(PENDING_FOR);
+            }
+            me.gate_release(&id, Some(&call));
         });
         if let Err(e) = spawned {
             tracing::warn!("gate: {e}");
+            if let Some(give) = give.lock().take() {
+                give();
+            }
         }
+    }
+
+    /// Input for session `entry`: written at once, except an answer in a chat that approves a heavy shell command, which waits
+    /// for the command gate ([`Self::hold_chat_approval`]) and is written then. A second click meanwhile is dropped by the chat
+    /// as an answer given twice.
+    pub(crate) fn input_gated(self: &Arc<Self>, entry: Entry, bytes: Vec<u8>) {
+        let spec = entry.spec();
+        let held = match &entry {
+            Entry::Chat(c) => c.approved_command(&bytes).filter(|cmd| Self::chat_hold_wanted(&spec, cmd)),
+            Entry::Term(_) => None,
+        };
+        let Some(command) = held else { return entry.input(bytes) };
+        self.hold_chat_approval(spec.id, command, move || {
+            entry.input(bytes);
+            true
+        });
     }
 
     /// The command `call` of `session` ended, or everything of `session` (its turn ended, it went): its share is free.

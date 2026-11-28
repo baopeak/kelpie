@@ -176,7 +176,8 @@ impl Default for TierSwitches {
         TierSwitches {
             critical: Switches { rewrite: true, demote: false, park: false },
             normal: Switches { rewrite: true, demote: true, park: false },
-            background: Switches { rewrite: true, demote: true, park: true },
+            // Putting agents to sleep is the person's to allow (the Priorities page).
+            background: Switches { rewrite: true, demote: true, park: false },
         }
     }
 }

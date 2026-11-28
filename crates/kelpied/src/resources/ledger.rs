@@ -33,22 +33,32 @@ const HAS_SUBCOMMAND: [&str; 20] = ["cargo", "pnpm", "npm", "yarn", "bun", "go",
 const KEY_FLAGS: [&str; 7] = ["--release", "--workspace", "--all", "--all-targets", "--all-features", "--prod", "--production"];
 
 /// What a command's output says when it ran out of memory: a heap, an allocation, a kill, an OOM exit code.
-const OUT_OF_MEMORY: [&str; 9] = [
-    "out of memory",
+/// Only a failed command's output is read (a passing one did not run out), and only for what a process says as it dies of it.
+const OUT_OF_MEMORY: [&str; 8] = [
     "javascript heap out of memory",
     "memory allocation of",
     "cannot allocate memory",
     "llvm error: out of memory",
-    "signal: 9",
-    "sigkill",
+    "fatal error: out of memory",
+    "signal: 9, sigkill: kill",
     "0xc0000017",
     "-1073741801",
 ];
 
-/// Whether a command's output says it ran out of memory.
+/// Whether a failed command's output says it ran out of memory (of the computer's: a GPU's is not this).
 pub fn out_of_memory(output: &str) -> bool {
     let lower = output.to_ascii_lowercase();
-    OUT_OF_MEMORY.iter().any(|s| lower.contains(s))
+    OUT_OF_MEMORY.iter().any(|s| lower.contains(s)) || (lower.contains("out of memory") && !lower.contains("cuda") && !lower.contains("gpu"))
+}
+
+/// What a failed shell call printed, as Claude's hooks report it: `error`, and a `tool_response` (a string, or its stdout,
+/// stderr and error).
+pub fn failure_output(payload: &serde_json::Value) -> String {
+    let response = payload.get("tool_response").map(|r| match r {
+        serde_json::Value::String(s) => vec![s.as_str()],
+        other => [other.get("stdout"), other.get("stderr"), other.get("error")].into_iter().flatten().filter_map(serde_json::Value::as_str).collect(),
+    });
+    payload.get("error").and_then(serde_json::Value::as_str).into_iter().chain(response.into_iter().flatten()).collect::<Vec<_>>().join("\n")
 }
 
 /// Words of a command line, quotes respected (not a shell: enough to tell programs and flags apart).

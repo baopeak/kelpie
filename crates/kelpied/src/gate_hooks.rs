@@ -1,21 +1,27 @@
-//! The command gate's hooks for agents whose hooks cannot be given for one run: Codex (`$CODEX_HOME/hooks.json`), Gemini
-//! (`~/.gemini/settings.json`) and Devin (its user `config.json`). Claude gets its own per run (`--settings`).
+//! The command gate's hooks for agents whose hooks cannot be given for one run: Gemini (`~/.gemini/settings.json`, or
+//! `$GEMINI_CLI_HOME/.gemini`) and Devin (its user `config.json`). Claude gets its own per run (`--settings`), and Codex its
+//! own per run too (`-c hooks.*`, see `agents::codex_gate_args`), so neither has a file of the person's rewritten.
 //!
 //! The entries run `kelpied hook <cli>-gate` before the shell tool and `kelpied hook <cli>-gate-end` after it. Outside a Kelpie
 //! session (no `KELPIE_SESSION_ID`) they print nothing and return at once, so the agent run on its own is unchanged.
 //!
 //! An entry is Kelpie's when its command runs a `kelpied` with `hook <cli>-gate`. Writing one:
-//! - adds Kelpie's entries, or replaces them when the daemon's path changed;
-//! - leaves every other key and hook of the file as it was;
+//! - updates Kelpie's entry where it is (its place in the list never moves), or adds it at the end;
+//! - leaves every other key and hook of the file as it was (the file's keys come back in alphabetical order);
 //! - keeps a copy of the file as it was the first time (`<file>.kelpie-backup`);
-//! - writes nothing when the file cannot be read as JSON.
+//! - writes nothing when the file cannot be read as JSON (comments, a byte-order mark), and says so in the log.
 //!
-//! With the gate off (`KELPIE_COMMAND_GATE=0`) Kelpie's entries are taken out again. Codex runs a hook a person added only once
-//! it is trusted in its `/hooks` view: until then the gate is not asked for Codex's commands.
+//! The daemon's path in the entries is the installed `kelpied` (the folder a runtime slot's `source.txt` names), which stays
+//! the same across updates, so the file is written once. Only the real daemon writes them: a development build or a test
+//! daemon (`KELPIE_DATA_DIR`) leaves the person's files alone unless `KELPIE_GATE_HOOK_FILES=1`. The entries are taken out with
+//! the gate off (`KELPIE_COMMAND_GATE=0`) and when Kelpie is uninstalled (`kelpied gate-hooks off`).
 
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
+
+/// Agents whose files Kelpie writes the gate's entries into.
+pub const FILE_AGENTS: [&str; 2] = ["gemini", "devin"];
 
 /// Where an agent keeps the hooks, the events for before and after a tool, and its shell tool's matcher and timeout.
 struct Target {
@@ -27,22 +33,19 @@ struct Target {
     timeout: u64,
 }
 
-fn home() -> Option<PathBuf> {
-    dirs::home_dir()
-}
-
-fn target(cli: &str) -> Option<Target> {
+/// `env` is the session's own variables, read before the daemon's (a session on another Gemini home).
+fn target(cli: &str, env: &dyn Fn(&str) -> Option<String>) -> Option<Target> {
+    let home = || dirs::home_dir();
     Some(match cli {
-        "codex" => Target {
-            file: std::env::var_os("CODEX_HOME").map(PathBuf::from).or_else(|| home().map(|h| h.join(".codex")))?.join("hooks.json"),
-            before: "PreToolUse",
-            after: "PostToolUse",
-            matcher: "^Bash$",
-            timeout: 120,
+        "gemini" => Target {
+            file: env("GEMINI_CLI_HOME").filter(|h| !h.is_empty()).map(PathBuf::from).or_else(home)?.join(".gemini").join("settings.json"),
+            before: "BeforeTool",
+            after: "AfterTool",
+            matcher: "run_shell_command",
+            timeout: 120_000,
         },
-        "gemini" => Target { file: home()?.join(".gemini").join("settings.json"), before: "BeforeTool", after: "AfterTool", matcher: "run_shell_command", timeout: 120_000 },
         "devin" => Target {
-            file: if cfg!(windows) { PathBuf::from(std::env::var_os("APPDATA")?).join("devin").join("config.json") } else { home()?.join(".config").join("devin").join("config.json") },
+            file: if cfg!(windows) { PathBuf::from(env("APPDATA")?).join("devin").join("config.json") } else { home()?.join(".config").join("devin").join("config.json") },
             before: "PreToolUse",
             after: "PostToolUse",
             matcher: "^exec$",
@@ -57,31 +60,69 @@ fn is_ours(command: &str, cli: &str) -> bool {
     command.contains("kelpied") && command.contains(&format!("hook {cli}-gate"))
 }
 
-/// `doc` with Kelpie's gate entries for `cli` (`exe`: the daemon's path) put in, or taken out when `exe` is none. Returns
-/// whether anything changed.
+/// A command line that runs `exe` with `args` in a POSIX shell (`sh -c`): the path in single quotes.
+pub fn posix_command(exe: &str, args: &str) -> String {
+    format!("'{}' {args}", exe.replace('\'', "'\\''"))
+}
+
+/// A command line that runs `exe` with `args` on Windows, where Gemini and Codex run a hook through PowerShell (`-Command`),
+/// which takes a quoted path as a string, not as a program. A path without spaces or symbols goes bare (PowerShell and `cmd`
+/// both run it); another is called with PowerShell's `.` (not `&`, which `cmd` would take as the end of a command when
+/// Codex is started through a batch file).
+pub fn windows_command(exe: &str, args: &str) -> String {
+    let exe = exe.replace('/', "\\");
+    if exe.chars().all(|c| c.is_ascii_alphanumeric() || "\\:._-".contains(c)) {
+        format!("{exe} {args}")
+    } else {
+        format!(". \"{exe}\" {args}")
+    }
+}
+
+/// The command for this platform.
+fn command_for(exe: &str, args: &str) -> String {
+    if cfg!(windows) {
+        windows_command(exe, args)
+    } else {
+        posix_command(exe, args)
+    }
+}
+
+/// `doc` with Kelpie's gate entries for `cli` (`exe`: the daemon's path) put in, or taken out when `exe` is none. Kelpie's group
+/// keeps its place in the list; only a group that is all Kelpie's is taken out. Returns whether anything changed.
 fn apply(doc: &mut Value, t: &Target, cli: &str, exe: Option<&str>) -> bool {
     let before = doc.clone();
-    if !doc.is_object() {
+    let Some(root) = doc.as_object_mut() else { return false };
+    if exe.is_none() && !root.contains_key("hooks") {
         return false;
     }
-    let hooks = doc.as_object_mut().unwrap().entry("hooks").or_insert_with(|| json!({}));
-    if !hooks.is_object() {
-        return false;
-    }
+    let hooks = root.entry("hooks").or_insert_with(|| json!({}));
+    let Some(hooks) = hooks.as_object_mut() else { return false };
     for (event, suffix) in [(t.before, "gate"), (t.after, "gate-end")] {
-        let list = hooks.as_object_mut().unwrap().entry(event).or_insert_with(|| json!([]));
+        if exe.is_none() && !hooks.contains_key(event) {
+            continue;
+        }
+        let list = hooks.entry(event).or_insert_with(|| json!([]));
         let Some(groups) = list.as_array_mut() else { continue };
-        // Out with Kelpie's own (a group whose every hook is Kelpie's), in with the current one.
-        groups.retain(|g| !g["hooks"].as_array().is_some_and(|hs| !hs.is_empty() && hs.iter().all(|h| h["command"].as_str().is_some_and(|c| is_ours(c, cli)))));
-        if let Some(exe) = exe {
-            groups.push(json!({ "matcher": t.matcher, "hooks": [{ "type": "command", "command": format!("\"{exe}\" hook {cli}-{suffix}"), "timeout": if suffix == "gate" { t.timeout } else { t.timeout / 12 } }] }));
+        let ours = |g: &Value| g["hooks"].as_array().is_some_and(|hs| !hs.is_empty() && hs.iter().all(|h| h["command"].as_str().is_some_and(|c| is_ours(c, cli))));
+        match exe {
+            Some(exe) => {
+                let entry = json!({ "matcher": t.matcher, "hooks": [{ "type": "command", "command": command_for(exe, &format!("hook {cli}-{suffix}")), "timeout": if suffix == "gate" { t.timeout } else { t.timeout / 12 } }] });
+                match groups.iter().position(ours) {
+                    Some(i) => groups[i] = entry,
+                    None => groups.push(entry),
+                }
+                // A second group of Kelpie's (an older write) goes.
+                let mut seen = false;
+                groups.retain(|g| !ours(g) || !std::mem::replace(&mut seen, true));
+            }
+            None => groups.retain(|g| !ours(g)),
         }
         if groups.is_empty() {
-            hooks.as_object_mut().unwrap().remove(event);
+            hooks.remove(event);
         }
     }
-    if hooks.as_object().is_some_and(|h| h.is_empty()) {
-        doc.as_object_mut().unwrap().remove("hooks");
+    if hooks.is_empty() {
+        root.remove("hooks");
     }
     *doc != before
 }
@@ -101,8 +142,10 @@ fn update(file: &Path, t: &Target, cli: &str, exe: Option<&str>) -> std::io::Res
         None | Some("") => json!({}),
         Some(t) => match serde_json::from_str::<Value>(t) {
             Ok(v) => v,
-            // Not JSON Kelpie can read (comments, a typo): left as it is.
-            Err(_) => return Ok(false),
+            Err(e) => {
+                tracing::info!(file = %file.display(), "command gate hooks not written: not plain JSON ({e})");
+                return Ok(false);
+            }
         },
     };
     if !apply(&mut doc, t, cli, exe) {
@@ -111,7 +154,7 @@ fn update(file: &Path, t: &Target, cli: &str, exe: Option<&str>) -> std::io::Res
     if let Some(text) = &text {
         let backup = file.with_extension(format!("{}.kelpie-backup", file.extension().and_then(|e| e.to_str()).unwrap_or("json")));
         if !backup.exists() {
-            std::fs::write(&backup, text)?;
+            kelpie_proto::durable::write(&backup, text.as_bytes())?;
         }
     }
     if let Some(dir) = file.parent() {
@@ -121,20 +164,51 @@ fn update(file: &Path, t: &Target, cli: &str, exe: Option<&str>) -> std::io::Res
     Ok(true)
 }
 
-/// Before a local session of `kind` starts: its agent's gate hooks are in place (or out, with the gate off). Failures are logged
-/// and never stop the session.
-pub fn ensure(kind: &str, hook_exe: &Path) {
-    if cfg!(test) || !hook_exe.exists() {
+/// The `kelpied` the agents' hooks run: the installed one, which keeps its path across updates (the daemon runs from a copy in
+/// `<data>/daemon/a|b` that alternates), else `hook_exe` (a development build, or a platform with no copy).
+pub fn stable_exe(hook_exe: &Path) -> PathBuf {
+    let installed = hook_exe
+        .parent()
+        .and_then(|d| std::fs::read_to_string(d.join(crate::peer_identity::SLOT_SOURCE)).ok())
+        .map(|src| PathBuf::from(src.trim()))
+        .filter(|src| !src.as_os_str().is_empty())
+        .and_then(|src| hook_exe.file_name().map(|name| src.join(name)))
+        .filter(|exe| exe.is_file());
+    installed.unwrap_or_else(|| hook_exe.to_path_buf())
+}
+
+/// Whether this daemon may write the person's agent files: the real one, not a development build or a test daemon.
+fn writes_files() -> bool {
+    std::env::var("KELPIE_GATE_HOOK_FILES").is_ok_and(|v| v == "1") || (!cfg!(debug_assertions) && std::env::var_os("KELPIE_DATA_DIR").is_none())
+}
+
+/// Before a local session of `kind` starts: its agent's gate hooks are in place (or out, with the gate off). `env` is the
+/// session's own variables. Failures are logged and never stop the session.
+pub fn ensure(kind: &str, hook_exe: &Path, env: &dyn Fn(&str) -> Option<String>) {
+    if cfg!(test) || !writes_files() || !hook_exe.exists() {
         return;
     }
-    let Some(t) = target(kind) else { return };
-    let enabled = std::env::var("KELPIE_COMMAND_GATE").map_or(true, |v| v != "0");
-    let exe = hook_exe.to_string_lossy().replace('\\', "/");
+    let env = |k: &str| env(k).or_else(|| std::env::var(k).ok());
+    let Some(t) = target(kind, &env) else { return };
+    let enabled = crate::gate::enabled();
+    let exe = stable_exe(hook_exe).to_string_lossy().into_owned();
     match update(&t.file, &t, kind, enabled.then_some(exe.as_str())) {
         Ok(true) => tracing::info!(file = %t.file.display(), agent = kind, on = enabled, "command gate hooks updated"),
         Ok(false) => {}
         Err(e) => tracing::warn!(file = %t.file.display(), "command gate hooks not written: {e}"),
     }
+}
+
+/// Takes Kelpie's entries out of every agent's file (`kelpied gate-hooks off`, run when Kelpie is uninstalled). Returns the
+/// files changed.
+pub fn remove_all() -> Vec<PathBuf> {
+    let env = |k: &str| std::env::var(k).ok();
+    FILE_AGENTS
+        .iter()
+        .filter_map(|cli| target(cli, &env).map(|t| (cli, t)))
+        .filter(|(cli, t)| update(&t.file, t, cli, None).unwrap_or(false))
+        .map(|(_, t)| t.file)
+        .collect()
 }
 
 #[cfg(test)]
@@ -145,8 +219,13 @@ mod tests {
         Target { file, before: "PreToolUse", after: "PostToolUse", matcher: "^exec$", timeout: 120 }
     }
 
+    fn pre_commands(file: &Path) -> Vec<String> {
+        let doc: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+        doc["hooks"]["PreToolUse"].as_array().unwrap().iter().map(|g| g["hooks"][0]["command"].as_str().unwrap().to_string()).collect()
+    }
+
     #[test]
-    fn kelpie_adds_its_entries_beside_the_persons_and_takes_only_its_own_out() {
+    fn kelpie_adds_its_entries_beside_the_persons_keeps_their_place_and_takes_only_its_own_out() {
         let dir = std::env::temp_dir().join(format!("kelpie-gate-hooks-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("config.json");
@@ -157,21 +236,21 @@ mod tests {
         let doc: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
         assert_eq!(doc["model"], "x");
         assert_eq!(doc["hooks"]["Stop"][0]["hooks"][0]["command"], "say done");
-        let pre = doc["hooks"]["PreToolUse"].as_array().unwrap();
-        assert_eq!(pre.len(), 2);
-        assert_eq!(pre[0]["hooks"][0]["command"], "./mine.sh");
-        assert_eq!(pre[1]["hooks"][0]["command"], "\"C:/k/a/kelpied.exe\" hook devin-gate");
-        assert_eq!(doc["hooks"]["PostToolUse"][0]["hooks"][0]["command"], "\"C:/k/a/kelpied.exe\" hook devin-gate-end");
+        let ours = command_for("C:/k/a/kelpied.exe", "hook devin-gate");
+        assert_eq!(pre_commands(&file), vec!["./mine.sh".to_string(), ours]);
+        assert_eq!(doc["hooks"]["PostToolUse"][0]["hooks"][0]["command"], command_for("C:/k/a/kelpied.exe", "hook devin-gate-end"));
         assert_eq!(std::fs::read_to_string(dir.join("config.json.kelpie-backup")).unwrap(), theirs, "the file as it was, kept");
-        // Again: nothing to do. A new daemon path replaces Kelpie's entry, never adds a second.
+        // Again: nothing to do.
         assert!(!update(&file, &target, "devin", Some("C:/k/a/kelpied.exe")).unwrap());
+        // The person adds a hook after Kelpie's; a new daemon path changes Kelpie's where it is, and the person's stays second.
+        let mut doc: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        doc["hooks"]["PreToolUse"].as_array_mut().unwrap().push(json!({"matcher": "^exec$", "hooks": [{"type": "command", "command": "./later.sh"}]}));
+        std::fs::write(&file, doc.to_string()).unwrap();
         assert!(update(&file, &target, "devin", Some("C:/k/b/kelpied.exe")).unwrap());
-        let doc: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
-        assert_eq!(doc["hooks"]["PreToolUse"].as_array().unwrap().len(), 2);
-        // Off: only Kelpie's entries go; the person's file is as it was.
+        assert_eq!(pre_commands(&file), vec!["./mine.sh".to_string(), command_for("C:/k/b/kelpied.exe", "hook devin-gate"), "./later.sh".to_string()]);
+        // Off: only Kelpie's entries go.
         assert!(update(&file, &target, "devin", None).unwrap());
-        let doc: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
-        assert_eq!(doc, serde_json::from_str::<Value>(theirs).unwrap());
+        assert_eq!(pre_commands(&file), vec!["./mine.sh".to_string(), "./later.sh".to_string()]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -187,16 +266,62 @@ mod tests {
         assert!(!update(&none, &t(none.clone()), "gemini", None).unwrap());
         assert!(!none.exists());
         assert!(update(&none, &t(none.clone()), "gemini", Some("k")).unwrap(), "made to add entries");
+        // A file with no hooks at all is not touched to take entries out.
+        let plain = dir.join("plain.json");
+        std::fs::write(&plain, r#"{"b":1,"a":2}"#).unwrap();
+        assert!(!update(&plain, &t(plain.clone()), "gemini", None).unwrap());
+        assert_eq!(std::fs::read_to_string(&plain).unwrap(), r#"{"b":1,"a":2}"#);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn each_agent_has_its_file_and_events() {
-        let g = target("gemini").unwrap();
+        let none = |_: &str| None;
+        let g = target("gemini", &none).unwrap();
         assert_eq!((g.before, g.after, g.matcher, g.timeout), ("BeforeTool", "AfterTool", "run_shell_command", 120_000));
         assert!(g.file.ends_with(".gemini/settings.json") || g.file.ends_with(".gemini\\settings.json"));
-        assert_eq!(target("codex").unwrap().file.file_name().unwrap(), "hooks.json");
-        assert_eq!(target("devin").unwrap().matcher, "^exec$");
-        assert!(target("aider").is_none());
+        let other = |k: &str| (k == "GEMINI_CLI_HOME").then(|| "/elsewhere".to_string());
+        assert!(target("gemini", &other).unwrap().file.starts_with("/elsewhere"), "the session's Gemini home");
+        assert!(target("codex", &none).is_none(), "Codex is given its hooks per run");
+        assert!(target("aider", &none).is_none());
+    }
+
+    #[test]
+    fn hook_commands_run_in_each_shell() {
+        assert_eq!(windows_command("C:/Users/me/AppData/Local/Kelpie/kelpied.exe", "hook gemini-gate"), "C:\\Users\\me\\AppData\\Local\\Kelpie\\kelpied.exe hook gemini-gate");
+        assert_eq!(windows_command("C:\\Program Files\\Kelpie\\kelpied.exe", "hook x"), ". \"C:\\Program Files\\Kelpie\\kelpied.exe\" hook x");
+        assert_eq!(posix_command("/opt/it's/kelpied", "hook x"), "'/opt/it'\\''s/kelpied' hook x");
+    }
+
+    /// The forms really run: PowerShell (`-Command`, as Gemini and Codex call it) and `cmd /C` on Windows, `sh -c` elsewhere.
+    #[test]
+    fn hook_commands_run_for_real() {
+        let dir = std::env::temp_dir().join(format!("kelpie gate exe {}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        #[cfg(windows)]
+        {
+            let src = PathBuf::from(std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into())).join("System32").join("where.exe");
+            for exe in [src.clone(), dir.join("where.exe")] {
+                if exe != src {
+                    std::fs::copy(&src, &exe).unwrap();
+                }
+                let line = windows_command(&exe.to_string_lossy(), "where");
+                let ps = std::process::Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &line]).output().unwrap();
+                assert!(ps.status.success(), "PowerShell ran {line}: {}", String::from_utf8_lossy(&ps.stderr));
+                if !line.starts_with('.') {
+                    let cmd = std::process::Command::new("cmd").args(["/C", &line]).output().unwrap();
+                    assert!(cmd.status.success(), "cmd ran {line}");
+                }
+            }
+        }
+        #[cfg(unix)]
+        {
+            let exe = dir.join("it's true");
+            std::os::unix::fs::symlink("/bin/echo", &exe).unwrap();
+            let line = posix_command(&exe.to_string_lossy(), "hook x");
+            let out = std::process::Command::new("sh").args(["-c", &line]).output().unwrap();
+            assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "hook x");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

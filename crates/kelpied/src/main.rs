@@ -96,6 +96,13 @@ fn main() -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&c.call(method, params).await?)?);
             Ok(())
         }),
+        // Run by the uninstaller: Kelpie's command-gate entries leave the agents' own settings files.
+        Some("gate-hooks") if args.get(1).is_some_and(|a| a == "off") => {
+            for file in gate_hooks::remove_all() {
+                println!("{}", file.display());
+            }
+            Ok(())
+        }
         Some("stop") => runtime()?.block_on(async {
             let kill = args.iter().any(|a| a == "--kill-sessions");
             let wait = args.iter().any(|a| a == "--wait");
