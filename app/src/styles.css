@@ -503,11 +503,21 @@ textarea.text-input { height: auto; min-height: 56px; padding: 6px 9px; line-hei
 .viewer-bar { height: 30px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 12px; font-size: 12px; color: var(--text-dim); border-bottom: 1px solid var(--border); background: var(--bg-elev); }
 .viewer-bar .path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
 .viewer-bar .dirty { color: var(--waiting); }
+/* What the viewer shows, under its bar. A zoomed rendered view is laid out again at the zoom (CSS zoom), as a browser zooms. */
+.viewer-body { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
+.viewer-zoomed { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.viewer-zoom { display: inline-flex; align-items: center; gap: 2px; }
+.viewer-zoom .icon-btn { width: 22px; height: 22px; font-size: 14px; line-height: 1; }
+.viewer-zoom .zoom-level { min-width: 44px; height: 22px; padding: 0 4px; border: 0; border-radius: 5px; background: none; color: var(--text-dim); font: 11.5px var(--font-ui); font-variant-numeric: tabular-nums; cursor: pointer; }
+.viewer-zoom .zoom-level:hover { background: var(--bg-hover); color: var(--text); }
 .cm-host { flex: 1; min-height: 0; overflow: hidden; }
 .cm-host .cm-editor { height: 100%; }
 .cm-host .cm-editor.cm-focused { outline: none; }
 .image-view { flex: 1; overflow: auto; display: grid; place-items: center; background: repeating-conic-gradient(var(--checker-a) 0% 25%, var(--checker-b) 0% 50%) 50% / 20px 20px; }
 .image-view img { max-width: 95%; max-height: 95%; image-rendering: auto; box-shadow: 0 10px 30px rgb(var(--shadow-rgb) / calc(.4 * var(--shadow-k))); }
+/* Zoomed: the image at its zoomed size, scrolled to every edge (centred while it is smaller than the view). */
+.image-view.zoomed { display: flex; }
+.image-view.zoomed img { max-width: none; max-height: none; margin: auto; flex: none; }
 .markdown { flex: 1; overflow: auto; padding: 24px 40px; user-select: text; max-width: 980px; line-height: 1.65; }
 .markdown pre, .markdown code { font-family: var(--font-mono); font-size: 12.5px; }
 .markdown pre { background: var(--bg-elev); padding: 12px 14px; border-radius: 8px; overflow: auto; border: 1px solid var(--border); }

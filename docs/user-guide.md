@@ -746,7 +746,10 @@ the app state is made.
 
 Besides the editor and markdown preview, CSV / TSV files open as a sortable, filterable
 table, PDFs in a viewer, Jupyter notebooks with their outputs, and Mermaid diagrams (`.mmd`
-files and ```` ```mermaid ```` blocks in markdown). `Alt+Z` toggles word wrap. Right-click a
+files and ```` ```mermaid ```` blocks in markdown). `Alt+Z` toggles word wrap. A file view zooms from 25 % to 500 %: the **−** and
+**+** in its bar, the percentage to go back to 100 %, or Ctrl (⌘ on a Mac) + wheel and a
+trackpad pinch over it. Images grow from the size they fit at, and text and tables are laid
+out again at the zoom. A PDF keeps its own viewer's zoom. Right-click a
 folder → **Find in Folder…** searches only there. A project's menu opens it in VS Code,
 Cursor, Windsurf, Zed, Sublime Text or IntelliJ IDEA when installed (the first four Kelpie finds on
 this computer are listed).
