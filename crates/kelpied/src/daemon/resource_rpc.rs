@@ -7,7 +7,9 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use super::*;
-use crate::procs::{Sampler, Target};
+use crate::pressure::{Child, Ladder, Target as PressureTarget};
+use crate::procs::{Sampler, Target, TreeUsage};
+use crate::resource_policy::Tier;
 use crate::resources::{Probe, SessionSample};
 
 /// Time between samples while a session works, and while none does.
@@ -53,6 +55,39 @@ impl Daemon {
         self.mobile.load.level().max(self.resources.caps_level())
     }
 
+    /// The contention ladder's step for this sample (see `pressure`): what to demote or give back, done here, and the event
+    /// the app is told when what is saturated, or how much is demoted, changed.
+    fn pressure_step(&self, ladder: &mut Ladder, last: &mut Option<Value>, trees: &[TreeUsage]) {
+        let sat = self.resources.saturated();
+        let (cpu, ram) = (sat[0], sat[1]);
+        let effective = if cpu || ram || ladder.demoted() > 0 { self.effective_map() } else { HashMap::new() };
+        let switches = self.priorities.lock().file.switches.clone();
+        let targets: Vec<PressureTarget> = trees
+            .iter()
+            .filter(|t| !t.keep.is_empty())
+            .map(|t| {
+                let e = effective.get(&t.id);
+                let tier = e.map_or(Tier::Normal, |e| e.tier);
+                // The ladder never reaches critical work; boosted, reserved and on-screen work, and a tier whose `demote`
+                // switch is off, are left alone too.
+                let protected = !switches.of(tier).demote || e.is_some_and(|e| e.boosted || e.reserve.is_some()) || self.by_id(&t.id).is_some_and(|s| s.focused());
+                let children = t.procs.iter().filter(|p| !t.keep.contains(&p.pid)).map(|p| Child { pid: p.pid, start: p.start_time }).collect();
+                PressureTarget { tier, protected, children }
+            })
+            .collect();
+        for (child, d) in ladder.step(now_millis(), cpu, ram, &targets) {
+            if !crate::pressure::apply(child, d) {
+                tracing::debug!(pid = child.pid, "pressure: not applied");
+            }
+        }
+        let event = json!({"cpu": cpu, "ram": ram, "disk": sat[2], "space": sat[3], "gpu": sat[4], "demoted": ladder.demoted()});
+        if last.as_ref() != Some(&event) {
+            tracing::info!(%event, "resources.pressure");
+            self.broadcast("resources.pressure", event.clone());
+            *last = Some(event);
+        }
+    }
+
     /// Every session that runs a process here, as the sampler needs it, with whether any works and the volumes to look at.
     fn resource_targets(&self) -> (Vec<(Target, Option<String>)>, bool, Vec<PathBuf>) {
         let mut targets = Vec::new();
@@ -88,12 +123,15 @@ impl Daemon {
         let spawned = std::thread::Builder::new().name("kelpie-resources".into()).spawn(move || {
             let (mut probe, mut sampler) = (Probe::default(), Sampler::default());
             let (mut last, mut saved) = (Instant::now(), Instant::now());
+            let (mut ladder, mut pressure) = (Ladder::default(), None);
             loop {
                 let Some(d) = weak.upgrade() else { return };
                 let (targets, working, volumes) = d.resource_targets();
                 let reading = probe.read(&volumes);
                 let plain: Vec<Target> = targets.iter().map(|(t, _)| t.clone()).collect();
                 let (all, trees) = sampler.read(&plain);
+                // What the contention ladder needs of each tree, kept past the record that takes the trees.
+                let ladder_trees: Vec<TreeUsage> = trees.iter().map(|t| TreeUsage { id: t.id.clone(), procs: t.procs.clone(), keep: t.keep.clone() }).collect();
                 let sessions: Vec<SessionSample> = trees
                     .into_iter()
                     .zip(&targets)
@@ -106,6 +144,7 @@ impl Daemon {
                     tracing::info!(gauges = %d.resources.snapshot(false, Some(""))["gauges"], "resources");
                 }
                 d.broadcast("resources.changed", d.resources.snapshot(false, None));
+                d.pressure_step(&mut ladder, &mut pressure, &ladder_trees);
                 if saved.elapsed() >= SAVE_EVERY {
                     saved = Instant::now();
                     d.resources.save();

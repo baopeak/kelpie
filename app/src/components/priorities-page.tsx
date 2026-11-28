@@ -5,7 +5,7 @@
 import { For, Show, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { store, sessionLabel } from "../lib/store";
 import { t } from "../lib/i18n";
-import { boostLeft, orderTier, priorities, projectsByTier, setProjectPolicy, reorder, TIERS, type Reserve, type Tier } from "../lib/priorities";
+import { boostLeft, orderTier, priorities, projectsByTier, setProjectPolicy, setTierSwitch, reorder, TIERS, type Reserve, type Tier, type TierSwitch } from "../lib/priorities";
 import { applied, boostSession, endBoost, priorityFocus, setSessionReserve, setSessionTier } from "../lib/priority-actions";
 import { Icon } from "./icons";
 import type { Project, SessionInfo } from "../lib/types";
@@ -123,6 +123,30 @@ function ProjectCard(props: { p: Project; tier: Tier; ids: string[]; now: number
   );
 }
 
+/** What Kelpie may do to a tier's work when the computer runs short. Giving way never reaches critical work, and only
+ *  background agents are put to sleep, so those switches are offered only where they act. */
+const SWITCHES: { name: TierSwitch; tiers: Tier[]; label: () => string; hint: () => string }[] = [
+  { name: "rewrite", tiers: ["critical", "normal", "background"], label: () => t("Fewer parallel jobs"), hint: () => t("A heavy command runs with fewer jobs when the computer has no room for more.") },
+  { name: "demote", tiers: ["normal", "background"], label: () => t("Give way when short"), hint: () => t("Builds and tests get a lower processor and memory priority while either is saturated.") },
+  { name: "park", tiers: ["background"], label: () => t("Sleep when memory is short"), hint: () => t("Idle agents are put to sleep when memory stays short; they resume when you open them.") },
+];
+
+function TierSwitches(props: { tier: Tier }) {
+  const on = (name: TierSwitch) => priorities()?.policy.switches?.[props.tier]?.[name] ?? false;
+  return (
+    <div class="prio-switches">
+      <For each={SWITCHES.filter((s) => s.tiers.includes(props.tier))}>
+        {(s) => (
+          <label title={s.hint()}>
+            <input type="checkbox" checked={on(s.name)} onChange={(e) => void applied(setTierSwitch(props.tier, s.name, e.currentTarget.checked))} />
+            {s.label()}
+          </label>
+        )}
+      </For>
+    </div>
+  );
+}
+
 export default function PrioritiesPage() {
   let el!: HTMLDivElement;
   const [now, setNow] = createSignal(Date.now());
@@ -169,6 +193,9 @@ export default function PrioritiesPage() {
                     }}
                   >
                     <h3>{tierName(tier)}</h3>
+                    <Show when={pr().policy.switches}>
+                      <TierSwitches tier={tier} />
+                    </Show>
                     <For each={tiers()[tier]} fallback={<div class="muted prio-drop">{t("Drag a project here")}</div>}>
                       {(project) => <ProjectCard p={project} tier={tier} ids={ids()} now={now()} dragging={dragging} setDragging={setDragging} />}
                     </For>

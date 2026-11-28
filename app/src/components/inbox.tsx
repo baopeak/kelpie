@@ -13,7 +13,7 @@ import { subRequests } from "../lib/sub-sessions";
 import { SubRequestCard } from "./sub-request-card";
 import { OwedGroups, anyOwed } from "./owed-group";
 
-const ICON: Record<InboxItem["kind"], string> = { finished: "check", waiting: "bell", automation: "clock", worktree: "branch", error: "close", cost: "alert", phone: "terminal" };
+const ICON: Record<InboxItem["kind"], string> = { finished: "check", waiting: "bell", automation: "clock", worktree: "branch", error: "close", cost: "alert", phone: "terminal", resources: "alert" };
 
 export function InboxPanel(props: { onClose: () => void }) {
   const [filter, setFilter] = createSignal<"all" | "unread">("all");

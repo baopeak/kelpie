@@ -427,8 +427,8 @@ export interface MemoryStats {
 export interface InboxItem {
   id: string;
   at: number;
-  /** `phone`: a phone started a session here. */
-  kind: "finished" | "waiting" | "automation" | "worktree" | "error" | "cost" | "phone";
+  /** `phone`: a phone started a session here. `resources`: the computer ran short of CPU, memory or disk space. */
+  kind: "finished" | "waiting" | "automation" | "worktree" | "error" | "cost" | "phone" | "resources";
   title: string;
   body: string;
   sessionId?: string;

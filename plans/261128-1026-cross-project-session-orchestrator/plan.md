@@ -60,7 +60,7 @@ One `effective()` priority feeds admission, the optimizer, the ladder and the to
 | 2 | [Priority ranking (projects, sessions, boost, reservation) and resource policy](phase-02-project-tiers-policy.md) — **implemented** (API 52) | 1 | +1 |
 | 3 | [One admission queue for sessions, run tasks, sub-sessions and automations](phase-03-admission-queue.md) — **implemented** | 2 | +1 |
 | 4 | [Command gate and parallelism optimizer (Claude, Codex, Gemini, Devin, ACP)](phase-04-command-ram-gate.md) — **implemented** (4a Claude, 4b Codex, Gemini, Devin, chat) | 1, 3 | +1 |
-| 5 | [Contention ladder per resource](phase-05-pressure-ladder.md) | 2, 4 | +1 |
+| 5 | [Contention ladder per resource](phase-05-pressure-ladder.md) — **implemented** (API 53) | 2, 4 | +1 |
 | 6 | [Token ledger, budgets, cache-aware idling, lead/sidekick routing](phase-06-token-ledger-budgets.md) | 2 | +1 |
 | 7 | [Orchestrator view, docs, real-app e2e](phase-07-orchestrator-view-e2e.md) | 1–6 | — |
 

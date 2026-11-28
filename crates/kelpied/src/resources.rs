@@ -512,6 +512,12 @@ impl Resources {
         }
     }
 
+    /// Which resources are saturated now (in `KINDS` order: CPU, memory, disk, free space, GPU).
+    pub fn saturated(&self) -> [bool; 5] {
+        let g = self.inner.lock();
+        std::array::from_fn(|i| g.gauges[i].state == Some(State::Saturated))
+    }
+
     pub fn samples(&self) -> u64 {
         self.inner.lock().samples
     }

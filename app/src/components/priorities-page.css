@@ -21,3 +21,19 @@
 .reserve-edit { display: inline-flex; align-items: center; gap: 4px; }
 .reserve-edit input { width: 64px; height: 24px; font-size: 12px; }
 .reserve-edit .btn.small { height: 24px; padding: 0 8px; font-size: 12px; }
+
+.prio-switches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: -2px 0 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.prio-switches label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}

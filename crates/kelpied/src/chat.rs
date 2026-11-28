@@ -2122,6 +2122,11 @@ impl ChatSession {
         Some(crate::procs::Root { pid: g.pid?, start: g.pid_start, tree: g.tree.clone() })
     }
 
+    /// Whether a view shows it now.
+    pub fn focused(&self) -> bool {
+        self.inner.lock().focused
+    }
+
     pub fn set_focus(&self, focused: bool) {
         let mut g = self.inner.lock();
         g.focused = focused;

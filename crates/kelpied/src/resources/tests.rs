@@ -28,7 +28,7 @@ fn calm() -> MachineReading {
 }
 
 fn session(id: &str, procs: Vec<Proc>) -> SessionSample {
-    SessionSample { tree: TreeUsage { id: id.into(), procs }, project: Some("p".into()), peak_commit: None }
+    SessionSample { tree: TreeUsage { id: id.into(), procs, keep: Default::default() }, project: Some("p".into()), peak_commit: None }
 }
 
 #[test]

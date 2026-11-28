@@ -160,6 +160,16 @@ pub struct TierSwitches {
     pub background: Switches,
 }
 
+impl TierSwitches {
+    pub fn of(&self, tier: Tier) -> Switches {
+        match tier {
+            Tier::Critical => self.critical,
+            Tier::Normal => self.normal,
+            Tier::Background => self.background,
+        }
+    }
+}
+
 impl Default for TierSwitches {
     /// Rewriting is on for every tier (the owner's choice); demoting and parking never touch critical work by default.
     fn default() -> TierSwitches {

@@ -2514,6 +2514,21 @@ counts as the user's consent. Rules live in `crates/kelpied/src/subs.rs` (pure, 
   - **Turn end:** the end of any agent's turn frees its session's grants.
   - **Out of memory:** a command whose output says it ran out of memory is learned with a fifth more memory and as failed.
     The signatures: a JS heap, an allocation failure, LLVM, `signal: 9`/SIGKILL, `0xC0000017`.
+- **Contention ladder** (`pressure.rs`, `Daemon::pressure_step`, API 53): while the CPU or memory is saturated, the builds and tests
+  of lower-ranked sessions give way.
+  - **Who is demoted:** after each sample, the processes of background-tier sessions are demoted on each saturated resource. After
+    30 s of saturation, normal-tier sessions' processes are demoted too. Everything is given back when the resource is no longer
+    saturated.
+  - **Never touched:** critical work; boosted, reserved and on-screen sessions; a tier whose `demote` switch is off; and every
+    session's own program (the root, the agent and what the agent runs directly, as `procs::keep_set` keeps).
+  - **How:** on Windows, EcoQoS for the CPU and memory priority low for memory. On Linux, `oom_score_adj` 500 for memory; it
+    cannot be lowered back, and it ends with the process. macOS: nothing. Priority classes are never lowered, and nothing is
+    killed or suspended. Each change checks the process's start time first, so a reused pid is left alone.
+  - **Event:** `resources.pressure {cpu, ram, disk, space, gpu, demoted}`, sent when it changes.
+  - **The window** (`lib/resource-pressure.ts`) adds an Activity card per short resource, at most one per 10 minutes, naming
+    who uses it most. Once memory has stayed short for 30 s, and while the background tier's `park` switch is on, it puts idle
+    background agents to sleep: alive, idle at least 5 minutes, resumable, not on screen and not boosted. They resume when
+    opened.
 - **Automations** (`automations.rs`, `automation.*`, `automations.json`): hourly / daily /
   weekdays / weekly in local time (chrono). The ticker checks every 10 s and starts each due run on its own
   thread (never awaited: ten due runs cost the ticker about 2 ms); a run creates an ordinary session with
