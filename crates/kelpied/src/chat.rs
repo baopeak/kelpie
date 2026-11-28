@@ -1894,6 +1894,25 @@ impl ChatSession {
 
     /// The command behind an approval of request `request_id`, when `line` approves it and the daemon's label calls it dangerous. An approval that rewrites what the agent asked for is judged by
     /// what would then run, and an assertion has to be over that. Anything else needs no second look here: `answer` still judges the line.
+    /// The shell command an answer line in `bytes` (the window's) approves for a request this chat has open: the command gate
+    /// may hold that answer until the computer has room for the command.
+    pub fn approved_command(&self, bytes: &[u8]) -> Option<String> {
+        let g = self.inner.lock();
+        bytes.split_inclusive(|b| *b == b'\n').find_map(|line| {
+            let (key, _, parsed) = answered_key(line)?;
+            let p = g.pending.get(&key)?;
+            answer_approves(&p.allows, &parsed).then(|| p.request.command.clone()).flatten()
+        })
+    }
+
+    /// The same for an answer `line` to `request_id` (a phone's).
+    pub fn approved_command_for(&self, request_id: &Value, line: &str) -> Option<String> {
+        let (key, clean) = exact_answer(line.trim(), request_id)?;
+        let g = self.inner.lock();
+        let p = g.pending.get(&key)?;
+        answer_approves(&p.allows, &clean).then(|| p.request.command.clone()).flatten()
+    }
+
     pub fn dangerous_approval(&self, request_id: &Value, line: &str) -> Option<String> {
         use crate::mobile::risk::{from_tool, label, Level};
         let (key, clean) = exact_answer(line.trim(), request_id)?;

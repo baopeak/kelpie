@@ -268,3 +268,24 @@ fn the_ledger_learns_runs_and_keeps_what_it_learned() {
     empty.save();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_command_that_ran_out_of_memory_is_planned_higher_next_time() {
+    use super::ledger::out_of_memory;
+    assert!(out_of_memory("FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory"));
+    assert!(out_of_memory("error: could not compile `x` (lib)\nCaused by: process didn't exit successfully (signal: 9, SIGKILL: kill)"));
+    assert!(out_of_memory("memory allocation of 1073741824 bytes failed"));
+    assert!(out_of_memory("exit code: 0xc0000017"));
+    assert!(!out_of_memory("test result: ok. 12 passed"));
+    let res = Resources::new(None);
+    let agent = proc_(10, "claude.exe", 300, 5.0, 0);
+    res.record(0, calm(), &[agent.clone()], vec![session("s", vec![agent.clone()])], 2.0);
+    res.command_started("s", "c", "cargo build", "p", 3_000);
+    let tree = vec![agent.clone(), started(proc_(11, "rustc.exe", 1000, 100.0, 0), 3_200)];
+    res.record(4_000, calm(), &tree, vec![session("s", tree.clone())], 2.0);
+    res.command_oom("s", "c");
+    res.command_ended("s", "c", false, 5_000);
+    let e = &res.ledger(Some("p"))[0];
+    assert_eq!(e["ram_mb"], 1200.0, "a fifth more than it reached");
+    assert_eq!(e["failed"], 1);
+}

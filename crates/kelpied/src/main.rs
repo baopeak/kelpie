@@ -34,6 +34,7 @@ mod daemon;
 mod echo_bench;
 mod files;
 mod gate;
+mod gate_hooks;
 mod limit_reset;
 mod load;
 mod mcp;
@@ -335,25 +336,41 @@ pub(crate) fn log_filter(mut filter: tracing_subscriber::EnvFilter) -> tracing_s
     filter
 }
 
-/// Claude Code's pre-tool hook for `Bash` (`kelpied hook claude-gate`): asks the command gate whether the command runs now
-/// (`gate.acquire`), waiting while it is held, and tells Claude through its hook output. Nothing printed means "as it is":
-/// never an approval, so the person's permission rules and prompts apply as always. A changed command (`updatedInput`)
-/// keeps every other field the agent sent. Any failure here prints nothing, and the command runs as written.
-fn gate_hook(session_id: &str) {
+/// The shell tool each agent's pre-tool hook names, and whether the gate may change its command. Only Claude applies a changed
+/// command without an approval from the hook; the others (Codex needs `allow` with a change, and Gemini and Devin do not say)
+/// are only held, so nothing is ever approved for the person.
+fn gate_cli(cli: &str) -> Option<(&'static [&'static str], bool)> {
+    match cli {
+        "claude" => Some((&["Bash"], true)),
+        "codex" => Some((&["Bash"], false)),
+        "gemini" => Some((&["run_shell_command"], false)),
+        "devin" => Some((&["exec"], false)),
+        _ => None,
+    }
+}
+
+/// An agent's pre-tool hook for its shell tool (`kelpied hook <cli>-gate`): asks the command gate whether the command runs now
+/// (`gate.acquire`), waiting while it is held, and tells the agent through its hook output. Nothing printed means "as it is":
+/// never an approval, so the person's permission rules and prompts apply as always. A changed command (Claude only,
+/// `updatedInput`) keeps every other field the agent sent. Any failure here prints nothing, and the command runs as written.
+fn gate_hook(session_id: &str, cli: &str) {
     use std::io::Read;
+    let Some((tools, rewrites)) = gate_cli(cli) else { return };
     let mut buf = String::new();
     let _ = std::io::stdin().take(1 << 20).read_to_string(&mut buf);
     let Ok(payload) = serde_json::from_str::<serde_json::Value>(&buf) else { return };
-    let (Some(command), Some(call)) = (payload.pointer("/tool_input/command").and_then(|v| v.as_str()), payload.get("tool_use_id").and_then(|v| v.as_str())) else { return };
-    if payload.get("tool_name").and_then(|v| v.as_str()) != Some("Bash") || payload.pointer("/tool_input/run_in_background").and_then(|v| v.as_bool()) == Some(true) {
+    let Some(command) = payload.pointer("/tool_input/command").and_then(|v| v.as_str()) else { return };
+    if !payload.get("tool_name").and_then(|v| v.as_str()).is_some_and(|t| tools.contains(&t)) || payload.pointer("/tool_input/run_in_background").and_then(|v| v.as_bool()) == Some(true) {
         return;
     }
     // A light command (most of them) is known here: no question to the daemon.
     if !resources::ledger::fingerprint(command).is_some_and(|f| gate::profile(&f).heavy) {
         return;
     }
+    // Claude and Codex name the call; Gemini and Devin do not, so the end hook frees the session's commands as a whole.
+    let call = payload.get("tool_use_id").and_then(|v| v.as_str()).map(str::to_string).unwrap_or_else(|| format!("{cli}-{}", std::process::id()));
     let params = serde_json::json!({
-        "session_id": session_id, "call": call, "command": command,
+        "session_id": session_id, "call": call, "command": command, "rewrite": rewrites,
         "permission_mode": payload.get("permission_mode"), "timeout_ms": payload.pointer("/tool_input/timeout"),
     });
     let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else { return };
@@ -362,18 +379,45 @@ fn gate_hook(session_id: &str) {
             let mut c = client::Client::connect().await?;
             c.call("gate.acquire", params).await
         };
-        // Under the hook's own timeout (120 s), so an answer always comes before Claude gives up on the hook.
+        // Under the hook's own timeout (120 s), so an answer always comes before the agent gives up on the hook.
         tokio::time::timeout(std::time::Duration::from_secs(110), ask).await.ok().and_then(Result::ok)
     });
-    if let Some(out) = answer.and_then(|a| gate_hook_output(&payload, &a)) {
-        println!("{out}");
+    // Claude and Codex read a note for the model; Gemini and Devin are told nothing (their pre-tool output has no such field).
+    if matches!(cli, "claude" | "codex") {
+        if let Some(out) = answer.and_then(|a| gate_hook_output(&payload, &a)) {
+            println!("{out}");
+        }
     }
+}
+
+/// An agent's after-tool hook for its shell tool (`kelpied hook <cli>-gate-end`): what its command took is free again.
+fn gate_end_hook(session_id: &str, cli: &str) {
+    use std::io::Read;
+    if gate_cli(cli).is_none() {
+        return;
+    }
+    let mut buf = String::new();
+    let _ = std::io::stdin().take(1 << 20).read_to_string(&mut buf);
+    let payload = serde_json::from_str::<serde_json::Value>(&buf).unwrap_or_default();
+    let mut params = serde_json::json!({ "session_id": session_id });
+    if let Some(call) = payload.get("tool_use_id").and_then(|v| v.as_str()) {
+        params["call"] = serde_json::json!(call);
+    }
+    let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else { return };
+    rt.block_on(async {
+        let send = async {
+            let mut c = client::Client::connect().await?;
+            c.call("gate.release", params).await
+        };
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(2), send).await;
+    });
 }
 
 /// What Claude is told for the gate's answer `a` to the tool call `payload` (none: nothing to say).
 fn gate_hook_output(payload: &serde_json::Value, a: &serde_json::Value) -> Option<serde_json::Value> {
     let note = a.get("note").and_then(|n| n.as_str());
     let mut out = serde_json::json!({"hookEventName": "PreToolUse"});
+    // Only a gate that was allowed to rewrite answers `rewrite` (Claude's): the command changes, nothing is approved.
     if a.get("decision").and_then(|d| d.as_str()) == Some("rewrite") {
         let mut input = payload.get("tool_input").cloned().unwrap_or_default();
         input["command"] = a.get("command")?.clone();
@@ -392,8 +436,12 @@ fn gate_hook_output(payload: &serde_json::Value, a: &serde_json::Value) -> Optio
 fn hook(args: &[String]) {
     let agent = args.first().cloned().unwrap_or_default();
     let Ok(session_id) = std::env::var("KELPIE_SESSION_ID") else { return };
-    if agent == "claude-gate" {
-        return gate_hook(&session_id);
+    // The command gate's own hooks: `claude-gate`, `codex-gate`, `gemini-gate`, `devin-gate`, and their `-gate-end`.
+    if let Some(cli) = agent.strip_suffix("-gate-end") {
+        return gate_end_hook(&session_id, cli);
+    }
+    if let Some(cli) = agent.strip_suffix("-gate") {
+        return gate_hook(&session_id, cli);
     }
     // Codex passes the JSON as the last argv; Claude writes it to stdin.
     let mut payload: serde_json::Value = match args.get(1) {

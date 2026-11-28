@@ -1953,6 +1953,7 @@ impl Daemon {
                         let boundary = last_boundary.insert(info.handle, now);
                         let typed = input.is_some_and(|i| boundary.is_none_or(|b| i > b));
                         self.priority_turn_ended(&info.spec.id);
+                        self.gate_release(&info.spec.id, None);
                         // Taken here, not in the blocking task: the next turn may start before it runs.
                         let started = self.checkpoints.take_work_start(&info.spec.id, now_millis());
                         // Looking for the repository touches the disk: not on the ticker.
@@ -2561,6 +2562,12 @@ impl Daemon {
                 return Ok(None);
             }
             m if m.starts_with("checkpoint.") => self.checkpoint_rpc(m, &params)?,
+            // What a session's commands took is free again (an agent's after-tool hook, where no call id is given).
+            "gate.release" => {
+                let sid = params.get("session_id").and_then(Value::as_str).unwrap_or_default();
+                self.gate_release(sid, params.get("call").and_then(Value::as_str));
+                json!({})
+            }
             // A held command waits here for room (up to 90 s): answered from a thread of its own.
             "gate.acquire" => {
                 let (me, tx, id) = (self.clone(), tx.clone(), id.clone());
@@ -2638,7 +2645,7 @@ impl Daemon {
             }
             "session.input" => {
                 let data = param(&params, "data")?.as_str().unwrap_or_default();
-                self.entry(handle_of(&params)?)?.input(data.as_bytes().to_vec());
+                self.input_gated(self.entry(handle_of(&params)?)?, data.as_bytes().to_vec());
                 json!(true)
             }
             // An answer to the prompt a session waits on, from a quick-answer popover: typed only

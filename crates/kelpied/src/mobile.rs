@@ -3269,6 +3269,18 @@ impl Conn {
                     }
                 }
                 let by = By { id: self.device.clone(), name: self.name.clone() };
+                // An approval of a heavy shell command waits for the command gate, then is given (the phone is answered now).
+                if let Some(command) = chat.approved_command_for(request_id, line).filter(|c| Daemon::gate_wants(c)) {
+                    let (daemon, id, request_id, line) = (self.daemon.clone(), chat.spec.lock().id.clone(), request_id.clone(), line.to_string());
+                    let _ = std::thread::Builder::new().name("kelpie-gate-chat".into()).spawn(move || {
+                        let params = json!({"session_id": id, "call": format!("chat-{}", uuid::Uuid::new_v4()), "command": command, "rewrite": false});
+                        let _ = daemon.gate_acquire(&params, &|| false);
+                        if let Err(e) = chat.answer(&request_id, &line, by) {
+                            tracing::info!("a held approval was not given: {e:?}");
+                        }
+                    });
+                    return Ok(Some(json!({"type": "ack", "result": "ok"})));
+                }
                 chat.answer(request_id, line, by).map_err(|e| chat_answer_refusal(&self.device, e))?;
                 return Ok(Some(json!({"type": "ack", "result": "ok"})));
             }
