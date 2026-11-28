@@ -82,7 +82,10 @@ impl Daemon {
         }
         let event = json!({"cpu": cpu, "ram": ram, "disk": sat[2], "space": sat[3], "gpu": sat[4], "demoted": ladder.demoted()});
         if last.as_ref() != Some(&event) {
-            tracing::info!(%event, "resources.pressure");
+            let flags = |v: &Value| ["cpu", "ram", "disk", "space", "gpu"].map(|k| v[k] == true);
+            if last.as_ref().is_none_or(|l| flags(l) != flags(&event)) {
+                tracing::info!(%event, "resources.pressure");
+            }
             self.broadcast("resources.pressure", event.clone());
             *last = Some(event);
         }
@@ -194,12 +197,9 @@ impl Daemon {
                 }
             }
             "PostToolUse" | "PostToolUseFailure" if !call.is_empty() => {
-                // The command's own output, as Claude reports it (a string, or stdout and stderr), read for an out-of-memory end.
-                let response = payload.get("tool_response").map(|r| match r {
-                    Value::String(s) => s.clone(),
-                    other => [other.get("stdout"), other.get("stderr"), other.get("error")].into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join("\n"),
-                });
-                if response.as_deref().is_some_and(crate::resources::ledger::out_of_memory) {
+                // A failed command's output, as Claude reports it (the failure's `error`; a response's string, or stdout and
+                // stderr), read for an out-of-memory end.
+                if event == "PostToolUseFailure" && crate::resources::ledger::out_of_memory(&crate::resources::ledger::failure_output(payload)) {
                     self.resources.command_oom(session_id, call);
                 }
                 self.resources.command_ended(session_id, call, event == "PostToolUseFailure", now);

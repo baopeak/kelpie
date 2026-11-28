@@ -55,6 +55,11 @@ const fn heavy(base_mb: f64, per_job_mb: f64, cores_per_job: f64, knob: Option<K
     Profile { heavy: true, base_mb, per_job_mb, cores_per_job, io: false, gpu: false, knob, default_jobs }
 }
 
+/// Whether the command gate is on (`KELPIE_COMMAND_GATE=0` turns it off).
+pub fn enabled() -> bool {
+    std::env::var("KELPIE_COMMAND_GATE").map_or(true, |v| v != "0")
+}
+
 /// The profile of a command by its fingerprint (`cargo build --release`, `pnpm build`, `playwright test`). These are
 /// starting points only: the ledger's measurements replace them after one run in the project.
 pub fn profile(f: &Fingerprint) -> Profile {

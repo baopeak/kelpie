@@ -467,8 +467,6 @@ pub enum Resume<'a> {
 /// Builds the argv for `kind`. `user_args` are extra flags from the user/profile; `prompt` is
 /// an optional first message (typed once the agent is ready when resuming or too long).
 pub fn build_launch(kind: &str, user_args: &[String], resume: Resume, prompt: Option<&str>, hook_exe: &Path, data_dir: &Path, sub_tools: bool) -> Result<Launch> {
-    // The command gate's hooks for agents that read them only from their own files (Codex, Gemini, Devin).
-    crate::gate_hooks::ensure(kind, hook_exe);
     build_launch_with(kind, user_args, resume, prompt, hook_exe, data_dir, sub_tools, wrap_for_platform)
 }
 
@@ -508,6 +506,9 @@ fn build_launch_with(
         "codex" => {
             let exe = hook_exe.to_string_lossy().replace('\\', "/");
             let mut argv = vec!["codex".to_string(), "-c".into(), format!("notify=['{exe}','hook','codex']")];
+            if crate::gate::enabled() {
+                argv.extend(codex_gate_args(&crate::gate_hooks::stable_exe(hook_exe).to_string_lossy()));
+            }
             if sub_tools {
                 argv.extend(codex_mcp_args(&exe, !full_bypass("codex", user_args)));
             }
@@ -641,6 +642,20 @@ fn toml_string(text: &str) -> String {
     }
     out.push('"');
     out
+}
+
+/// The command gate's hooks for one Codex run (`-c hooks.*`, Codex's session-flags layer): before and after its shell tool.
+/// Nothing of the person's `hooks.json` or `config.toml` is changed, so the places Codex keys its trust by never move. Codex
+/// runs a hook only once it is trusted (its `/hooks` view): the person trusts Kelpie's once, and the trust holds while the
+/// daemon's path does (`gate_hooks::stable_exe`, the installed one). On Windows Codex runs `commandWindows` with PowerShell.
+/// The values hold none of `cmd`'s symbols (`& | < > ^`): a Codex that is a batch file is started through `cmd /c`.
+fn codex_gate_args(exe: &str) -> Vec<String> {
+    let group = |suffix: &str, timeout: u32| {
+        let args = format!("hook codex-{suffix}");
+        let (posix, windows) = (crate::gate_hooks::posix_command(exe, &args), crate::gate_hooks::windows_command(exe, &args));
+        format!("[{{matcher=\"Bash\",hooks=[{{type=\"command\",command={},commandWindows={},timeout={timeout}}}]}}]", toml_string(&posix), toml_string(&windows))
+    };
+    vec!["-c".into(), format!("hooks.PreToolUse={}", group("gate", 120)), "-c".into(), format!("hooks.PostToolUse={}", group("gate-end", 10))]
 }
 
 /// Codex's `-c` overrides for the `kelpie` MCP server. Codex gives a stdio server only a small environment, so the
@@ -1250,12 +1265,25 @@ mod sub_tool_tests {
     fn codex_gets_the_server_by_override_with_the_session_variables_by_name() {
         let dir = data_dir();
         let off = launch("codex", &[], None, "C:\\Program Files\\Kelpie\\kelpied.exe", &dir, false);
-        assert_eq!(off.argv, ["codex", "-c", "notify=['C:/Program Files/Kelpie/kelpied.exe','hook','codex']"]);
+        // The command gate's hooks for this run come right after `notify` (the path has a space: PowerShell is given `.`).
+        let gate = [
+            "-c",
+            "hooks.PreToolUse=[{matcher=\"Bash\",hooks=[{type=\"command\",command=\"'C:\\\\Program Files\\\\Kelpie\\\\kelpied.exe' hook codex-gate\",commandWindows=\". \\\"C:\\\\Program Files\\\\Kelpie\\\\kelpied.exe\\\" hook codex-gate\",timeout=120}]}]",
+            "-c",
+            "hooks.PostToolUse=[{matcher=\"Bash\",hooks=[{type=\"command\",command=\"'C:\\\\Program Files\\\\Kelpie\\\\kelpied.exe' hook codex-gate-end\",commandWindows=\". \\\"C:\\\\Program Files\\\\Kelpie\\\\kelpied.exe\\\" hook codex-gate-end\",timeout=10}]}]",
+        ];
+        let mut want = vec!["codex", "-c", "notify=['C:/Program Files/Kelpie/kelpied.exe','hook','codex']"];
+        want.extend(gate);
+        assert_eq!(off.argv, want);
         let on = launch("codex", &["--model", "m"], Some("go"), "C:\\Program Files\\Kelpie\\kelpied.exe", &dir, true);
         let expected = [
             "codex",
             "-c",
             "notify=['C:/Program Files/Kelpie/kelpied.exe','hook','codex']",
+            gate[0],
+            gate[1],
+            gate[2],
+            gate[3],
             "-c",
             "mcp_servers.kelpie.command=\"C:/Program Files/Kelpie/kelpied.exe\"",
             "-c",

@@ -459,7 +459,11 @@ impl Daemon {
     fn launch_for(spec: &SessionSpec, resume: Resume, prompt: Option<&str>, exe: &std::path::Path, data_dir: &std::path::Path, sub_tools: bool) -> Result<agents::Launch> {
         match &spec.remote {
             Some(r) => agents::build_remote_launch(&spec.kind, &spec.args, resume, prompt, r, &spec.cwd, &spec.id),
-            None => agents::build_launch(&spec.kind, &spec.args, resume, prompt, exe, data_dir, sub_tools),
+            None => {
+                // The command gate's hooks for agents that read them only from their own files (Gemini, Devin).
+                crate::gate_hooks::ensure(&spec.kind, exe, &|k| spec.env.get(k).cloned());
+                agents::build_launch(&spec.kind, &spec.args, resume, prompt, exe, data_dir, sub_tools)
+            }
         }
     }
 
@@ -2686,6 +2690,8 @@ impl Daemon {
                     Entry::Term(s) => s.set_focus(focused),
                     Entry::Chat(c) => c.set_focus(focused),
                 }
+                // A session brought on screen gets back what the contention ladder took at once.
+                self.resources.wake();
                 json!(true)
             }
             "session.set_unread" => {

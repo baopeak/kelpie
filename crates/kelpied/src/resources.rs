@@ -462,6 +462,11 @@ impl Resources {
         }
         t.open.insert(call.to_string(), Open { project: project.to_string(), fingerprint, began: now, samples: 0, demand: Demand::default(), cores_sum: 0.0, oom: false });
         drop(g);
+        self.wake();
+    }
+
+    /// Takes the next sample now rather than at the end of the pause.
+    pub fn wake(&self) {
         let (flag, cv) = &self.wake;
         *flag.lock().unwrap_or_else(|e| e.into_inner()) = true;
         cv.notify_all();

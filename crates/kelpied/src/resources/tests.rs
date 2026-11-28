@@ -289,3 +289,13 @@ fn a_command_that_ran_out_of_memory_is_planned_higher_next_time() {
     assert_eq!(e["ram_mb"], 1200.0, "a fifth more than it reached");
     assert_eq!(e["failed"], 1);
 }
+
+#[test]
+fn a_failed_call_is_read_for_out_of_memory_where_claude_puts_it() {
+    use super::ledger::{failure_output, out_of_memory};
+    let failed = serde_json::json!({"tool_name": "Bash", "tool_use_id": "t", "error": "Exit code 134\nFATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory"});
+    assert!(out_of_memory(&failure_output(&failed)));
+    let other = serde_json::json!({"tool_response": {"stdout": "test oom::sigkill_is_handled ... ok", "stderr": ""}});
+    assert!(!out_of_memory(&failure_output(&other)), "a test name is not an end");
+    assert!(!out_of_memory("RuntimeError: CUDA out of memory. Tried to allocate 2.00 GiB"), "a GPU's memory is not the computer's");
+}

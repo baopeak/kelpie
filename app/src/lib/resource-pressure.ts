@@ -1,7 +1,7 @@
 // What the window does when the daemon says the computer is short of something (`resources.pressure`, daemon API 53).
 // The daemon already gives the builds and tests of lower-ranked sessions less CPU and memory priority; the window says so
-// in Activity, with who uses the resource most, and, when memory stays short and the background tier's `park` switch is
-// on, puts idle background agents to sleep (they resume when opened, as a slept project's do).
+// in Activity, with who uses the resource most, and, when memory stays short and the person turned on the background tier's
+// `park` switch, puts idle background agents to sleep (they resume when opened, as a slept project's do).
 import { store, sessionLabel } from "./store";
 import { getResources, type ResourceUser } from "./resources";
 import { priorities, type Effective, type Tier } from "./priorities";
@@ -30,7 +30,8 @@ export function newlyShort(before: Pressure | null, now: Pressure): ("cpu" | "ra
   return (["cpu", "ram", "space"] as const).filter((k) => now[k] && !before?.[k]);
 }
 
-/** The idle background agents that may sleep to free memory: alive, idle for a while, resumable, not on screen. */
+/** The idle background agents that may sleep to free memory: alive, idle for a while, resumable, not on screen, and with no
+ *  sub-session of their own still running (a lead waiting for its helpers' reports). */
 export function parkable(
   sessions: SessionInfo[],
   effective: Record<string, Effective>,
@@ -39,7 +40,7 @@ export function parkable(
   return sessions
     .filter((s) => s.alive && s.status === "idle" && !s.remote && effective[s.id]?.tier === "background" && !effective[s.id]?.boosted)
     .filter((s) => s.last_activity > 0 && opts.now - s.last_activity >= PARK_IDLE_MS)
-    .filter((s) => opts.resumable(s) && !opts.visible(s.id))
+    .filter((s) => opts.resumable(s) && !opts.visible(s.id) && !sessions.some((c) => c.alive && c.parent === s.id))
     .map((s) => s.id);
 }
 
@@ -57,9 +58,9 @@ let last: Pressure | null = null;
 let parkTimer: ReturnType<typeof setTimeout> | null = null;
 const carded: Record<string, number> = {};
 
-/** The tier's `park` switch (on for the background tier unless the person turned it off). */
+/** The tier's `park` switch (off until the person turns it on). */
 function parkOn(tier: Tier): boolean {
-  return priorities()?.policy.switches?.[tier]?.park ?? tier === "background";
+  return priorities()?.policy.switches?.[tier]?.park ?? false;
 }
 
 async function card(kind: "cpu" | "ram" | "space", p: Pressure) {

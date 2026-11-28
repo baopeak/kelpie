@@ -8,12 +8,13 @@
 //! - **CPU:** Windows EcoQoS (the process runs on efficient cores and at a lower clock when it competes). Priority classes are
 //!   never lowered: a below-normal shell was measured to stall for 30 s and more (`proc_tree.rs`).
 //! - **Memory:** Windows memory priority low, so its pages are the first trimmed under pressure. On Linux, an `oom_score_adj` of
-//!   500, so the kernel's OOM killer takes a build before an agent; it stays with the process (an unprivileged one cannot lower
-//!   it back), which ends with its build.
+//!   500, so the kernel's OOM killer takes a build before an agent; the value it had is written back after (a process may set
+//!   its own back down to where it started).
 //! - Disks and GPUs are not demoted: the command gate holds new heavy disk and GPU work instead.
 //!
-//! Nothing is ever killed or suspended. The app is told (`resources.pressure`) and lists who uses the resource; it may put idle
-//! background sessions to sleep when the person allows it (the tier's `park` switch).
+//! Nothing is ever killed or suspended. Only agent sessions are acted on: in a shell, what runs is the person's. The app is told
+//! (`resources.pressure`) and lists who uses the resource; it may put idle background agents to sleep when the person allows it
+//! (the tier's `park` switch, off until turned on).
 
 use std::collections::HashMap;
 
@@ -55,8 +56,8 @@ pub struct Ladder {
 
 impl Ladder {
     /// The changes to make at `now` for the saturation of the CPU and memory: each process whose demotion changes, with what it
-    /// should be now (both false: give it back). A process no longer in any target is forgotten without a change (it ended, or
-    /// left its session).
+    /// should be now (both false: give it back). A demoted process no longer in any target is given back too (it left its
+    /// session, or became the agent's own): one that ended is not there to be given anything ([`apply`] checks).
     pub fn step(&mut self, now: u64, cpu: bool, ram: bool, targets: &[Target]) -> Vec<(Child, Demotion)> {
         for (i, sat) in [cpu, ram].into_iter().enumerate() {
             self.since[i] = if sat { Some(self.since[i].unwrap_or(now)) } else { None };
@@ -65,10 +66,8 @@ impl Ladder {
         let reach = |i: usize| self.since[i].map(|s| if now.saturating_sub(s) >= ESCALATE_AFTER_MS { Tier::Normal } else { Tier::Background });
         let (cpu_reach, ram_reach) = (reach(0), reach(1));
         let mut want: HashMap<Child, Demotion> = HashMap::new();
-        let mut known = std::collections::HashSet::new();
         for t in targets {
             for c in &t.children {
-                known.insert(*c);
                 if t.protected {
                     continue;
                 }
@@ -85,7 +84,7 @@ impl Ladder {
             }
         }
         for c in self.demoted.keys() {
-            if !want.contains_key(c) && known.contains(c) {
+            if !want.contains_key(c) {
                 changes.push((*c, Demotion::default()));
             }
         }
@@ -122,11 +121,9 @@ mod os {
         if h.is_null() {
             return false;
         }
-        let eco = PROCESS_POWER_THROTTLING_STATE {
-            Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
-            ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
-            StateMask: if d.cpu { PROCESS_POWER_THROTTLING_EXECUTION_SPEED } else { 0 },
-        };
+        // Given back, the process is the system's to schedule again (no mask), not kept out of EcoQoS.
+        let mask = if d.cpu { PROCESS_POWER_THROTTLING_EXECUTION_SPEED } else { 0 };
+        let eco = PROCESS_POWER_THROTTLING_STATE { Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION, ControlMask: mask, StateMask: mask };
         let mem = MEMORY_PRIORITY_INFORMATION { MemoryPriority: if d.ram { MEMORY_PRIORITY_LOW } else { MEMORY_PRIORITY_NORMAL } };
         // SAFETY: an open handle and structures of the sizes the calls are told.
         let ok = unsafe {
@@ -142,10 +139,28 @@ mod os {
 #[cfg(target_os = "linux")]
 mod os {
     use super::Demotion;
+    use parking_lot::Mutex;
+    use std::collections::HashMap;
 
-    /// Memory only, and one way: the OOM killer takes it before an agent.
+    /// The `oom_score_adj` each demoted process had, written back when it is given back.
+    static BEFORE: Mutex<Option<HashMap<u32, String>>> = Mutex::new(None);
+    const DEMOTED: i32 = 500;
+
+    /// Memory only: the OOM killer takes it before an agent. A process that already rates higher is left as it is.
     pub fn apply(pid: u32, d: Demotion) -> bool {
-        !d.ram || std::fs::write(format!("/proc/{pid}/oom_score_adj"), "500").is_ok()
+        let file = format!("/proc/{pid}/oom_score_adj");
+        let mut before = BEFORE.lock();
+        let before = before.get_or_insert_with(HashMap::new);
+        if d.ram {
+            let Ok(now) = std::fs::read_to_string(&file) else { return false };
+            if now.trim().parse::<i32>().is_ok_and(|v| v >= DEMOTED) {
+                return true;
+            }
+            before.entry(pid).or_insert_with(|| now.trim().to_string());
+            std::fs::write(&file, DEMOTED.to_string()).is_ok()
+        } else {
+            before.remove(&pid).is_none_or(|was| std::fs::write(&file, was).is_ok())
+        }
     }
 }
 
@@ -197,11 +212,21 @@ mod tests {
     }
 
     #[test]
-    fn a_process_that_ended_is_forgotten_without_a_change() {
+    fn a_process_that_left_its_session_is_given_back() {
         let mut l = Ladder::default();
         l.step(0, true, false, &targets());
         let gone = vec![Target { tier: Tier::Background, protected: false, children: vec![] }];
-        assert!(l.step(1_000, true, false, &gone).is_empty());
+        assert_eq!(l.step(1_000, true, false, &gone), vec![(c(1), Demotion::default())]);
         assert_eq!(l.demoted(), 0);
+        assert!(l.step(2_000, true, false, &gone).is_empty(), "once");
+    }
+
+    #[test]
+    fn a_session_brought_on_screen_gets_its_processes_back() {
+        let mut l = Ladder::default();
+        l.step(0, false, true, &targets());
+        let mut shown = targets();
+        shown[0].protected = true;
+        assert_eq!(l.step(1_000, false, true, &shown), vec![(c(1), Demotion::default())]);
     }
 }
