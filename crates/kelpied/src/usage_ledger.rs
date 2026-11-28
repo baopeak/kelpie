@@ -153,14 +153,14 @@ fn tokens(t: &Totals) -> u64 {
 
 impl UsageLedger {
     pub fn open(path: Option<PathBuf>) -> UsageLedger {
-        // The previous save when the file is damaged; a ledger that cannot be read at all is not overwritten by an empty one
-        // (`path` is then dropped: nothing is saved until the daemon starts again).
-        let (state, path) = match path.as_deref().map(crate::persist::load_state::<State>) {
-            None => (State::default(), None),
-            Some(Ok(state)) => (state.unwrap_or_default(), path),
+        // The previous save when the file is damaged. When neither reads, a copy of the damaged file was kept aside, and the
+        // ledger starts over.
+        let state = match path.as_deref().map(crate::persist::load_state::<State>) {
+            None => State::default(),
+            Some(Ok(state)) => state.unwrap_or_default(),
             Some(Err(e)) => {
-                tracing::warn!("usage ledger not read, and not written until the daemon starts again: {e}");
-                (State::default(), None)
+                tracing::warn!("usage ledger not read, starting over (the damaged file was kept aside): {e}");
+                State::default()
             }
         };
         UsageLedger { path, state: Mutex::new(state), busy: Mutex::new(std::collections::HashMap::new()) }
@@ -184,7 +184,11 @@ impl UsageLedger {
         };
         match bytes.map_err(anyhow::Error::from).and_then(|b| crate::persist::save_state(path, &b)) {
             Ok(()) => {}
-            Err(e) => tracing::warn!("usage ledger not saved: {e:#}"),
+            Err(e) => {
+                // Tried again at the next save.
+                self.state.lock().dirty = true;
+                tracing::warn!("usage ledger not saved: {e:#}");
+            }
         }
     }
 

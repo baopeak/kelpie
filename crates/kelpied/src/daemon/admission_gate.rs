@@ -182,9 +182,6 @@ impl Daemon {
         let room = self.admission_room();
         let finished = self.finished_task_sessions();
         let (mut candidates, _) = self.task_candidates(&room, &finished);
-        // A sub-session is refused only when its budget is spent (`budget_refusal`), never left to wait for the pace.
-        let mut room = room;
-        room.cap.budget.clear();
         let key = format!("sub:{caller}");
         let project = spec.project_id.clone().or(Some(spec.cwd.clone()));
         candidates.push(self.admission_candidate(&room, key.clone(), project, Some(caller), kind.unwrap_or(&spec.kind), now_millis()));

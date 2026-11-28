@@ -132,8 +132,9 @@ fn check(c: &Candidate, cap: &Capacity, running: usize, per_project: &HashMap<St
             return Some(format!("{n} agents of this project are running, its own limit"));
         }
     }
-    // A background project's work waits while its budget is spent, or would be before its window ends.
-    if c.tier == Tier::Background && !c.boosted {
+    // A background project's work waits while its budget is spent, or would be before its window ends. A sub-session is not
+    // left to wait for it: it is refused when the budget is spent (`Daemon::budget_refusal`).
+    if c.tier == Tier::Background && !c.boosted && !c.key.starts_with("sub:") {
         if let Some(why) = c.project.as_ref().and_then(|p| cap.budget.get(p)) {
             return Some(why.clone());
         }
