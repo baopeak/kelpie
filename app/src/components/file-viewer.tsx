@@ -21,6 +21,7 @@ import { confirmDialog } from "../lib/confirm-dialog";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { openContextMenu } from "./context-menu";
 import { LoadBar } from "./load-bar";
+import { ZOOM_MAX, ZOOM_MIN, zoomByWheel, zoomStep } from "../lib/viewer-zoom";
 import { selectionSource } from "../lib/composer-state";
 import { sendSelectionToAgent } from "../lib/send-to-agent";
 
@@ -62,6 +63,21 @@ export function FileViewer(props: { project: Project; path: string; line?: numbe
   const [mode, setMode] = createSignal<"rendered" | "source">(RENDERED[kindOf(props.path)] && !props.line ? "rendered" : "source");
   const rendered = () => kind() === "image" || kind() === "pdf" || (!!RENDERED[kind()] && mode() === "rendered");
   const [version, setVersion] = createSignal(0);
+  // Zoom of what the viewer shows (1 = as it fits): buttons, and Ctrl (⌘ on a Mac) + wheel or a trackpad pinch over the content.
+  // A PDF has its own viewer, with its own zoom.
+  const [zoom, setZoom] = createSignal(1);
+  const zoomable = () => kind() !== "pdf";
+  const onWheel = (e: WheelEvent) => {
+    if (!zoomable() || !(e.ctrlKey || (isMac && e.metaKey))) return;
+    e.preventDefault();
+    setZoom((z) => zoomByWheel(z, e.deltaY, e.deltaMode));
+  };
+  let body!: HTMLDivElement;
+  onMount(() => {
+    // Not passive: the page itself must not zoom.
+    body.addEventListener("wheel", onWheel, { passive: false });
+    onCleanup(() => body.removeEventListener("wheel", onWheel));
+  });
   // On a host with live updates, a change there re-reads this file (through file-refresh).
   createEffect(() => onCleanup(watchFile(at().project, at().path)));
   createEffect(on(refreshAsk, (a) => asksFor(a, at().project.path, at().path) && rendered() && setVersion((v) => v + 1), { defer: true }));
@@ -78,31 +94,50 @@ export function FileViewer(props: { project: Project; path: string; line?: numbe
         <Show when={kind() === "text" || mode() === "source"}>
           <button class={`toggle${store.state.settings.wordWrap ? " on" : ""}`} title={t("Word wrap (Alt+Z)")} onClick={() => store.setSettings({ wordWrap: !store.state.settings.wordWrap })}>{t("Wrap")}</button>
         </Show>
+        <Show when={zoomable()}>
+          <div class="viewer-zoom" role="group" aria-label={t("Zoom")}>
+            <button class="icon-btn" data-action="zoom-out" title={isMac ? t("Zoom out (⌘+wheel)") : t("Zoom out (Ctrl+wheel)")} disabled={zoom() <= ZOOM_MIN} onClick={() => setZoom((z) => zoomStep(z, -1))}>−</button>
+            <button class="zoom-level" data-action="zoom-reset" title={t("Back to 100%")} onClick={() => setZoom(1)}>{Math.round(zoom() * 100)}%</button>
+            <button class="icon-btn" data-action="zoom-in" title={isMac ? t("Zoom in (⌘+wheel)") : t("Zoom in (Ctrl+wheel)")} disabled={zoom() >= ZOOM_MAX} onClick={() => setZoom((z) => zoomStep(z, 1))}>+</button>
+          </div>
+        </Show>
         <button class="icon-btn" data-action="reload-file" title={isRemote(props.project) ? t("Reload from the host") : t("Reload from disk")} onClick={() => refreshFiles(at().project.path, at().path)}>
           <Icon name="refresh" size={13} />
         </button>
       </div>
-      <Show when={rendered()} fallback={<TextEditor project={at().project} path={at().path} line={props.line} focused={props.focused} locked={outside()} named={outside() ? props.path : undefined} />}>
-        {/* A rendered view reads its file once: a reload makes it again. */}
-        <For each={[version()]}>
-          {() => (
-            <Switch>
-              <Match when={kind() === "image"}><ImageView project={at().project} path={at().path} /></Match>
-              <Match when={kind() === "pdf"}><PdfView project={at().project} path={at().path} /></Match>
-              <Match when={kind() === "markdown"}><MarkdownView project={at().project} path={at().path} /></Match>
-              <Match when={kind() === "csv"}><CsvView project={at().project} path={at().path} /></Match>
-              <Match when={kind() === "notebook"}><NotebookView project={at().project} path={at().path} /></Match>
-              <Match when={kind() === "mermaid"}><MermaidView project={at().project} path={at().path} /></Match>
-            </Switch>
-          )}
-        </For>
-      </Show>
+      <div class="viewer-body" ref={body}>
+        <Show when={rendered()} fallback={<TextEditor project={at().project} path={at().path} line={props.line} focused={props.focused} locked={outside()} named={outside() ? props.path : undefined} zoom={zoom()} />}>
+          {/* A rendered view reads its file once: a reload makes it again. */}
+          <For each={[version()]}>
+            {() => (
+              <Switch>
+                <Match when={kind() === "image"}><ImageView project={at().project} path={at().path} zoom={zoom()} /></Match>
+                <Match when={kind() === "pdf"}><PdfView project={at().project} path={at().path} /></Match>
+                {/* Laid out again at the zoom, as a browser's own zoom does: lines wrap to the width, and the view scrolls. */}
+                <Match when={true}>
+                  <div class="viewer-zoomed" style={{ zoom: zoom() }}>
+                    <Switch>
+                      <Match when={kind() === "markdown"}><MarkdownView project={at().project} path={at().path} /></Match>
+                      <Match when={kind() === "csv"}><CsvView project={at().project} path={at().path} /></Match>
+                      <Match when={kind() === "notebook"}><NotebookView project={at().project} path={at().path} /></Match>
+                      <Match when={kind() === "mermaid"}><MermaidView project={at().project} path={at().path} /></Match>
+                    </Switch>
+                  </div>
+                </Match>
+              </Switch>
+            )}
+          </For>
+        </Show>
+      </div>
     </div>
   );
 }
 
-function ImageView(props: { project: Project; path: string }) {
+/** An image at `zoom` of the size it fits the view at (1: fitted, as before). */
+function ImageView(props: { project: Project; path: string; zoom: number }) {
   const [src, setSrc] = createSignal<string | null>(null);
+  // The size the image fits at, measured once it loads: what the zoom multiplies.
+  const [fit, setFit] = createSignal<{ w: number; h: number } | null>(null);
   const [info, setInfo] = createSignal("");
   const [loading, setLoading] = createSignal(true);
   onMount(async () => {
@@ -117,9 +152,19 @@ function ImageView(props: { project: Project; path: string }) {
     }
   });
   return (
-    <div class="image-view" title={info()}>
+    <div class={`image-view${props.zoom !== 1 && fit() ? " zoomed" : ""}`} title={info()}>
       <LoadBar when={loading()} />
-      <Show when={src()}><img src={src()!} alt={props.path} /></Show>
+      <Show when={src()}>
+        <img
+          src={src()!}
+          alt={props.path}
+          onLoad={(e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            setFit({ w: r.width, h: r.height });
+          }}
+          style={props.zoom !== 1 && fit() ? { width: `${fit()!.w * props.zoom}px`, height: `${fit()!.h * props.zoom}px` } : {}}
+        />
+      </Show>
     </div>
   );
 }
@@ -161,11 +206,15 @@ function MarkdownView(props: { project: Project; path: string }) {
 
 /** `locked`: never written (a file outside the project). `named`: how a selection names the file when not by `path` (an outside
  *  file's absolute path, where `path` is only its name in its folder). */
-function TextEditor(props: { project: Project; path: string; line?: number; focused: boolean; locked?: boolean; named?: string }) {
+function TextEditor(props: { project: Project; path: string; line?: number; focused: boolean; locked?: boolean; named?: string; zoom: number }) {
   let host!: HTMLDivElement;
   let view: EditorView | undefined;
   const language = new Compartment();
   const wrap = new Compartment();
+  // The text's size at the viewer's zoom: the editor measures in it, so the cursor and selections stay where they are drawn.
+  const size = new Compartment();
+  const sizeExt = () => EditorView.theme({ "&": { fontSize: `${(13 * props.zoom).toFixed(2)}px` } });
+  createEffect(on(() => props.zoom, () => view?.dispatch({ effects: size.reconfigure(sizeExt()) }), { defer: true }));
   const wrapExt = () => (store.state.settings.wordWrap ? EditorView.lineWrapping : []);
   const [file, setFile] = createSignal<FileContent | null>(null);
   const [dirty, setDirty] = createSignal(false);
@@ -245,7 +294,7 @@ function TextEditor(props: { project: Project; path: string; line?: number; focu
           extensions: [
             baseExtensions({ readOnly: f.truncated || !!props.locked, onSave: () => void save() }),
             language.of([]),
-            wrap.of(wrapExt()),
+            wrap.of(wrapExt()), size.of(sizeExt()),
             EditorView.updateListener.of((u) => {
               if (u.docChanged) setDirty(u.state.doc.toString() !== loadedText);
               if (u.selectionSet && !u.state.selection.main.empty) selection.changed();

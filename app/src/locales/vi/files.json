@@ -119,5 +119,11 @@
   "Open terminal here": "Mở terminal ở đây",
   "Open a terminal in this folder": "Mở terminal trong thư mục này",
   "New file": "Tệp mới",
-  "New file name": "Tên tệp mới"
+  "New file name": "Tên tệp mới",
+  "Zoom": "Thu phóng",
+  "Zoom out (Ctrl+wheel)": "Thu nhỏ (Ctrl+cuộn chuột)",
+  "Zoom in (Ctrl+wheel)": "Phóng to (Ctrl+cuộn chuột)",
+  "Zoom out (⌘+wheel)": "Thu nhỏ (⌘+cuộn chuột)",
+  "Zoom in (⌘+wheel)": "Phóng to (⌘+cuộn chuột)",
+  "Back to 100%": "Về 100%"
 }
