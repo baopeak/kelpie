@@ -15,6 +15,7 @@ import { XFER_API } from "../lib/ipc";
 import { hostByAlias } from "../lib/ssh-hosts";
 import { openFiles, openHosts } from "./hosts-page";
 import { ScreenIndicator } from "./screen-indicator";
+import { ResourceMeter } from "./orchestrator-view";
 
 const waitingApproval = () => activeRuns().reduce((n, r) => n + r.tasks.filter((t) => t.status === "waiting_approval").length, 0);
 
@@ -105,6 +106,7 @@ export function StatusBar() {
       <For each={pluginStatusItems()}>{({ plugin, item }) => <PluginStatus plugin={plugin} item={item} />}</For>
       <Show when={store.state.settings.usageMeters}><UsageMeters /></Show>
       <Show when={store.state.settings.memoryMeter}><MemoryMeter /></Show>
+      <ResourceMeter />
       <Show when={store.lastSwitchMs() != null}>
         {/* Room for three digits: a faster or slower switch must not shift the items after it. */}
         <span class="item fixed" style={{ "min-width": `${t("switch {ms} ms", { ms: 888 }).length}ch` }} title={t("Time to render the last project switch")}>{t("switch {ms} ms", { ms: store.lastSwitchMs()! })}</span>

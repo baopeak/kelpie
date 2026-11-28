@@ -204,22 +204,26 @@ pub struct Run {
 const MAX_FINDINGS: usize = 4000;
 
 /// A review that failed for the first time sends its findings back to the task it reviews, when that task is done: the task
-/// runs again with them added to its prompt, and the review waits for it again.
-fn send_back_review(run: &mut Run, now: u64) {
+/// runs again with them added to its prompt (in its own folder and branch), and the review waits for it again. Only a review
+/// that reported its failure has findings: one whose session closed, crashed or did not start is the person's. The two
+/// sessions that ended go, so they hold no place in the limits.
+fn send_back_review(run: &mut Run, now: u64, actions: &mut Vec<Action>) {
     let failed: Vec<(usize, String, String)> = run
         .tasks
         .iter()
         .enumerate()
-        .filter(|(_, t)| t.status == TaskStatus::Failed && !t.revised)
-        .filter_map(|(i, t)| Some((i, t.reviews.clone()?, t.summary.clone().or_else(|| t.error.clone()).unwrap_or_default())))
+        .filter(|(_, t)| t.status == TaskStatus::Failed && !t.revised && t.error.is_none())
+        .filter_map(|(i, t)| Some((i, t.reviews.clone()?, t.summary.clone().filter(|s| !s.trim().is_empty())?)))
         .collect();
     for (review, target, findings) in failed {
         let Some(work) = run.tasks.iter().position(|t| t.id == target && t.status == TaskStatus::Done) else { continue };
         let findings: String = findings.chars().take(MAX_FINDINGS).collect();
         let t = &mut run.tasks[work];
         t.prompt.push_str(&format!("\n\nA review of this work found problems. Fix them, then report again:\n{findings}"));
+        actions.extend(t.session_id.clone().map(|session| Action::Close { session }));
         reset(t);
         let r = &mut run.tasks[review];
+        actions.extend(r.session_id.clone().map(|session| Action::Close { session }));
         reset(r);
         r.revised = true;
         let _ = now;
@@ -252,6 +256,8 @@ pub enum Action {
     Release { session: String },
     /// A task of a run made by a program in a session began to wait for the sub-session limits (said once).
     Waiting { run: String, task: String, reason: String },
+    /// A finished task's session is done with: its work runs again in a new one (a review sent it back).
+    Close { session: String },
 }
 
 fn is_zero(n: &u64) -> bool {
@@ -655,7 +661,7 @@ impl Runs {
                     }
                 }
             }
-            send_back_review(run, now);
+            send_back_review(run, now, &mut actions);
             // Waiting tasks, until nothing changes: a failure skips its whole chain at once.
             loop {
                 let status_of: HashMap<String, TaskStatus> = run.tasks.iter().map(|t| (t.id.clone(), t.status)).collect();
@@ -938,7 +944,9 @@ mod tests {
         r.tasks[0].status = TaskStatus::Done;
         r.tasks[1].status = TaskStatus::Failed;
         r.tasks[1].summary = Some("1. the parser drops the last line".into());
-        runs.step(10, |_| None);
+        r.tasks[0].session_id = Some("old-impl".into());
+        let (acts, _) = runs.step(10, |_| None);
+        assert!(acts.iter().any(|a| matches!(a, Action::Close { session } if session == "old-impl")), "its old session goes");
         let r = &runs.list[0];
         assert!(!r.tasks[0].status.finished() && r.tasks[1].status == TaskStatus::Pending, "the work runs again, the review waits for it");
         assert!(r.tasks[0].prompt.contains("the parser drops the last line"));
@@ -947,9 +955,24 @@ mod tests {
         let r = &mut runs.list[0];
         r.tasks[0].status = TaskStatus::Done;
         r.tasks[1].status = TaskStatus::Failed;
+        r.tasks[1].summary = Some("still wrong".into());
         runs.step(20, |_| None);
         assert_eq!(runs.list[0].tasks[1].status, TaskStatus::Failed);
         assert_eq!(runs.list[0].tasks[0].prompt.matches("A review of this work found problems").count(), 1);
+    }
+
+    #[test]
+    fn a_review_that_crashed_sends_nothing_back() {
+        let mut runs = Runs { path: PathBuf::new(), list: vec![] };
+        let mut review = new_task("review", &["impl"]);
+        review.reviews = Some("impl".into());
+        runs.list.push(run_of(vec![new_task("impl", &[]), review]));
+        let r = &mut runs.list[0];
+        r.tasks[0].status = TaskStatus::Done;
+        r.tasks[1].status = TaskStatus::Failed;
+        r.tasks[1].error = Some("its session was closed".into());
+        runs.step(10, |_| None);
+        assert_eq!((runs.list[0].tasks[0].status, runs.list[0].tasks[1].revised), (TaskStatus::Done, false));
     }
 
     #[test]

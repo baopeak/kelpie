@@ -459,6 +459,19 @@ impl Mailboxes {
         }
     }
 
+    /// What waits for `to` goes at its next idle moment, its cache cold or not (the person's "Deliver now").
+    pub fn deliver_now(&mut self, to: &str) -> usize {
+        self.boxes.get_mut(to).map_or(0, |b| {
+            b.may_wait.clear();
+            b.mails.len()
+        })
+    }
+
+    /// How many mails wait for `to`.
+    pub fn waiting(&self, to: &str) -> usize {
+        self.boxes.get(to).map_or(0, |b| b.mails.len())
+    }
+
     /// Whether everything waiting for `to` may wait: a recipient idle past its agent's cache gets it once it has worked
     /// again (the next turn reads the conversation anew anyway), unless something else for it may not wait.
     pub fn all_may_wait(&self, to: &str) -> bool {

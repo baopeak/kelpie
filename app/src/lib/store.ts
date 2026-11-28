@@ -642,6 +642,13 @@ function createAppStore() {
       case "notify.event":
         onNotifyEvent(p as NotifyEvent);
         break;
+      case "resources.changed":
+        // Read by lib/orchestrator.ts (the store must not import it: it imports the store's readers).
+        window.dispatchEvent(new CustomEvent("kelpie:resources", { detail: p }));
+        break;
+      case "gate.holds":
+        window.dispatchEvent(new CustomEvent("kelpie:holds", { detail: p }));
+        break;
       case "usage.changed":
         // Read by lib/usage-ledger.ts (the store must not import it: it imports the store).
         window.dispatchEvent(new CustomEvent("kelpie:usage-changed", { detail: p }));

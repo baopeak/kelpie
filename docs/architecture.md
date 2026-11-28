@@ -2582,6 +2582,14 @@ counts as the user's consent. Rules live in `crates/kelpied/src/subs.rs` (pure, 
     (`Mailboxes::let_wait`). While its recipient is idle past its cache TTL and everything waiting for it may wait, it is
     not delivered; it goes once the recipient has worked again. Reports to a parent never wait. The answer says `held`.
   - **Scheduled continues** (a limit reset) are not held: they are the person's own, and the cache is cold by then anyway.
+- **Holds and held mail, for the person** (API 54):
+  - `gate.holds` lists the commands the gate holds now `{session, call, command, why, since}`; `gate.holds` is also the
+    event sent when one starts or stops waiting.
+  - `gate.run_now {session, call}` lets one run as if its wait were over, with the parallelism that fits.
+  - `sub.deliver_now {to}` lets what waits for a session go at its next idle moment; `usage.get` gives each session's
+    `held_mail`.
+  - All three are the user's only. The window's view is the Priorities page (`components/orchestrator-view.tsx`), fed by
+    `resources.changed` and `gate.holds`, with a status-bar meter.
 - **Lead/sidekick pairs and tier models** (`resource_policy::{Pair, Role}`, `daemon/sub_rpc.rs`, API 54):
   - **Pair:** a project's `pair {lead: {agent, model?}, sidekick: {agent, model?}}`. `sub.spawn {role}` (`implement`:
     sidekick; `plan`, `review`: lead) takes the seat's agent when none is named, and its model when the agent is the seat's.

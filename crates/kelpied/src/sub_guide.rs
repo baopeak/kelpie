@@ -29,5 +29,7 @@ Kelpie refuses to message a session that runs with permission checks off from on
 - Pick the agent with kelpie_agents: it lists the installed agents and how earlier sub-sessions of each fared.
 - When kelpie_agents says the project has a lead/sidekick pair, hand mechanical implementation to a sub-session with role \
 \"implement\" (the cheaper sidekick), send it a brief rather than your conversation, and review its diff yourself.
+- Kelpie shares the computer by priority: a heavy command may wait for room or run with fewer jobs (the note says why), \
+and a refused spawn says what it waits for. Do not retry in a loop; end your turn or do other work.
 - A message to a session idle past its prompt cache waits until that session next works, so it does not re-read its whole \
 conversation for it; pass now: true only when it cannot wait.";

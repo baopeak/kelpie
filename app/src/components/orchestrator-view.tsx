@@ -1,0 +1,120 @@
+// The orchestrator's live parts of the Priorities page (daemon API 51–54): the machine (what each resource is doing, the
+// memory available and what is kept for the system), the commands the gate holds with "Run now", the work that waits in
+// the queue, and on each session its memory, its prompt cache and the mail held for it, with Park / Resume and Stop.
+// Also the status bar's meter. The ranking itself (tiers, drag, boost, reservations) is the page's own.
+import { For, Show, createMemo, onMount } from "solid-js";
+import { store, sessionLabel } from "../lib/store";
+import { daemon } from "../lib/ipc";
+import { t, formatDuration } from "../lib/i18n";
+import { RESOURCES_API, RESOURCE_KINDS, type ResourceKind } from "../lib/resources";
+import { deliverNow, floorMb, gb, holds, live, loadLive, runNow, type Held } from "../lib/orchestrator";
+import { usage } from "../lib/usage-ledger";
+import { runList } from "../lib/runs";
+import { Icon } from "./icons";
+import type { SessionInfo } from "../lib/types";
+
+const KIND_NAME: Record<ResourceKind, () => string> = { cpu: () => t("CPU"), ram: () => t("Memory"), disk: () => t("Disk"), space: () => t("Disk space"), gpu: () => t("GPU") };
+const STATE_NAME = { ok: () => t("ok"), busy: () => t("busy"), saturated: () => t("saturated") };
+
+/** The machine: each resource's state, the memory available, what is kept for the system. */
+export function MachineStrip() {
+  onMount(() => void loadLive());
+  const m = () => live()?.machine;
+  return (
+    <Show when={live()}>
+      {(snap) => (
+        <div class="orch-machine">
+          <For each={RESOURCE_KINDS.filter((k) => snap().gauges[k] !== null)}>
+            {(k) => <span class={`orch-gauge g-${snap().gauges[k]}`}>{KIND_NAME[k]()} <b>{STATE_NAME[snap().gauges[k]!]()}</b></span>}
+          </For>
+          <Show when={m()?.mem_total_mb && m()?.mem_avail_mb !== null}>
+            <span class="muted-inline" title={t("Kelpie keeps this much free for the system and the window when it starts work: {floor}", { floor: gb(floorMb(m()!.mem_total_mb!)) })}>
+              {t("{avail} of {total} memory free, {floor} kept for the system", { avail: gb(m()!.mem_avail_mb!), total: gb(m()!.mem_total_mb!), floor: gb(floorMb(m()!.mem_total_mb!)) })}
+            </span>
+          </Show>
+        </div>
+      )}
+    </Show>
+  );
+}
+
+const sessionName = (id: string) => (store.sessions[id] ? sessionLabel(store.sessions[id]) : id);
+
+/** The commands held now, with why and "Run now". */
+export function HoldsList(props: { now: number }) {
+  return (
+    <Show when={holds().length}>
+      <section class="orch-section">
+        <h3>{t("Held commands")}</h3>
+        <For each={holds()}>
+          {(h: Held) => (
+            <div class="orch-row">
+              <code>{h.command}</code>
+              <span class="muted-inline">{t("{session}, waiting {time}: {why}", { session: sessionName(h.session), time: formatDuration(Math.max(0, props.now - h.since)), why: h.why })}</span>
+              <button class="link-btn" title={t("Run it now, with the parallelism that fits, without waiting for room")} onClick={() => void runNow(h).catch((e) => store.notify(String(e)))}>{t("Run now")}</button>
+            </div>
+          )}
+        </For>
+      </section>
+    </Show>
+  );
+}
+
+/** Run tasks that wait in the queue, with why. */
+export function QueueList() {
+  const waiting = createMemo(() => runList().flatMap((r) => r.tasks.filter((tk) => tk.status === "pending" && tk.note).map((tk) => ({ run: r.name, task: tk.title, note: tk.note! }))));
+  return (
+    <Show when={waiting().length}>
+      <section class="orch-section">
+        <h3>{t("Waiting to start")}</h3>
+        <For each={waiting()}>{(w) => <div class="orch-row"><span>{w.run} · {w.task}</span><span class="muted-inline">{w.note}</span></div>}</For>
+      </section>
+    </Show>
+  );
+}
+
+/** On a session's line: its memory now and at its peak, its spending, its cache and held mail, and Park / Resume / Stop. */
+export function SessionResources(props: { s: SessionInfo }) {
+  const res = () => live()?.sessions.find((x) => x.id === props.s.id);
+  const use = () => usage()?.sessions[props.s.id];
+  const asleep = () => !props.s.alive && (store.state.hibernated ?? []).includes(props.s.id);
+  return (
+    <span class="orch-session">
+      <Show when={res()}>
+        {(r) => <span class="muted-inline" title={t("Memory its processes hold now, and the most they held")}>{t("{now} (peak {peak})", { now: gb(r().now.private_mb), peak: gb(r().peak_private_mb) })}</span>}
+      </Show>
+      <Show when={use()?.usd}>{(usd) => <span class="muted-inline">≈ ${usd().toFixed(2)}</span>}</Show>
+      <Show when={use()?.cold}><span class="muted-inline" title={t("Idle longer than its agent keeps the conversation cached: its next turn reads it all again")}>{t("cache cold")}</span></Show>
+      <Show when={use()?.held_mail}>
+        {(n) => (
+          <button class="link-btn" title={t("Messages wait until it works again, so it does not re-read its conversation for them")} onClick={() => void deliverNow(props.s.id).catch((e) => store.notify(String(e)))}>
+            {t("Deliver {n} held now", { n: n() })}
+          </button>
+        )}
+      </Show>
+      <Show when={props.s.alive} fallback={<Show when={asleep()}><button class="link-btn" onClick={() => void store.resumeSession(props.s.id)}>{t("Resume")}</button></Show>}>
+        <Show when={store.resumable(props.s)}>
+          <button class="link-btn" title={t("End its agent to free memory; its conversation resumes when you open it")} onClick={() => void store.hibernateSessions([props.s.id])}>{t("Park")}</button>
+        </Show>
+        <Show when={props.s.parent}>
+          <button class="link-btn" title={t("Stop this sub-session's agent")} onClick={() => void daemon("session.kill", { handle: props.s.handle }).catch((e) => store.notify(String(e)))}>{t("Stop")}</button>
+        </Show>
+      </Show>
+    </span>
+  );
+}
+
+/** The status bar's meter: memory free (coloured by its state) and how many commands are held. Opens the Priorities page. */
+export function ResourceMeter() {
+  onMount(() => void loadLive());
+  const m = () => live()?.machine;
+  const state = () => live()?.gauges.ram ?? null;
+  return (
+    <Show when={store.daemonApi() >= RESOURCES_API && m()?.mem_avail_mb != null}>
+      <span class={`item clickable orch-meter g-${state() ?? "ok"}`} data-meter="resources" title={t("Memory free now; click for priorities and resources")} onClick={() => store.setOverlay("priorities")}>
+        <Icon name="server" size={12} /> {gb(m()!.mem_avail_mb!)}
+        <Show when={holds().length}><span class="badge waiting" title={t("Commands the gate holds until there is room")}>{t("{n} held", { n: holds().length })}</span></Show>
+      </span>
+    </Show>
+  );
+}

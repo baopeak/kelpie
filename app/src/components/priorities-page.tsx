@@ -6,8 +6,9 @@ import { For, Show, createMemo, createSignal, onCleanup, onMount } from "solid-j
 import { store, sessionLabel } from "../lib/store";
 import { t } from "../lib/i18n";
 import { boostLeft, orderTier, priorities, projectsByTier, setProjectPolicy, setTierModel, setTierSwitch, reorder, TIERS, type Reserve, type Tier, type TierSwitch } from "../lib/priorities";
-import { refreshUsage, usage } from "../lib/usage-ledger";
+import { USAGE_API, refreshUsage, usage } from "../lib/usage-ledger";
 import { BudgetEditor, PairEditor, TierModels } from "./spend-editors";
+import { HoldsList, MachineStrip, QueueList, SessionResources } from "./orchestrator-view";
 import { applied, boostSession, endBoost, priorityFocus, setSessionReserve, setSessionTier } from "../lib/priority-actions";
 import { Icon } from "./icons";
 import type { Project, SessionInfo } from "../lib/types";
@@ -80,12 +81,13 @@ function SessionLine(props: { s: SessionInfo; now: number }) {
         </span>
       </Show>
       <ReserveEditor value={own()?.reserve} onSave={(r) => setSessionReserve(props.s, r)} />
+      <SessionResources s={props.s} />
     </div>
   );
 }
 
 function ProjectCard(props: { p: Project; tier: Tier; ids: string[]; now: number; dragging: () => string | null; setDragging: (id: string | null) => void }) {
-  const sessions = createMemo(() => Object.values(store.sessions).filter((s) => s.project_id === props.p.id && s.alive));
+  const sessions = createMemo(() => Object.values(store.sessions).filter((s) => s.project_id === props.p.id && (s.alive || (store.state.hibernated ?? []).includes(s.id))));
   const policy = () => priorities()?.policy.projects[props.p.id];
   const save = (change: Parameters<typeof setProjectPolicy>[1]) => applied(setProjectPolicy(props.p.id, change));
   return (
@@ -120,7 +122,7 @@ function ProjectCard(props: { p: Project; tier: Tier; ids: string[]; now: number
         <span style={{ flex: 1 }} />
         <ReserveEditor value={policy()?.reserve} onSave={(r) => save({ reserve: r })} />
       </div>
-      <Show when={priorities()?.policy.switches}>
+      <Show when={store.daemonApi() >= USAGE_API}>
         <div class="prio-spend">
           <BudgetEditor value={policy()?.budget} used={usage()?.projects[props.p.id]} onSave={(b) => save({ budget: b })} />
           <PairEditor value={policy()?.pair} onSave={(p) => save({ pair: p })} />
@@ -160,7 +162,7 @@ export default function PrioritiesPage() {
   let el!: HTMLDivElement;
   const [now, setNow] = createSignal(Date.now());
   const [dragging, setDragging] = createSignal<string | null>(null);
-  const timer = setInterval(() => setNow(Date.now()), 15_000);
+  const timer = setInterval(() => setNow(Date.now()), 5_000);
   onCleanup(() => clearInterval(timer));
   onMount(() => {
     void refreshUsage();
@@ -182,6 +184,9 @@ export default function PrioritiesPage() {
       <Show when={p()} fallback={<div class="muted prio-empty">{t("This daemon is older than the priorities: update Kelpie to rank your work.")}</div>}>
         {(pr) => (
           <>
+            <MachineStrip />
+            <HoldsList now={now()} />
+            <QueueList />
             <div class="prio-summary">
               <span>{t("Boosted: {n} of {max}", { n: pr().boosted.length, max: pr().max_boosts })}</span>
               <span>{t("Reserved: {cores} of {maxCores} cores, {ram} of {maxRam}", {

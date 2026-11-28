@@ -19,6 +19,13 @@ export function readBudget(day: string, window: string): Budget | null {
   return b.day_usd || b.window_usd ? b : null;
 }
 
+/** The budget saved, with the dollar limits typed in and the token limits it had (set another way) kept. */
+export function mergeBudget(typed: Budget | null, had: Budget | null | undefined): Budget | null {
+  const tokens: Budget = { day_tokens: had?.day_tokens, window_tokens: had?.window_tokens };
+  const merged: Budget = { ...tokens, ...(typed ?? {}) };
+  return merged.day_usd || merged.window_usd || merged.day_tokens || merged.window_tokens ? merged : null;
+}
+
 /** "Today $1.20 · window $0.40" from the ledger, with the budget's share when one is set. */
 export function spentText(u: ProjectUsage | undefined): string | null {
   if (!u || (!u.today.usd && !u.window.usd && !u.today.tokens)) return null;
@@ -53,7 +60,7 @@ export function BudgetEditor(props: { value: Budget | null | undefined; used: Pr
       <span class="reserve-edit">
         <input type="number" min="0" step="0.5" placeholder={t("$ a day")} value={day()} onInput={(e) => setDay(e.currentTarget.value)} aria-label={t("Dollars a day")} />
         <input type="number" min="0" step="0.5" placeholder={t("$ a 5-hour window")} value={win()} onInput={(e) => setWin(e.currentTarget.value)} aria-label={t("Dollars a 5-hour window")} />
-        <button class="btn small" onClick={() => void props.onSave(readBudget(day(), win())).then((ok) => ok && setOpen(false))}>{t("Save")}</button>
+        <button class="btn small" onClick={() => void props.onSave(mergeBudget(readBudget(day(), win()), props.value)).then((ok) => ok && setOpen(false))}>{t("Save")}</button>
         <Show when={props.value}><button class="btn small" onClick={() => void props.onSave(null).then((ok) => ok && setOpen(false))}>{t("Remove")}</button></Show>
         <button class="btn small" onClick={() => setOpen(false)}>{t("Cancel")}</button>
       </span>
@@ -71,14 +78,15 @@ function AgentSelect(props: { value: string; onChange: (v: string) => void; labe
 
 export function PairEditor(props: { value: Pair | null | undefined; onSave: (p: Pair | null) => Promise<boolean> }) {
   const [open, setOpen] = createSignal(false);
+  const first = () => launchableAgents(store.state.settings.hiddenAgents)[0] ?? "claude";
   const [lead, setLead] = createSignal("claude");
   const [leadModel, setLeadModel] = createSignal("");
   const [side, setSide] = createSignal("claude");
   const [sideModel, setSideModel] = createSignal("");
   const start = () => {
-    setLead(props.value?.lead.agent ?? "claude");
+    setLead(props.value?.lead.agent ?? first());
     setLeadModel(props.value?.lead.model ?? "");
-    setSide(props.value?.sidekick.agent ?? "claude");
+    setSide(props.value?.sidekick.agent ?? first());
     setSideModel(props.value?.sidekick.model ?? "");
     setOpen(true);
   };
@@ -108,7 +116,7 @@ export function PairEditor(props: { value: Pair | null | undefined; onSave: (p: 
 /** The model new sub-sessions and run tasks of a tier start with, per agent (applied only at their start). */
 export function TierModels(props: { models: Record<string, string> | undefined; onSave: (agent: string, model: string | null) => Promise<boolean> }) {
   const [open, setOpen] = createSignal(false);
-  const [agent, setAgent] = createSignal("claude");
+  const [agent, setAgent] = createSignal(launchableAgents(store.state.settings.hiddenAgents)[0] ?? "claude");
   const [model, setModel] = createSignal("");
   const entries = () => Object.entries(props.models ?? {});
   return (
