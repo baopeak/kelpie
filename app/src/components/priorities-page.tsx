@@ -5,7 +5,9 @@
 import { For, Show, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { store, sessionLabel } from "../lib/store";
 import { t } from "../lib/i18n";
-import { boostLeft, orderTier, priorities, projectsByTier, setProjectPolicy, setTierSwitch, reorder, TIERS, type Reserve, type Tier, type TierSwitch } from "../lib/priorities";
+import { boostLeft, orderTier, priorities, projectsByTier, setProjectPolicy, setTierModel, setTierSwitch, reorder, TIERS, type Reserve, type Tier, type TierSwitch } from "../lib/priorities";
+import { refreshUsage, usage } from "../lib/usage-ledger";
+import { BudgetEditor, PairEditor, TierModels } from "./spend-editors";
 import { applied, boostSession, endBoost, priorityFocus, setSessionReserve, setSessionTier } from "../lib/priority-actions";
 import { Icon } from "./icons";
 import type { Project, SessionInfo } from "../lib/types";
@@ -118,6 +120,12 @@ function ProjectCard(props: { p: Project; tier: Tier; ids: string[]; now: number
         <span style={{ flex: 1 }} />
         <ReserveEditor value={policy()?.reserve} onSave={(r) => save({ reserve: r })} />
       </div>
+      <Show when={priorities()?.policy.switches}>
+        <div class="prio-spend">
+          <BudgetEditor value={policy()?.budget} used={usage()?.projects[props.p.id]} onSave={(b) => save({ budget: b })} />
+          <PairEditor value={policy()?.pair} onSave={(p) => save({ pair: p })} />
+        </div>
+      </Show>
       <For each={sessions()}>{(s) => <SessionLine s={s} now={props.now} />}</For>
     </div>
   );
@@ -135,6 +143,7 @@ function TierSwitches(props: { tier: Tier }) {
   const on = (name: TierSwitch) => priorities()?.policy.switches?.[props.tier]?.[name] ?? false;
   return (
     <div class="prio-switches">
+      <TierModels models={priorities()?.policy.models?.[props.tier]} onSave={(agent, model) => applied(setTierModel(props.tier, agent, model))} />
       <For each={SWITCHES.filter((s) => s.tiers.includes(props.tier))}>
         {(s) => (
           <label title={s.hint()}>
@@ -154,6 +163,7 @@ export default function PrioritiesPage() {
   const timer = setInterval(() => setNow(Date.now()), 15_000);
   onCleanup(() => clearInterval(timer));
   onMount(() => {
+    void refreshUsage();
     el.focus();
     const focus = priorityFocus();
     if (focus) queueMicrotask(() => el.querySelector(`[data-prio-session="${CSS.escape(focus)}"], [data-prio-project="${CSS.escape(focus)}"]`)?.scrollIntoView({ block: "center" }));

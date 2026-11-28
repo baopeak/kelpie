@@ -37,3 +37,39 @@
   gap: 5px;
   cursor: pointer;
 }
+
+.prio-spend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  margin: 2px 0 4px 22px;
+  font-size: 12px;
+}
+
+.prio-spend .spend {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.spend-used.level-warn,
+.spend-used.level-pace {
+  color: var(--warn, #c98a00);
+}
+
+.spend-used.level-over {
+  color: var(--danger, #d64545);
+}
+
+.pair-edit input,
+.tier-models input {
+  width: 110px;
+}
+
+.tier-models {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}

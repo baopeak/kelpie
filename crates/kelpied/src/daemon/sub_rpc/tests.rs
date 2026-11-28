@@ -1318,7 +1318,7 @@ fn a_session_that_replaces_another_takes_its_place_among_the_sub_sessions() {
     let run = crate::runs::build_run(
         crate::runs::NewRun {
             name: "R".into(), objective: "o".into(), cwd: ".".into(), project_id: None, idle_done_secs: Some(60), materialize: None,
-            tasks: vec![crate::runs::NewTask { id: Some("a".into()), title: "a".into(), prompt: "do a".into(), kind: None, args: vec![], env: Default::default(), deps: vec![], approve: false, worktree: false, host: None }],
+            tasks: vec![crate::runs::NewTask { id: Some("a".into()), title: "a".into(), prompt: "do a".into(), kind: None, args: vec![], env: Default::default(), deps: vec![], approve: false, worktree: false, host: None, reviews: None }],
         },
         "r1".into(),
         0,
@@ -1610,5 +1610,87 @@ fn a_session_asks_for_at_most_ten_pages_a_minute() {
     ask("b", 0).unwrap();
     assert!(d.count_page_open("a", Instant::now() + Duration::from_secs(61)).is_ok());
     assert!(d.page_opens.lock().get("b").is_none(), "a session that asked for nothing for a minute is forgotten");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_message_to_a_session_idle_past_its_cache_waits_until_it_works_unless_it_cannot() {
+    let (d, dir) = daemon("sub-cold");
+    let (cold, typed) = add(&d, 1, "cold", "claude", None);
+    add(&d, 2, "b", "codex", None);
+    // Idle for two hours: Claude's cache (an hour) has gone.
+    cold.set_last_activity(now_millis() - 2 * 3_600_000);
+    let r = d.sub_rpc("sub.message", &json!({"session_id": "b", "to": "cold", "text": "when you can"})).unwrap();
+    assert_eq!((r["queued"].clone(), r["held"].clone()), (json!(true), json!(true)));
+    d.deliver_mail();
+    assert!(typed.next_within(300).is_none(), "held while its cache is cold");
+    // One that cannot wait goes now, with what waited.
+    let r = d.sub_rpc("sub.message", &json!({"session_id": "b", "to": "cold", "text": "urgent", "now": true})).unwrap();
+    assert_eq!(r["held"], false);
+    d.deliver_mail();
+    let paste = String::from_utf8(typed.next_within(1000).expect("the paste")).unwrap();
+    assert!(paste.contains("when you can") && paste.contains("urgent"), "{paste}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_report_to_a_parent_idle_past_its_cache_is_never_held() {
+    let (d, dir) = daemon("sub-cold-report");
+    let (parent, typed) = add(&d, 1, "p", "claude", None);
+    add(&d, 2, "c", "codex", Some(("p", 1)));
+    parent.set_last_activity(now_millis() - 2 * 3_600_000);
+    d.sub_rpc("sub.report", &json!({"session_id": "c", "status": "done", "summary": "finished"})).unwrap();
+    d.deliver_mail();
+    assert!(String::from_utf8(typed.next_within(1000).expect("the report")).unwrap().contains("finished"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_role_opens_the_pairs_seat_and_a_tier_gives_its_model_when_none_is_named() {
+    use crate::resource_policy::{Pair, Seat, Tier};
+    let (d, dir) = daemon("sub-pair");
+    let (lead, _) = add(&d, 1, "lead", "claude", None);
+    lead.spec.lock().project_id = Some("proj".into());
+    let pair = Pair { lead: Seat { agent: "claude".into(), model: Some("opus".into()) }, sidekick: Seat { agent: "codex".into(), model: Some("gpt-mini".into()) } };
+    d.priorities.lock().set_project_spend("proj", None, Some(Some(pair))).unwrap();
+    let spec = lead.spec.lock().clone();
+    let known = ["claude", "codex"];
+    let plan = |p: Value| d.parse_spawn(&p, &spec, &known, &known);
+    let side = plan(json!({"role": "implement", "task": "write it"})).unwrap();
+    assert_eq!((side.agent.as_str(), side.model.as_deref(), side.model_args.clone()), ("codex", Some("gpt-mini"), vec!["--model".to_string(), "gpt-mini".into()]));
+    let review = plan(json!({"role": "review", "task": "look"})).unwrap();
+    assert_eq!((review.agent.as_str(), review.model.as_deref()), ("claude", Some("opus")));
+    // A model named wins; another agent than the seat's takes none of the seat's.
+    assert_eq!(plan(json!({"role": "implement", "agent": "codex", "model": "big", "task": "t"})).unwrap().model.as_deref(), Some("big"));
+    assert_eq!(plan(json!({"role": "implement", "agent": "claude", "task": "t"})).unwrap().model, None);
+    assert!(plan(json!({"role": "boss", "task": "t"})).err().unwrap().to_string().contains("plan, implement or review"));
+    // The tier's model, for a background project.
+    d.priorities.lock().set_project("proj", Some(Tier::Background), None, None).unwrap();
+    d.priorities.lock().file.models.insert(Tier::Background, [("claude".to_string(), "haiku".to_string())].into());
+    assert_eq!(plan(json!({"agent": "claude", "task": "t"})).unwrap().model.as_deref(), Some("haiku"));
+    assert_eq!(plan(json!({"agent": "codex", "task": "t"})).unwrap().model, None, "none set for codex");
+    // Without a pair, a role needs an agent.
+    d.priorities.lock().set_project_spend("proj", None, Some(None)).unwrap();
+    assert!(plan(json!({"role": "implement", "task": "t"})).err().unwrap().to_string().contains("no lead/sidekick pair"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_project_whose_budget_is_spent_opens_no_sub_session() {
+    use crate::resource_policy::Budget;
+    let (d, dir) = daemon("sub-budget");
+    let (lead, _) = add(&d, 1, "lead", "claude", None);
+    lead.spec.lock().project_id = Some("proj".into());
+    let file = dir.join("t.jsonl");
+    let ts = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ");
+    let line = format!(r#"{{"type":"assistant","timestamp":"{ts}","message":{{"id":"m","model":"claude-sonnet-4-6","usage":{{"input_tokens":100000,"output_tokens":10000}}}}}}"#);
+    std::fs::write(&file, format!("{line}\n")).unwrap();
+    assert!(d.usage.read(kelpie_proto::usage::UsageAgent::Claude, &file, "lead", "proj"));
+    d.priorities.lock().set_project_spend("proj", Some(Some(Budget { day_usd: Some(0.01), ..Default::default() })), None).unwrap();
+    let err = call(&d, "sub.spawn", json!({"session_id": "lead", "agent": "codex", "task": "t"})).err().unwrap().to_string();
+    assert!(err.contains("usage budget (today's $0.01) is spent"), "{err}");
+    let got = call(&d, "usage.get", json!({"project": "proj"})).unwrap();
+    assert_eq!(got["projects"]["proj"]["standing"]["level"], "over");
+    assert!(got["sessions"]["lead"]["usd"].as_f64().unwrap() > 0.0);
     let _ = std::fs::remove_dir_all(dir);
 }

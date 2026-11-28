@@ -38,8 +38,7 @@ pub(crate) fn home_or(dir: Option<&str>, default: fn() -> PathBuf) -> PathBuf {
 
 /// Claude Code names project dirs after the cwd with every non-alphanumeric char → '-'.
 pub(crate) fn claude_project_dir(root: &Path, cwd: &str) -> PathBuf {
-    let escaped: String = cwd.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
-    root.join("projects").join(escaped)
+    kelpie_proto::usage::claude_project_dir(root, cwd)
 }
 
 fn newest(files: impl Iterator<Item = PathBuf>) -> Option<PathBuf> {

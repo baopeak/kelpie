@@ -27,6 +27,25 @@ pub struct Outcome {
     /// Time the daemon watched it work; unknown when it did not see the start (the downtime of a restart is never counted).
     #[serde(default)]
     pub minutes: Option<f64>,
+    /// The model it was started with, and its role in a lead/sidekick pair (`plan`, `implement`, `review`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    /// What its conversation spent (the token ledger), when it was read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usd: Option<f64>,
+}
+
+/// What a sub-session was started as and spent, recorded with how it ended.
+#[derive(Debug, Clone, Default)]
+pub struct Spent {
+    pub model: Option<String>,
+    pub role: Option<String>,
+    pub tokens: Option<u64>,
+    pub usd: Option<f64>,
 }
 
 /// One agent's record.
@@ -39,6 +58,37 @@ pub struct AgentStats {
     /// Share of the judged ones that ended `done`, 0 to 1; none before a verdict.
     pub done_share: Option<f64>,
     pub median_minutes: Option<f64>,
+    /// What one that ended `done` cost on average (its conversation, at API prices); none before one did with a price.
+    pub usd_per_done: Option<f64>,
+}
+
+/// One seat's record: sub-sessions of a role, agent and model (the model asked for, or none for the agent's default).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SeatStats {
+    pub role: Option<String>,
+    pub agent: String,
+    pub model: Option<String>,
+    #[serde(flatten)]
+    pub stats: AgentStats,
+}
+
+/// Per role, agent and model, in the order each first appears: what a pair's sidekick cost next to the lead.
+pub fn by_seat(outcomes: &[Outcome]) -> Vec<SeatStats> {
+    let mut seats: Vec<(Option<String>, String, Option<String>)> = Vec::new();
+    for o in outcomes {
+        let seat = (o.role.clone(), o.agent.clone(), o.model.clone());
+        if !seats.contains(&seat) {
+            seats.push(seat);
+        }
+    }
+    seats
+        .into_iter()
+        .map(|(role, agent, model)| {
+            let mine: Vec<Outcome> = outcomes.iter().filter(|o| o.role == role && o.agent == agent && o.model == model).cloned().collect();
+            let stats = aggregate(&mine).pop().expect("a seat has outcomes");
+            SeatStats { role, agent, model, stats }
+        })
+        .collect()
 }
 
 /// Per agent, in the order each first appears.
@@ -62,12 +112,14 @@ pub fn aggregate(outcomes: &[Outcome]) -> Vec<AgentStats> {
                 n if n % 2 == 1 => Some(minutes[n / 2]),
                 n => Some((minutes[n / 2 - 1] + minutes[n / 2]) / 2.0),
             };
+            let paid: Vec<f64> = mine.iter().filter(|o| o.judged && o.status == "done").filter_map(|o| o.usd).filter(|u| *u > 0.0).collect();
             AgentStats {
                 agent: agent.to_string(),
                 count: mine.len(),
                 judged,
                 done_share: (judged > 0).then(|| round1(done as f64 / judged as f64)),
                 median_minutes: median.map(round1),
+                usd_per_done: (!paid.is_empty()).then(|| (paid.iter().sum::<f64>() / paid.len() as f64 * 100.0).round() / 100.0),
             }
         })
         .collect()
@@ -91,13 +143,13 @@ impl SubStats {
     }
 
     /// Notes how a sub-session ended, once per session.
-    pub fn record(&self, id: &str, agent: &str, status: &str, judged: bool, minutes: Option<f64>) {
+    pub fn record(&self, id: &str, agent: &str, status: &str, judged: bool, minutes: Option<f64>, spent: Spent) {
         let snapshot = {
             let mut all = self.outcomes.lock();
             if all.iter().any(|o| o.id == id) {
                 return;
             }
-            all.push(Outcome { id: id.into(), agent: agent.into(), status: status.into(), judged, minutes: minutes.map(round1) });
+            all.push(Outcome { id: id.into(), agent: agent.into(), status: status.into(), judged, minutes: minutes.map(round1), model: spent.model, role: spent.role, tokens: spent.tokens, usd: spent.usd });
             if all.len() > KEEP {
                 let extra = all.len() - KEEP;
                 all.drain(..extra);
@@ -115,6 +167,10 @@ impl SubStats {
     pub fn by_agent(&self) -> Vec<AgentStats> {
         aggregate(&self.outcomes.lock())
     }
+
+    pub fn by_seat(&self) -> Vec<SeatStats> {
+        by_seat(&self.outcomes.lock())
+    }
 }
 
 #[cfg(test)]
@@ -122,7 +178,7 @@ mod tests {
     use super::*;
 
     fn o(id: &str, agent: &str, status: &str, judged: bool, minutes: Option<f64>) -> Outcome {
-        Outcome { id: id.into(), agent: agent.into(), status: status.into(), judged, minutes }
+        Outcome { id: id.into(), agent: agent.into(), status: status.into(), judged, minutes, model: None, role: None, tokens: None, usd: None }
     }
 
     #[test]
@@ -137,21 +193,36 @@ mod tests {
             o("7", "gemini", "exited", false, None),
         ];
         let stats = aggregate(&all);
-        assert_eq!(stats[0], AgentStats { agent: "claude".into(), count: 3, judged: 2, done_share: Some(1.0), median_minutes: Some(15.0) });
-        assert_eq!(stats[1], AgentStats { agent: "codex".into(), count: 2, judged: 2, done_share: Some(0.5), median_minutes: Some(4.0) });
+        assert_eq!(stats[0], AgentStats { agent: "claude".into(), count: 3, judged: 2, done_share: Some(1.0), median_minutes: Some(15.0), usd_per_done: None });
+        assert_eq!(stats[1], AgentStats { agent: "codex".into(), count: 2, judged: 2, done_share: Some(0.5), median_minutes: Some(4.0), usd_per_done: None });
         // Never judged: no share, so it is not scored as a failure; no time known: no median.
-        assert_eq!(stats[2], AgentStats { agent: "gemini".into(), count: 2, judged: 0, done_share: None, median_minutes: None });
+        assert_eq!(stats[2], AgentStats { agent: "gemini".into(), count: 2, judged: 0, done_share: None, median_minutes: None, usd_per_done: None });
         assert!(aggregate(&[]).is_empty());
+    }
+
+    #[test]
+    fn each_seat_of_a_pair_has_its_record_and_its_cost_per_task_done() {
+        let stats = SubStats::default();
+        let spent = |role: &str, model: &str, usd: f64| Spent { role: Some(role.into()), model: Some(model.into()), tokens: Some(1000), usd: Some(usd) };
+        stats.record("l1", "claude", "done", true, Some(5.0), spent("plan", "opus", 2.0));
+        stats.record("s1", "claude", "done", true, Some(9.0), spent("implement", "haiku", 0.4));
+        stats.record("s2", "claude", "done", true, Some(7.0), spent("implement", "haiku", 0.6));
+        stats.record("s3", "claude", "failed", true, None, spent("implement", "haiku", 9.0));
+        let seats = stats.by_seat();
+        assert_eq!(seats.len(), 2);
+        let sidekick = seats.iter().find(|s| s.role.as_deref() == Some("implement")).unwrap();
+        assert_eq!((sidekick.model.as_deref(), sidekick.stats.count, sidekick.stats.usd_per_done), (Some("haiku"), 3, Some(0.5)), "a failed one is not a task done");
+        assert_eq!(stats.by_agent()[0].usd_per_done, Some(1.0), "per agent, the seats together");
     }
 
     #[test]
     fn a_session_counts_once_and_the_record_is_capped() {
         let stats = SubStats::default();
-        stats.record("a", "claude", "done", true, Some(2.0));
-        stats.record("a", "claude", "closed", false, Some(99.0));
-        assert_eq!(stats.by_agent(), vec![AgentStats { agent: "claude".into(), count: 1, judged: 1, done_share: Some(1.0), median_minutes: Some(2.0) }]);
+        stats.record("a", "claude", "done", true, Some(2.0), Default::default());
+        stats.record("a", "claude", "closed", false, Some(99.0), Default::default());
+        assert_eq!(stats.by_agent(), vec![AgentStats { agent: "claude".into(), count: 1, judged: 1, done_share: Some(1.0), median_minutes: Some(2.0), usd_per_done: None }]);
         for i in 0..KEEP + 20 {
-            stats.record(&format!("s{i}"), "codex", "done", true, Some(1.0));
+            stats.record(&format!("s{i}"), "codex", "done", true, Some(1.0), Default::default());
         }
         assert_eq!(stats.outcomes.lock().len(), KEEP);
         // The oldest went.
@@ -163,7 +234,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("kelpie-sub-stats-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("sub-stats.json");
-        SubStats::load(path.clone()).record("a", "gemini", "failed", true, None);
+        SubStats::load(path.clone()).record("a", "gemini", "failed", true, None, Default::default());
         assert_eq!(SubStats::load(path.clone()).by_agent()[0].agent, "gemini");
         std::fs::write(&path, br#"[{"id":"x","agent":"codex","status":"done","minutes":4.0}]"#).unwrap();
         let old = SubStats::load(path.clone()).by_agent();

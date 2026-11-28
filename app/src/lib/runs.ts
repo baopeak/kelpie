@@ -96,6 +96,35 @@ export interface TaskDraft {
   deps: string[];
   approve: boolean;
   worktree: boolean;
+  /** Extra flags for the agent (a seat's model). */
+  args?: string[];
+  /** The task this one reviews (daemon API 54): a failed review sends its findings back to it once. */
+  reviews?: string;
+}
+
+/** A lead/sidekick seat as the policy holds it. */
+type Seat = { agent: string; model?: string };
+
+/** "Plan → Implement → Review": the lead plans, the sidekick implements in a worktree of its own, the lead reviews; a
+ *  failed review sends its findings back to the sidekick once, then it is the person's. Without a pair, every task is
+ *  `kind`'s. */
+export function pairTasks(objective: string, pair: { lead: Seat; sidekick: Seat } | null | undefined, kind: SessionKind): TaskDraft[] {
+  const seat = (s: Seat | undefined) => ({ kind: (s?.agent ?? kind) as SessionKind, args: s?.model ? ["--model", s.model] : undefined });
+  const goal = objective.trim() || t("the objective of this run");
+  return [
+    {
+      id: "plan", title: t("Plan"), ...seat(pair?.lead), deps: [], approve: false, worktree: false,
+      prompt: t("Plan how to reach {goal}. Write the plan as numbered steps a less experienced developer can follow, with the files to change and the checks that prove each step; change no code.", { goal }),
+    },
+    {
+      id: "implement", title: t("Implement"), ...seat(pair?.sidekick), deps: ["plan"], approve: false, worktree: true,
+      prompt: t("Implement the plan from the task you depend on, step by step, and run its checks. Report what you changed and the checks' output."),
+    },
+    {
+      id: "review", title: t("Review"), ...seat(pair?.lead), deps: ["implement"], approve: false, worktree: false, reviews: "implement",
+      prompt: t("Review the implementation against the plan: read its diff and run its checks. Report done if it is right; otherwise report failed with the problems as a numbered list, which goes back to the implementer once."),
+    },
+  ];
 }
 
 const [runs, setRuns] = createStore<Record<string, Run>>({});

@@ -132,7 +132,7 @@ const SCRIPTING: &[&str] = &[
     "daemon.info", "agent.presets", "session.list", "session.read", "session.input", "session.create",
     "meta.list", "meta.get", "meta.set", "run.list", "run.get", "run.create", "run.retry",
     "run.task_done", "run.task_skip", "run.cancel", "run.report", "hook.report", "gate.acquire", "gate.release", "note.add", "note.list", "owed.open", "owed.list",
-    "sub.spawn", "sub.message", "sub.report", "sub.inbox", "sub.close", "page.open", "browser.call", "browser.policy", "window.call", "window.policy",
+    "sub.spawn", "sub.message", "sub.report", "sub.inbox", "sub.close", "sub.pair", "page.open", "browser.call", "browser.policy", "window.call", "window.policy",
 ];
 /// Methods a restricted session's programs may call, on their own session only. `page.open` shows a page in the session's own project;
 /// `browser.call` uses the panes the window lets this session use, under the same policy as any other session.
@@ -190,7 +190,7 @@ pub fn authorize(d: &Daemon, role: &Role, method: &str, params: &mut Value) -> R
     // the sub-sessions of, or message as another session. `sub.answer` and `sub.pending` are the user's. A page is opened in the
     // caller's own project, and browser panes are used as the caller.
     // The command gate is asked for the caller's own commands only.
-    if matches!(method, "hook.report" | "run.report" | "owed.open" | "owed.list" | "sub.spawn" | "sub.message" | "sub.report" | "sub.inbox" | "sub.close" | "page.open" | "browser.call" | "window.call" | "gate.acquire" | "gate.release") {
+    if matches!(method, "hook.report" | "run.report" | "owed.open" | "owed.list" | "sub.spawn" | "sub.message" | "sub.report" | "sub.inbox" | "sub.close" | "sub.pair" | "page.open" | "browser.call" | "window.call" | "gate.acquire" | "gate.release") {
         if let Some(obj) = params.as_object_mut() {
             obj.insert("session_id".into(), Value::String(id.clone()));
             // Whether the caller proved it is that session (a claimed id proves nothing).
@@ -481,7 +481,7 @@ mod tests {
         let user = Role::User;
         let s = Role::Session("s".into());
         let claimed = Role::Claimed("s".into());
-        let admin = ["chat.send", "chat.write_turn", "chat.queue_op", "chat.close_stdin", "agent.set_custom", "automation.list", "automation.state", "automation.save", "automation.delete", "automation.run", "automation.approve", "automation.set_paused", "automation.event", "daemon.shutdown", "daemon.set_policy", "mobile.approve", "mobile.set_write", "session.close", "session.kill", "session.restart", "session.update", "session.attach", "session.answer", "run.approve", "run.delete", "agent.run", "checkpoint.status", "checkpoint.set_enabled", "checkpoint.list", "checkpoint.owners", "checkpoint.diff", "checkpoint.blob", "checkpoint.undo_plan", "checkpoint.undo", "checkpoint.drop", "ui.focus", "notify.get", "notify.set", "notify.test", "notify.rotate_topic", "notify.clear", "notify.report", "session.schedule_continue", "session.cancel_scheduled", "session.scheduled", "session.set_env_restart", "note.clear", "note.keys", "process.list", "process.ports", "process.port_owner", "process.kill", "process.kill_children", "resources.get", "resources.ledger", "policy.resources.get", "policy.resources.set", "session.priority.set", "owed.close", "sub.answer", "sub.pending", "sftp.list", "sftp.stat", "sftp.stat_many", "sftp.realpath", "sftp.mkdir", "sftp.create", "sftp.rename", "sftp.chmod", "local.list", "local.home", "xfer.start", "xfer.list", "xfer.control", "xfer.answer", "xfer.clear_finished", "pr.status"];
+        let admin = ["chat.send", "chat.write_turn", "chat.queue_op", "chat.close_stdin", "agent.set_custom", "automation.list", "automation.state", "automation.save", "automation.delete", "automation.run", "automation.approve", "automation.set_paused", "automation.event", "daemon.shutdown", "daemon.set_policy", "mobile.approve", "mobile.set_write", "session.close", "session.kill", "session.restart", "session.update", "session.attach", "session.answer", "run.approve", "run.delete", "agent.run", "checkpoint.status", "checkpoint.set_enabled", "checkpoint.list", "checkpoint.owners", "checkpoint.diff", "checkpoint.blob", "checkpoint.undo_plan", "checkpoint.undo", "checkpoint.drop", "ui.focus", "notify.get", "notify.set", "notify.test", "notify.rotate_topic", "notify.clear", "notify.report", "session.schedule_continue", "session.cancel_scheduled", "session.scheduled", "session.set_env_restart", "note.clear", "note.keys", "process.list", "process.ports", "process.port_owner", "process.kill", "process.kill_children", "resources.get", "resources.ledger", "usage.get", "policy.resources.get", "policy.resources.set", "session.priority.set", "owed.close", "sub.answer", "sub.pending", "sftp.list", "sftp.stat", "sftp.stat_many", "sftp.realpath", "sftp.mkdir", "sftp.create", "sftp.rename", "sftp.chmod", "local.list", "local.home", "xfer.start", "xfer.list", "xfer.control", "xfer.answer", "xfer.clear_finished", "pr.status"];
         // Phone-access decisions: the verified app only, never the bare user token or a session.
         for m in APP_ONLY {
             assert!(allowed(&Role::App, false, m), "app: {m}");

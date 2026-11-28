@@ -45,6 +45,8 @@ pub struct Capacity {
     pub reserved: Vec<(String, f64)>,
     /// Resources a start needs that are saturated now (`cpu`, `ram`, `disk`, `space`).
     pub saturated: Vec<&'static str>,
+    /// Projects whose background work waits for their usage budget, and why (`Daemon::budget_hold`).
+    pub budget: HashMap<String, String>,
 }
 
 /// The automatic limit on running agents for a computer with `total_mb` of memory: what is left after the system's
@@ -128,6 +130,12 @@ fn check(c: &Candidate, cap: &Capacity, running: usize, per_project: &HashMap<St
         let n = per_project.get(p).copied().unwrap_or(0);
         if n >= max {
             return Some(format!("{n} agents of this project are running, its own limit"));
+        }
+    }
+    // A background project's work waits while its budget is spent, or would be before its window ends.
+    if c.tier == Tier::Background && !c.boosted {
+        if let Some(why) = c.project.as_ref().and_then(|p| cap.budget.get(p)) {
+            return Some(why.clone());
         }
     }
     if !c.critical() {
@@ -215,6 +223,15 @@ mod tests {
 
     #[test]
     fn a_saturated_resource_holds_back_all_but_critical_work_and_a_project_has_its_limit() {
+        let spent = Capacity { budget: HashMap::from([("p".into(), "today's $5.00 is spent until 00:00".into())]), ..roomy() };
+        let mut bg = cand("bg", Tier::Background, 1.0, 0);
+        bg.project = Some("p".into());
+        let mut normal = cand("n", Tier::Normal, 2.0, 0);
+        normal.project = Some("p".into());
+        let p = plan(vec![bg, normal], &spent, 0);
+        let why = |key: &str| p.iter().find(|(c, _)| c.key == key).map(|(_, r)| r.clone()).unwrap();
+        assert_eq!(why("bg"), Err("Queued: today's $5.00 is spent until 00:00 (in line: 1)".into()), "background work waits for its budget");
+        assert_eq!(why("n"), Ok(()), "normal work of the same project goes ahead");
         let cap = Capacity { saturated: vec!["disk"], ..roomy() };
         let p = plan(vec![cand("n", Tier::Normal, 2.0, 0), cand("c", Tier::Critical, 4.0, 0)], &cap, 0);
         assert_eq!(keys(&p), [("c", true), ("n", false)]);

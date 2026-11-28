@@ -103,11 +103,13 @@ impl Daemon {
             }
         }
         let max_per_project = policy.file.max_agents_per_project.map(|n| n as usize);
+        let budgeted: Vec<String> = policy.file.projects.iter().filter(|(_, p)| p.budget.is_some()).map(|(id, _)| id.clone()).collect();
         drop(policy);
+        let budget = budgeted.into_iter().filter_map(|p| self.budget_hold(&p).map(|why| (p, why))).collect();
         let gauges = &snap["gauges"];
         let saturated: Vec<&'static str> = ["cpu", "ram", "disk", "space"].into_iter().filter(|k| gauges[*k] == "saturated").collect();
         let mut room = Room {
-            cap: Capacity { running: 0, per_project, max_agents, max_per_project, avail_mb: snap["machine"]["mem_avail_mb"].as_f64(), floor_mb: floor, reserved, saturated },
+            cap: Capacity { running: 0, per_project, max_agents, max_per_project, avail_mb: snap["machine"]["mem_avail_mb"].as_f64(), floor_mb: floor, reserved, saturated, budget },
             kinds,
             private,
             effective: self.effective_map(),

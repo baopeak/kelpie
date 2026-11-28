@@ -160,7 +160,6 @@ async fn spawn_sends_only_what_was_given_and_validates_arguments() {
     assert_eq!(out.data["handle"], 7);
 
     for (args, expect) in [
-        (json!({"task": "x"}), "missing `agent`"),
         (json!({"agent": "codex"}), "missing `task`"),
         (json!({"agent": "codex", "task": "x", "worktree": "yes"}), "`worktree` must be true or false"),
         (json!({"agent": "codex", "task": 5}), "`task` must be text"),

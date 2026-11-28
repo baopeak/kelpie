@@ -66,6 +66,7 @@ mod sub_stats;
 mod subs;
 mod takeover;
 mod user_presence;
+mod usage_ledger;
 mod vt;
 mod window_agent;
 

@@ -34,6 +34,8 @@ struct SpawnPlan {
     /// The model asked for, and the agent's flag for it. The only argument a program in a session chooses.
     model: Option<String>,
     model_args: Vec<String>,
+    /// Its role in the project's lead/sidekick pair, when it was opened for one.
+    role: Option<crate::resource_policy::Role>,
     /// `cols`, `rows` and `restricted` of `session.create`, passed on as given.
     extra: serde_json::Map<String, Value>,
 }
@@ -284,11 +286,23 @@ impl Daemon {
     fn parse_spawn(&self, params: &Value, caller: &SessionSpec, known: &[&str], installed: &[&str]) -> Result<SpawnPlan> {
         anyhow::ensure!(caller.remote.is_none(), "a session on another machine cannot open sub-sessions");
         let text = |key: &str| params.get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
-        let agent = text("agent").ok_or_else(|| anyhow!("missing param `agent`"))?.to_string();
+        let role = text("role").map(|r| crate::resource_policy::Role::parse(r).ok_or_else(|| anyhow!("`role` is plan, implement or review"))).transpose()?;
+        let (seat, tier) = self.spawn_defaults(caller, role);
+        // The pair's seat for the role, when the caller names no agent (or names the seat's own).
+        let agent = match (text("agent"), &seat) {
+            (Some(a), _) => a.to_string(),
+            (None, Some(seat)) => seat.agent.clone(),
+            (None, None) if role.is_some() => bail!("this project has no lead/sidekick pair: name the `agent`"),
+            (None, None) => bail!("missing param `agent`"),
+        };
         let task = crate::session::typed_text(text("task").ok_or_else(|| anyhow!("missing param `task`: say what the sub-session is to do"))?);
         anyhow::ensure!(task.chars().count() <= subs::MAX_TASK, "the task is too long (at most {} characters); put the details in a file and name it in the task", subs::MAX_TASK);
         subs::check_agent(&agent, known, installed).map_err(|e| anyhow!(e))?;
-        let model = text("model").map(str::to_string);
+        // The model asked for, else the seat's (for its own agent), else what the person set for the tier: only at the start.
+        let model = text("model")
+            .map(str::to_string)
+            .or_else(|| seat.as_ref().filter(|s| s.agent == agent).and_then(|s| s.model.clone()))
+            .or_else(|| self.priorities.lock().tier_model(tier, &agent));
         let model_args = match &model {
             Some(model) => subs::model_args(&agent, model).map_err(|e| anyhow!(e))?,
             None => Vec::new(),
@@ -304,8 +318,27 @@ impl Daemon {
             worktree: params.get("worktree").and_then(Value::as_bool).unwrap_or(false),
             model,
             model_args,
+            role,
             extra: Default::default(),
         })
+    }
+
+    /// For a sub-session `caller` opens with `role`: the seat of its project's pair for that role, and the tier it will run
+    /// at (its opener's, which a child never goes above).
+    fn spawn_defaults(&self, caller: &SessionSpec, role: Option<crate::resource_policy::Role>) -> (Option<crate::resource_policy::Seat>, crate::resource_policy::Tier) {
+        let tier = self.effective_priority(&caller.id).map_or(crate::resource_policy::Tier::Normal, |e| e.tier);
+        let project = caller.project_id.clone().unwrap_or_else(|| caller.cwd.clone());
+        let seat = role.and_then(|r| self.priorities.lock().file.projects.get(&project).and_then(|p| p.pair.as_ref()).map(|pair| pair.seat(r).clone()));
+        (seat, tier)
+    }
+
+    /// `sub.pair`: the lead/sidekick pair of the caller's project, if it has one.
+    fn sub_pair(&self, params: &Value) -> Result<Value> {
+        let caller = caller_of("sub.pair", params)?;
+        let spec = self.by_id(&caller).ok_or_else(|| anyhow!("the calling session no longer exists"))?.spec();
+        let project = spec.project_id.clone().unwrap_or_else(|| spec.cwd.clone());
+        let pair = self.priorities.lock().file.projects.get(&project).and_then(|p| p.pair.clone());
+        Ok(json!({"pair": pair}))
     }
 
     /// `session.create` from a program in a session, as a plan. Only an installed agent can be opened this way, and only with what
@@ -343,7 +376,7 @@ impl Daemon {
                 extra.insert(key.into(), v.clone());
             }
         }
-        Ok(SpawnPlan { shape: Shape::Create, agent: kind, task, name, cwd, worktree: false, model, model_args, extra })
+        Ok(SpawnPlan { shape: Shape::Create, agent: kind, task, name, cwd, worktree: false, model, model_args, role: None, extra })
     }
 
     /// `sub.spawn`.
@@ -352,6 +385,7 @@ impl Daemon {
         let caller = self.by_id(&caller_id).ok_or_else(|| anyhow!("the calling session no longer exists"))?;
         let caller_spec = caller.spec();
         // Refused before the user is asked about something that cannot happen.
+        self.budget_refusal(&caller_spec)?;
         drop(self.reserve_slot(&caller_id, &caller_spec)?);
         self.admit_sub_session(&caller_id, &caller_spec, None)?;
         let installed = agents::installed_presets();
@@ -365,6 +399,7 @@ impl Daemon {
     pub(super) fn session_create_from_session(self: &Arc<Self>, tx: &ClientTx, id: &Value, caller_id: &str, params: &Value) -> Result<Option<Value>> {
         let caller = self.by_id(caller_id).ok_or_else(|| anyhow!("the calling session no longer exists"))?;
         let caller_spec = caller.spec();
+        self.budget_refusal(&caller_spec)?;
         drop(self.reserve_slot(caller_id, &caller_spec)?);
         self.admit_sub_session(caller_id, &caller_spec, None)?;
         let installed = agents::installed_presets();
@@ -467,6 +502,7 @@ impl Daemon {
                 });
             }
         };
+        self.subs.seats.lock().insert(info.spec.id.clone(), (plan.role.map(|r| r.name().to_string()), plan.model.clone()));
         if plan.shape == Shape::Create {
             let mut out = serde_json::to_value(&info)?;
             if let Some(o) = out.as_object_mut() {
@@ -491,6 +527,7 @@ impl Daemon {
             "sub.report" => self.sub_report(params),
             "sub.inbox" => self.sub_inbox(params),
             "sub.close" => self.sub_close(params),
+            "sub.pair" => self.sub_pair(params),
             other => bail!("unknown method {other}"),
         }
     }
@@ -527,6 +564,9 @@ impl Daemon {
         // A shell would run the text as a command; only an agent reads it as a message.
         anyhow::ensure!(agents::preset_for(&target.spec.kind).is_some(), "{} is not an agent; messages are for agent sessions", self.session_tag(&target));
         let text = param(params, "text")?.as_str().unwrap_or_default();
+        // A session's message may wait for a recipient idle past its cache, unless its sender is critical or boosted, or says now.
+        let now_asked = params.get("now").and_then(Value::as_bool).unwrap_or(false);
+        let mut may_wait = false;
         let (from_id, from_label) = match params.get("session_id").and_then(Value::as_str).filter(|s| !s.is_empty()) {
             Some(sender) => {
                 anyhow::ensure!(sender != target.spec.id, "a session cannot message itself");
@@ -539,13 +579,23 @@ impl Daemon {
                     "{} runs with permission checks off and this session does not; a message from here could make it act with nobody asked. Ask the user to tell it instead",
                     self.session_tag(&target)
                 );
+                let urgent = self.effective_priority(sender).is_some_and(|e| e.boosted || e.tier == crate::resource_policy::Tier::Critical);
+                may_wait = !now_asked && !urgent;
                 (sender.to_string(), self.session_tag(&info))
             }
             None => ("user".to_string(), "a program run by the user".to_string()),
         };
         let mail = NewMail { from_id, from_label, kind: MailKind::Message, status: None, text: text.to_string() };
-        let added = self.subs.mail.lock().add(&target.spec.id, mail, Instant::now(), now_millis(), true).map_err(|e| anyhow!(e))?;
-        Ok(json!({"queued": added == Added::Queued, "to": {"id": target.spec.id, "handle": target.handle, "label": self.session_tag(&target)}}))
+        let added = {
+            let mut boxes = self.subs.mail.lock();
+            let added = boxes.add(&target.spec.id, mail, Instant::now(), now_millis(), true).map_err(|e| anyhow!(e))?;
+            if added == Added::Queued && may_wait {
+                boxes.let_wait(&target.spec.id);
+            }
+            added
+        };
+        let held = added == Added::Queued && may_wait && Self::cache_cold(&target, now_millis());
+        Ok(json!({"queued": added == Added::Queued, "held": held, "to": {"id": target.spec.id, "handle": target.handle, "label": self.session_tag(&target)}}))
     }
 
     /// `sub.report {status, summary}`: what the caller says about its own work; its row shows it and its parent is mailed.
@@ -683,7 +733,10 @@ impl Daemon {
     pub(super) fn record_sub_outcome(&self, spec: &SessionSpec, status: &str, judged: bool) {
         if spec.parent.is_some() {
             let minutes = self.subs.births.lock().get(&spec.id).map(|born| born.elapsed().as_secs_f64() / 60.0);
-            self.subs.stats.record(&spec.id, &spec.kind, status, judged, minutes);
+            let (role, model) = self.subs.seats.lock().get(&spec.id).cloned().unwrap_or_default();
+            let t = self.usage.session_totals(&spec.id);
+            let spent = crate::sub_stats::Spent { model, role, tokens: Some(t.tokens_in + t.tokens_out).filter(|n| *n > 0), usd: Some(t.cost).filter(|c| *c > 0.0) };
+            self.subs.stats.record(&spec.id, &spec.kind, status, judged, minutes, spent);
         }
     }
 
@@ -972,6 +1025,10 @@ impl Daemon {
             let info = entry.info();
             // Only an agent reads a paste as a message: a shell would run it. Its mail waits for `sub.inbox`.
             if !info.alive || info.status != Status::Idle || agents::preset_for(&info.spec.kind).is_none() {
+                continue;
+            }
+            // Idle past its cache, with only mail that may wait: it gets it once it has worked again, not now.
+            if Self::cache_cold(&info, now_millis()) && self.subs.mail.lock().all_may_wait(&to) {
                 continue;
             }
             let Some(delivery) = self.subs.mail.lock().plan_delivery(&to) else { continue };

@@ -2558,6 +2558,40 @@ counts as the user's consent. Rules live in `crates/kelpied/src/subs.rs` (pure, 
     - when the person has turned on the background tier's `park` switch (off by default), and memory has stayed short for 30 s,
       puts idle background agents to sleep: alive, idle at least 5 minutes, resumable, not on screen, not boosted and with no
       live sub-session. They resume when opened.
+- **Token ledger** (`usage_ledger.rs`, `daemon/usage_rpc.rs`, `usage-ledger.json`, API 54): what each agent conversation spent.
+  - **Reading:** a Claude Code or Codex session's transcript is read when its turn ends, from where the last read stopped,
+    with the window's own parsers and prices (`kelpie_proto::usage`). Claude's sub-agent files are included.
+  - **Finding the file:** Claude's comes from a hook's `transcript_path` (only one under the config home) or
+    `projects/<folder>/<id>.jsonl`. Codex's is in its dated `sessions` folders. The config home is the session's own
+    `CLAUDE_CONFIG_DIR` / `CODEX_HOME`, else the daemon's, else the default.
+  - **What is kept:** only numbers: tokens and estimated cost per hour and model, the last 35 days. A line still being
+    written waits for the next read.
+  - **Totals:** per session, per project and local day, and per project's 5-hour window. A window starts at the hour of the
+    first use after the last window ended, and lasts five hours (ccusage's blocks). Its burn rate is read over at least
+    15 minutes.
+  - **`usage.get {project?}`** (the user's) answers per project today, the window, the budget and the standing; per
+    session its spending and whether its cache has gone cold. `usage.changed` follows a read.
+  - **Budgets** (`resource_policy::Budget` on a project: `day_usd`, `day_tokens`, `window_usd`, `window_tokens`):
+    - `warn` at 80 %, `over` at 100 %, `pace` when the window's rate would spend its budget before the window ends;
+    - over or pace: a background project's run tasks wait in the admission queue (`Capacity::budget`), unless boosted, and
+      its clock automations are skipped with the reason;
+    - over: the project's `sub.spawn` and `session.create` from a session are refused;
+    - a running session is never stopped.
+  - **Cache TTL** (`cache_ttl_ms`): Claude 1 h (measured: main conversations), everything else 5 min.
+  - **Mail hold:** a `sub.message` from a session that is neither critical nor boosted, and not sent with `now`, may wait
+    (`Mailboxes::let_wait`). While its recipient is idle past its cache TTL and everything waiting for it may wait, it is
+    not delivered; it goes once the recipient has worked again. Reports to a parent never wait. The answer says `held`.
+  - **Scheduled continues** (a limit reset) are not held: they are the person's own, and the cache is cold by then anyway.
+- **Lead/sidekick pairs and tier models** (`resource_policy::{Pair, Role}`, `daemon/sub_rpc.rs`, API 54):
+  - **Pair:** a project's `pair {lead: {agent, model?}, sidekick: {agent, model?}}`. `sub.spawn {role}` (`implement`:
+    sidekick; `plan`, `review`: lead) takes the seat's agent when none is named, and its model when the agent is the seat's.
+    `sub.pair` tells a session its project's pair, and `kelpie_agents` says it with the guide's advice.
+  - **Tier models:** `models {tier: {agent: model}}`: the model a sub-session or run task of that tier (its opener's, never
+    above) starts with when it names none. Applied only at the start.
+  - **Review loop:** a run task with `reviews: <task>` (it must depend on it) that fails for the first time sends its
+    findings back. That task runs again with them added to its prompt, then the review again; a second failure stays.
+  - **Seat stats:** `sub_stats` records each sub-session's role, model, tokens and cost (from the ledger) with its outcome.
+    Per agent and per seat (`by_seat`) there is the cost per task done (`usd_per_done`).
 - **Automations** (`automations.rs`, `automation.*`, `automations.json`): hourly / daily /
   weekdays / weekly in local time (chrono). The ticker checks every 10 s and starts each due run on its own
   thread (never awaited: ten due runs cost the ticker about 2 ms); a run creates an ordinary session with

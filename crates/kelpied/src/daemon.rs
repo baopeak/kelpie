@@ -39,6 +39,7 @@ mod process;
 mod priority_rpc;
 mod resource_rpc;
 mod sub_rpc;
+mod usage_rpc;
 mod window_rpc;
 #[cfg(test)]
 mod auto_continue_tests;
@@ -254,6 +255,10 @@ pub struct Daemon {
     procs: crate::procs::Procs,
     /// The machine's CPU, memory, disks and GPUs, sampled always, and what each command cost (`resources.*`).
     pub resources: Arc<crate::resources::Resources>,
+    /// What each agent conversation spent, read from its transcript when a turn ends (`usage.*`, `usage_ledger.rs`).
+    pub usage: Arc<crate::usage_ledger::UsageLedger>,
+    /// Where a hook last said a session's transcript is (Claude's `transcript_path`), for the ledger.
+    transcripts: Mutex<HashMap<String, String>>,
     /// The person's ranking of projects and sessions, boosts and reservations (`policy.resources.*`, `resource-policy.json`).
     priorities: Mutex<crate::resource_policy::Policy>,
     /// Heavy commands the command gate let through and that have not ended, by `session/call` (`gate.acquire`).
@@ -422,6 +427,8 @@ impl Daemon {
                 subs: crate::subs::Subs::new(policy.sub).with_stats_file(data_dir.join("sub-stats.json")),
                 procs: crate::procs::Procs::default(),
                 resources: Arc::new(crate::resources::Resources::new(Some(data_dir.join("command-ledger.json")))),
+                usage: Arc::new(crate::usage_ledger::UsageLedger::open(Some(data_dir.join("usage-ledger.json")))),
+                transcripts: Mutex::new(HashMap::new()),
                 priorities: Mutex::new(crate::resource_policy::Policy::open(Some(data_dir.join("resource-policy.json")))),
                 gate: Mutex::new(HashMap::new()),
                 files,
@@ -906,6 +913,22 @@ impl Daemon {
         }
     }
 
+    /// `args` of a run task of `kind` with the model the person set for its tier (its project's, never above the session
+    /// that made the run), when the task names none. Only at its start: a model changed later would re-read the conversation.
+    fn with_tier_model(&self, mut args: Vec<String>, kind: &str, project: &str, creator: Option<&str>) -> Vec<String> {
+        if args.iter().any(|a| a == "--model" || a == "-m" || a.starts_with("--model=")) {
+            return args;
+        }
+        let mut tier = self.project_tier(project);
+        if let Some(cap) = creator.and_then(|c| self.effective_priority(c)) {
+            tier = tier.min(cap.tier);
+        }
+        if let Some(flag) = self.priorities.lock().tier_model(tier, kind).and_then(|m| crate::subs::model_args(kind, &m).ok()) {
+            args.extend(flag);
+        }
+        args
+    }
+
     /// Creates the task's worktree (when asked) and starts its agent with the task prompt.
     fn start_task(&self, run_id: &str, task_id: &str) {
         let Some((run, task)) = self.runs.lock().get(run_id).and_then(|r| r.tasks.iter().find(|t| t.id == task_id).cloned().map(|t| (r.clone(), t))) else { return };
@@ -932,6 +955,7 @@ impl Daemon {
                 }
             },
         };
+        let task_args = self.with_tier_model(task_args, &task.kind, run.project_id.as_deref().unwrap_or(&run.cwd), run.creator.as_deref());
         let prepared = if task.worktree { create_task_worktree(&run, &task).map(Some) } else { Ok(None) };
         // The session id is the task's before its process starts: an agent that reports at once
         // must find its task.
@@ -1626,6 +1650,7 @@ impl Daemon {
         }
         // What a hook says is about to run is what an approval card labels.
         session.request_hook(event, &payload);
+        self.usage_hook(session_id, &payload);
         let project = { let spec = session.spec.lock(); spec.project_id.clone().unwrap_or_else(|| spec.cwd.clone()) };
         self.resource_hook(session_id, agent, event, &payload, &project);
         if let Some(status) = hook_event_status(agent, event, &payload) {
@@ -1833,6 +1858,7 @@ impl Daemon {
         // What the resource monitor learned is written on the way out as well (it saves on its own every 30 s).
         if force {
             self.resources.save();
+            self.usage.save(now_millis());
         }
         let _one_at_a_time = self.persisting.lock();
         if force || self.meta_dirty.swap(false, Ordering::Relaxed) {
@@ -1964,6 +1990,7 @@ impl Daemon {
                         let typed = input.is_some_and(|i| boundary.is_none_or(|b| i > b));
                         self.priority_turn_ended(&info.spec.id);
                         self.gate_release(&info.spec.id, None);
+                        self.usage_turn_ended(&info);
                         // Taken here, not in the blocking task: the next turn may start before it runs.
                         let started = self.checkpoints.take_work_start(&info.spec.id, now_millis());
                         // Looking for the repository touches the disk: not on the ticker.
@@ -2557,6 +2584,7 @@ impl Daemon {
             m if m.starts_with("pr.") => return self.pr_rpc(tx, id, m, params),
             m if m.starts_with("process.") => return self.process_rpc(tx, id, m, params),
             m if m.starts_with("resources.") => self.resource_rpc(m, &params)?,
+            m if m.starts_with("usage.") => self.usage_rpc(m, &params)?,
             m if m.starts_with("policy.resources.") || m == "session.priority.set" => self.priority_rpc(m, &params)?,
             // Undo, its preview and drop wait for the repository's snapshots and run git: they
             // answer from their own thread so this client's other requests are not held up.
@@ -3175,7 +3203,7 @@ mod tests {
     }
 
     fn worktree_run(repo: &std::path::Path, ids: &[&str], materialize: Option<runs::Materialize>) -> runs::Run {
-        let task = |id: &str| runs::NewTask { id: Some(id.into()), title: id.into(), prompt: "p".into(), kind: None, args: vec![], env: BTreeMap::new(), deps: vec![], approve: false, worktree: true, host: None };
+        let task = |id: &str| runs::NewTask { id: Some(id.into()), title: id.into(), prompt: "p".into(), kind: None, args: vec![], env: BTreeMap::new(), deps: vec![], approve: false, worktree: true, host: None, reviews: None };
         let new = NewRun { name: "Try".into(), objective: String::new(), cwd: repo.to_string_lossy().into_owned(), project_id: None, tasks: ids.iter().map(|i| task(i)).collect(), idle_done_secs: None, materialize };
         runs::build_run(new, "abcdef012345".into(), 0).unwrap()
     }
@@ -3375,7 +3403,7 @@ mod tests {
         session.mark_interrupted(5);
         daemon.sessions.write().insert(7, Entry::Term(session));
         let host = runs::TaskHost { dest: "devbox".into(), port: None, config: None, path: "/srv/app".into() };
-        let task = |id: &str| runs::NewTask { id: Some(id.into()), title: id.into(), prompt: "p".into(), kind: None, args: vec![], env: BTreeMap::new(), deps: vec![], approve: false, worktree: false, host: Some(host.clone()) };
+        let task = |id: &str| runs::NewTask { id: Some(id.into()), title: id.into(), prompt: "p".into(), kind: None, args: vec![], env: BTreeMap::new(), deps: vec![], approve: false, worktree: false, host: Some(host.clone()), reviews: None };
         let new = NewRun { name: "Hosted".into(), objective: String::new(), cwd: "/srv/app".into(), project_id: None, tasks: vec![task("a")], idle_done_secs: None, materialize: None };
         {
             let mut runs = daemon.runs.lock();
