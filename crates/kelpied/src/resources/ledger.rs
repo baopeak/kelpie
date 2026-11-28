@@ -32,6 +32,25 @@ const HAS_SUBCOMMAND: [&str; 20] = ["cargo", "pnpm", "npm", "yarn", "bun", "go",
 /// Flags that change what a command costs, kept in the fingerprint.
 const KEY_FLAGS: [&str; 7] = ["--release", "--workspace", "--all", "--all-targets", "--all-features", "--prod", "--production"];
 
+/// What a command's output says when it ran out of memory: a heap, an allocation, a kill, an OOM exit code.
+const OUT_OF_MEMORY: [&str; 9] = [
+    "out of memory",
+    "javascript heap out of memory",
+    "memory allocation of",
+    "cannot allocate memory",
+    "llvm error: out of memory",
+    "signal: 9",
+    "sigkill",
+    "0xc0000017",
+    "-1073741801",
+];
+
+/// Whether a command's output says it ran out of memory.
+pub fn out_of_memory(output: &str) -> bool {
+    let lower = output.to_ascii_lowercase();
+    OUT_OF_MEMORY.iter().any(|s| lower.contains(s))
+}
+
 /// Words of a command line, quotes respected (not a shell: enough to tell programs and flags apart).
 fn words(line: &str) -> Vec<String> {
     let (mut out, mut cur, mut quote, mut any) = (Vec::new(), String::new(), None::<char>, false);

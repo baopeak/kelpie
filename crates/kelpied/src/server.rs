@@ -133,7 +133,7 @@ where
             // Raw keystrokes come from the app's terminal views only.
             Frame::Input { handle, data } if role.is_user() => {
                 if let Ok(entry) = daemon.entry(handle) {
-                    entry.input(data);
+                    daemon.input_gated(entry, data);
                 }
             }
             Frame::Input { .. } => {}

@@ -2496,7 +2496,24 @@ counts as the user's consent. Rules live in `crates/kelpied/src/subs.rs` (pure, 
   - **Release:** a command is released at its `PostToolUse`, at a turn boundary, when its session goes, or after the tool's
     timeout and a minute (ten minutes without one), so a call stuck at a permission prompt or denied holds no share.
   - **Off switch:** `KELPIE_COMMAND_GATE=0` turns the gate off.
-  - **Scope:** Codex, Gemini, Devin and chat sessions are not gated yet.
+  - **Other agents (`gate_hooks.rs`):** Codex, Gemini and Devin read hooks only from their own files.
+    - **Where Kelpie installs the entries**, when it starts a local session of one of these agents:
+      - Codex: `$CODEX_HOME/hooks.json`, `PreToolUse`/`PostToolUse` on `^Bash$`;
+      - Gemini: `~/.gemini/settings.json`, `BeforeTool`/`AfterTool` on `run_shell_command`, timeout in ms;
+      - Devin: `%APPDATA%\devin\config.json` (Windows) or `~/.config/devin/config.json`, `PreToolUse`/`PostToolUse` on `^exec$`.
+    - **The entries** run `kelpied hook <cli>-gate` / `-gate-end` and do nothing outside a Kelpie session. They are recognised by
+      their command.
+    - **How they are written:** merged beside the person's own hooks. The first change keeps a `.kelpie-backup` copy, a file that
+      is not plain JSON is left alone, and the entries are removed with `KELPIE_COMMAND_GATE=0`.
+    - **Only held:** these agents' commands are only held, never changed (`gate.acquire {rewrite: false}`), because Codex needs
+      `allow` to change one and Gemini and Devin do not say. Codex also reads the note.
+    - **Codex trust:** Codex runs a hook only once it is trusted in its `/hooks` view.
+    - **Release:** `gate.release {call?}` (the after-tool hook) frees the command's share.
+  - **Chat sessions:** an answer that approves a heavy shell command waits for the gate on a thread of its own, then is written.
+    This covers the window's input (`ChatSession::approved_command`) and a phone's `chat_answer` (answered at once).
+  - **Turn end:** the end of any agent's turn frees its session's grants.
+  - **Out of memory:** a command whose output says it ran out of memory is learned with a fifth more memory and as failed.
+    The signatures: a JS heap, an allocation failure, LLVM, `signal: 9`/SIGKILL, `0xC0000017`.
 - **Automations** (`automations.rs`, `automation.*`, `automations.json`): hourly / daily /
   weekdays / weekly in local time (chrono). The ticker checks every 10 s and starts each due run on its own
   thread (never awaited: ten due runs cost the ticker about 2 ms); a run creates an ordinary session with

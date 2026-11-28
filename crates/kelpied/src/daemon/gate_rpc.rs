@@ -81,9 +81,10 @@ impl Daemon {
         }
     }
 
-    /// The answer for `gate.acquire {session_id, call, command, permission_mode?, timeout_ms?}`. Blocks while the command
-    /// is held (called on a thread of its own); `gone` says the hook that asked is no longer waiting.
-    pub(super) fn gate_acquire(&self, params: &Value, gone: &dyn Fn() -> bool) -> Result<Value> {
+    /// The answer for `gate.acquire {session_id, call, command, permission_mode?, timeout_ms?, rewrite?}`. Blocks while the
+    /// command is held (called on a thread of its own); `gone` says the hook that asked is no longer waiting. `rewrite: false`
+    /// (an agent whose hook can change a command only by approving it: Codex, Gemini, Devin, a chat's answer) only holds.
+    pub(crate) fn gate_acquire(&self, params: &Value, gone: &dyn Fn() -> bool) -> Result<Value> {
         let session = params.get("session_id").and_then(Value::as_str).filter(|s| !s.is_empty()).ok_or_else(|| anyhow!("gate.acquire is for a program in a session"))?.to_string();
         let call = params.get("call").and_then(Value::as_str).filter(|c| !c.is_empty() && c.len() <= 128).unwrap_or_default().to_string();
         let command = params.get("command").and_then(Value::as_str).unwrap_or_default().to_string();
@@ -101,7 +102,8 @@ impl Daemon {
         let project = spec.project_id.clone().unwrap_or_else(|| spec.cwd.clone());
         let owners = vec![project.clone(), session.clone()];
         let learned = self.resources.learned(&project, &f);
-        let mode_rewrites = params.get("permission_mode").and_then(Value::as_str).is_none_or(|m| REWRITE_MODES.contains(&m));
+        let mode_rewrites = params.get("permission_mode").and_then(Value::as_str).is_none_or(|m| REWRITE_MODES.contains(&m))
+            && params.get("rewrite").and_then(Value::as_bool) != Some(false);
         // Whether this command can be given another parallelism at all, in its own words (see `gate::rewrite`).
         let rewritable = profile.knob.is_some_and(|k| gate::rewrite(&command, &f, k, 1).is_some());
         let tool_timeout = params.get("timeout_ms").and_then(Value::as_u64).map(Duration::from_millis);
@@ -188,6 +190,31 @@ impl Daemon {
             HOLDS.fetch_sub(1, Ordering::SeqCst);
         }
         result
+    }
+
+    /// Whether `command` is one the gate looks at (a heavy one, with the gate on).
+    pub(crate) fn gate_wants(command: &str) -> bool {
+        gate_enabled() && fingerprint(command).is_some_and(|f| gate::profile(&f).heavy)
+    }
+
+    /// Input for session `entry` (`id`): written at once, except an answer in a chat that approves a heavy shell command,
+    /// which waits on a thread of its own for the command gate (only held, never changed) and is written then. A second click
+    /// meanwhile is dropped by the chat as an answer given twice.
+    pub(crate) fn input_gated(self: &Arc<Self>, entry: Entry, bytes: Vec<u8>) {
+        let held = match &entry {
+            Entry::Chat(c) => c.approved_command(&bytes).filter(|cmd| Self::gate_wants(cmd)),
+            Entry::Term(_) => None,
+        };
+        let Some(command) = held else { return entry.input(bytes) };
+        let (me, id) = (self.clone(), entry.spec().id);
+        let spawned = std::thread::Builder::new().name("kelpie-gate-chat".into()).spawn(move || {
+            let params = json!({"session_id": id, "call": format!("chat-{}", uuid::Uuid::new_v4()), "command": command, "rewrite": false});
+            let _ = me.gate_acquire(&params, &|| false);
+            entry.input(bytes);
+        });
+        if let Err(e) = spawned {
+            tracing::warn!("gate: {e}");
+        }
     }
 
     /// The command `call` of `session` ended, or everything of `session` (its turn ended, it went): its share is free.

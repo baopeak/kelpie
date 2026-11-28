@@ -155,6 +155,14 @@ impl Daemon {
                 }
             }
             "PostToolUse" | "PostToolUseFailure" if !call.is_empty() => {
+                // The command's own output, as Claude reports it (a string, or stdout and stderr), read for an out-of-memory end.
+                let response = payload.get("tool_response").map(|r| match r {
+                    Value::String(s) => s.clone(),
+                    other => [other.get("stdout"), other.get("stderr"), other.get("error")].into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join("\n"),
+                });
+                if response.as_deref().is_some_and(crate::resources::ledger::out_of_memory) {
+                    self.resources.command_oom(session_id, call);
+                }
                 self.resources.command_ended(session_id, call, event == "PostToolUseFailure", now);
                 self.gate_release(session_id, Some(call));
             }

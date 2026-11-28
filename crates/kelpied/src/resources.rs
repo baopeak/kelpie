@@ -273,6 +273,8 @@ struct Open {
     samples: u32,
     demand: Demand,
     cores_sum: f64,
+    /// Its output said it ran out of memory: what it was charged is raised for next time.
+    oom: bool,
 }
 
 #[derive(Debug, Default)]
@@ -458,7 +460,7 @@ impl Resources {
         if t.open.len() >= MAX_OPEN {
             return;
         }
-        t.open.insert(call.to_string(), Open { project: project.to_string(), fingerprint, began: now, samples: 0, demand: Demand::default(), cores_sum: 0.0 });
+        t.open.insert(call.to_string(), Open { project: project.to_string(), fingerprint, began: now, samples: 0, demand: Demand::default(), cores_sum: 0.0, oom: false });
         drop(g);
         let (flag, cv) = &self.wake;
         *flag.lock().unwrap_or_else(|e| e.into_inner()) = true;
@@ -476,6 +478,13 @@ impl Resources {
     /// Whether a session has a command open: the sampler keeps the working pace while one runs.
     pub fn commands_running(&self) -> bool {
         self.inner.lock().tracks.values().any(|t| !t.open.is_empty())
+    }
+
+    /// The run `call` of session `id` said it ran out of memory (see [`ledger::out_of_memory`]).
+    pub fn command_oom(&self, id: &str, call: &str) {
+        if let Some(o) = self.inner.lock().tracks.get_mut(id).and_then(|t| t.open.get_mut(call)) {
+            o.oom = true;
+        }
     }
 
     /// The run `call` of session `id` ended; it is learned when at least one sample saw it.
@@ -579,6 +588,11 @@ fn learn(ledger: &mut Ledger, o: Open, failed: bool, now: u64) {
     }
     let mut d = o.demand;
     d.ram_mb = d.ram_mb.max(0.0);
+    // It ran out: what it took was not all it wanted. A fifth more next time, as Kubernetes' recommender does after an OOM kill.
+    if o.oom {
+        d.ram_mb *= 1.2;
+    }
+    let failed = failed || o.oom;
     d.cores = o.cores_sum / f64::from(o.samples);
     d.secs = now.saturating_sub(o.began) as f64 / 1000.0;
     ledger.learn(&o.project, &o.fingerprint, &d, failed, now);

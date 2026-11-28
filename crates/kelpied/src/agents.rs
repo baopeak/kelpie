@@ -467,6 +467,8 @@ pub enum Resume<'a> {
 /// Builds the argv for `kind`. `user_args` are extra flags from the user/profile; `prompt` is
 /// an optional first message (typed once the agent is ready when resuming or too long).
 pub fn build_launch(kind: &str, user_args: &[String], resume: Resume, prompt: Option<&str>, hook_exe: &Path, data_dir: &Path, sub_tools: bool) -> Result<Launch> {
+    // The command gate's hooks for agents that read them only from their own files (Codex, Gemini, Devin).
+    crate::gate_hooks::ensure(kind, hook_exe);
     build_launch_with(kind, user_args, resume, prompt, hook_exe, data_dir, sub_tools, wrap_for_platform)
 }
 
