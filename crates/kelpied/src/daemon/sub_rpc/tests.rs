@@ -1694,3 +1694,35 @@ fn a_project_whose_budget_is_spent_opens_no_sub_session() {
     assert!(got["sessions"]["lead"]["usd"].as_f64().unwrap() > 0.0);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn a_review_that_reports_failure_sends_its_findings_back_and_its_old_sessions_close() {
+    let (d, dir) = daemon("run-review");
+    add(&d, 1, "impl-s", "codex", None);
+    add(&d, 2, "review-s", "claude", None);
+    let task = |id: &str, deps: &[&str], reviews: Option<&str>| crate::runs::NewTask {
+        id: Some(id.into()), title: id.into(), prompt: format!("do {id}"), kind: None, args: vec![], env: Default::default(),
+        deps: deps.iter().map(|s| s.to_string()).collect(), approve: false, worktree: false, host: None, reviews: reviews.map(str::to_string),
+    };
+    let new = crate::runs::NewRun { name: "R".into(), objective: "o".into(), cwd: dir.to_string_lossy().into_owned(), project_id: None, tasks: vec![task("impl", &[], None), task("review", &["impl"], Some("impl"))], idle_done_secs: None, materialize: None };
+    let mut run = crate::runs::build_run(new, "run1".into(), 0).unwrap();
+    run.tasks[0].status = TaskStatus::Done;
+    run.tasks[0].session_id = Some("impl-s".into());
+    run.tasks[1].status = TaskStatus::Running;
+    run.tasks[1].session_id = Some("review-s".into());
+    d.runs.lock().list.push(run);
+    // As the review's agent reports it.
+    call(&d, "run.report", json!({"session_id": "review-s", "status": "failed", "summary": "1. the parser drops the last line"})).unwrap();
+    let (actions, _) = d.runs.lock().step(now_millis(), |_| None);
+    let run = d.runs.lock().get("run1").unwrap().clone();
+    assert!(run.tasks[0].prompt.contains("the parser drops the last line"), "the findings went back");
+    assert!(run.tasks[1].revised && run.tasks[1].status == TaskStatus::Pending);
+    let closes: Vec<String> = actions.iter().filter_map(|a| match a { crate::runs::Action::Close { session } => Some(session.clone()), _ => None }).collect();
+    assert_eq!(closes, vec!["impl-s".to_string(), "review-s".to_string()]);
+    // Closing them returns (no lock is held twice) and they are gone.
+    for id in &closes {
+        d.close_by_id(id);
+    }
+    assert!(d.by_id("impl-s").is_none() && d.by_id("review-s").is_none());
+    let _ = std::fs::remove_dir_all(dir);
+}

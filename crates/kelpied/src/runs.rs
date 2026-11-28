@@ -81,6 +81,9 @@ pub struct Task {
     /// The findings were sent back once already.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub revised: bool,
+    /// The task's agent reported how it ended (`run.report`), rather than its session closing, crashing or not starting.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reported: bool,
     #[serde(default = "pending")]
     pub status: TaskStatus,
     #[serde(default)]
@@ -212,7 +215,7 @@ fn send_back_review(run: &mut Run, now: u64, actions: &mut Vec<Action>) {
         .tasks
         .iter()
         .enumerate()
-        .filter(|(_, t)| t.status == TaskStatus::Failed && !t.revised && t.error.is_none())
+        .filter(|(_, t)| t.status == TaskStatus::Failed && !t.revised && t.reported)
         .filter_map(|(i, t)| Some((i, t.reviews.clone()?, t.summary.clone().filter(|s| !s.trim().is_empty())?)))
         .collect();
     for (review, target, findings) in failed {
@@ -239,6 +242,7 @@ fn reset(t: &mut Task) {
     t.finished_at = 0;
     t.worked = false;
     t.approved = false;
+    t.reported = false;
 }
 
 fn default_idle() -> u64 {
@@ -400,6 +404,7 @@ pub fn build_run(new: NewRun, id: String, now: u64) -> Result<Run> {
             host: t.host,
             reviews: t.reviews.filter(|r| !r.is_empty()),
             revised: false,
+            reported: false,
             status: TaskStatus::Pending,
             approved: false,
             waiting_since: 0,
@@ -944,6 +949,8 @@ mod tests {
         r.tasks[0].status = TaskStatus::Done;
         r.tasks[1].status = TaskStatus::Failed;
         r.tasks[1].summary = Some("1. the parser drops the last line".into());
+        r.tasks[1].error = r.tasks[1].summary.clone();
+        r.tasks[1].reported = true;
         r.tasks[0].session_id = Some("old-impl".into());
         let (acts, _) = runs.step(10, |_| None);
         assert!(acts.iter().any(|a| matches!(a, Action::Close { session } if session == "old-impl")), "its old session goes");
@@ -956,6 +963,8 @@ mod tests {
         r.tasks[0].status = TaskStatus::Done;
         r.tasks[1].status = TaskStatus::Failed;
         r.tasks[1].summary = Some("still wrong".into());
+        r.tasks[1].error = r.tasks[1].summary.clone();
+        r.tasks[1].reported = true;
         runs.step(20, |_| None);
         assert_eq!(runs.list[0].tasks[1].status, TaskStatus::Failed);
         assert_eq!(runs.list[0].tasks[0].prompt.matches("A review of this work found problems").count(), 1);

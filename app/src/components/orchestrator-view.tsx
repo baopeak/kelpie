@@ -2,12 +2,12 @@
 // memory available and what is kept for the system), the commands the gate holds with "Run now", the work that waits in
 // the queue, and on each session its memory, its prompt cache and the mail held for it, with Park / Resume and Stop.
 // Also the status bar's meter. The ranking itself (tiers, drag, boost, reservations) is the page's own.
-import { For, Show, createMemo, onMount } from "solid-js";
+import { For, Show, createEffect, createMemo, on, onMount } from "solid-js";
 import { store, sessionLabel } from "../lib/store";
 import { daemon } from "../lib/ipc";
 import { t, formatDuration } from "../lib/i18n";
 import { RESOURCES_API, RESOURCE_KINDS, type ResourceKind } from "../lib/resources";
-import { deliverNow, floorMb, gb, holds, live, loadLive, runNow, type Held } from "../lib/orchestrator";
+import { deliverNow, floorMb, gb, holds, live, loadLive, resetLive, runNow, type Held } from "../lib/orchestrator";
 import { usage } from "../lib/usage-ledger";
 import { runList } from "../lib/runs";
 import { Icon } from "./icons";
@@ -24,7 +24,7 @@ export function MachineStrip() {
     <Show when={live()}>
       {(snap) => (
         <div class="orch-machine">
-          <For each={RESOURCE_KINDS.filter((k) => snap().gauges[k] !== null)}>
+          <For each={RESOURCE_KINDS.filter((k) => snap().gauges[k] != null)}>
             {(k) => <span class={`orch-gauge g-${snap().gauges[k]}`}>{KIND_NAME[k]()} <b>{STATE_NAME[snap().gauges[k]!]()}</b></span>}
           </For>
           <Show when={m()?.mem_total_mb && m()?.mem_avail_mb !== null}>
@@ -106,7 +106,8 @@ export function SessionResources(props: { s: SessionInfo }) {
 
 /** The status bar's meter: memory free (coloured by its state) and how many commands are held. Opens the Priorities page. */
 export function ResourceMeter() {
-  onMount(() => void loadLive());
+  // Read again on every connection (a new daemon holds none of the old one's commands), forgotten while there is none.
+  createEffect(on(store.connected, (up) => (up ? void loadLive() : resetLive())));
   const m = () => live()?.machine;
   const state = () => live()?.gauges.ram ?? null;
   return (

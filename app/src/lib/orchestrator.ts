@@ -18,6 +18,12 @@ const [live, setLive] = createSignal<ResourcesSnapshot | null>(null);
 const [holds, setHolds] = createSignal<Held[]>([]);
 export { live, holds };
 
+/** Forgets what a daemon that went away said (its holds ended with it). */
+export function resetLive() {
+  setLive(null);
+  setHolds([]);
+}
+
 /** Reads both now (a view that opens, a window that connects); an older daemon answers nothing. */
 export async function loadLive() {
   const [snap, held] = await Promise.all([getResources().catch(() => null), daemon<{ holds: Held[] }>("gate.holds").catch(() => null)]);

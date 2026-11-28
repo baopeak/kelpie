@@ -909,12 +909,17 @@ impl Daemon {
                 Action::Capture { run, task, session } => me.capture_task(&run, &task, &session),
                 Action::Release { session } => me.release_session(&session),
                 Action::Waiting { .. } => {}
-                Action::Close { session } => {
-                    if let Some(handle) = me.sessions.read().iter().find(|(_, e)| e.spec().id == session).map(|(h, _)| *h) {
-                        let _ = me.close(handle);
-                    }
-                }
+                Action::Close { session } => me.close_by_id(&session),
             });
+        }
+    }
+
+    /// Closes session `id` if it is still there. Found under the read lock, closed after it is let go: closing takes the
+    /// write lock.
+    pub(super) fn close_by_id(&self, id: &str) {
+        let handle = self.sessions.read().iter().find(|(_, e)| e.spec().id == id).map(|(h, _)| *h);
+        if let Some(handle) = handle {
+            let _ = self.close(handle);
         }
     }
 
@@ -964,6 +969,10 @@ impl Daemon {
         let prepared = match (&task.cwd, &task.branch) {
             // Run again (a review sent it back): it goes on in the folder and branch it had.
             (Some(cwd), Some(branch)) if task.worktree && std::path::Path::new(cwd).is_dir() => Ok(Some(TaskWorktree { path: cwd.clone(), branch: branch.clone(), base: task.base.clone(), brought: task.brought.clone() })),
+            // Its folder was removed meanwhile: the branch it worked on is checked out there again.
+            (Some(cwd), Some(branch)) if task.worktree => run_git(&["-C", &run.cwd, "worktree", "prune"])
+                .and_then(|_| run_git(&["-C", &run.cwd, "worktree", "add", cwd, branch]))
+                .map(|_| Some(TaskWorktree { path: cwd.clone(), branch: branch.clone(), base: task.base.clone(), brought: None })),
             _ if task.worktree => create_task_worktree(&run, &task).map(Some),
             _ => Ok(None),
         };
@@ -1167,6 +1176,7 @@ impl Daemon {
                 let (r, i) = runs.by_session(&sid).ok_or_else(|| anyhow!("this session is not running a task of any run"))?;
                 let t = &mut r.tasks[i];
                 t.status = if failed { TaskStatus::Failed } else { TaskStatus::Done };
+                t.reported = true;
                 if failed {
                     t.error = summary.clone().or_else(|| Some("reported as failed".into()));
                 }

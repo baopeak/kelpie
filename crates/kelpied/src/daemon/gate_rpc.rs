@@ -161,8 +161,14 @@ impl Daemon {
                         tracing::info!(session = %session, command = %f.key, why = %why, "command held");
                         HELD.lock().insert(format!("{session}/{call}"), Held { session: session.clone(), call: call.clone(), command: f.key.clone(), why: why.clone(), since: now_millis(), run_now: false });
                         self.broadcast_holds();
-                    } else if let Some(h) = HELD.lock().get_mut(&format!("{session}/{call}")) {
-                        h.why = why.clone();
+                    } else {
+                        let changed = HELD.lock().get_mut(&format!("{session}/{call}")).is_some_and(|h| h.why != why && {
+                            h.why = why.clone();
+                            true
+                        });
+                        if changed {
+                            self.broadcast_holds();
+                        }
                     }
                     held_for = Some(why);
                     std::thread::sleep(LOOK_EVERY);
