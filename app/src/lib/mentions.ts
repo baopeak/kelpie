@@ -7,6 +7,7 @@
 // gets content, only paths quoted for it. A snippet has at most 200 lines and all snippets together
 // 64 KB; beyond that the agent gets a path to read instead (a temporary file for text that has no
 // file of its own; on another machine the last lines instead, since a local file means nothing there).
+import { utf8Bytes as bytes } from "./platform";
 import type { ReviewNote } from "./types";
 
 export const MAX_SNIPPET_LINES = 200;
@@ -171,7 +172,6 @@ class Refuse extends Error {
   }
 }
 
-const bytes = (text: string) => new TextEncoder().encode(text).length;
 const lineCount = (text: string) => text.replace(/\r?\n$/, "").split(/\r?\n/).length;
 
 /** A fence longer than any run of backticks inside, so the content cannot close it. */
