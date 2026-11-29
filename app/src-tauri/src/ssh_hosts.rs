@@ -208,11 +208,6 @@ fn not_found(program: &str) -> impl Fn(std::io::Error) -> String + '_ {
     move |e| if e.kind() == std::io::ErrorKind::NotFound { format!("{program} is not installed (OpenSSH client)") } else { format!("{program}: {e}") }
 }
 
-/// Replaced whole and flushed to the disk, so neither a crash nor a power cut leaves a torn file.
-fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
-    kelpie_proto::durable::write(path, data)
-}
-
 // ---------- validation and the generated config ----------
 
 fn bad(s: &str) -> bool {
@@ -387,7 +382,7 @@ fn write_config(v: &Vault) -> CmdResult<()> {
     let path = config_path();
     std::fs::create_dir_all(path.parent().unwrap()).map_err(err)?;
     let known_hosts = std::env::var_os("KELPIE_SSH_DIR").map(|_| known_hosts_file());
-    write_atomic(&path, render_config(v, &user_config(), known_hosts.as_deref()).as_bytes()).map_err(err)
+    kelpie_proto::durable::write(&path, render_config(v, &user_config(), known_hosts.as_deref()).as_bytes()).map_err(err)
 }
 
 /// Writes the generated config at startup (sessions and remote projects read it).
@@ -811,7 +806,7 @@ pub async fn ssh_known_hosts_remove(entries: Vec<KnownRef>) -> CmdResult<()> {
         let text = std::fs::read_to_string(&file).map_err(err)?;
         let next = without_known(&text, &entries)?;
         kelpie_proto::durable::copy(&file, &file.with_extension("old")).map_err(err)?;
-        write_atomic(&file, next.as_bytes()).map_err(err)
+        kelpie_proto::durable::write(&file, next.as_bytes()).map_err(err)
     })
     .await
 }
@@ -896,7 +891,7 @@ pub async fn ssh_host_trust(lines: Vec<String>) -> CmdResult<()> {
             text.push('\n');
         }
         text += &add;
-        write_atomic(&file, text.as_bytes()).map_err(err)
+        kelpie_proto::durable::write(&file, text.as_bytes()).map_err(err)
     })
     .await
 }
