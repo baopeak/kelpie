@@ -2644,7 +2644,7 @@ async fn no_phone_permission_reaches_anything_the_computer_keeps_for_itself() {
             assert_eq!(code(&reply), Some("unknown_verb"), "{name} as {granted:?}");
         }
     }
-    let shipped = include_str!("../../mobile.rs").split("#[cfg(test)]\nmod tests").next().unwrap().to_string() + include_str!("../rpc.rs") + include_str!("../http.rs") + include_str!("../link.rs");
+    let shipped = include_str!("../../mobile.rs").split("#[cfg(test)]\nmod tests").next().unwrap().to_string() + include_str!("../rpc.rs") + include_str!("../http.rs") + include_str!("../conn.rs") + include_str!("../link.rs");
     assert!(!shipped.contains(concat!(".dis", "patch(")), "the phone's code never calls the daemon's dispatcher");
 }
 
@@ -4658,6 +4658,7 @@ fn no_phone_path_has_an_unbounded_queue() {
         ("mobile.rs", include_str!("../../mobile.rs")),
         ("mobile/rpc.rs", include_str!("../rpc.rs")),
         ("mobile/http.rs", include_str!("../http.rs")),
+        ("mobile/conn.rs", include_str!("../conn.rs")),
         ("mobile/sync.rs", include_str!("../sync.rs")),
         ("mobile/lanes.rs", include_str!("../lanes.rs")),
         ("mobile/verbs.rs", include_str!("../verbs.rs")),
@@ -4675,7 +4676,7 @@ fn no_phone_path_has_an_unbounded_queue() {
         }
     }
     // And the one place a phone connects registers a bounded queue.
-    assert!(include_str!("../../mobile.rs").contains(concat!("bounded_client_channel(", "EVENT_QUEUE)")));
+    assert!(include_str!("../conn.rs").contains(concat!("bounded_client_channel(", "EVENT_QUEUE)")));
 }
 
 #[tokio::test]
