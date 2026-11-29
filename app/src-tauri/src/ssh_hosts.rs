@@ -433,7 +433,7 @@ pub async fn ssh_host_touch(id: String, os: Option<String>) -> CmdResult<Vault> 
         let _guard = WRITE.lock().unwrap();
         let mut v = load();
         if let Some(h) = v.hosts.iter_mut().find(|h| h.id == id) {
-            h.last_connected = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+            h.last_connected = kelpie_proto::time::now_ms();
             if let Some(os) = os.as_deref().map(token).filter(|o| !o.is_empty()) {
                 h.os = os;
             }

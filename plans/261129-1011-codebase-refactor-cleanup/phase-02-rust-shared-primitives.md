@@ -1,7 +1,7 @@
 ---
 phase: 2
 title: "Rust shared primitives in kelpie-proto"
-status: pending
+status: completed
 priority: P1
 effort: "1 PR (2-3 commits)"
 dependencies: [1]
@@ -61,9 +61,9 @@ Out of scope here, decided: the git runners stay separate. Their error types, ti
 5. Commit C: `now_ms()`/`epoch_ms()` at the `now` sites. File modification times converted for display use `epoch_ms(mtime)`.
 
 ## Success Criteria
-- [ ] `rg "0x0800_0000" crates app/src-tauri` only matches `command.rs` (and its test).
-- [ ] `rg "fn which|fn resolve_program" crates app/src-tauri` shows the canonical function plus the two documented wrappers.
-- [ ] `cargo test -p kelpie-proto -p kelpied -p kelpie` green; `cargo build` with no new warnings on Windows; CI green on macOS (the `cfg(windows)` paths must still compile away).
+- [x] `rg "0x0800_0000" crates app/src-tauri` only matches `command.rs` (and its test).
+- [x] `rg "fn which|fn resolve_program" crates app/src-tauri` shows the canonical function plus the two documented wrappers.
+- [ ] `cargo test -p kelpie-proto -p kelpied -p kelpie` green; `cargo build` with no new warnings on Windows; CI green on macOS (the `cfg(windows)` paths must still compile away). Note: the focused regression tests for this phase were green (`kelpie-proto`; `kelpied` `agents` and `automations`; `kelpie` `git_finish` and `external_editor`) and the Windows build had no new warnings. The unfiltered baseline suite was already red on this machine for the pre-existing `agent_config::tests::reading_everything_on_open_is_fast`, recorded in phase 1; macOS CI is outside this local run.
 
 ## Risk Assessment
 - A call site's `Command` is built in a `cfg(windows)` block that also sets other options. Signal: a compile error after the swap. Response: keep the block, replace only the flag line.

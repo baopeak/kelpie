@@ -7,7 +7,7 @@ use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::LazyLock;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
 
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -295,7 +295,7 @@ pub(crate) fn transcript_files(homes: &AccountHomes) -> Vec<(Agent, PathBuf, Opt
 }
 
 pub(crate) fn millis(t: SystemTime) -> u64 {
-    t.duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+    kelpie_proto::time::epoch_ms(t)
 }
 
 /// Prompt text for a list row: markup stripped, whitespace collapsed, capped.

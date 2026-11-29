@@ -96,8 +96,6 @@ pub fn editor_open(editor: String, path: String) -> CmdResult<()> {
 
 #[cfg(all(test, windows))]
 mod tests {
-    use super::*;
-
     #[test]
     fn code_cmd_is_found_by_the_canonical_lookup() {
         let dir = std::env::temp_dir().join(format!("kelpie-editor-{}", std::process::id()));

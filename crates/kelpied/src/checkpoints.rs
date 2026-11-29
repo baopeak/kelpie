@@ -1694,7 +1694,7 @@ fn coalesce(jobs: &mut VecDeque<Job>, job: Job) {
 }
 
 fn mtime_ms(p: &Path) -> Option<u64> {
-    std::fs::metadata(p).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64)
+    std::fs::metadata(p).and_then(|m| m.modified()).ok().map(kelpie_proto::time::epoch_ms)
 }
 
 /// How long a trivial git start takes right now.

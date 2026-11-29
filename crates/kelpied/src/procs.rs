@@ -495,7 +495,7 @@ mod os {
                 return Table::new();
             }
             let now = Instant::now();
-            let wall_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+            let wall_ms = kelpie_proto::time::now_ms();
             // No process uses more than every core.
             let most = std::thread::available_parallelism().map_or(1, |n| n.get()) as f32 * 100.0;
             let base = self.buf.as_ptr().cast::<u8>();

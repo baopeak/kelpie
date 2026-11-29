@@ -222,7 +222,7 @@ pub struct FileContent {
 }
 
 fn mtime_of(meta: &std::fs::Metadata) -> u64 {
-    meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64).unwrap_or(0)
+    meta.modified().ok().map(kelpie_proto::time::epoch_ms).unwrap_or(0)
 }
 
 /// Reads up to `max_bytes`. `as_base64` is for image viewers.
