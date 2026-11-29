@@ -7,9 +7,10 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::fs_ops::CmdResult;
+
 const KEEP_PER_FILE: usize = 20;
 
-type Res<T> = Result<T, String>;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct BackupInfo {
@@ -36,7 +37,7 @@ fn valid_id(id: &str) -> bool {
 }
 
 /// Saves `old` (the file's content, none when it did not exist) and returns the copy's id.
-pub fn save(dir: &Path, path: &Path, old: Option<&str>, root: Option<&Path>) -> Res<String> {
+pub fn save(dir: &Path, path: &Path, old: Option<&str>, root: Option<&Path>) -> CmdResult<String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("could not make the backup folder: {e}"))?;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
     let hash = path_hash(path);
@@ -78,7 +79,7 @@ fn prune(dir: &Path, hash: &str) {
 }
 
 /// A copy's file and content (none: the file did not exist).
-pub fn load(dir: &Path, id: &str) -> Res<(PathBuf, Option<String>, Option<PathBuf>)> {
+pub fn load(dir: &Path, id: &str) -> CmdResult<(PathBuf, Option<String>, Option<PathBuf>)> {
     if !valid_id(id) {
         return Err("invalid backup id".into());
     }

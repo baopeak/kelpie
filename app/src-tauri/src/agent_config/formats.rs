@@ -8,9 +8,10 @@ use std::str::FromStr;
 use jsonc_parser::cst::{CstInputValue, CstNode, CstObject, CstRootNode};
 use jsonc_parser::ParseOptions;
 use serde_json::Value;
+
+use crate::fs_ops::CmdResult;
 use toml_edit::{DocumentMut, Item, Table};
 
-type Res<T> = Result<T, String>;
 
 const BOM: char = '\u{feff}';
 
@@ -25,7 +26,7 @@ fn split_bom(text: &str) -> (&str, &str) {
 
 /// The document as a value. Strict JSON takes the fast path (config files can be megabytes); a
 /// file with comments or trailing commas (JSONC) goes through the tolerant parser. Empty = `{}`.
-pub fn json_read(text: &str) -> Res<Value> {
+pub fn json_read(text: &str) -> CmdResult<Value> {
     let (_, body) = split_bom(text);
     if body.trim().is_empty() {
         return Ok(Value::Object(Default::default()));
@@ -39,7 +40,7 @@ pub fn json_read(text: &str) -> Res<Value> {
 
 /// Only the named top-level keys of the document, as an object. Config files can be megabytes
 /// of history around a few servers, so the strict path skips everything else without building it.
-pub fn json_read_keys(text: &str, keys: &[&str]) -> Res<Value> {
+pub fn json_read_keys(text: &str, keys: &[&str]) -> CmdResult<Value> {
     use serde::de::{DeserializeSeed, IgnoredAny, MapAccess, Visitor};
     struct Pick<'a>(&'a [&'a str]);
     impl<'de> Visitor<'de> for Pick<'_> {
@@ -79,7 +80,7 @@ pub fn json_read_keys(text: &str, keys: &[&str]) -> Res<Value> {
 
 /// Whether `text` is a JSON document an agent would read (comments and trailing commas are fine
 /// only where the file already had them: see [`json_is_strict`]).
-pub fn json_check(text: &str) -> Res<()> {
+pub fn json_check(text: &str) -> CmdResult<()> {
     json_read(text).map(|_| ())
 }
 
@@ -99,7 +100,7 @@ fn to_input(v: &Value) -> CstInputValue {
 }
 
 /// Parses `text`, lets `edit` change the top-level object, and prints the tree back.
-fn json_edit(text: &str, edit: impl FnOnce(&CstObject) -> Res<()>) -> Res<String> {
+fn json_edit(text: &str, edit: impl FnOnce(&CstObject) -> CmdResult<()>) -> CmdResult<String> {
     let (bom, body) = split_bom(text);
     let fresh = body.trim().is_empty();
     let root = CstRootNode::parse(if fresh { "{}" } else { body }, &ParseOptions::default()).map_err(|e| format!("not valid JSON: {e}"))?;
@@ -113,7 +114,7 @@ fn json_edit(text: &str, edit: impl FnOnce(&CstObject) -> Res<()>) -> Res<String
 }
 
 /// The object at `path` below `obj`, created when missing; a value of another type is an error.
-fn object_at(obj: &CstObject, path: &[&str]) -> Res<CstObject> {
+fn object_at(obj: &CstObject, path: &[&str]) -> CmdResult<CstObject> {
     let mut cur = obj.clone();
     for key in path {
         cur = cur.object_value_or_create(key).ok_or_else(|| format!("\"{key}\" is not an object"))?;
@@ -122,7 +123,7 @@ fn object_at(obj: &CstObject, path: &[&str]) -> Res<CstObject> {
 }
 
 /// Sets `<path>.<key>` to `value`, replacing what was there.
-pub fn json_set(text: &str, path: &[&str], key: &str, value: &Value) -> Res<String> {
+pub fn json_set(text: &str, path: &[&str], key: &str, value: &Value) -> CmdResult<String> {
     json_edit(text, |root| {
         let parent = object_at(root, path)?;
         match parent.get(key) {
@@ -136,7 +137,7 @@ pub fn json_set(text: &str, path: &[&str], key: &str, value: &Value) -> Res<Stri
 }
 
 /// Removes `<path>.<key>`; nothing happens when it is not there.
-pub fn json_remove(text: &str, path: &[&str], key: &str) -> Res<String> {
+pub fn json_remove(text: &str, path: &[&str], key: &str) -> CmdResult<String> {
     json_edit(text, |root| {
         let mut cur = root.clone();
         for step in path {
@@ -153,7 +154,7 @@ pub fn json_remove(text: &str, path: &[&str], key: &str) -> Res<String> {
 }
 
 /// Adds or removes `member` in the string array `<path>.<key>`.
-pub fn json_array_member(text: &str, path: &[&str], key: &str, member: &str, present: bool) -> Res<String> {
+pub fn json_array_member(text: &str, path: &[&str], key: &str, member: &str, present: bool) -> CmdResult<String> {
     let current = json_read(text)?;
     let mut node = &current;
     for step in path {
@@ -179,11 +180,11 @@ pub fn json_at<'a>(doc: &'a Value, path: &[&str]) -> Option<&'a Value> {
 
 // ---------- TOML ----------
 
-pub fn toml_parse(text: &str) -> Res<DocumentMut> {
+pub fn toml_parse(text: &str) -> CmdResult<DocumentMut> {
     DocumentMut::from_str(split_bom(text).1).map_err(|e| format!("not valid TOML: {}", e.message()))
 }
 
-pub fn toml_check(text: &str) -> Res<()> {
+pub fn toml_check(text: &str) -> CmdResult<()> {
     toml_parse(text).map(|_| ())
 }
 
@@ -241,12 +242,12 @@ fn json_to_item(v: &Value) -> Option<Item> {
 
 /// The whole document as a value (for reading, never for writing back).
 #[cfg(test)]
-pub fn toml_value(text: &str) -> Res<Value> {
+pub fn toml_value(text: &str) -> CmdResult<Value> {
     Ok(item_to_json(toml_parse(text)?.as_item()))
 }
 
 /// The `[mcp_servers.*]` tables as values, in file order.
-pub fn toml_servers(text: &str) -> Res<Vec<(String, Value)>> {
+pub fn toml_servers(text: &str) -> CmdResult<Vec<(String, Value)>> {
     let doc = toml_parse(text)?;
     Ok(match doc.get("mcp_servers") {
         Some(Item::Table(t)) => t.iter().map(|(k, v)| (k.to_string(), item_to_json(v))).collect(),
@@ -255,7 +256,7 @@ pub fn toml_servers(text: &str) -> Res<Vec<(String, Value)>> {
     })
 }
 
-fn servers_table(doc: &mut DocumentMut) -> Res<&mut Table> {
+fn servers_table(doc: &mut DocumentMut) -> CmdResult<&mut Table> {
     if !doc.contains_key("mcp_servers") {
         let mut t = Table::new();
         // Only the server tables get headers, not an empty `[mcp_servers]` above them.
@@ -266,7 +267,7 @@ fn servers_table(doc: &mut DocumentMut) -> Res<&mut Table> {
 }
 
 /// Sets `[mcp_servers.<name>]` from `server` (an object), keeping the comments above the old one.
-pub fn toml_set_server(text: &str, name: &str, server: &Value) -> Res<String> {
+pub fn toml_set_server(text: &str, name: &str, server: &Value) -> CmdResult<String> {
     let mut doc = toml_parse(text)?;
     let Some(Item::Table(mut table)) = json_to_item(server) else { return Err("a server is a table".into()) };
     let servers = servers_table(&mut doc)?;
@@ -277,7 +278,7 @@ pub fn toml_set_server(text: &str, name: &str, server: &Value) -> Res<String> {
     Ok(with_bom(text, doc.to_string()))
 }
 
-pub fn toml_remove_server(text: &str, name: &str) -> Res<String> {
+pub fn toml_remove_server(text: &str, name: &str) -> CmdResult<String> {
     let mut doc = toml_parse(text)?;
     if let Some(Item::Table(t)) = doc.get_mut("mcp_servers") {
         t.remove(name);
@@ -286,7 +287,7 @@ pub fn toml_remove_server(text: &str, name: &str) -> Res<String> {
 }
 
 /// Sets one key of `[mcp_servers.<name>]`.
-pub fn toml_set_server_key(text: &str, name: &str, key: &str, value: &Value) -> Res<String> {
+pub fn toml_set_server_key(text: &str, name: &str, key: &str, value: &Value) -> CmdResult<String> {
     let mut doc = toml_parse(text)?;
     let Some(Item::Table(server)) = servers_table(&mut doc)?.get_mut(name) else { return Err(format!("no server named {name}")) };
     if let Some(item) = json_to_item(value) {
@@ -298,7 +299,7 @@ pub fn toml_set_server_key(text: &str, name: &str, key: &str, value: &Value) -> 
 /// Sets a top-level string key, in place when it is already there (not the same key inside a
 /// table), else before the first table. Shared with the account code, which keeps a Codex login in
 /// a file.
-pub fn toml_set_top_level(text: &str, key: &str, value: &str) -> Res<String> {
+pub fn toml_set_top_level(text: &str, key: &str, value: &str) -> CmdResult<String> {
     let mut doc = toml_parse(text)?;
     let mut new = toml_edit::Value::from(value);
     if let Some(Item::Value(old)) = doc.get(key) {
