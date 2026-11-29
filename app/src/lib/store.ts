@@ -15,7 +15,7 @@ import { closeBrowser } from "./browser";
 import { projectTarget, sessionTarget, targetEnv, targetRemote } from "./remote";
 import { agentFolder, agentsAt, hostOf, isHostKeyError, layoutTarget, layoutTargetFor } from "./ssh-hosts";
 import { confirmRootStart } from "./root-user";
-import type { AgentProfile, AppState, BranchInfo, LayoutNode, LayoutTemplate, Pane, Project, ProjectHost, ReviewNote, SessionInfo, SessionKind, SessionTarget, Settings, Tab, Workspace, WorkspaceMeta } from "./types";
+import type { AgentProfile, AppState, BranchInfo, LayoutNode, LayoutTemplate, Pane, Project, ProjectHost, SessionInfo, SessionKind, SessionTarget, Settings, Tab, Workspace, WorkspaceMeta } from "./types";
 import { familyRoot, sessionDepthTree } from "./sub-sessions";
 import { remember } from "./prompt-history";
 import { CrashResumes, chatResumable, hasLiveChildren, resumeKey } from "./crash-resume";
@@ -23,12 +23,12 @@ import { pulseSession } from "./reveal-pulse";
 import { defaultSettings } from "./default-settings";
 import type { Flag } from "./merge-line";
 import { withAcceptances } from "./merge-review";
-import { NOTES_API, mergeNotes, migrateNotes, notesForKey, pendingNotes } from "./review-notes";
 import { createPersistence } from "./store/persistence";
 import { createRecents } from "./store/recents";
 import { createSessions } from "./store/sessions";
 import { createInbox } from "./store/inbox";
 import { createProjects } from "./store/projects";
+import { createReviewNotes } from "./store/review-notes";
 
 export { defaultSettings };
 
@@ -88,118 +88,20 @@ function createAppStore() {
   const { persist, update, saveNow, canPersist, notify, toggleZoom } = persistence;
   const recents = createRecents(ctx);
   Object.assign(ctx.deps, recents);
-  const { recordRecent, refreshProjectInfo, daemonNeedsSwitch, daemonApi, daemonExe, daemonNotes, setDaemonNotes, noteKeys, setNoteKeys, handOverHeldFor, switchDaemon, checkDaemonApi, openAnswer, revealNextWaiting } = recents;
+  const { recordRecent, refreshProjectInfo, daemonNeedsSwitch, daemonApi, daemonExe, handOverHeldFor, switchDaemon, checkDaemonApi, openAnswer, revealNextWaiting } = recents;
   const sessionsSlice = createSessions(ctx);
   Object.assign(ctx.deps, sessionsSlice);
   const { refreshSessions, sessionSince, inheritPlace, forgetPlace, endTakeover, takeovers, sessionTree, pendingEntries, loadSubState, loadPriorityState, loadOwed, loadPhoneStarts } = sessionsSlice;
   const inbox = createInbox(ctx);
   Object.assign(ctx.deps, inbox);
-  Object.assign(ctx.deps, { applyNotes, resumeAfterCrash, familyFallback, updatePane, isSessionVisible, paneLocation, revealSession, resolveNoteKeys, switchProject });
+  Object.assign(ctx.deps, { resumeAfterCrash, familyFallback, updatePane, isSessionVisible, paneLocation, revealSession , switchProject });
   const { addInbox, markInbox, clearInbox, unreadInbox, desktopNotify, legacyNotify, onDaemonEvent } = inbox;
   const projects = createProjects(ctx);
   Object.assign(ctx.deps, projects);
   const { activeProject, workspace, ensureWorkspace, addProject, removeProject, restoreProjects, topProjects, childrenOf, setProjectStatus, metaFor, setComment, loadMeta } = projects;
-
-  // ---------- review notes (diff annotations) ----------
-  // The daemon keeps them from API 13 (shared with a reviewing agent's `kelpied review add`); an
-  // older daemon's notes stay in the app's state, and so do the ones the daemon refused to take.
-  const useDaemonNotes = () => daemonApi() >= NOTES_API;
-
-  const notesFor = (projectId: string): ReviewNote[] => {
-    const local = state.reviewNotes?.[projectId] ?? [];
-    const p = state.projects.find((x) => x.id === projectId);
-    return p && useDaemonNotes() ? mergeNotes(notesForKey(daemonNotes, noteKeys[p.id] ?? canonKey(p)), local) : local;
-  };
-
-  /** Asks the daemon which key each project's notes are filed under (a project on a subfolder shares its worktree's). */
-  async function resolveNoteKeys(projects: Project[]) {
-    if (!useDaemonNotes() || !projects.length) return;
-    const keys = await ipc.daemon<Record<string, string>>("note.keys", { paths: projects.map((p) => p.path) }).catch(() => null);
-    if (!keys) return;
-    for (const p of projects) if (typeof keys[p.path] === "string") setNoteKeys(p.id, metaKey(keys[p.path]));
-  }
-
-  function applyNotes(path: string, notes: ReviewNote[]) {
-    setDaemonNotes(metaKey(path), notes.length ? reconcile(notes) : undefined!);
-  }
-
-  async function loadNotes() {
-    await resolveNoteKeys(state.projects.filter((p) => !p.remote));
-    const map = await ipc.daemon<Record<string, ReviewNote[]>>("note.list", {}).catch(() => null);
-    if (!map) return;
-    const next: Record<string, ReviewNote[]> = {};
-    for (const [k, v] of Object.entries(map)) next[metaKey(k)] = v;
-    setDaemonNotes(reconcile(next));
-  }
-
-  async function addNote(projectId: string, note: Omit<ReviewNote, "id" | "at">) {
-    const p = state.projects.find((x) => x.id === projectId);
-    if (p && useDaemonNotes()) {
-      try {
-        const r = await ipc.daemon<{ path: string; notes: ReviewNote[] }>("note.add", { path: p.path, file: note.path, line: note.line, side: note.side, text: note.text, note: note.note });
-        applyNotes(r.path, r.notes);
-      } catch (e) {
-        notify(String(e).replace(/^Error: /, ""));
-      }
-      return;
-    }
-    update((s) => {
-      s.reviewNotes ??= {};
-      (s.reviewNotes[projectId] ??= []).push({ ...note, id: uid(), at: Date.now() });
-    });
-  }
-
-  /** The key a project's notes are filed under (ask while its folder exists). */
-  async function noteKeyFor(p: Project): Promise<string> {
-    await resolveNoteKeys([p]);
-    return noteKeys[p.id] ?? canonKey(p);
-  }
-
-  /** Clears the notes filed under `key` (a worktree that is gone), and the project's own leftovers. */
-  async function clearNotesAt(projectId: string, key: string) {
-    if (state.reviewNotes?.[projectId]?.length) update((s) => void delete s.reviewNotes[projectId]);
-    if (!useDaemonNotes()) return;
-    try {
-      const r = await ipc.daemon<{ path: string; notes: ReviewNote[] }>("note.clear", { path: key, exact: true });
-      applyNotes(r.path, r.notes);
-    } catch (e) {
-      notify(String(e).replace(/^Error: /, ""));
-    }
-  }
-
-  async function removeNotes(projectId: string, ids: string[] | "all") {
-    if (state.reviewNotes?.[projectId]?.length) {
-      update((s) => {
-        const list = s.reviewNotes[projectId];
-        s.reviewNotes[projectId] = ids === "all" ? [] : list.filter((n) => !ids.includes(n.id));
-      });
-    }
-    const p = state.projects.find((x) => x.id === projectId);
-    if (!p || !useDaemonNotes()) return;
-    try {
-      const r = await ipc.daemon<{ path: string; notes: ReviewNote[] }>("note.clear", { path: p.path, ids: ids === "all" ? undefined : ids });
-      applyNotes(r.path, r.notes);
-    } catch (e) {
-      notify(String(e).replace(/^Error: /, ""));
-    }
-  }
-
-  /** Once per run of the app: the notes an older daemon left in the app's state go to the daemon. */
-  let notesMoved = false;
-  async function moveNotesToDaemon() {
-    if (notesMoved) return;
-    notesMoved = true;
-    const r = await migrateNotes(pendingNotes(state.reviewNotes, state.projects), {
-      backup: () => ipc.stateBackup("notes").catch(() => null),
-      add: async (path, n) => {
-        await ipc.daemon("note.add", { path, file: n.path, line: n.line, side: n.side, text: n.text, note: n.note, id: n.id, at: n.at });
-      },
-      drop: (projectId) => update((s) => void delete s.reviewNotes[projectId]),
-    });
-    if (r.noBackup) notify(t("Review notes stay in the app for now: its state could not be backed up first."), undefined, 8000);
-    else if (r.failed.length) notify(t("Some review notes could not be moved to the session daemon; they stay in the app."), undefined, 8000);
-    await loadNotes();
-  }
+  const reviewNotes = createReviewNotes(ctx);
+  Object.assign(ctx.deps, reviewNotes);
+  const { useDaemonNotes, notesFor, loadNotes, addNote, noteKeyFor, clearNotesAt, removeNotes, moveNotesToDaemon } = reviewNotes;
 
   // ---------- composer prompt history ----------
   const promptsFor = (projectId: string): string[] => state.promptHistory?.[projectId] ?? [];
