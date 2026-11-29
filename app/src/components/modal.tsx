@@ -38,7 +38,10 @@ export function Modal(props: {
     openModals.push(key);
     setCovering(key, true);
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && (props.escapeCloses ?? true) && openModals[openModals.length - 1] === key) close();
+      // A field inside that handles Escape itself stops it; Solid delegates its handlers to this same
+      // document, so only `cancelBubble`, not the propagation itself, tells this listener.
+      if (e.cancelBubble || e.key !== "Escape" || !(props.escapeCloses ?? true)) return;
+      if (openModals[openModals.length - 1] === key) close();
     };
     document.addEventListener("keydown", onKey);
     onCleanup(() => {
