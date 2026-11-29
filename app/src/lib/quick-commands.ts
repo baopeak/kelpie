@@ -3,6 +3,7 @@
 import { createSignal } from "solid-js";
 import { store } from "./store";
 import { t } from "./i18n";
+import { sleep } from "./platform";
 import { sendInput } from "./ipc";
 import { allPanes } from "./layout";
 import { peekView } from "./terminal-host";
@@ -37,7 +38,6 @@ export function focusedSession(): SessionInfo | undefined {
   return pane?.sessionId ? store.sessions[pane.sessionId] : undefined;
 }
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Delivers `text` like a real paste: xterm adds bracketed-paste markers only when the program
  *  asked for them and turns newlines into Enter keys, exactly as when the user pastes. */

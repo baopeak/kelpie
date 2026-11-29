@@ -4,7 +4,7 @@ import { parse as parseYaml } from "yaml";
 import { store } from "./store";
 import * as ipc from "./ipc";
 import { t } from "./i18n";
-import { basename, normPath } from "./platform";
+import { basename, normPath, sleep } from "./platform";
 import { disposeView } from "./terminal-host";
 import { markWorktreeRemoved } from "./runs";
 import { markWorktreeBusy, syncRepoSoon } from "./worktree-sync";
@@ -80,7 +80,6 @@ export const checksApproved = (repo: Project, config: KelpieConfig) => {
   return !!approved && approved.length === config.check.length && approved.every((c, i) => c === config.check[i]);
 };
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Runs `.kelpie.yaml` for a project: setup commands in a "setup" terminal, then default tabs. */
 export async function applyKelpieConfig(project: Project, config: KelpieConfig) {
