@@ -52,7 +52,7 @@ What is already in good shape and stays: `kelpie_proto::durable` (atomic, durabl
 | 0 | [Fix Devin gate-hook command](./phase-00-devin-gate-hook-fix.md) | P1 | none | completed |
 | 1 | [Baseline and safety net](./phase-01-baseline-safety-net.md) | P1 | none | completed |
 | 2 | [Rust shared primitives in `kelpie-proto`](./phase-02-rust-shared-primitives.md) | P1 | 1 | completed |
-| 3 | [`src-tauri` error and blocking plumbing](./phase-03-tauri-plumbing.md) | P2 | 2 | pending |
+| 3 | [`src-tauri` error and blocking plumbing](./phase-03-tauri-plumbing.md) | P2 | 2 | completed |
 | 4 | [Frontend shared helpers and `<Modal>`](./phase-04-frontend-helpers-modal.md) | P1 | 1 | pending |
 | 5 | [Split `store.ts` into slices](./phase-05-store-slices.md) | P2 | 4 | pending |
 | 6 | [Split oversized Rust modules](./phase-06-split-rust-modules.md) | P2 | 2 | pending |

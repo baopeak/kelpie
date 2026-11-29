@@ -1,7 +1,7 @@
 ---
 phase: 3
 title: "src-tauri error and blocking plumbing"
-status: pending
+status: completed
 priority: P2
 effort: "1 PR"
 dependencies: [2]
@@ -34,9 +34,9 @@ The Tauri bridge already has canonical helpers in `fs_ops.rs` (`CmdResult`, `err
 5. Remove `ssh_hosts::write_atomic`.
 
 ## Success Criteria
-- [ ] `rg -n "fn home\(\)" app/src-tauri/src` finds one definition.
-- [ ] `rg -n "type Res<" app/src-tauri/src` finds none.
-- [ ] `cargo test -p kelpie` and `pnpm i18n:check` are green (backend message keys unchanged).
+- [x] `rg -n "fn home\(\)" app/src-tauri/src` finds one definition.
+- [x] `rg -n "type Res<" app/src-tauri/src` finds none.
+- [x] `cargo test -p kelpie` and `pnpm i18n:check` are green (backend message keys unchanged).
 
 ## Risk Assessment
 - A `map_err` site adds context to the message. Signal: the closure is not exactly `e.to_string()` or `format!("{e}")`. Response: leave that site as it is.
