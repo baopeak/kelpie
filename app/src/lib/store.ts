@@ -15,9 +15,8 @@ import { closeBrowser } from "./browser";
 import { projectTarget, sessionTarget, targetEnv, targetRemote } from "./remote";
 import { agentFolder, agentsAt, hostOf, isHostKeyError, layoutTarget, layoutTargetFor } from "./ssh-hosts";
 import { confirmRootStart } from "./root-user";
-import type { AgentProfile, AppState, BranchInfo, LayoutNode, LayoutTemplate, Pane, Project, ProjectHost, SessionInfo, SessionKind, SessionTarget, Settings, Tab, Workspace, WorkspaceMeta } from "./types";
+import type { AgentProfile, AppState, BranchInfo, LayoutNode, LayoutTemplate, Pane, Project, SessionInfo, SessionKind, SessionTarget, Settings, Tab, Workspace, WorkspaceMeta } from "./types";
 import { familyRoot, sessionDepthTree } from "./sub-sessions";
-import { remember } from "./prompt-history";
 import { CrashResumes, chatResumable, hasLiveChildren, resumeKey } from "./crash-resume";
 import { pulseSession } from "./reveal-pulse";
 import { defaultSettings } from "./default-settings";
@@ -29,6 +28,7 @@ import { createSessions } from "./store/sessions";
 import { createInbox } from "./store/inbox";
 import { createProjects } from "./store/projects";
 import { createReviewNotes } from "./store/review-notes";
+import { createPromptHistory } from "./store/prompt-history";
 
 export { defaultSettings };
 
@@ -94,7 +94,7 @@ function createAppStore() {
   const { refreshSessions, sessionSince, inheritPlace, forgetPlace, endTakeover, takeovers, sessionTree, pendingEntries, loadSubState, loadPriorityState, loadOwed, loadPhoneStarts } = sessionsSlice;
   const inbox = createInbox(ctx);
   Object.assign(ctx.deps, inbox);
-  Object.assign(ctx.deps, { resumeAfterCrash, familyFallback, updatePane, isSessionVisible, paneLocation, revealSession , switchProject });
+  Object.assign(ctx.deps, { resumeAfterCrash, familyFallback, updatePane, isSessionVisible, paneLocation, revealSession });
   const { addInbox, markInbox, clearInbox, unreadInbox, desktopNotify, legacyNotify, onDaemonEvent } = inbox;
   const projects = createProjects(ctx);
   Object.assign(ctx.deps, projects);
@@ -102,91 +102,9 @@ function createAppStore() {
   const reviewNotes = createReviewNotes(ctx);
   Object.assign(ctx.deps, reviewNotes);
   const { useDaemonNotes, notesFor, loadNotes, addNote, noteKeyFor, clearNotesAt, removeNotes, moveNotesToDaemon } = reviewNotes;
-
-  // ---------- composer prompt history ----------
-  const promptsFor = (projectId: string): string[] => state.promptHistory?.[projectId] ?? [];
-
-  function rememberPrompt(projectId: string, text: string) {
-    update((s) => {
-      s.promptHistory ??= {};
-      s.promptHistory[projectId] = remember(s.promptHistory[projectId], text);
-    });
-  }
-
-  /** Remembers the `setup:` / `tabs:` / `copy:` / `link:` of a `.kelpie.yaml` (their canonical text) the user agreed to run for this repository. */
-  function approveSetup(repoPath: string, key: string) {
-    update((s) => {
-      s.approvedSetups ??= {};
-      s.approvedSetups[normPath(repoPath)] = key;
-    });
-  }
-
-  /** Remembers the `check:` commands the user agreed to run for this repository (separately: approving checks never approves setup). */
-  function approveChecks(repoPath: string, check: string[]) {
-    update((s) => {
-      s.approvedChecks ??= {};
-      s.approvedChecks[normPath(repoPath)] = [...check];
-    });
-  }
-
-  function togglePin(id: string) {
-    update((s) => {
-      const p = s.projects.find((x) => x.id === id);
-      if (p) p.pinned = !p.pinned;
-    });
-  }
-
-  /** Links a saved host to a project (or changes its folder there); the host stays in the vault. */
-  function linkHost(projectId: string, link: ProjectHost) {
-    update((s) => {
-      const p = s.projects.find((x) => x.id === projectId);
-      if (!p) return;
-      p.hosts = [...(p.hosts ?? []).filter((h) => h.hostId !== link.hostId), link];
-    });
-  }
-
-  function unlinkHost(projectId: string, hostId: string) {
-    update((s) => {
-      const p = s.projects.find((x) => x.id === projectId);
-      if (p?.hosts) p.hosts = p.hosts.filter((h) => h.hostId !== hostId);
-    });
-  }
-
-  function renameProject(id: string, name: string) {
-    update((s) => {
-      const p = s.projects.find((x) => x.id === id);
-      if (p) p.name = name;
-    });
-  }
-
-  /** Moves a project among its siblings (top-level projects, or worktrees of one repository). */
-  function moveProject(id: string, delta: number) {
-    update((s) => {
-      const me = s.projects.find((p) => p.id === id);
-      if (!me) return;
-      // A worktree whose repository is gone sits at the top level: move it among those.
-      const parentOf = (p: Project) => (p.parentId && s.projects.some((x) => x.id === p.parentId) ? p.parentId : null);
-      const siblings = s.projects.filter((p) => parentOf(p) === parentOf(me));
-      const other = siblings[siblings.indexOf(me) + delta];
-      if (!other) return;
-      const i = s.projects.indexOf(me);
-      const j = s.projects.indexOf(other);
-      s.projects[i] = other;
-      s.projects[j] = me;
-    });
-  }
-
-  function switchProject(id: string) {
-    if (state.activeProject === id) return;
-    const t0 = performance.now();
-    setLastSwitchMs(null);
-    ensureWorkspace(id);
-    update((s) => (s.activeProject = id));
-    recordRecent("project", id, id);
-    void refreshProjectInfo(id);
-    // Measure until the new project's panes have painted.
-    requestAnimationFrame(() => requestAnimationFrame(() => setLastSwitchMs(Math.round(performance.now() - t0))));
-  }
+  const promptHistory = createPromptHistory(ctx);
+  Object.assign(ctx.deps, promptHistory);
+  const { promptsFor, rememberPrompt, approveSetup, approveChecks, togglePin, linkHost, unlinkHost, renameProject, moveProject, switchProject } = promptHistory;
 
   // ---------- tabs & panes ----------
   const activeTab = (projectId: string): Tab | undefined => {
