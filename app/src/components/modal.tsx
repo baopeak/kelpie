@@ -4,7 +4,8 @@ import { uid } from "../lib/platform";
 
 const openModals: string[] = [];
 
-type Attrs = JSX.HTMLAttributes<HTMLDivElement> & Record<string, unknown>;
+type HtmlAttrs = JSX.HTMLAttributes<HTMLDivElement>;
+type Attrs = HtmlAttrs & Record<string, unknown>;
 
 export function Modal(props: {
   /** Classes of the dialog box, added after "modal". */
