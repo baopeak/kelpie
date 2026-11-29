@@ -9,6 +9,7 @@ import { KeyHints } from "./key-hints";
 import { openHosts } from "./hosts-page";
 import { t, errorText } from "../lib/i18n";
 import { LoadBar } from "./load-bar";
+import { Modal } from "./modal";
 
 export function openRemoteDialog() {
   store.setOverlay("remote");
@@ -75,8 +76,7 @@ export function RemoteDialog() {
   const agentsFound = () => (check()?.agents ?? []).map((bin) => agentPresets().find((p) => p.bin === bin)?.id ?? bin);
 
   return (
-    <div class="overlay" onPointerDown={(e) => e.target === e.currentTarget && store.setOverlay(null)}>
-      <div class="modal remote-dialog" onKeyDown={(e) => e.key === "Escape" && store.setOverlay(null)}>
+    <Modal class="remote-dialog" onClose={() => store.setOverlay(null)}>
         <LoadBar when={checking() || browsing() || hosts.loading} />
         <h2>{t("Add remote project")}</h2>
         <div class="form-row">
@@ -139,7 +139,6 @@ export function RemoteDialog() {
           <button class="btn" onClick={() => store.setOverlay(null)}>{t("Cancel")}</button>
           <button class="btn primary" disabled={!folders() || !folder().startsWith("/")} onClick={add}>{t("Add project")}</button>
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }

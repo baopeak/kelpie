@@ -6,6 +6,7 @@ import { t } from "../../lib/i18n";
 import * as ipc from "../../lib/ipc";
 import { formatSize, formatTime } from "../../lib/file-pane";
 import { conflictsShown, nextQuestion } from "../../lib/transfers";
+import { Modal } from "../modal";
 import type { XferChoice } from "../../lib/types";
 
 export function ConflictDialog() {
@@ -19,8 +20,7 @@ export function ConflictDialog() {
   return (
     <Show when={conflictsShown() && nextQuestion()} keyed>
       {(n) => (
-        <div class="overlay">
-          <div class="modal conflict-dialog" role="dialog" aria-modal="true" aria-label={t("A file is in the way")} data-conflict>
+        <Modal class="conflict-dialog" onClose={() => {}} canClose={() => false} backdropCloses={false} escapeCloses={false} box={{ role: "dialog", "aria-modal": true, "aria-label": t("A file is in the way"), "data-conflict": true }}>
             <h3>{n.q.changed ? t("Changed on the server since you opened it") : n.q.kind_clash ? t("A file and a folder have the same name") : t("A file with this name is already there")}</h3>
             <div class="mono conflict-path">{n.q.path}</div>
             <table class="conflict-sides">
@@ -49,8 +49,7 @@ export function ConflictDialog() {
             <Show when={!n.q.changed}>
               <label class="check-inline"><input type="checkbox" data-field="apply-all" checked={all()} onChange={(e) => setAll(e.currentTarget.checked)} /> {t("Apply to all in this transfer")}</label>
             </Show>
-          </div>
-        </div>
+        </Modal>
       )}
     </Show>
   );
