@@ -30,7 +30,6 @@ interface ProviderRequest {
 const answer = (preq: number, result: unknown) => invoke("provider_reply", { preq, result, error: null });
 const refuse = (preq: number, error: string) => invoke("provider_reply", { preq, result: null, error });
 
-
 /** Starts streaming once the pane's page is open: a pane brought to the front from another tab opens it in about half a second. It tries for 3 s at
  *  most, well inside the 10 s the daemon waits: past that the daemon gives up and tells Rust to refuse the start. */
 async function startWhenOpen(tk: string, label: string, device: string, settings: unknown): Promise<{ host: string }> {

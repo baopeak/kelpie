@@ -80,7 +80,6 @@ export const checksApproved = (repo: Project, config: KelpieConfig) => {
   return !!approved && approved.length === config.check.length && approved.every((c, i) => c === config.check[i]);
 };
 
-
 /** Runs `.kelpie.yaml` for a project: setup commands in a "setup" terminal, then default tabs. */
 export async function applyKelpieConfig(project: Project, config: KelpieConfig) {
   if (config.setup.length) {

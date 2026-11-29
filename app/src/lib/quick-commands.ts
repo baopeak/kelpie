@@ -38,7 +38,6 @@ export function focusedSession(): SessionInfo | undefined {
   return pane?.sessionId ? store.sessions[pane.sessionId] : undefined;
 }
 
-
 /** Delivers `text` like a real paste: xterm adds bracketed-paste markers only when the program
  *  asked for them and turns newlines into Enter keys, exactly as when the user pastes. */
 export async function typeInto(s: SessionInfo, raw: string, enter: boolean, enterDelay: number) {

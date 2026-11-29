@@ -29,7 +29,6 @@ import { confirmDialog } from "../lib/confirm-dialog";
  *  through the generic ACP adapter. */
 export const supportsChat = (kind: string) => kind === "claude" || kind === "codex" || acpArgv(kind) !== null;
 
-
 /** Tells the daemon that the stop of `s` that follows is a switch between views: it does not report it as an exit to the session
  *  that opened `s`, and the new session says it continues. Cleared when the switch does not happen. An older daemon has no such
  *  thing; its error is ignored. */

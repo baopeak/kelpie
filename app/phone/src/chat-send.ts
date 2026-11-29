@@ -37,7 +37,6 @@ export interface PendingSend {
 /** Why the phone does not even try. */
 export type LocalRefusal = "empty" | "too_long" | "command" | "tui";
 
-
 /** Whether `text` is something the phone cannot send as a message: the agent's own client runs it. Codex runs every
  *  `/command` and `!shell` in the desktop; ACP's `/new`, `/clear` and `/reset` start another conversation there; a Claude
  *  command that works only in its terminal UI cannot be run in a chat. Other slash commands are sent as text. */

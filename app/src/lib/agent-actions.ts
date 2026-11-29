@@ -21,7 +21,6 @@ const COMMANDS: Record<string, { compact: string; clear?: string }> = {
 
 export const conversationCommands = (s: SessionInfo) => (s.alive ? COMMANDS[s.kind] : undefined);
 
-
 async function okToInterrupt(s: SessionInfo): Promise<boolean> {
   return s.status !== "working" || confirmDialog(t("{name} is working. Continue anyway?", { name: sessionLabel(s) }));
 }

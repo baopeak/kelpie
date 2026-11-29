@@ -49,7 +49,7 @@ function perfProbes(peekView: (sessionId: string) => { term: any } | undefined) 
     } else requestAnimationFrame(watch);
   };
   watch();
-    const frames = (): Promise<unknown> => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(undefined))));
+  const frames = (): Promise<unknown> => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(undefined))));
   return {
     interactiveAt: () => interactiveAt,
     /** Start-up steps in ms after `timeOrigin` (the page's navigation start, epoch ms): the HTML
