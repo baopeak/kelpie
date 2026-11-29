@@ -1,7 +1,7 @@
 ---
 phase: 4
 title: "Frontend shared helpers and <Modal>"
-status: pending
+status: completed
 priority: P1
 effort: "2 PRs (helpers; Modal)"
 dependencies: [1]
@@ -64,10 +64,15 @@ Behaviour: an `Escape` key on the dialog box and a `pointerdown` on the backdrop
 3. Add `Modal`; migrate the dialogs one per commit, keeping their class names and `data-*` attributes so CSS and e2e selectors still match.
 4. Run the e2e scenarios that open dialogs (`scripts/e2e/confirm_dialogs.py` and the scenarios that grep for `.overlay`/`.modal` selectors: `rg -l "overlay|modal" scripts/e2e`).
 
+## Completion notes
+- The GUI browser-pane painting check in step 2 was not run: this machine cannot run the GUI app. `Modal` registers `setCovering` with a per-instance key regardless, so every migrated dialog hides browser panes while open under the documented `lib/overlays.ts` contract.
+- Escape is handled by one document-level listener per `Modal`, acting only for the top-most open modal. Dialogs that already had capture-phase keyboard handling, or no Escape close at all, keep that behavior through `escapeCloses={false}`; inner key handlers that do more than close stay in their dialogs.
+- `image-lightbox` intentionally keeps its hand-written overlay: its stage, caption and close button are direct children of the overlay, and clicks outside the caption close it, a structure the shared two-element Modal cannot express without changing the DOM. The file carries a comment saying so.
+
 ## Success Criteria
-- [ ] `rg -n 'class="overlay' app/src/components` matches only `modal.tsx` (and non-modal overlays, if any, each with a comment that says why).
-- [ ] `rg -n "const sleep|const errText|const bytes = " app/src` finds none outside `platform.ts`/`i18n.ts` (the theme-editor exception aside).
-- [ ] `pnpm typecheck && pnpm test && pnpm i18n:check && pnpm build && pnpm build:phone` are green; the dialog e2e scenarios pass.
+- [x] `rg -n 'class="overlay' app/src/components` matches only `modal.tsx` (and non-modal overlays, if any, each with a comment that says why).
+- [x] `rg -n "const sleep|const errText|const bytes = " app/src` finds none outside `platform.ts`/`i18n.ts` (the theme-editor exception aside).
+- [ ] `pnpm typecheck && pnpm test && pnpm i18n:check && pnpm build && pnpm build:phone` are green; the dialog e2e scenarios pass. The frontend chain is green; the GUI/dialog e2e scenarios were not run on this machine and remain for the final gate.
 
 ## Risk Assessment
 - A dialog relied on `Escape` bubbling from an inner field (the composer inside `quick-answer`). Signal: `Escape` in a field closes the dialog where it used to clear the field. Response: the inner handler calls `stopPropagation`, as it must already do today if it works.
