@@ -104,9 +104,9 @@ export function PdfView(props: { project: Project; path: string }) {
     try {
       const f = await readFile(props.project.path, props.path, 60 << 20, true);
       const bin = atob(f.base64 ?? "");
-      const bytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      setUrl(URL.createObjectURL(new Blob([bytes], { type: "application/pdf" })));
+      const buf = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+      setUrl(URL.createObjectURL(new Blob([buf], { type: "application/pdf" })));
     } catch (e) {
       store.notify(String(e));
     } finally {

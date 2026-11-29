@@ -386,19 +386,19 @@ export class TermView {
       return null;
     });
     if (!reply || gen !== this.attachGen) return;
-    const bytes = b64ToBytes(reply.data);
+    const output = b64ToBytes(reply.data);
     if (reply.mode === "reset") {
       this.term.reset();
       if (reply.cols > 0 && (reply.cols !== this.term.cols || reply.rows !== this.term.rows)) this.term.resize(reply.cols, reply.rows);
     }
     this.sessionSize = [reply.cols, reply.rows];
-    if (bytes.length) {
+    if (output.length) {
       if (reply.raw) {
         // Replayed bytes may contain terminal queries; the app already got its answers.
         this.suppressReplies++;
-        this.term.write(bytes, () => this.suppressReplies--);
+        this.term.write(output, () => this.suppressReplies--);
       } else {
-        this.term.write(bytes);
+        this.term.write(output);
       }
     }
     const early = this.early;

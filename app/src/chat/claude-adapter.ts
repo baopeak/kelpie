@@ -49,8 +49,8 @@ function imageBlocks(content: any[], names: boolean, sent?: Map<string, UserImag
   return content.filter((b) => b.type === "image").map((b, i) => {
     const own = !names && b.source?.kelpie_stripped != null ? sent?.get(sentKey(b.source.media_type, b.source.kelpie_stripped)) : undefined;
     if (own) return { ...own };
-    const bytes = !names && b.source?.type === "base64";
-    return loggedImage(i + 1, bytes ? b.source.media_type : undefined, bytes ? b.source.data : undefined);
+    const embedded = !names && b.source?.type === "base64";
+    return loggedImage(i + 1, embedded ? b.source.media_type : undefined, embedded ? b.source.data : undefined);
   });
 }
 
