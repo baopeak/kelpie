@@ -23,8 +23,10 @@ import { createLayoutFamily } from "./store/layout-family";
 import { createHibernation } from "./store/hibernation";
 import { createResume } from "./store/resume";
 import { createFloating } from "./store/floating";
+import type { Overlay, StoreDeps, Toast } from "./store/context";
 
 export { defaultSettings };
+export type { Overlay, PaneTarget, Toast } from "./store/context";
 
 /** app-state.json format; older files are migrated (after a backup) on load. */
 const STATE_VERSION = 3;
@@ -39,11 +41,6 @@ export function metaKey(path: string): string {
   while (k.length > 1 && k.endsWith("/") && !k.endsWith(":/")) k = k.slice(0, -1);
   return isMac || !/^\//.test(k) ? k.toLowerCase() : k;
 }
-
-export type Overlay = null | "cost" | "priorities" | "palette" | "quickopen" | "jump" | "dashboard" | "settings" | "newsession" | "board" | "worktree" | "runs" | "remote" | "hosts" | "update" | "answer" | "finish" | "review" | "try";
-
-/** A pane of a tab (an empty pane a new session takes the place of). */
-export type PaneTarget = { tabId: string; paneId: string };
 
 function createAppStore() {
   const [state, setState] = createStore<AppState>(emptyState());
@@ -72,46 +69,51 @@ function createAppStore() {
     void ipc.canonicalPath(p.path).then((c) => setCanonKeys(p.id, metaKey(c)), () => {});
   }
 
+  // Filled before first use as the slices are constructed in their original order.
+  const deps = {} as StoreDeps;
+  deps.sessionLabel = sessionLabel;
+  deps.metaKey = metaKey;
   const ctx = {
     state, setState, sessions, setSessions, setProjectInfo, connected, sessionsKnown, setSessionsKnown, overlay, setOverlay, loaded, setToast,
     zoomed, setZoomed, setLastSwitchMs, setSettingsSection, setSettingsItem, meta, setMeta, canonKey, resolveCanonKey,
-    deps: { sessionLabel, metaKey } as unknown as import("./store/context").StoreDeps, persistBlocked: { current: false }, closingFromPane: new Set<string>(),
+    deps, persistBlocked: { current: false }, closingFromPane: new Set<string>(),
   };
+  const assignDeps = <T extends Partial<StoreDeps>>(slice: T) => Object.assign(ctx.deps, slice);
   const persistence = createPersistence(ctx);
-  Object.assign(ctx.deps, persistence);
+  assignDeps(persistence);
   const { persist, update, saveNow, canPersist, notify, toggleZoom } = persistence;
   const recents = createRecents(ctx);
-  Object.assign(ctx.deps, recents);
+  assignDeps(recents);
   const { recordRecent, refreshProjectInfo, daemonNeedsSwitch, daemonApi, daemonExe, handOverHeldFor, switchDaemon, openAnswer, revealNextWaiting } = recents;
   const sessionsSlice = createSessions(ctx);
-  Object.assign(ctx.deps, sessionsSlice);
+  assignDeps(sessionsSlice);
   const { refreshSessions, sessionSince, inheritPlace, forgetPlace, endTakeover, takeovers, sessionTree, pendingEntries } = sessionsSlice;
   const inbox = createInbox(ctx);
-  Object.assign(ctx.deps, inbox);
+  assignDeps(inbox);
   const { addInbox, markInbox, clearInbox, unreadInbox, desktopNotify, legacyNotify, onDaemonEvent } = inbox;
   const projects = createProjects(ctx);
-  Object.assign(ctx.deps, projects);
+  assignDeps(projects);
   const { activeProject, workspace, addProject, removeProject, restoreProjects, topProjects, childrenOf, setProjectStatus, metaFor, setComment, loadMeta } = projects;
   const reviewNotes = createReviewNotes(ctx);
-  Object.assign(ctx.deps, reviewNotes);
+  assignDeps(reviewNotes);
   const { notesFor, addNote, noteKeyFor, clearNotesAt, removeNotes } = reviewNotes;
   const promptHistory = createPromptHistory(ctx);
-  Object.assign(ctx.deps, promptHistory);
+  assignDeps(promptHistory);
   const { promptsFor, rememberPrompt, approveSetup, approveChecks, togglePin, linkHost, unlinkHost, renameProject, moveProject, switchProject } = promptHistory;
   const layout = createLayout(ctx);
-  Object.assign(ctx.deps, layout);
+  assignDeps(layout);
   const { activeTab, addTab, selectTab, cycleTab, focusPane, placePane, paneLocation, isSessionVisible, registryAgent, startSession, newSession, splitPicker, arrangeTab, tileCandidates, canTile, canSpread, tileTab, spreadTab, launchGrid, saveLayout, deleteLayout, renameLayout, applyLayout, equalizeTab, dropPane, moveTab, movePaneToTab, mergeTab, setBroadcast, renameTab, focusedSession, focusSessionInput, goToSession, revealSession } = layout;
   const layoutFamily = createLayoutFamily(ctx);
-  Object.assign(ctx.deps, layoutFamily);
+  assignDeps(layoutFamily);
   const { showInPane, familyFallback, foldFamilyTabs, acceptFlags, openFile, closePane, updatePane, replacePaneIn, resizeSplit, setRightPanel, openSettings, setCollapsed, setWorktreesExpanded, markUnread, renameSession, showRightPanel, setSettings, replaceSettings, profileLaunch, setProfile } = layoutFamily;
   const hibernation = createHibernation(ctx);
-  Object.assign(ctx.deps, hibernation);
+  assignDeps(hibernation);
   const { resumable, hibernateSessions, sleepProject, hibernateIdle, wakeVisible } = hibernation;
   const resume = createResume(ctx);
-  Object.assign(ctx.deps, resume);
+  assignDeps(resume);
   const { setChatResumer, resumeSession, resumeInterrupted } = resume;
   const floating = createFloating(ctx);
-  Object.assign(ctx.deps, floating);
+  assignDeps(floating);
   const { newFloating, toggleFloating, selectFloating, closeFloating, setShortcut, onConnected } = floating;
 
   // ---------- boot ----------
@@ -220,12 +222,6 @@ function createAppStore() {
     notesFor, addNote, removeNotes, noteKeyFor, clearNotesAt, promptsFor, rememberPrompt, resumable, sleepProject, hibernateIdle, hibernateSessions, wakeVisible,
     newFloating, toggleFloating, selectFloating, closeFloating,
   };
-}
-
-export interface Toast {
-  text: string;
-  /** `run` gets the click, for actions that open a menu at the button. */
-  action?: { label: string; run: (e?: MouseEvent) => void };
 }
 
 export const store = createRoot(createAppStore);

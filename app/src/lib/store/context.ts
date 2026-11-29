@@ -1,7 +1,8 @@
 import type { Accessor, Setter } from "solid-js";
-import type { SetStoreFunction } from "solid-js/store";
-import type { AppState, BranchInfo, Project, SessionInfo, WorkspaceMeta, Workspace, Tab } from "../types";
+import type { SetStoreFunction, Store } from "solid-js/store";
+import type { AppState, BranchInfo, InboxItem, LayoutNode, Pane, Project, RecentItem, ReviewNote, SessionInfo, SessionKind, WorkspaceMeta, Workspace, Tab } from "../types";
 import type { SettingsSection } from "../settings-catalog";
+import type { SessionTree, SubRequest } from "../sub-sessions";
 
 export interface Toast {
   text: string;
@@ -14,15 +15,74 @@ export type Overlay = null | "cost" | "priorities" | "palette" | "quickopen" | "
 /** A pane of a tab (an empty pane a new session takes the place of). */
 export type PaneTarget = { tabId: string; paneId: string };
 
+/** Cross-slice calls, filled as the slices are constructed in their original order. */
 export interface StoreDeps {
   update: (fn: (s: AppState) => void) => void;
   notify: (text: string, action?: Toast["action"], ms?: number) => void;
+  canPersist: () => boolean;
+  toggleZoom: (tabId: string, paneId: string) => void;
   sessionLabel: (s: SessionInfo) => string;
+  metaKey: (path: string) => string;
+
   workspace: (projectId: string) => Workspace;
+  ensureWorkspace: (projectId: string) => void;
+  loadMeta: () => Promise<void>;
+  switchProject: (id: string) => void;
+
+  recordRecent: (kind: RecentItem["kind"], id: string, projectId: string) => void;
+  refreshProjectInfo: (projectId: string, delay?: number) => void;
+  daemonApi: Accessor<number>;
+  checkDaemonApi: () => Promise<void>;
+  handOverIfIdle: () => void;
+  daemonNotes: Store<Record<string, ReviewNote[]>>;
+  setDaemonNotes: SetStoreFunction<Record<string, ReviewNote[]>>;
+  noteKeys: Store<Record<string, string>>;
+  setNoteKeys: SetStoreFunction<Record<string, string>>;
+
+  addInbox: (item: Omit<InboxItem, "id" | "at" | "read">) => string;
+  markInbox: (id: string | "all", read?: boolean) => void;
+  desktopNotify: (title: string, body: string, kind: InboxItem["kind"]) => Promise<void>;
+
+  byHandle: (handle: number) => SessionInfo | undefined;
+  forgetPlace: (id: string) => void;
+  sessionTree: Accessor<SessionTree>;
+  announceRequest: (r: SubRequest, notifyUser: boolean) => void;
+  requestGone: (id: string) => void;
+  loadSubState: () => Promise<void>;
+  loadPriorityState: () => Promise<void>;
+  loadOwed: () => Promise<void>;
+  PHONE_START_BODY: () => string;
+  addPhoneStart: (phone: string | undefined, sessionId: string | undefined, kind: string | undefined, projectId: string | null | undefined, what?: string) => string;
+  loadPhoneStarts: (seen: number | undefined) => Promise<void>;
+
+  useDaemonNotes: () => boolean;
+  resolveNoteKeys: (projects: Project[]) => Promise<void>;
+  applyNotes: (path: string, notes: ReviewNote[]) => void;
+  loadNotes: () => Promise<void>;
+  moveNotesToDaemon: () => Promise<void>;
+
   activeTab: (projectId: string) => Tab | undefined;
+  addTab: (projectId: string, pane: Pane, opts?: { background?: boolean }) => Tab;
+  setTabRoot: (projectId: string, tabId: string, root: LayoutNode, focus?: string) => void;
   focusPane: (projectId: string, tabId: string, paneId: string) => void;
+  paneLocation: (sessionId: string) => { projectId: string; tabId: string; paneId: string } | null;
+  isSessionVisible: (sessionId: string) => boolean;
+  revealSession: (sessionId: string, opts?: { pulse?: boolean }) => void;
+
+  familyPaneOf: (sessionId: string) => { projectId: string; tabId: string; paneId: string } | null;
+  showInPane: (projectId: string, tabId: string, paneId: string, sessionId: string) => void;
+  familyFallback: (s: SessionInfo) => SessionInfo | null;
+  updatePane: (projectId: string, tabId: string, paneId: string, patch: Partial<Pane>) => void;
+  profileLaunch: (kind: SessionKind, opts?: { yolo?: boolean; account?: string | null }) => { args: string[]; env?: Record<string, string> };
+
+  resumable: (s: SessionInfo) => boolean;
+  wakeVisible: () => void;
+  resumeSession: (id: string) => Promise<void>;
+  resumeAfterCrash: (s: SessionInfo) => void;
+  resumeInterrupted: () => void;
+
+  selectFloating: (id: string) => void;
   toggleFloating: (open?: boolean) => void;
-  [key: string]: any;
 }
 
 export interface StoreCtx {
