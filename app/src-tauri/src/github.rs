@@ -9,7 +9,7 @@ use std::time::Duration;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::fs_ops::{guard, CmdResult};
+use crate::fs_ops::{err, guard, CmdResult};
 
 async fn gh(cwd: &Path, args: &[&str]) -> CmdResult<(bool, String, String)> {
     let mut cmd = tokio::process::Command::new("gh");
@@ -142,7 +142,7 @@ pub async fn gh_pr_status(root: String) -> CmdResult<Option<PullRequest>> {
         }
         return Err(err);
     }
-    let v: Value = serde_json::from_str(&out).map_err(|e| e.to_string())?;
+    let v: Value = serde_json::from_str(&out).map_err(err)?;
     // Which checks are required is a second question to `gh`; it answers with an error when none are, which is read as none.
     let number = v["number"].as_u64().unwrap_or(0).to_string();
     let required = if crate::remote::is_remote(&root) {

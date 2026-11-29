@@ -50,17 +50,17 @@ async fn daemon_call(client: State<'_, Arc<DaemonClient>>, method: String, param
     if user_presence::APP_ONLY.contains(&method.as_str()) {
         return Err(format!("{method} must go through mobile_secure_call"));
     }
-    client.call(&method, params).await.map_err(|e| e.to_string())
+    client.call(&method, params).await.map_err(err)
 }
 
 #[tauri::command]
 async fn term_attach(client: State<'_, Arc<DaemonClient>>, handle: u32, since: Option<u64>, channel: Channel<InvokeResponseBody>) -> CmdResult<Value> {
-    client.attach(handle, since, channel).await.map_err(|e| e.to_string())
+    client.attach(handle, since, channel).await.map_err(err)
 }
 
 #[tauri::command]
 async fn term_detach(client: State<'_, Arc<DaemonClient>>, handle: u32) -> CmdResult<()> {
-    client.detach(handle).await.map_err(|e| e.to_string())
+    client.detach(handle).await.map_err(err)
 }
 
 /// Keystrokes / paste / chat JSON lines. Sent as a binary frame, never JSON-wrapped.
@@ -68,7 +68,7 @@ async fn term_detach(client: State<'_, Arc<DaemonClient>>, handle: u32) -> CmdRe
 #[tauri::command]
 fn term_input(client: State<'_, Arc<DaemonClient>>, handle: u32, data: String, binary: Option<bool>) -> CmdResult<()> {
     let bytes = if binary.unwrap_or(false) { data.chars().map(|c| c as u32 as u8).collect() } else { data.into_bytes() };
-    client.input(handle, bytes).map_err(|e| e.to_string())
+    client.input(handle, bytes).map_err(err)
 }
 
 /// The saved app state and where it came from.
