@@ -22,6 +22,8 @@ export interface StoreDeps {
   sessionLabel: (s: SessionInfo) => string;
   workspace: (projectId: string) => Workspace;
   activeTab: (projectId: string) => Tab | undefined;
+  focusPane: (projectId: string, tabId: string, paneId: string) => void;
+  toggleFloating: (open?: boolean) => void;
   [key: string]: any;
 }
 
@@ -39,7 +41,7 @@ export interface StoreCtx {
   loaded: Accessor<boolean>;
   setToast: Setter<Toast | null>;
   zoomed: Accessor<Record<string, string>>;
-  setZoomed: SetStoreFunction<Record<string, string>>;
+  setZoomed: Setter<Record<string, string>>;
   setLastSwitchMs: Setter<number | null>;
   setSettingsSection: Setter<SettingsSection>;
   setSettingsItem: Setter<string | null>;

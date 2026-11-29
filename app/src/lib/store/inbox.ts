@@ -143,7 +143,7 @@ export function createInbox(ctx: StoreCtx) {
         if (s) {
           // Closed by the agent that opened it (or by the daemon): the pane that showed it shows the session above it again,
           // without taking the keyboard. A close from the window (`closePane`) decides about its pane itself.
-          const shown = !ctx.deps.closingFromPane.delete(s.id) && ctx.deps.paneLocation(s.id);
+          const shown = !ctx.closingFromPane.delete(s.id) && ctx.deps.paneLocation(s.id);
           const back = shown && ctx.deps.familyFallback(s);
           setSessions(produce((m) => delete m[s.id]));
           ctx.deps.forgetPlace(s.id);
