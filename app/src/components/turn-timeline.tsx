@@ -332,7 +332,7 @@ export function UndoDialog(props: { sessionId: string; sessionName: string; n: n
   };
 
   return (
-    <Modal onClose={() => props.onClose(false)} canClose={() => !busy()} class="turn-undo" box={{ tabIndex: -1, ref: (el: HTMLDivElement) => queueMicrotask(() => el.focus()), onKeyDown: (e) => e.key === "Escape" && !busy() && props.onClose(false) }}>
+    <Modal onClose={() => props.onClose(false)} canClose={() => !busy()} class="turn-undo" ref={(el) => queueMicrotask(() => el.focus())} box={{ tabIndex: -1, onKeyDown: (e) => e.key === "Escape" && !busy() && props.onClose(false) }}>
       {/* Focused on open, so keys reach the dialog and not the composer or pane behind it. */}
         <LoadBar when={(!plan() && !error()) || busy()} />
         <h2>{t("Undo turn #{n} of {name}?", { n: props.n, name: props.sessionName })}</h2>

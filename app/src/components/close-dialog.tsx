@@ -1,10 +1,9 @@
 // Closing Kelpie: listens for the native side's `quit-requested` (src-tauri/src/quit.rs), runs the close flow
 // (lib/close-daemon.ts) and, when something still runs, asks before the session daemon stops.
-import { For, Show, createEffect, createSignal, onMount } from "solid-js";
+import { For, Show, createSignal, onMount } from "solid-js";
 import { store, sessionLabel } from "../lib/store";
 import { t } from "../lib/i18n";
 import { daemon, listSessions, onEvent, quitApp, quitGuard, quitSeen } from "../lib/ipc";
-import { setCovering } from "../lib/overlays";
 import { createCloseFlow, runningWork, workLines, type CloseOutcome, type RunningWork } from "../lib/close-daemon";
 import { Modal } from "./modal";
 
@@ -71,7 +70,6 @@ export function CloseDialogHost() {
       void onQuitRequested();
     }).then(() => quitGuard().catch(() => {}));
   });
-  createEffect(() => setCovering("close-daemon", !!prompt()));
   return <Show when={prompt()} keyed>{(p) => <CloseDialog prompt={p} />}</Show>;
 }
 

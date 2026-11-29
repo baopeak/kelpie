@@ -63,7 +63,7 @@ export function SavedReplyDialog() {
   return (
     <Show when={bookmarks.shown()} keyed>
       {(b) => (
-        <Modal onClose={bookmarks.closeSaved} class="saved-reply" box={{ tabIndex: -1, ref: (el: HTMLDivElement) => queueMicrotask(() => el.focus()), onKeyDown: (e) => e.key === "Escape" && bookmarks.closeSaved() }}>
+        <Modal onClose={bookmarks.closeSaved} class="saved-reply" ref={(el) => queueMicrotask(() => el.focus())} box={{ tabIndex: -1, onKeyDown: (e) => e.key === "Escape" && bookmarks.closeSaved() }}>
           {/* Focused on open, so keys reach the dialog and not the composer or pane behind it. */}
             <h2>{b.sessionName}</h2>
             <span class="muted-inline">{fullClock(b.at)}</span>
