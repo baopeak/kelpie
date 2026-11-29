@@ -26,6 +26,7 @@ import type { MobileDevicePage, MobileHostedFields, MobilePairRequest, MobilePai
 import { LoadBar } from "../load-bar";
 import { Icon } from "../icons";
 import { OptionRow } from "./option-row";
+import { Modal } from "../modal";
 import { createRelayForm, NewRoomOffer, RelayDetails, type RelayStatus } from "./mobile-relay-settings";
 import { SettingRow, settingsQuery, Toggle } from "./setting-row";
 import { confirmDialog } from "../../lib/confirm-dialog";
@@ -601,8 +602,9 @@ export function MobileSettings() {
       </Show>
       <Show when={s()?.enabled}>
         <Show when={guideStep() && guidePage()}>
-          <div class="overlay" data-pair-guide={guideStep()} data-guide-via={guide()!.via} data-tailscale-guide={guide()!.via === "tailscale" ? guideStep() : undefined} data-hosted-guide={guide()!.via === "hosted" ? guideStep() : undefined}>
-            <div class="modal" style={{ width: "560px" }}>
+          <Modal onClose={closeGuide} backdropCloses={false} escapeCloses={false}
+            overlay={{ "data-pair-guide": guideStep(), "data-guide-via": guide()!.via, "data-tailscale-guide": guide()!.via === "tailscale" ? guideStep() : undefined, "data-hosted-guide": guide()!.via === "hosted" ? guideStep() : undefined }}
+            box={{ style: { width: "560px" } }}>
               <Show when={guideStep() === 1} fallback={
                 <>
                   <h2>{t("Step 2: Pair")}</h2>
@@ -643,12 +645,10 @@ export function MobileSettings() {
               </Show>
               <Show when={error()}><div class="form-note error" data-guide-error>{errorText(error())}</div></Show>
               <div class="footer"><span style={{ flex: 1 }} /><button class="btn" data-guide-close onClick={closeGuide}>{t("Close")}</button></div>
-            </div>
-          </div>
+          </Modal>
         </Show>
         <Show when={chooser()}>
-          <div class="overlay" data-pair-chooser>
-            <div class="modal" style={{ width: "640px" }}>
+          <Modal onClose={() => setChooser(null)} backdropCloses={false} escapeCloses={false} overlay={{ "data-pair-chooser": true }} box={{ style: { width: "640px" } }}>
               <h2>{t("Pair a phone")}</h2>
               <div style={{ color: "var(--text-dim)" }}>{t("Choose how the phone connects. Each way is a pairing of its own: you can add another way later, and remove one without the others.")}</div>
               <div class="pair-methods">
@@ -686,8 +686,7 @@ export function MobileSettings() {
                 </For>
               </div>
               <div class="footer"><span style={{ flex: 1 }} /><button class="btn" data-pair-close onClick={() => setChooser(null)}>{t("Close")}</button></div>
-            </div>
-          </div>
+          </Modal>
         </Show>
         <SettingRow id="mobile-pair" wide>
           <Show when={!s()!.app}>
@@ -1073,8 +1072,8 @@ export function MobileApprovals() {
       {(r) => {
         const choice = approvalChoices(r);
         return (
-          <div class="overlay mobile-approve" data-request={r.id} data-origin-kind={r.origin_kind}>
-            <div class="modal" style={{ width: "460px" }}>
+          <Modal overlayClass="mobile-approve" onClose={() => deny(r.id)} backdropCloses={false} escapeCloses={false}
+            overlay={{ "data-request": r.id, "data-origin-kind": r.origin_kind }} box={{ style: { width: "460px" } }}>
               <h2>{t("Pair “{name}”?", { name: r.name })}</h2>
               <div style={{ "font-weight": 600, margin: "4px 0" }}>{t("Did you just scan a QR code on your phone?")}</div>
               <div style={{ color: "var(--text-dim)" }}>{t("A device that scanned your pairing code wants to see your sessions. Only approve a device you are holding: type the six digits it shows.")}</div>
@@ -1121,8 +1120,7 @@ export function MobileApprovals() {
                   {(p) => <button class={choice.primary === p ? "btn primary" : "btn"} data-allow={p} disabled={allowing() === r.id} onClick={() => void allow(r, p)}>{p === "read" ? t("Allow reading") : t("Allow reading and typing")}</button>}
                 </For>
               </div>
-            </div>
-          </div>
+          </Modal>
         );
       }}
     </For>
