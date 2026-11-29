@@ -31,6 +31,7 @@ export interface StoreCtx {
   setProjectInfo: SetStoreFunction<Record<string, BranchInfo>>;
   connected: Accessor<boolean>;
   sessionsKnown: Accessor<boolean>;
+  setSessionsKnown: Setter<boolean>;
   overlay: Accessor<Overlay>;
   setOverlay: Setter<Overlay>;
   loaded: Accessor<boolean>;

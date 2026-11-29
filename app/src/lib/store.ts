@@ -5,15 +5,13 @@ import { createStore, produce, reconcile } from "solid-js/store";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import * as ipc from "./ipc";
-import { NEW_SESSION_API } from "./attention";
-import { loadMissedPhoneStarts, PHONE_STARTS_READ, type AuditRead } from "./phone-starts";
 import { NOTIFY_API, createRepeatGuard, describeNotify, worthPopup, type NotifyEvent } from "./notify-events";
 import { t } from "./i18n";
 import { allPanes, autoGrid, buildGrid, cellCount, equalize, findPane, fromTemplate, gridCellNames, insertBeside, leaf, migrateLayout, moveGutter, movePane, removePane, replacePane, splitPane, swapPanes, templateLeaves, toTemplate, type GridSpec, type Side } from "./layout";
 import { basename, isMac, normPath, uid } from "./platform";
 import { projectColors } from "./theme";
 import { disposeView, peekView, resetStreams, setInputFanout } from "./terminal-host";
-import { CORE_AGENTS, isAgentKind, kindInfo, kindShortName, loadAgentPresets, presetFor } from "./agents";
+import { CORE_AGENTS, isAgentKind, kindShortName, loadAgentPresets, presetFor } from "./agents";
 import type { SettingsSection } from "./settings-catalog";
 import { accountEnv, accountHomes, sessionHome } from "./accounts";
 import { profileLaunchOf } from "./phone-launch";
@@ -22,7 +20,7 @@ import { projectTarget, sessionTarget, targetEnv, targetRemote } from "./remote"
 import { agentFolder, agentsAt, hostOf, isHostKeyError, layoutTarget, layoutTargetFor } from "./ssh-hosts";
 import { confirmRootStart } from "./root-user";
 import type { WorkStatus, AgentProfile, AppState, BranchInfo, InboxItem, LayoutNode, LayoutTemplate, Pane, Project, ProjectHost, ReviewNote, SessionInfo, SessionKind, SessionTarget, Settings, Tab, Workspace, WorkspaceMeta } from "./types";
-import { SUB_SESSIONS_API, buildSessionTree, dispatchRequest, familyRoot, folderName, sessionDepthTree, setSubPolicy, subRequests, toSubPolicy, toSubRequest, type SubRequest } from "./sub-sessions";
+import { dispatchRequest, familyRoot, sessionDepthTree, toSubRequest } from "./sub-sessions";
 import { remember } from "./prompt-history";
 import { CrashResumes, chatResumable, crashed, exitState, hasLiveChildren, resumeKey } from "./crash-resume";
 import { pulseSession } from "./reveal-pulse";
@@ -30,10 +28,11 @@ import { defaultSettings } from "./default-settings";
 import type { Flag } from "./merge-line";
 import { withAcceptances } from "./merge-review";
 import { NOTES_API, mergeNotes, migrateNotes, notesForKey, pendingNotes } from "./review-notes";
-import { OWED_API, applyOwedChanged, replaceOwed } from "./owed";
-import { PRIORITY_API, applyPriorities, loadPriorities, type Priorities } from "./priorities";
+import { applyOwedChanged } from "./owed";
+import { applyPriorities, type Priorities } from "./priorities";
 import { createPersistence } from "./store/persistence";
 import { createRecents } from "./store/recents";
+import { createSessions } from "./store/sessions";
 
 export { defaultSettings };
 
@@ -107,7 +106,7 @@ function createAppStore() {
   }
 
   const ctx = {
-    state, setState, sessions, setSessions, setProjectInfo, connected, sessionsKnown, overlay, setOverlay, loaded, setToast,
+    state, setState, sessions, setSessions, setProjectInfo, connected, sessionsKnown, setSessionsKnown, overlay, setOverlay, loaded, setToast,
     zoomed, setZoomed, setLastSwitchMs, setSettingsSection, setSettingsItem, meta, setMeta, canonKey, resolveCanonKey,
     deps: { sessionLabel } as import("./store/context").StoreDeps, persistBlocked: { current: false }, closingFromPane: new Set<string>(),
   };
@@ -117,172 +116,10 @@ function createAppStore() {
   const recents = createRecents(ctx);
   Object.assign(ctx.deps, recents);
   const { recordRecent, refreshProjectInfo, daemonNeedsSwitch, daemonApi, daemonExe, daemonNotes, setDaemonNotes, noteKeys, setNoteKeys, handOverHeldFor, switchDaemon, checkDaemonApi, openAnswer, revealNextWaiting, handOverIfIdle } = recents;
-
-  // ---------- sessions ----------
-  const byHandle = (handle: number) => Object.values(sessions).find((s) => s.handle === handle);
-
-  async function refreshSessions() {
-    const list = await ipc.listSessions();
-    const map: Record<string, SessionInfo> = {};
-    for (const s of list) map[s.id] = s;
-    setSessions(reconcile(map));
-    setSessionsKnown(true);
-    // Places kept for sessions the daemon no longer has go (the list is its whole list).
-    const kept = state.sessionSince;
-    if (kept && canPersist() && Object.keys(kept).some((id) => !map[id])) {
-      update((st) => {
-        for (const id of Object.keys(st.sessionSince ?? {})) if (!map[id]) delete st.sessionSince![id];
-      });
-    }
-  }
-
-  // ---------- the order of sessions ----------
-  /** Where a session sorts among its project's (and among its parent's children): its creation time, or, for one that took over
-   *  another's conversation (a switch between terminal and chat), the place of the session it replaced. Nothing else moves a
-   *  session: not its activity, its status, the panes that show it, or the sessions opened after it. */
-  const sessionSince = (s: SessionInfo) => state.sessionSince?.[s.id] ?? s.created_at;
-
-  /** Session `toId` takes over `fromId`'s conversation: it keeps `fromId`'s place. Called before `toId` is listed, so its row
-   *  never shows at the bottom first. */
-  function inheritPlace(fromId: string, toId: string) {
-    const from = sessions[fromId];
-    if (!from || fromId === toId) return;
-    const since = sessionSince(from);
-    setTakeovers((m) => ({ ...m, [toId]: fromId }));
-    update((st) => {
-      st.sessionSince = { ...(st.sessionSince ?? {}), [toId]: since };
-    });
-  }
-
-  /** The place kept for `id` goes (the session it was kept for was never created, or closed). */
-  function forgetPlace(id: string) {
-    if (Object.entries(takeovers()).some(([to, from]) => to === id || from === id)) {
-      setTakeovers((m) => Object.fromEntries(Object.entries(m).filter(([to, from]) => to !== id && from !== id)));
-    }
-    if (state.sessionSince?.[id] !== undefined) update((st) => void delete st.sessionSince![id]);
-  }
-
-  /** The session `fromId` is no longer being replaced (it stayed listed: its close failed): its row stops sharing the new
-   *  session's place. */
-  function endTakeover(fromId: string) {
-    if (Object.values(takeovers()).includes(fromId)) {
-      setTakeovers((m) => Object.fromEntries(Object.entries(m).filter(([, from]) => from !== fromId)));
-    }
-  }
-
-  /** Switches between terminal and chat under way: the new session's id and the id of the session it replaces, while both are
-   *  listed. For that moment only one of the two has the pane (first the old, then the new), so the sidebar gives both its place
-   *  and neither row jumps. Kept in memory only: a switch ends with the old session closed. */
-  const [takeovers, setTakeovers] = createSignal<Record<string, string>>({});
-
-  // ---------- sub-sessions ----------
-  /** Which sessions nest under which, children in their stable order. Read only through `parent`, the ids and the order, so a
-   *  status tick re-runs nothing here. */
-  const sessionTree = createMemo(() => buildSessionTree(Object.values(sessions), sessionSince));
-
-  /** Inbox entry of each open request, to mark it read when the request is gone. */
-  const requestInbox = new Map<string, string>();
-  /** The Activity entries of requests still open: the panel lists the request itself, so it does not list these as well. */
-  const [pendingEntries, setPendingEntries] = createSignal<string[]>([]);
-
-  /** An open request is in the Activity feed (kept when the window is hidden or closed); `notifyUser` also raises a desktop
-   *  notification when the window is not looking. */
-  function announceRequest(r: SubRequest, notifyUser: boolean) {
-    if (requestInbox.has(r.id)) return;
-    const asker = sessions[r.session];
-    const who = asker ? sessionLabel(asker) : r.from_label || t("A session");
-    const title = t("{name} wants to open a sub-session", { name: who });
-    const body = [kindInfo(r.agent).label, folderName(r.cwd), r.worktree ? t("new worktree") : "", r.skips_prompts ? t("runs without asking") : ""].filter(Boolean).join(" · ") + (r.task ? ` — ${r.task.replace(/\s+/g, " ").slice(0, 120)}` : "");
-    const item = addInbox({ kind: "waiting", title, body, sessionId: asker?.id, projectId: asker?.project_id ?? undefined });
-    requestInbox.set(r.id, item);
-    setPendingEntries((l) => [...l, item]);
-    if (notifyUser && !document.hasFocus()) void desktopNotify(title, body, "waiting");
-  }
-
-  function requestGone(id: string) {
-    const item = requestInbox.get(id);
-    requestInbox.delete(id);
-    if (item) {
-      markInbox(item);
-      setPendingEntries((l) => l.filter((x) => x !== item));
-    }
-  }
-
-  /** The requests open now and the policy, read when the window connects (a request asked while it was away is still open). */
-  async function loadSubState() {
-    if (daemonApi() < SUB_SESSIONS_API) {
-      setSubPolicy(null);
-      return;
-    }
-    const asked = Date.now();
-    const [pending, policy] = await Promise.all([ipc.subPending().catch(() => null), ipc.policyGet().catch(() => null)]);
-    setSubPolicy(toSubPolicy(policy));
-    if (!pending) return;
-    const list = pending.map(toSubRequest).filter((r): r is SubRequest => !!r);
-    // A request that came while the question was on its way is newer than the list: kept.
-    dispatchRequest({ type: "replace", list, keepFrom: asked });
-    for (const r of list) announceRequest(r, true);
-    // Requests the list left out are over (timed out, or the daemon restarted): their Activity entries are read.
-    for (const id of [...requestInbox.keys()]) if (!subRequests().some((r) => r.id === id)) requestGone(id);
-  }
-
-  /** The ranking of work, read when the window connects (an older daemon has none). */
-  async function loadPriorityState() {
-    if (daemonApi() < PRIORITY_API) return applyPriorities(null);
-    const p = await loadPriorities().catch(() => null);
-    if (p) applyPriorities(p);
-  }
-
-  /** The checks still owed, read when the window connects (an older daemon has none). */
-  async function loadOwed() {
-    if (daemonApi() < OWED_API) {
-      replaceOwed([]);
-      return;
-    }
-    const list = await ipc.owedList().catch(() => null);
-    if (list) replaceOwed(list);
-  }
-
-  /** What a phone's start says under its title, in Activity and in the desktop notification. */
-  const PHONE_START_BODY = () => t("Started from a phone with this computer's settings for the agent.");
-
-  /** A phone's start in Activity: "{phone} started {agent} in {project}", which it opens. `what` is the audit log's own words, for a start
-   *  whose session is gone by now (its agent and project are no longer known here). Returns the title. */
-  function addPhoneStart(phone: string | undefined, sessionId: string | undefined, kind: string | undefined, projectId: string | null | undefined, what?: string): string {
-    const project = state.projects.find((x) => x.id === projectId);
-    const who = phone || t("A phone");
-    const title =
-      kind || !what
-        ? t("{phone} started {agent} in {project}", { phone: who, agent: kindInfo(kind ?? "").label, project: project?.name ?? t("a project") })
-        : t("{phone} started {what}", { phone: who, what });
-    addInbox({ kind: "phone", title, body: PHONE_START_BODY(), sessionId, projectId: projectId ?? undefined });
-    return title;
-  }
-
-  /** Starts by phones while no window was open (the live notice reaches an open one only): read back from the phones' audit log when the
-   *  window connects, each put in Activity once, without a popup. `seen` is the remembered time as it was when the window connected. */
-  async function loadPhoneStarts(seen: number | undefined) {
-    if (daemonApi() < NEW_SESSION_API) return;
-    await loadMissedPhoneStarts(seen, {
-      audit: () => ipc.daemon<AuditRead>("mobile.audit", { ...PHONE_STARTS_READ }).catch(() => null),
-      names: async () => {
-        const status = await ipc.daemon<{ devices?: { id: string; name: string }[] }>("mobile.status").catch(() => null);
-        return (id) => status?.devices?.find((d) => d.id === id)?.name;
-      },
-      shown: () => new Set((state.inbox ?? []).filter((i) => i.kind === "phone" && i.sessionId).map((i) => i.sessionId!)),
-      add: (s, phone) => {
-        const session = s.sessionId ? sessions[s.sessionId] : undefined;
-        addPhoneStart(phone, s.sessionId, session?.kind, session?.project_id, s.what);
-      },
-      cutOff: () =>
-        addInbox({
-          kind: "phone",
-          title: t("Phones may have started more sessions than Activity lists"),
-          body: t("Some sessions phones started while Kelpie was closed may not be listed here. See Settings → Mobile → What phones did."),
-        }),
-      remember: (newest) => update((st) => (st.phoneStartsSeen = Math.max(st.phoneStartsSeen ?? 0, newest))),
-    });
-  }
+  const sessionsSlice = createSessions(ctx);
+  Object.assign(ctx.deps, sessionsSlice);
+  Object.assign(ctx.deps, { addInbox, desktopNotify, markInbox });
+  const { byHandle, refreshSessions, sessionSince, inheritPlace, forgetPlace, endTakeover, takeovers, sessionTree, pendingEntries, announceRequest, requestGone, loadSubState, loadPriorityState, loadOwed, PHONE_START_BODY, addPhoneStart, loadPhoneStarts } = sessionsSlice;
 
   // ---------- inbox (notifications & activity) ----------
   function addInbox(item: Omit<InboxItem, "id" | "at" | "read">): string {
@@ -1910,7 +1747,7 @@ function createAppStore() {
   }
 
   return {
-    state, sessions, connected, sessionsKnown, overlay, setOverlay, loaded, toast, notify, lastSwitchMs,
+    state, sessions, connected, sessionsKnown, setSessionsKnown, overlay, setOverlay, loaded, toast, notify, lastSwitchMs,
     init, activeProject, workspace, activeTab, addProject, removeProject, restoreProjects, renameProject, moveProject, switchProject,
     addTab, selectTab, cycleTab, focusPane, placePane, newSession, startSession, revealSession, goToSession, focusSessionInput, focusedSession, sessionSince, inheritPlace, forgetPlace, endTakeover, takeovers, openFile, acceptFlags, closePane,
     arrangeTab, tileCandidates, canTile, canSpread, tileTab, spreadTab, launchGrid, saveLayout, deleteLayout, renameLayout, applyLayout, equalizeTab, dropPane, setBroadcast, renameTab,
