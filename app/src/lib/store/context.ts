@@ -14,8 +14,6 @@ export type Overlay = null | "cost" | "priorities" | "palette" | "quickopen" | "
 /** A pane of a tab (an empty pane a new session takes the place of). */
 export type PaneTarget = { tabId: string; paneId: string };
 
-export type StoreFn = (...args: any[]) => any;
-
 export interface StoreDeps {
   update: (fn: (s: AppState) => void) => void;
   notify: (text: string, action?: Toast["action"], ms?: number) => void;

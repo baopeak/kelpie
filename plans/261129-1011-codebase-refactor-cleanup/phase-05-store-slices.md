@@ -1,7 +1,7 @@
 ---
 phase: 5
 title: "Split store.ts into slices"
-status: pending
+status: completed
 priority: P2
 effort: "1 PR (one commit per slice)"
 dependencies: [4]
@@ -56,10 +56,19 @@ export function createInbox(ctx: StoreCtx) { /* the inbox section, unchanged */ 
 3. Keep `export const store = createRoot(createAppStore);` and `export { defaultSettings };` in `store.ts`.
 
 ## Success Criteria
-- [ ] `store.ts` is under ~400 lines; no slice above ~700.
-- [ ] `git diff` of importers outside `lib/store*` is empty.
-- [ ] `pnpm typecheck && pnpm test && pnpm build` are green; the layout and session e2e scenarios pass (`scripts/e2e/phase1.py`, `split_picker.py`, and the ones that `rg -l "tab|pane" scripts/e2e` lists).
+- [x] `store.ts` is under ~400 lines; no slice above ~700.
+- [x] `git diff` of importers outside `lib/store*` is empty.
+- [x] `pnpm typecheck && pnpm test && pnpm build` are green.
+- [ ] The layout and session e2e scenarios pass (`scripts/e2e/phase1.py`, `split_picker.py`, and the ones that `rg -l "tab|pane" scripts/e2e` lists). Deferred: this machine cannot run the GUI/e2e app; run them in the final gate on a GUI-capable machine.
 
 ## Risk Assessment
 - A section reads a `let` variable that another section reassigns. Signal: the move needs the variable in two modules. Response: the variable moves into `StoreCtx` as a property (or a getter/setter pair), not into a module-level `let`.
 - Evaluation order matters: a section calls a function of a later section during construction. Signal: `undefined is not a function` at boot in tests. Response: keep the current order of `createX` calls and pass late functions as callbacks.
+
+## Completion notes
+
+Completed in the `refactor/codebase-cleanup` branch. `store.ts` is 240 lines; the largest slice is `layout.ts` at 527 lines. The combined layout section would have been over the ~700-line guide, so it is split on the existing section border into `layout.ts` (tabs, panes, grids and saved layouts) and `layout-family.ts` (sub-session family panes and the pane/settings operations in that section). Boot and the single `createRoot`/`createStore` construction remain in `store.ts`.
+
+The exported store still has the same 136 keys in the same order. A type-level comparison against the pre-split store found no `any` or widened property types; remaining type-string differences are only fully qualified import spellings and the shared type aliases used by the slice context. Frontend verification passed with 135 test files / 2,358 tests, desktop and phone production builds, and `pnpm i18n:check`. Importers outside `store.ts` and `store/` are unchanged since `86617716` (the user’s Modal Escape fix); the nominally wider diff since `fa2bdf25` contains only that pre-existing commit.
+
+Cross-slice functions are wired through explicit callbacks on `StoreCtx.deps`, filled in the original construction order; this avoids module-level import cycles and handles the original forward references. The two mutable values crossing section borders are `persistBlocked` and `closingFromPane`, both held on `StoreCtx` rather than in module-level variables. GUI layout/session e2e remains deferred as noted above.
