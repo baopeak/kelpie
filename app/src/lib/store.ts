@@ -35,6 +35,7 @@ import { withAcceptances } from "./merge-review";
 import { NOTES_API, mergeNotes, migrateNotes, notesForKey, pendingNotes } from "./review-notes";
 import { OWED_API, applyOwedChanged, replaceOwed } from "./owed";
 import { PRIORITY_API, applyPriorities, loadPriorities, priorities, weightOf, type Priorities } from "./priorities";
+import { createPersistence } from "./store/persistence";
 
 export { defaultSettings };
 
@@ -108,44 +109,14 @@ function createAppStore() {
     void ipc.canonicalPath(p.path).then((c) => setCanonKeys(p.id, metaKey(c)), () => {});
   }
 
-  // ---------- persistence ----------
-  let saveTimer = 0;
-  /** Set when saving could destroy data we could not back up or do not understand. */
-  let persistBlocked = false;
-  /** Saves run one at a time, in order: each is flushed to the disk, and on a slow disk an older one must not land after a newer one. */
-  let saving: Promise<unknown> = Promise.resolve();
-  const queueSave = (snapshot: unknown) => (saving = saving.catch(() => {}).then(() => ipc.saveState(snapshot)));
-  const persist = () => {
-    if (!loaded() || persistBlocked) return;
-    clearTimeout(saveTimer);
-    saveTimer = window.setTimeout(() => void queueSave(JSON.parse(JSON.stringify(state))).catch(() => {}), 400);
+  const ctx = {
+    state, setState, sessions, setSessions, setProjectInfo, connected, sessionsKnown, overlay, setOverlay, loaded, setToast,
+    zoomed, setZoomed, setLastSwitchMs, setSettingsSection, setSettingsItem, meta, setMeta, canonKey, resolveCanonKey,
+    deps: { sessionLabel }, persistBlocked: { current: false }, closingFromPane: new Set<string>(),
   };
-  const update = (fn: (s: AppState) => void) => {
-    setState(produce(fn));
-    persist();
-  };
-  /** Saves now instead of after the debounce, and reports a failure (a settings import must know). */
-  async function saveNow() {
-    if (!loaded() || persistBlocked) throw new Error(t("App state cannot be saved in this session."));
-    clearTimeout(saveTimer);
-    await queueSave(JSON.parse(JSON.stringify(state)));
-  }
-  const canPersist = () => loaded() && !persistBlocked;
-
-  function notify(text: string, action?: Toast["action"], ms = 3500) {
-    const t: Toast = { text, action };
-    setToast(t);
-    setTimeout(() => setToast((cur) => (cur === t ? null : cur)), ms);
-  }
-
-  function toggleZoom(tabId: string, paneId: string) {
-    setZoomed((z) => {
-      const next = { ...z };
-      if (next[tabId] === paneId) delete next[tabId];
-      else next[tabId] = paneId;
-      return next;
-    });
-  }
+  const persistence = createPersistence(ctx);
+  Object.assign(ctx.deps, persistence);
+  const { persist, update, saveNow, canPersist, notify, toggleZoom } = persistence;
 
   // ---------- recents & per-project git summary ----------
   function recordRecent(kind: RecentItem["kind"], id: string, projectId: string) {
@@ -2030,7 +2001,7 @@ function createAppStore() {
       const copy = await ipc.stateBackup("unreadable").catch(() => null);
       if (copy) notify(problem === "unreadable" ? t("Saved app state could not be read ({error}); a copy was kept at {path}. Starting fresh.", { error: problemDetail, path: copy }) : t("Saved app state has an unknown format; a copy was kept at {path}. Starting fresh.", { path: copy }), undefined, 12000);
       else {
-        persistBlocked = true;
+        ctx.persistBlocked.current = true;
         notify(problem === "unreadable" ? t("Saved app state could not be read ({error}) and could not be backed up; changes in this session will not be saved.", { error: problemDetail }) : t("Saved app state has an unknown format and could not be backed up; changes in this session will not be saved."), undefined, 15000);
       }
       saved = null;
@@ -2038,10 +2009,10 @@ function createAppStore() {
       const copy = await ipc.stateBackup(`v${version}`).catch(() => null);
       if (version > STATE_VERSION) {
         // Written by a newer Kelpie: use what we understand, never write it back in our format.
-        persistBlocked = true;
+        ctx.persistBlocked.current = true;
         notify(t("App state was written by a newer version of Kelpie; changes in this session will not be saved."), undefined, 12000);
       } else if (!copy) {
-        persistBlocked = true;
+        ctx.persistBlocked.current = true;
         notify(t("App state could not be backed up before updating its format; changes in this session will not be saved."), undefined, 12000);
       } else migrate = true;
     }

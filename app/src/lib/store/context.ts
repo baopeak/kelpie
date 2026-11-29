@@ -1,6 +1,6 @@
 import type { Accessor, Setter } from "solid-js";
 import type { SetStoreFunction } from "solid-js/store";
-import type { AppState, BranchInfo, Project, ReviewNote, SessionInfo, WorkspaceMeta } from "../types";
+import type { AppState, BranchInfo, Project, SessionInfo, WorkspaceMeta } from "../types";
 import type { SettingsSection } from "../settings-catalog";
 
 export interface Toast {
@@ -38,7 +38,7 @@ export interface StoreCtx {
   canonKey: (p: Project) => string;
   resolveCanonKey: (p: Project) => void;
   /** Cross-slice callbacks, filled as the slices are constructed in their original order. */
-  deps: Record<string, StoreFn | undefined>;
+  deps: Record<string, any>;
   /** Set when saving could destroy data we could not back up or do not understand. */
   persistBlocked: { current: boolean };
   closingFromPane: Set<string>;
