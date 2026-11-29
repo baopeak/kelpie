@@ -5,7 +5,7 @@
 import { For, Show, createEffect, createMemo, on, onMount } from "solid-js";
 import { store, sessionLabel } from "../lib/store";
 import { daemon } from "../lib/ipc";
-import { t, formatDuration } from "../lib/i18n";
+import { t, formatTimeLeft } from "../lib/i18n";
 import { RESOURCES_API, RESOURCE_KINDS, type ResourceKind } from "../lib/resources";
 import { deliverNow, floorMb, gb, holds, live, loadLive, resetLive, runNow, type Held } from "../lib/orchestrator";
 import { usage } from "../lib/usage-ledger";
@@ -50,7 +50,7 @@ export function HoldsList(props: { now: number }) {
           {(h: Held) => (
             <div class="orch-row">
               <code>{h.command}</code>
-              <span class="muted-inline">{t("{session}, waiting {time}: {why}", { session: sessionName(h.session), time: formatDuration(Math.max(0, props.now - h.since)), why: h.why })}</span>
+              <span class="muted-inline">{t("{session}, waiting {time}: {why}", { session: sessionName(h.session), time: formatTimeLeft(Math.max(0, props.now - h.since)), why: h.why })}</span>
               <button class="link-btn" title={t("Run it now, with the parallelism that fits, without waiting for room")} onClick={() => void runNow(h).catch((e) => store.notify(String(e)))}>{t("Run now")}</button>
             </div>
           )}

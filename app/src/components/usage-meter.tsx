@@ -6,7 +6,7 @@ import { KindGlyph } from "./icons";
 import { openContextMenu, type MenuItem } from "./context-menu";
 import { accountsOf, activeAccount, setActiveAccount, type AccountAgent } from "../lib/accounts";
 import type { MemoryStats, ProviderUsage, UsageReport, UsageWindow } from "../lib/types";
-import { t, formatDateTime, formatDuration, formatTime } from "../lib/i18n";
+import { t, formatDateTime, formatTimeLeft, formatTime } from "../lib/i18n";
 
 const USAGE_EVERY = 5 * 60_000;
 /** Clicks refresh at most this often: the usage endpoints are strictly rate limited. */
@@ -28,7 +28,7 @@ const level = (pct: number) => (pct >= 100 ? " full" : pct >= 80 ? " high" : "")
 
 function resetText(at: number | null): string {
   if (!at) return "";
-  return t("resets in {rel} ({when})", { rel: formatDuration(at - Date.now()), when: formatDateTime(at, { weekday: "short", hour: "2-digit", minute: "2-digit" }) });
+  return t("resets in {rel} ({when})", { rel: formatTimeLeft(at - Date.now()), when: formatDateTime(at, { weekday: "short", hour: "2-digit", minute: "2-digit" }) });
 }
 
 /** Ticks once a minute so the inline countdowns stay current between usage refreshes. */

@@ -2,7 +2,7 @@
 // details of one on click. One dialog per chat, opened from its composer's chip or the palette. It only
 // reads what the conversation already received: nothing here reaches the agent.
 import { For, type JSX, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
-import { type AgentRun, type RunNode, formatDuration, formatTokens, runDuration, runResult, runTree } from "../chat/agent-runs";
+import { type AgentRun, type RunNode, formatElapsed, formatTokens, runDuration, runResult, runTree } from "../chat/agent-runs";
 import type { ChatController, ChatItem } from "../chat/chat-model";
 import { stripProjectRoot } from "../chat/tool-view";
 import { suspendKeymap } from "../lib/commands";
@@ -26,7 +26,7 @@ const dotClass = (run: AgentRun) => `tdot${run.status === "done" ? "" : ` ${run.
 /** "3m 49s · 90.9k tokens", leaving out what is not known. */
 function numbers(run: AgentRun, now: number): string {
   const ms = runDuration(run, now);
-  return [ms == null ? "" : formatDuration(ms), run.tokens == null ? "" : t("{n} tokens", { n: formatTokens(run.tokens) })].filter(Boolean).join(" · ");
+  return [ms == null ? "" : formatElapsed(ms), run.tokens == null ? "" : t("{n} tokens", { n: formatTokens(run.tokens) })].filter(Boolean).join(" · ");
 }
 
 /** One level of the tree. Its runs are what `For` follows: they keep their cards, and any focus on one,
@@ -66,7 +66,7 @@ function AgentDetails(props: { run: AgentRun; ctrl: ChatController; project: Pro
         <dl class="agent-map-facts">
           <Show when={props.run.type}><dt>{t("Type")}</dt><dd>{props.run.type}</dd></Show>
           <dt>{t("Status")}</dt><dd class="agent-map-status"><span class={dotClass(props.run)} />{statusLabel(props.run)}</dd>
-          <Show when={time() != null}><dt>{t("Time")}</dt><dd class="agent-map-time">{formatDuration(time()!)}</dd></Show>
+          <Show when={time() != null}><dt>{t("Time")}</dt><dd class="agent-map-time">{formatElapsed(time()!)}</dd></Show>
           <Show when={props.run.tokens != null}><dt>{t("Tokens")}</dt><dd class="agent-map-tokens">{formatTokens(props.run.tokens!)}</dd></Show>
           <Show when={props.run.toolUses != null}><dt>{t("Tool uses")}</dt><dd class="agent-map-tool-uses">{props.run.toolUses}</dd></Show>
         </dl>

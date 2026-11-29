@@ -9,7 +9,7 @@ import { findPane } from "../lib/layout";
 import { getController, switchToTerminal } from "../chat/mode-switch";
 import { CHAT_SANITIZE, chatMarkdownHtml, fileRefInCode, findFileRefs, linkifyText, parseChatLink } from "../chat/chat-links";
 import { imageUrl } from "../chat/chat-images";
-import { type AgentRun, formatDuration, mergeRuns } from "../chat/agent-runs";
+import { type AgentRun, formatElapsed, mergeRuns } from "../chat/agent-runs";
 import { mountAttach, type ChatItem, type UserImage } from "../chat/chat-model";
 import { fromDaemonEvent } from "../chat/chat-queue";
 import { followsLatest } from "../chat/follow-latest";
@@ -529,7 +529,7 @@ function ChatBody(props: { sessionId: string; project: Project; focused: boolean
   const elapsed = () => {
     const since = ctrl.state.busySince;
     if (since == null) return "";
-    return formatDuration(now() - since);
+    return formatElapsed(now() - since);
   };
 
   /** Continues the conversation in the agent's terminal UI and runs `command` there. */

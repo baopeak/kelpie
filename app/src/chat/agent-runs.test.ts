@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createMemo, createRoot } from "solid-js";
 import { createStore, produce } from "solid-js/store";
-import { type AgentRun, applyRunResult, applyRunTaskEvent, applySubagentMessage, formatDuration, formatTokens, mergeRuns, runDuration, runResult, runTree, startRun } from "./agent-runs";
+import { type AgentRun, applyRunResult, applyRunTaskEvent, applySubagentMessage, formatElapsed, formatTokens, mergeRuns, runDuration, runResult, runTree, startRun } from "./agent-runs";
 import { createClaudeAdapter } from "./claude-adapter";
 import { type AdapterContext, ChatController, type ChatItem, type ChatState, emptyChatState } from "./chat-model";
 
@@ -485,7 +485,7 @@ describe("runResult", () => {
 
 describe("formats", () => {
   it.each([[0, "0"], [999, "999"], [1000, "1.0k"], [90900, "90.9k"], [999949, "999.9k"], [999950, "1.0M"], [1200000, "1.2M"]])("tokens %d", (n, text) => expect(formatTokens(n)).toBe(text));
-  it.each([[0, "0s"], [999, "0s"], [59000, "59s"], [60000, "1m 0s"], [229000, "3m 49s"], [5943000, "99m 3s"]])("duration %d", (ms, text) => expect(formatDuration(ms)).toBe(text));
+  it.each([[0, "0s"], [999, "0s"], [59000, "59s"], [60000, "1m 0s"], [229000, "3m 49s"], [5943000, "99m 3s"]])("duration %d", (ms, text) => expect(formatElapsed(ms)).toBe(text));
 
   it("times a running agent by the clock, never below what it reported", () => {
     expect(runDuration(run("a", { status: "running", at: 1000 }), 4000)).toBe(3000);
