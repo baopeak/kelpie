@@ -5,7 +5,6 @@ import { store, sessionLabel } from "../lib/store";
 import { isAgentKind } from "../lib/agents";
 import { findPane } from "../lib/layout";
 import { relTimeShort } from "../lib/platform";
-import { setCovering } from "../lib/overlays";
 import { errorText, t } from "../lib/i18n";
 import {
   artifactKind, attemptUndo, inProject, listTurns, projectPrefix, safelyTicked, setTurnSnapshots, sourceNote, turnFiles, turnOwners, turnStats, undoPlan, undoTurn, visibleTurns,
@@ -15,6 +14,7 @@ import { Icon } from "./icons";
 import type { Project, SessionInfo } from "../lib/types";
 import "./turn-timeline.css";
 import { LoadBar } from "./load-bar";
+import { Modal } from "./modal";
 
 const filesText = (n: number) => (n === 1 ? t("{n} file", { n }) : t("{n} files", { n }));
 
@@ -277,8 +277,6 @@ export function UndoDialog(props: { sessionId: string; sessionName: string; n: n
   const [error, setError] = createSignal<string | null>(null);
   const [picked, setPicked] = createSignal<Set<string>>(new Set());
   const [busy, setBusy] = createSignal(false);
-  setCovering("turn-undo", true);
-  onCleanup(() => setCovering("turn-undo", false));
 
   onMount(async () => {
     try {
@@ -334,9 +332,8 @@ export function UndoDialog(props: { sessionId: string; sessionName: string; n: n
   };
 
   return (
-    <div class="overlay" onPointerDown={(e) => e.target === e.currentTarget && !busy() && props.onClose(false)}>
+    <Modal onClose={() => props.onClose(false)} canClose={() => !busy()} class="turn-undo" box={{ tabIndex: -1, ref: (el: HTMLDivElement) => queueMicrotask(() => el.focus()), onKeyDown: (e) => e.key === "Escape" && !busy() && props.onClose(false) }}>
       {/* Focused on open, so keys reach the dialog and not the composer or pane behind it. */}
-      <div class="modal turn-undo" tabIndex={-1} ref={(el) => queueMicrotask(() => el.focus())} onKeyDown={(e) => e.key === "Escape" && !busy() && props.onClose(false)}>
         <LoadBar when={(!plan() && !error()) || busy()} />
         <h2>{t("Undo turn #{n} of {name}?", { n: props.n, name: props.sessionName })}</h2>
         <span class="muted-inline">{t("These files go back to how they were before the turn. Your index, branch and other files are not touched.")}</span>
@@ -369,7 +366,6 @@ export function UndoDialog(props: { sessionId: string; sessionName: string; n: n
             {chosen().length ? t("Undo {files}", { files: filesText(chosen().length) }) : t("Undo")}
           </button>
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }
