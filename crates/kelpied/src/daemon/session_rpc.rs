@@ -426,3 +426,144 @@ impl Daemon {
         Ok(())
     }
 }
+
+impl Daemon {
+    pub(super) fn session_rpc(self: &Arc<Self>, client: u64, tx: &ClientTx, id: &Value, method: &str, params: Value) -> Result<Option<Value>> {
+        Ok(Some(match method {
+            "session.schedule_continue" => {
+                let at = param(&params, "at")?.as_u64().ok_or_else(|| anyhow!("bad reset time"))?;
+                let source = param(&params, "source")?.as_str().unwrap_or_default();
+                // The limit message's time is the daemon's own reading: the app gives the meter's or the person's.
+                anyhow::ensure!(source != "message", "the reset time comes from the usage meter or is confirmed by the user");
+                // The app fills in the meter's time by itself only while the person lets Kelpie continue by itself.
+                anyhow::ensure!(source != "meter-auto" || self.auto_continue.load(Ordering::Relaxed), "continuing by itself is turned off");
+                let (sid, generation, conversation, turn) = match self.entry(handle_of(&params)?)? {
+                    Entry::Term(s) => {
+                        anyhow::ensure!(s.info().limited, "the session is not stopped by a usage limit");
+                        let spec = s.spec.lock();
+                        (spec.id.clone(), s.generation(), spec.agent_session_id.clone(), s.turn_seq())
+                    }
+                    Entry::Chat(c) => {
+                        let limit = c.limited_now().ok_or_else(|| anyhow!("the session is not stopped by a usage limit"))?;
+                        (c.spec.lock().id.clone(), limit.run, limit.conversation, limit.turn)
+                    }
+                };
+                let item = self.scheduled.schedule(&sid, generation, conversation, turn, at, source, now_millis())?;
+                self.broadcast("scheduled.updated", json!({"session": sid, "at": item.fire_at, "source": item.source}));
+                json!(item)
+            }
+            "session.cancel_scheduled" => {
+                let sid = self.session_id_of(handle_of(&params)?).ok_or_else(|| anyhow!("no such session"))?;
+                let cancelled = self.scheduled.decline(&sid);
+                if cancelled {
+                    self.broadcast("scheduled.updated", json!({"session": sid, "at": null, "result": "cancelled", "reason": "user"}));
+                }
+                json!(cancelled)
+            }
+            // The timers now, and the ones a daemon that stopped left behind (reported once).
+            "session.scheduled" => json!({"timers": self.scheduled.list(), "lost": self.scheduled.take_lost()}),
+            "session.set_env_restart" => serde_json::to_value(self.set_env_restart(handle_of(&params)?, params.get("env").unwrap_or(&Value::Null))?)?,
+            "session.list" => serde_json::to_value(self.list())?,
+            "session.create" => {
+                // A program in a session opens a sub-session of it, through the same gates as `sub.spawn`. The user's
+                // connections (app, scripts with the user token) create as ever.
+                let caller = match self.client_roles.lock().get(&client) {
+                    Some(crate::auth::Role::Session(caller)) => Some(caller.clone()),
+                    _ => None,
+                };
+                if let Some(caller) = caller {
+                    return self.session_create_from_session(tx, id, &caller, &params);
+                }
+                serde_json::to_value(self.create(params)?)?
+            }
+            "session.attach" => {
+                let handle = handle_of(&params)?;
+                match self.entry(handle)? {
+                    Entry::Term(s) => {
+                        let since = params.get("since_seq").and_then(Value::as_u64);
+                        let interactive = params.get("interactive").and_then(Value::as_bool).unwrap_or(true);
+                        s.attach(client, tx, id, since, interactive);
+                    }
+                    Entry::Chat(c) => c.attach(client, tx, id),
+                }
+                return Ok(None);
+            }
+            "session.detach" => {
+                self.entry(handle_of(&params)?)?.detach(client);
+                json!(true)
+            }
+            "session.input" => {
+                let data = param(&params, "data")?.as_str().unwrap_or_default();
+                self.input_gated(self.entry(handle_of(&params)?)?, data.as_bytes().to_vec());
+                json!(true)
+            }
+            // An answer to the prompt a session waits on, from a quick-answer popover: typed only
+            // while it still waits on that same prompt (`waiting_since`), so an answer given
+            // elsewhere meanwhile (phone, terminal) or a prompt that changed never gets stray keys.
+            "session.answer" => {
+                let Entry::Term(s) = self.entry(handle_of(&params)?)? else { bail!("session.answer is for terminal sessions") };
+                let since = params.get("waiting_since").and_then(Value::as_u64);
+                // `key`: Esc or Enter alone (text goes through `typed_text`, which drops controls).
+                let answer = match params.get("key").and_then(Value::as_str) {
+                    Some(key) => Answer::Key(key),
+                    None => Answer::Text(param(&params, "data")?.as_str().unwrap_or_default()),
+                };
+                let enter = params.get("enter").and_then(Value::as_bool) == Some(true);
+                match s.answer(since, answer, enter) {
+                    Ok(()) => json!(true),
+                    Err(AnswerError::UnknownKey) => bail!("unknown key"),
+                    Err(_) => bail!("the session no longer waits on that prompt"),
+                }
+            }
+            "session.resize" => {
+                let cols = param(&params, "cols")?.as_u64().unwrap_or(80) as u16;
+                let rows = param(&params, "rows")?.as_u64().unwrap_or(24) as u16;
+                if let Entry::Term(s) = self.entry(handle_of(&params)?)? {
+                    s.resize(cols.clamp(2, 1000), rows.clamp(1, 500));
+                }
+                json!(true)
+            }
+            "session.focus" => {
+                let focused = params.get("focused").and_then(Value::as_bool).unwrap_or(true);
+                match self.entry(handle_of(&params)?)? {
+                    Entry::Term(s) => s.set_focus(focused),
+                    Entry::Chat(c) => c.set_focus(focused),
+                }
+                // A session brought on screen gets back what the contention ladder took at once.
+                self.resources.wake();
+                json!(true)
+            }
+            "session.set_unread" => {
+                let unread = params.get("unread").and_then(Value::as_bool).unwrap_or(true);
+                match self.entry(handle_of(&params)?)? {
+                    Entry::Term(s) => s.set_unread(unread),
+                    Entry::Chat(c) => c.set_unread(unread),
+                }
+                json!(true)
+            }
+            "session.kill" => {
+                self.entry(handle_of(&params)?)?.kill();
+                json!(true)
+            }
+            "session.close" => {
+                self.close(handle_of(&params)?)?;
+                json!(true)
+            }
+            "session.restart" => serde_json::to_value(self.restart(handle_of(&params)?)?)?,
+            "session.update" => serde_json::to_value(self.update_spec(handle_of(&params)?, &params)?)?,
+            "session.read" => match self.entry(handle_of(&params)?)? {
+                Entry::Term(s) => {
+                    // `lines`: that many lines including scrollback; default the visible screen.
+                    let text = match params.get("lines").and_then(Value::as_u64) {
+                        Some(n) => s.text_tail(n.clamp(1, crate::session::SCROLLBACK as u64) as usize),
+                        None => s.screen_text(),
+                    };
+                    // `waiting_since` with the screen: an answer names the prompt it was shown.
+                    json!({"text": text, "title": s.title(), "prompt": s.screen_prompt(), "waiting_since": s.info().waiting_since})
+                }
+                Entry::Chat(_) => bail!("session.read is for terminal sessions"),
+            },
+            other => bail!("unknown method {other}"),
+        }))
+    }
+}
