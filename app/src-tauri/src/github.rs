@@ -129,7 +129,7 @@ async fn remote_repo(root: &str) -> CmdResult<Option<(String, String)>> {
 pub async fn gh_pr_status(root: String) -> CmdResult<Option<PullRequest>> {
     let dir = guard(&root, "")?;
     const FIELDS: &str = "number,title,url,state,isDraft,baseRefName,statusCheckRollup,mergeable,mergeStateStatus,headRefOid";
-    let (ok, out, err) = if crate::remote::is_remote(&root) {
+    let (ok, out, stderr) = if crate::remote::is_remote(&root) {
         let Some((slug, branch)) = remote_repo(&root).await? else { return Ok(None) };
         gh(Path::new("."), &["pr", "view", &branch, "-R", &slug, "--json", FIELDS]).await?
     } else {
@@ -137,10 +137,10 @@ pub async fn gh_pr_status(root: String) -> CmdResult<Option<PullRequest>> {
     };
     if !ok {
         // "no pull requests found" / not a GitHub repo: not an error for a status chip.
-        if err.contains("no pull requests found") || err.contains("not a git repository") || err.contains("none of the git remotes") || err.contains("no git remotes") {
+        if stderr.contains("no pull requests found") || stderr.contains("not a git repository") || stderr.contains("none of the git remotes") || stderr.contains("no git remotes") {
             return Ok(None);
         }
-        return Err(err);
+        return Err(stderr);
     }
     let v: Value = serde_json::from_str(&out).map_err(err)?;
     // Which checks are required is a second question to `gh`; it answers with an error when none are, which is read as none.

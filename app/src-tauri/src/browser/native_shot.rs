@@ -14,8 +14,6 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-use crate::fs_ops::err;
-
 /// Whether this platform pictures panes this way.
 pub const AVAILABLE: bool = cfg!(any(target_os = "macos", target_os = "linux"));
 /// Whether a region outside the visible page can be pictured (WebKitGTK's whole-document snapshot); macOS pictures only what is on screen.
@@ -245,7 +243,7 @@ async fn view(wv: &tauri::Webview, limit: Duration) -> Result<View, String> {
             let _ = tx.send(s);
         }
     })
-    .map_err(err)?;
+    .map_err(crate::fs_ops::err)?;
     let s = tokio::time::timeout(limit, rx).await.map_err(|_| NOT_IN_TIME.to_string())?.map_err(|_| NO_VIEW.to_string())?;
     parse_view(&s).ok_or_else(|| NO_VIEW.to_string())
 }
@@ -259,7 +257,7 @@ pub async fn take(wv: &tauri::Webview, clip: Option<[f64; 4]>, scale: f64, jpeg:
     let view = view(wv, limit.min(TIMEOUT)).await?;
     let (tx, rx) = tokio::sync::oneshot::channel::<Result<Vec<u8>, String>>();
     let reply: Reply = std::sync::Arc::new(std::sync::Mutex::new(Some(tx)));
-    wv.with_webview(move |pv| platform::snapshot(pv, view, clip, unit_scale(scale), jpeg, hidden, reply)).map_err(err)?;
+    wv.with_webview(move |pv| platform::snapshot(pv, view, clip, unit_scale(scale), jpeg, hidden, reply)).map_err(crate::fs_ops::err)?;
     let left = deadline.saturating_duration_since(std::time::Instant::now());
     tokio::time::timeout(left, rx).await.map_err(|_| NOT_IN_TIME.to_string())?.map_err(|_| NOT_PICTURED.to_string())?
 }
@@ -398,7 +396,7 @@ mod platform {
 
     /// Packed cairo pixels `w`×`h` drawn at `scale`: a PNG, or a JPEG of quality `jpeg`.
     fn encode(px: &[u8], w: usize, h: usize, alpha: bool, scale: f64, jpeg: Option<u8>) -> Result<Vec<u8>, String> {
-        let (ow, oh) = scaled(i32::try_from(w).map_err(err)?, i32::try_from(h).map_err(err)?, scale);
+        let (ow, oh) = scaled(i32::try_from(w).map_err(crate::fs_ops::err)?, i32::try_from(h).map_err(crate::fs_ops::err)?, scale);
         let rgb = rgb_scaled(px, w, h, alpha, (ow as usize, oh as usize));
         let pixbuf = Pixbuf::from_mut_slice(rgb, Colorspace::Rgb, false, 8, ow, oh, ow * 3);
         let quality = jpeg.map(|q| q.min(100).to_string());
@@ -406,7 +404,7 @@ mod platform {
             None => pixbuf.save_to_bufferv("png", &[]),
             Some(q) => pixbuf.save_to_bufferv("jpeg", &[("quality", q.as_str())]),
         }
-        .map_err(err)
+        .map_err(crate::fs_ops::err)
     }
 }
 #[cfg(test)]

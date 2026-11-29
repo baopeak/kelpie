@@ -22,7 +22,6 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::fs_ops::CmdResult;
 use sha2::{Digest, Sha256};
 
 use crate::fs_ops::{err, CmdResult};
@@ -91,7 +90,7 @@ impl Roots {
     }
 
     pub fn from_env() -> Roots {
-        Roots::from_vars(|k| std::env::var_os(k), crate::accounts::home())
+        Roots::from_vars(|k| std::env::var_os(k), crate::fs_ops::home())
     }
 
     /// The homes for a given environment (a function, so the rules can be tested without touching
