@@ -16,6 +16,13 @@ export type PaneTarget = { tabId: string; paneId: string };
 
 export type StoreFn = (...args: any[]) => any;
 
+export interface StoreDeps {
+  update: (fn: (s: AppState) => void) => void;
+  notify: (text: string, action?: Toast["action"], ms?: number) => void;
+  sessionLabel: (s: SessionInfo) => string;
+  [key: string]: any;
+}
+
 export interface StoreCtx {
   state: AppState;
   setState: SetStoreFunction<AppState>;
@@ -38,7 +45,7 @@ export interface StoreCtx {
   canonKey: (p: Project) => string;
   resolveCanonKey: (p: Project) => void;
   /** Cross-slice callbacks, filled as the slices are constructed in their original order. */
-  deps: Record<string, any>;
+  deps: StoreDeps;
   /** Set when saving could destroy data we could not back up or do not understand. */
   persistBlocked: { current: boolean };
   closingFromPane: Set<string>;
