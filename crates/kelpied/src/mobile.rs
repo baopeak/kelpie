@@ -76,7 +76,7 @@ use conn::{addrs_message, connection_closed, connection_opened, device_hello, he
 pub(crate) use conn::connection_opened_for_test;
 use http::{link_socket, page, sessions, CLOSE_TIMEOUT, NOT_PAIRED, RECONNECT, REPLACED, SILENT, SLOW_CONSUMER, UNCONFIRMED};
 #[cfg(test)]
-use http::{phone_asset, same_origin, within};
+use http::{phone_asset, same_origin, within, PHONE_ASSETS};
 pub use lanes::CursorSlot;
 use lanes::{Beat, Liveness, SLOW_AFTER};
 use link::{Opened, Peer, Wire};
