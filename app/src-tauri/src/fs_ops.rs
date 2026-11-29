@@ -170,7 +170,7 @@ pub async fn fs_list_dir(root: String, path: String) -> CmdResult<Vec<DirEntry>>
             .map(|(name, is_dir, is_symlink, size)| DirEntry { path: if base.is_empty() { name.clone() } else { format!("{base}/{name}") }, name, is_dir, is_symlink, size, ignored: false })
             .collect());
     }
-    tauri::async_runtime::spawn_blocking(move || list_dir(&root, &path)).await.map_err(err)?
+    blocking(move || list_dir(&root, &path)).await
 }
 
 fn list_dir(root: &str, path: &str) -> CmdResult<Vec<DirEntry>> {

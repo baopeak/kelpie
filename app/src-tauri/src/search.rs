@@ -13,7 +13,7 @@ use ignore::{WalkBuilder, WalkState};
 use parking_lot::Mutex;
 use serde::Serialize;
 
-use crate::fs_ops::{err, guard, CmdResult};
+use crate::fs_ops::{blocking, err, guard, CmdResult};
 
 mod rank;
 #[cfg(test)]
@@ -150,7 +150,7 @@ pub async fn search_text(root: String, query: String, regex: bool, case_sensitiv
         Some(f) => guard(&root, f)?,
         None => base.clone(),
     };
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         let pattern = if regex { query.clone() } else { regex::escape(&query) };
         let re = regex::RegexBuilder::new(&pattern).case_insensitive(!case_sensitive).build().map_err(err)?;
         let max_hits = max_hits.unwrap_or(2000);
@@ -193,5 +193,4 @@ pub async fn search_text(root: String, query: String, regex: bool, case_sensitiv
         Ok(SearchResult { truncated: done.into_inner(), files_searched: files.into_inner(), hits })
     })
     .await
-    .map_err(err)?
 }

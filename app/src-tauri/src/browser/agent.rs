@@ -31,7 +31,7 @@ use super::agent_snapshot::{self as snap, Kind, Refs, Snapshot, STALE};
 use super::native_shot;
 use super::{valid_label, Browsers, Takeovers, NOT_SHOWN, SCREENSHOTS};
 use crate::daemon_client::DaemonClient;
-use crate::fs_ops::{err, CmdResult};
+use crate::fs_ops::{blocking, err, CmdResult};
 
 /// A lease ends after this long without a call.
 const IDLE: Duration = Duration::from_secs(20);
@@ -1421,7 +1421,7 @@ impl Call<'_> {
             return Err("The page changed while it was pictured; take the screenshot again.".into());
         }
         self.landed(&now.url)?;
-        let path = tauri::async_runtime::spawn_blocking(move || super::save_shot(Some("agent"), &bytes, ext)).await.map_err(err)??;
+        let path = blocking(move || super::save_shot(Some("agent"), &bytes, ext)).await?;
         let what = match r {
             Some(r) => format!("Screenshot of [{r}]"),
             None if full => "Screenshot of the whole page".into(),
