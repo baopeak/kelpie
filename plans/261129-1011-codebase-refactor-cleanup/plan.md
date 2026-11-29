@@ -50,7 +50,7 @@ What is already in good shape and stays: `kelpie_proto::durable` (atomic, durabl
 | # | Phase | Priority | Depends on | Status |
 | --- | --- | --- | --- | --- |
 | 0 | [Fix Devin gate-hook command](./phase-00-devin-gate-hook-fix.md) | P1 | none | completed |
-| 1 | [Baseline and safety net](./phase-01-baseline-safety-net.md) | P1 | none | pending |
+| 1 | [Baseline and safety net](./phase-01-baseline-safety-net.md) | P1 | none | completed |
 | 2 | [Rust shared primitives in `kelpie-proto`](./phase-02-rust-shared-primitives.md) | P1 | 1 | pending |
 | 3 | [`src-tauri` error and blocking plumbing](./phase-03-tauri-plumbing.md) | P2 | 2 | pending |
 | 4 | [Frontend shared helpers and `<Modal>`](./phase-04-frontend-helpers-modal.md) | P1 | 1 | pending |

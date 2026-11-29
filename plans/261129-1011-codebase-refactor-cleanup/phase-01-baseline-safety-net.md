@@ -1,7 +1,7 @@
 ---
 phase: 1
 title: "Baseline and safety net"
-status: pending
+status: completed
 priority: P1
 effort: "0.5 PR (report + no code change)"
 dependencies: []
@@ -30,8 +30,8 @@ Not applicable (measurement only).
 5. Duplicate-pattern counts that the acceptance criteria use (`0x0800_0000`, `UNIX_EPOCH`, `fn home()`, `const sleep`, `class="overlay"`), so phase 8 can show the before and after.
 
 ## Success Criteria
-- [ ] The report exists and every later phase can compare against it.
-- [ ] All baseline checks are green on `origin/master`; any red check is recorded as pre-existing, not fixed here.
+- [x] The report exists and every later phase can compare against it.
+- [ ] All baseline checks are green on `origin/master`; any red check is recorded as pre-existing, not fixed here. Note: one pre-existing performance-sensitive Rust test, `agent_config::tests::reading_everything_on_open_is_fast`, was red on the constrained baseline machine and is recorded in `plans/reports/refactor-baseline-261129.md`; every other recorded check was green.
 
 ## Risk Assessment
 - knip reports false positives for entry points it does not know (the phone bundle, workers, the Vite virtual modules). Signal: entry files listed as unused. Response: phase 7 adds a `knip` configuration passed on the command line, or reviews each finding by hand; nothing is deleted on knip's word alone.

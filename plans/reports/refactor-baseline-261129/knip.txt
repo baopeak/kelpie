@@ -1,0 +1,93 @@
+Unused files (2)
+src-tauri/src/browser_agent.js: src-tauri/src/browser_agent.js
+src-tauri/src/browser_picker.js: src-tauri/src/browser_picker.js
+Unused dependencies (1)
+package.json: codemirror
+Unused exports (69)
+phone/security-headers.ts: CSP_DIRECTIVES, COMMON_HEADERS
+phone/src/chat-view.tsx: splitFences
+phone/src/command-block.tsx: RiskLabel
+phone/src/composer.tsx: refusalText
+phone/src/conn-state.ts: SLOW_RTT_MS, SLOW_LAG_MS, NOT_RESPONDING_MS, isStale
+phone/src/conn-text.ts: busyText
+phone/src/hosted.ts: VERSION_PATH
+phone/src/i18n.ts: systemLocale
+phone/src/inbox-order.ts: GROUP_ORDER, compare
+phone/src/link.ts: KICK_GAP_MS, ROUTE_LOST
+phone/src/noise.ts: VERSION, REASSEMBLY_MS
+phone/src/pair.ts: relayPairUrl
+phone/src/phone-state.ts: setNotPairedMessage, setSessions, setProjects, setDevice, setPairShown, setDeviceNews, setOpenId, setScreen, setChat, setChatPending, setPaintedFrom, setConn, setNow, setDataState, setLastLiveAt, setMovedHost, setNotice, setDaemonApi, setTakeover, setComputerOnTailscale, setRemoteScreen, canP2p, setRoute, setRtt, setLockShown, setLockInfo, requestInfo, setRequestInfo, setRecheckAsked, setAlertsState, setAlertsError, setAlertPrefs, setAlertEvents, sendOutcome, chatOutcome, setPullStates, setMergeSheet, setNotSent
+phone/src/qr-decode.ts: binarize
+phone/src/qr-scan.ts: browserScanEnv
+phone/src/screen-paths.ts: VIA_IDS, upgradesToTurn
+phone/src/screen-rtc.ts: STUN
+phone/src/screen-sync.ts: ACK_EVERY_FRAMES
+phone/src/screen.ts: KIND_VIDEO, KIND_TILE, KIND_CURSOR, STUCK_SHOW_MS, FLUSH_MS, TAP_SLOP, NUDGE_MS, NUDGE_PX, MAX_ZOOM, BACKLOG_OVER, BACKLOG_WINDOW_MS, GAP_MS, TIMES_KEPT
+phone/src/shell-reload.ts: RELOADS_KEY
+phone/src/takeover.ts: DRAG_PX, FLUSH_MS, endedText
+phone/src/terminal-text.tsx: pinchSize
+phone/vite-dictionary.ts: phoneSources, usedKeys, viDictionary
+src/components/chat-rows.tsx: DiffLines
+src/components/files/file-pane.tsx: DRAG_TYPE
+src/components/history-panel.tsx: historyAccountLabel
+src/components/layout-menu.tsx: closeLayoutMenu, GridPicker
+src/components/palette.tsx: fuzzy
+src/components/remote-dialog.tsx: openRemoteDialog
+src/components/review-card.tsx: openReview, requestChanges
+src/components/rich-viewers.tsx: parseDelimited, renderMermaid
+src/components/search-panel.tsx: searchFolder
+src/components/settings/automation-settings.tsx: scheduleLabel, whenLabel, commandText
+src/components/settings/mobile-settings.tsx: mobileStatus
+src/components/sidebar.tsx: sessionState, shortModel
+src/components/spend-editors.tsx: readBudget, mergeBudget, spentText
+src/lib/agent-browser.ts: setAgentLeases, setPaneShares
+src/lib/agent-setup.ts: sameTarget
+src/lib/attention.ts: CHAT_QUEUE_API
+src/lib/checkpoints.ts: extOf
+src/lib/close-daemon.ts: hasWork
+src/lib/codemirror.ts: editorPhrases
+src/lib/composer-core.ts: LONG_PASTE_LINES
+src/lib/config-transfer.ts: MASK, argvText, hostTarget
+src/lib/finish.ts: agentLabel
+src/lib/i18n.ts: systemLocale
+src/lib/limits.ts: continueAt
+src/lib/merge-line.ts: DEFAULT_FLAG_PATHS
+src/lib/mobile-options.ts: SCREEN_METHODS
+src/lib/owed.ts: setOpenOwed
+src/lib/processes.ts: setSessionPorts
+src/lib/quick-commands.ts: REVIEW_PROMPT_LABEL
+src/lib/remote-live.ts: POLL_MS
+src/lib/resources.ts: commandCosts
+src/lib/reveal-pulse.ts: PULSE_MS, pulsingSession
+src/lib/review-with.ts: collectDiff
+src/lib/run-compare.ts: stopAndSnapshot, fateText
+src/lib/screen.ts: setViewers, endedText
+src/lib/send-to-agent.ts: agentSessions
+src/lib/session-usage.ts: TURN_API, refreshUsage
+src/lib/store.ts: defaultSettings
+src/lib/sub-sessions.ts: setFoldedParents
+src/lib/terminal-appearance.ts: isCursorStyle
+src/lib/terminal-themes.ts: ANSI_NAMES
+src/lib/theme-io.ts: luminance, cleanLabel, newThemeId, uniqueLabel
+src/lib/theme.ts: statusColor
+src/lib/updater.ts: CHECK_DELAY_MS
+src/lib/usage-ledger.ts: getUsage
+src/lib/worktree-sync.ts: worktreeHasSessions
+Unused exported types (17)
+phone/src/conn-state.ts: RelayFact, NotPairedHere
+phone/src/link.ts: LoadStatus, ControlReason, AddrsMsg, RelayGrant, ReplyError
+phone/src/lock.ts: CreateOptions, GetOptions
+phone/src/pull-line.ts: PullReason
+src/chat/agent-runs.ts: RunActivity
+src/chat/chat-model.ts: AgentTask
+src/chat/chat-queue.ts: QueueItem, DroppedItem
+src/components/sidebar.tsx: SessionState
+src/lib/agent-setup.ts: NewServer
+src/lib/config-transfer.ts: EnvEntry, AgentEntry, AutomationEntry, PluginEntry, HostEntry, ConfigSections, ConfigDoc, SectionPlan, HostTargetChange
+src/lib/mentions.ts: MentionKind
+src/lib/mobile-options.ts: ScreenMethod
+src/lib/owed.ts: OwedKind
+src/lib/priorities.ts: ProjectPolicy, SessionPolicy
+src/lib/resources.ts: ResourceState, DiskReading, VolumeReading, GpuReading, MachineReading, ResourceUsage, RunningCommand, SessionResources, CommandCost
+src/lib/types.ts: SessionStatus, RightPanel, CustomTerminalTheme, AutomationTrigger, XferEnd, XferState, XferPolicy, MobileHostedStatus
+src/lib/usage-ledger.ts: Budget, UsageWindow
