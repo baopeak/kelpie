@@ -1,6 +1,6 @@
 import type { Accessor, Setter } from "solid-js";
 import type { SetStoreFunction } from "solid-js/store";
-import type { AppState, BranchInfo, Project, SessionInfo, WorkspaceMeta } from "../types";
+import type { AppState, BranchInfo, Project, SessionInfo, WorkspaceMeta, Workspace, Tab } from "../types";
 import type { SettingsSection } from "../settings-catalog";
 
 export interface Toast {
@@ -20,6 +20,8 @@ export interface StoreDeps {
   update: (fn: (s: AppState) => void) => void;
   notify: (text: string, action?: Toast["action"], ms?: number) => void;
   sessionLabel: (s: SessionInfo) => string;
+  workspace: (projectId: string) => Workspace;
+  activeTab: (projectId: string) => Tab | undefined;
   [key: string]: any;
 }
 
