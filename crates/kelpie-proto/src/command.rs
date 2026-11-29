@@ -46,7 +46,7 @@ pub fn which(program: &str) -> Option<PathBuf> {
 /// PATHEXT extensions.
 pub fn which_in(program: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
     let path = Path::new(program);
-    if path.components().count() > 1 {
+    if path.is_absolute() || program.contains(['/', '\\']) {
         return path.exists().then(|| path.to_path_buf());
     }
     let has_ext = path.extension().is_some();
@@ -55,11 +55,11 @@ pub fn which_in(program: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
         if has_ext {
             // The exact name comes first; an extension in the name does not stop completion.
             exts.push(String::new());
-        } else if let Some(pathext) = std::env::var_os("PATHEXT") {
-            exts = pathext.to_string_lossy().split(';').filter(|e| !e.is_empty()).map(|e| e.to_ascii_lowercase()).collect();
         }
-        if exts.is_empty() {
-            exts = [".com", ".exe", ".bat", ".cmd"].into_iter().map(str::to_string).collect();
+        if let Some(pathext) = std::env::var_os("PATHEXT") {
+            exts.extend(pathext.to_string_lossy().split(';').filter(|e| !e.is_empty()).map(|e| e.to_ascii_lowercase()));
+        } else {
+            exts.extend([".com", ".exe", ".bat", ".cmd"].into_iter().map(str::to_string));
         }
     } else {
         exts.push(String::new());

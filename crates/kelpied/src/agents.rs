@@ -818,35 +818,7 @@ fn npm_shim_script(text: &str) -> Option<&str> {
 /// PATH lookup honouring PATHEXT on Windows (extension-less files are skipped there because
 /// npm/bun also drop POSIX shell scripts next to the real shims).
 pub fn which(program: &str) -> Option<PathBuf> {
-    let candidate = Path::new(program);
-    if candidate.is_absolute() || program.contains(['/', '\\']) {
-        return candidate.exists().then(|| candidate.to_path_buf());
-    }
-    let path = std::env::var_os("PATH")?;
-    let exts: Vec<String> = if cfg!(windows) {
-        let has_ext = candidate.extension().is_some();
-        let mut list: Vec<String> = std::env::var("PATHEXT")
-            .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into())
-            .split(';')
-            .filter(|e| !e.is_empty())
-            .map(|e| e.to_ascii_lowercase())
-            .collect();
-        if has_ext {
-            list.insert(0, String::new());
-        }
-        list
-    } else {
-        vec![String::new()]
-    };
-    for dir in std::env::split_paths(&path) {
-        for ext in &exts {
-            let full = dir.join(format!("{program}{ext}"));
-            if full.is_file() {
-                return Some(full);
-            }
-        }
-    }
-    None
+    kelpie_proto::command::which(program)
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 //! "Open in …" for a project folder: the code editors installed on this machine.
 
-use kelpie_proto::command::NoWindow as _;
+use kelpie_proto::command::{which, NoWindow as _};
 use std::path::PathBuf;
 
 use serde::Serialize;
@@ -24,18 +24,6 @@ const EDITORS: &[Editor] = &[
     Editor { id: "sublime", label: "Sublime Text", cli: "subl", mac_app: "Sublime Text" },
     Editor { id: "idea", label: "IntelliJ IDEA", cli: "idea", mac_app: "IntelliJ IDEA" },
 ];
-
-/// PATH lookup honouring PATHEXT (`code` is `code.cmd` on Windows).
-fn which(program: &str) -> Option<PathBuf> {
-    let exts: Vec<String> = if cfg!(windows) {
-        std::env::var("PATHEXT").unwrap_or_else(|_| ".EXE;.CMD;.BAT".into()).split(';').map(|e| e.to_ascii_lowercase()).collect()
-    } else {
-        vec![String::new()]
-    };
-    std::env::split_paths(&std::env::var_os("PATH")?).find_map(|dir| {
-        exts.iter().map(|e| dir.join(format!("{program}{e}"))).find(|p| p.is_file())
-    })
-}
 
 fn mac_app_path(app: &str) -> Option<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
@@ -104,4 +92,20 @@ pub fn editor_open(editor: String, path: String) -> CmdResult<()> {
     cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     cmd.no_window();
     cmd.spawn().map(|_| ()).map_err(|err| format!("could not start {}: {err}", e.label))
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn code_cmd_is_found_by_the_canonical_lookup() {
+        let dir = std::env::temp_dir().join(format!("kelpie-editor-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let cmd = dir.join("code.cmd");
+        std::fs::write(&cmd, "x").unwrap();
+        assert_eq!(kelpie_proto::command::which_in("code", &[dir.clone()]), Some(cmd));
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
