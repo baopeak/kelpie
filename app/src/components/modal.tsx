@@ -4,6 +4,8 @@ import { uid } from "../lib/platform";
 
 const openModals: string[] = [];
 
+type Attrs = JSX.HTMLAttributes<HTMLDivElement> & Record<string, unknown>;
+
 export function Modal(props: {
   /** Classes of the dialog box, added after "modal". */
   class?: string;
@@ -16,10 +18,14 @@ export function Modal(props: {
   backdropCloses?: boolean;
   /** Extra attributes kept by e2e selectors, such as data-close-dialog. */
   ref?: (el: HTMLDivElement) => void;
+  /** Close on Escape (default true). */
+  escapeCloses?: boolean;
+  /** Complete classes of the dialog box when it is not a "modal". */
+  boxClass?: string;
   /** Extra attributes of the overlay element. */
-  overlay?: JSX.HTMLAttributes<HTMLDivElement>;
+  overlay?: Attrs;
   /** Extra attributes of the dialog box. */
-  box?: JSX.HTMLAttributes<HTMLDivElement>;
+  box?: Attrs;
   children: JSX.Element;
 }): JSX.Element {
   const key = uid();
@@ -31,7 +37,7 @@ export function Modal(props: {
     openModals.push(key);
     setCovering(key, true);
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && openModals[openModals.length - 1] === key) close();
+      if (e.key === "Escape" && (props.escapeCloses ?? true) && openModals[openModals.length - 1] === key) close();
     };
     document.addEventListener("keydown", onKey);
     onCleanup(() => {
@@ -49,7 +55,7 @@ export function Modal(props: {
         if (e.target === e.currentTarget && (props.backdropCloses ?? true)) close();
       }}
     >
-      <div {...props.box} class={`modal ${props.class ?? ""}`} ref={props.ref}>
+      <div {...props.box} class={props.boxClass ?? ["modal", props.class].filter(Boolean).join(" ")} ref={props.ref}>
         {props.children}
       </div>
     </div>

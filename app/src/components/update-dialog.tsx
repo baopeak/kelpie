@@ -7,6 +7,7 @@ import { daemon } from "../lib/ipc";
 import { isWindows } from "../lib/platform";
 import { available, daemonSurvivesUpdate, installUpdate, installWhenIdle, progress, setStopsDaemon, skipUpdate, whenIdle } from "../lib/updater";
 import { activeCount, heldText, updateMayInstall } from "../lib/transfers";
+import { Modal } from "./modal";
 
 export default function UpdateDialog() {
   const [error, setError] = createSignal<string | null>(null);
@@ -36,8 +37,7 @@ export default function UpdateDialog() {
     return p?.downloaded && p.total ? Math.round((p.downloaded / p.total) * 100) : null;
   };
   return (
-    <div class="overlay" onPointerDown={(e) => e.target === e.currentTarget && !busy() && close()}>
-      <div class="modal update-dialog" onKeyDown={(e) => e.key === "Escape" && !busy() && close()}>
+    <Modal class="update-dialog" onClose={close} canClose={() => !busy()}>
         {/* Fills with the download once its size is known; sweeps while preparing. */}
         <LoadBar when={busy()} value={percent() != null ? percent()! / 100 : null} label={t("Preparing the update…")} />
         <Show when={available()} fallback={<p>{t("Kelpie is up to date")}</p>}>
@@ -69,7 +69,6 @@ export default function UpdateDialog() {
             </>
           )}
         </Show>
-      </div>
-    </div>
+    </Modal>
   );
 }
