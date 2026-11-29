@@ -3,6 +3,7 @@
 import { batch, createSignal } from "solid-js";
 import { createStore, produce, type SetStoreFunction } from "solid-js/store";
 import { t } from "../lib/i18n";
+import { basename as fileName } from "../lib/platform";
 import { type AgentRun, stopRunning } from "./agent-runs";
 import { type QueueView } from "./chat-queue";
 import type { AnswerOutcome, ChatTransport } from "./transport";
@@ -84,8 +85,6 @@ export interface UserImage {
   path?: string;
   data?: string;
 }
-
-const fileName = (path: string) => path.split(/[\\/]/).pop() || path;
 
 /** A message's text where only text will do (a queue chip, a note of what was not sent), the names of its pictures under it. */
 export function withImageNames(text: string, images?: ChatImage[]): string {
