@@ -162,8 +162,6 @@ const ADVANCED = ["mobile-lan", "mobile-network", "mobile-tls", "mobile-screen",
 /** The pairing guide's two steps, for the page phones install from: the app the relay hosts, or this computer's Tailscale origin. */
 type Guide = { via: "hosted" | "tailscale"; step: 1 | 2 };
 
-const errText = (e: unknown) => String(e).replace(/^Error: /, "");
-
 /** Said by the choice and by the question before it: what approving from Telegram gives up. */
 const telegramWarning = () =>
   t("Telegram can read these messages: a bot chat is not end-to-end encrypted. A tap in Telegram asks for no Face ID, and anyone who has this Telegram account can approve. Only requests Kelpie labels low risk get buttons, each for one time and five minutes.");
@@ -278,7 +276,7 @@ export function MobileSettings() {
     try {
       await fn();
     } catch (e) {
-      setError(errText(e));
+      setError(errorText(e));
     } finally {
       setBusy(false);
       await refetch();
@@ -458,7 +456,7 @@ export function MobileSettings() {
     await run(() => daemon("mobile.revoke_all"));
   };
   const [audit, setAudit] = createSignal<MobileAudit | null>(null);
-  const loadAudit = () => daemon<MobileAudit>("mobile.audit", { limit: 100 }).then(setAudit).catch((e) => setError(errText(e)));
+  const loadAudit = () => daemon<MobileAudit>("mobile.audit", { limit: 100 }).then(setAudit).catch((e) => setError(errorText(e)));
   const s = () => status();
   // "Could not be saved" holds only until it could be: that is the daemon's to say, and it says so in its status.
   const shownError = () => (error()?.includes("could not be saved") ? s()?.error : error() ?? s()?.error);

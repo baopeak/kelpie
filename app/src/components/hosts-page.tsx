@@ -54,9 +54,6 @@ export function openHosts(which: Tab = "hosts", hostId?: string, opts: { trust?:
   store.setOverlay("hosts");
 }
 
-const errText = (e: unknown) => errorText(String(e));
-
-
 export function HostsPage() {
   let el!: HTMLDivElement;
   const onKey = (e: KeyboardEvent) => {
@@ -123,7 +120,7 @@ function HostsTab() {
       await saveVault({ ...vault(), hosts: [...vault().hosts, ...found] });
       store.notify(found.length === 1 ? t("Imported {n} host", { n: 1 }) : t("Imported {n} hosts", { n: found.length }));
     } catch (e) {
-      setError(errText(e));
+      setError(errorText(e));
     }
   };
   const runPicked = async () => {
@@ -146,7 +143,7 @@ function HostsTab() {
           <button class="btn primary" data-action="new-host" onClick={() => setEditing(newHost())}><Icon name="plus" size={13} /> {t("New host")}</button>
           <button class="btn" title={t("Add the hosts of your SSH config")} onClick={() => void importConfig()}>{t("Import")}</button>
           <span style={{ flex: 1 }} />
-          <button class="icon-btn" data-action="refresh-hosts" title={t("Refresh")} onClick={() => { setError(null); void loadVault().catch((e) => setError(errText(e))); }}><Icon name="refresh" size={14} /></button>
+          <button class="icon-btn" data-action="refresh-hosts" title={t("Refresh")} onClick={() => { setError(null); void loadVault().catch((e) => setError(errorText(e))); }}><Icon name="refresh" size={14} /></button>
         </div>
         <Show when={error()}><div class="form-note error">{error()}</div></Show>
         <Show when={typed()}>
@@ -254,7 +251,7 @@ function HostDetail(props: { host: SshHost; onEdit: () => void }) {
       await fn();
     } catch (e) {
       if (isHostKeyError(e)) setTrust(true);
-      else setError(errText(e));
+      else setError(errorText(e));
     } finally {
       setBusy(null);
     }
@@ -275,7 +272,7 @@ function HostDetail(props: { host: SshHost; onEdit: () => void }) {
   });
   const remove = async () => {
     if (!(await confirmDialog(t("Remove the host {name}? Its saved password and port forwards are removed too.", { name: h().label })))) return;
-    await removeHost(h().id).catch((e) => setError(errText(e)));
+    await removeHost(h().id).catch((e) => setError(errorText(e)));
     setSelected(null);
   };
   const agents = () => (check()?.agents ?? []).map((bin) => bin);
@@ -395,7 +392,7 @@ function HostProjects(props: { host: SshHost }) {
 
 /** Fingerprints of a host ssh does not know (or whose key changed), to compare and trust. */
 function TrustPanel(props: { alias: string; onDone: (trusted: boolean) => void }) {
-  const [keys] = createResource(() => props.alias, (a) => hostKeys(a).catch((e) => ({ error: errText(e) }) as unknown as HostKeys & { error: string }));
+  const [keys] = createResource(() => props.alias, (a) => hostKeys(a).catch((e) => ({ error: errorText(e) }) as unknown as HostKeys & { error: string }));
   const [error, setError] = createSignal<string | null>(null);
   const k = () => keys() as (HostKeys & { error?: string }) | undefined;
   const accept = async () => {
@@ -409,7 +406,7 @@ function TrustPanel(props: { alias: string; onDone: (trusted: boolean) => void }
       await trustHost(r.keys.map((x) => x.line));
       props.onDone(true);
     } catch (e) {
-      setError(errText(e));
+      setError(errorText(e));
     }
   };
   return (
@@ -463,7 +460,7 @@ function HostEditor(props: { host: SshHost; onDone: (id?: string) => void }) {
       if (h().auth !== "password" && props.host.auth === "password") await setSecret("password", saved.id, "");
       return saved.id;
     } catch (e) {
-      setError(errText(e));
+      setError(errorText(e));
     }
   };
   const browseKey = async () => {
@@ -483,7 +480,7 @@ function HostEditor(props: { host: SshHost; onDone: (id?: string) => void }) {
       await connectHost(saved, "shell", { projectId: openInHere() ? localProject()?.id : undefined });
       store.setOverlay(null);
     } catch (e) {
-      if (!isHostKeyError(e)) return setError(errText(e));
+      if (!isHostKeyError(e)) return setError(errorText(e));
       props.onDone(saved.id);
       openHosts("hosts", saved.id, { trust: true });
     } finally {
@@ -655,7 +652,7 @@ function ForwardRow(props: { f: SshForward; onEdit?: () => void }) {
       if (st()?.running) await forwardStop(props.f.id);
       else await forwardStart(props.f.id);
     } catch (e) {
-      setError(errText(e));
+      setError(errorText(e));
     } finally {
       setBusy(false);
       void refreshStates();
@@ -692,11 +689,11 @@ function ForwardEditor(props: { f: SshForward; onDone: () => void }) {
       await saveForward(f());
       props.onDone();
     } catch (e) {
-      setError(errText(e));
+      setError(errorText(e));
     }
   };
   const del = async () => {
-    await removeForward(f().id).catch((e) => setError(errText(e)));
+    await removeForward(f().id).catch((e) => setError(errorText(e)));
     props.onDone();
   };
   return (
@@ -792,7 +789,7 @@ function KeysTab() {
       void refetch();
       void refetchAgent();
     } catch (e) {
-      setError(errText(e));
+      setError(errorText(e));
     }
   };
   const doImport = async () => {
@@ -876,7 +873,7 @@ function KnownHostsTab() {
     try {
       await removeKnownHosts([k]);
     } catch (e) {
-      setError(errText(e));
+      setError(errorText(e));
     }
     void refetch();
   };
