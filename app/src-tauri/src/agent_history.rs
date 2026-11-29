@@ -16,7 +16,6 @@ use tauri::{AppHandle, Emitter};
 
 use crate::fs_ops::{err, home, CmdResult};
 
-
 pub(crate) fn claude_dir() -> PathBuf {
     std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).unwrap_or_else(|| home().join(".claude"))
 }

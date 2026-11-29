@@ -11,7 +11,6 @@ use crate::fs_ops::{err, CmdResult};
 
 const KEEP_PER_FILE: usize = 20;
 
-
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct BackupInfo {
     pub id: String,

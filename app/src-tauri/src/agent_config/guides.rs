@@ -12,7 +12,6 @@ use super::formats::{json_at, json_read, json_set};
 use super::mcp::{warn, Warn};
 use super::{confine, read_opt, same_file, Change, Ctx, FileKind, Scope};
 
-
 const IMPORT: &str = "@AGENTS.md";
 const MAX_ITEMS: usize = 600;
 const MAX_PER_SOURCE: usize = 200;

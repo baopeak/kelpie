@@ -8,10 +8,9 @@ use std::str::FromStr;
 use jsonc_parser::cst::{CstInputValue, CstNode, CstObject, CstRootNode};
 use jsonc_parser::ParseOptions;
 use serde_json::Value;
-
-use crate::fs_ops::CmdResult;
 use toml_edit::{DocumentMut, Item, Table};
 
+use crate::fs_ops::CmdResult;
 
 const BOM: char = '\u{feff}';
 

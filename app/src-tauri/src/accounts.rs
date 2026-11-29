@@ -15,7 +15,6 @@ use crate::fs_ops::{err, home, CmdResult};
 /// Marks a folder Kelpie created, so removal never touches anything else.
 const MARKER: &str = ".kelpie-account";
 
-
 fn valid_agent(agent: &str) -> CmdResult<()> {
     if matches!(agent, "claude" | "codex") { Ok(()) } else { Err(format!("accounts are not supported for {agent}")) }
 }

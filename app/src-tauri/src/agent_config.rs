@@ -21,14 +21,12 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-
 use sha2::{Digest, Sha256};
 
 use crate::fs_ops::{err, CmdResult};
 use formats::{json_array_member, json_at, json_check, json_is_strict, json_read, json_read_keys, json_remove, json_set, toml_check, toml_remove_server, toml_servers, toml_set_server, toml_set_server_key};
 use guides::{GeminiMode, Instructions, SkillItem};
 use mcp::{decode, encode, for_destination, warn, Kind, McpServer, Transport, Warn};
-
 
 /// Largest config file read or written.
 const MAX_FILE_BYTES: u64 = 32 << 20;
