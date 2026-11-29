@@ -17,7 +17,7 @@ export function Modal(props: {
   canClose?: () => boolean;
   /** Close on a click on the backdrop (default true). */
   backdropCloses?: boolean;
-  /** Extra attributes kept by e2e selectors, such as data-close-dialog. */
+  /** Ref of the dialog box. */
   ref?: (el: HTMLDivElement) => void;
   /** Close on Escape (default true). */
   escapeCloses?: boolean;
