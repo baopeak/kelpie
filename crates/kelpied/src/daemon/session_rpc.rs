@@ -108,3 +108,321 @@ impl Daemon {
         })
     }
 }
+
+impl Daemon {
+    pub fn create(&self, params: Value) -> Result<SessionInfo> {
+        self.create_inner(params, None)
+    }
+
+    /// `create`, for a session the phone `device` (named `name`) started from the launch catalogue (`mobile`'s `new_session`). The audit log
+    /// gets `summary` of the new session's id (`session_new`), and only then the app hears `mobile.session_started` and says which phone
+    /// started what: an app that heard it has already seen its audit line go by, and does not show it again when it reads back the starts it
+    /// missed while closed. Phones see the new session in their list, as any other.
+    pub fn create_for_phone(&self, params: Value, device: &str, name: &str, summary: impl FnOnce(&str) -> String) -> Result<SessionInfo> {
+        let info = self.create_inner(params, None)?;
+        self.mobile.audit(device, "session_new", &summary(&info.spec.id));
+        self.broadcast("mobile.session_started", json!({"id": info.spec.id, "device": device, "name": name, "kind": info.spec.kind, "project_id": info.spec.project_id}));
+        Ok(info)
+    }
+
+    /// `create`, for a session a program opened with `sub.spawn`: `lineage` is its parent's id and its own depth.
+    /// Only the daemon sets it; `session.create` has no such parameter.
+    pub(super) fn create_inner(&self, params: Value, lineage: Option<(String, u8)>) -> Result<SessionInfo> {
+        let p: CreateParams = serde_json::from_value(params).context("session.create params")?;
+        let model = model_from_args(&p.args);
+        // What the replaced session was among the sub-sessions: the daemon's own lineage for a spawn wins, and an id it does not
+        // know carries nothing.
+        let replaced = p.lineage_from.as_deref().filter(|_| lineage.is_none()).and_then(|id| self.by_id(id)).map(|e| e.spec());
+        let place = place_among_subs(lineage, replaced.as_ref());
+        let mut spec = SessionSpec {
+            id: p.id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+            project_id: p.project_id,
+            name: p.name,
+            kind: p.kind,
+            cwd: p.cwd,
+            args: p.args,
+            env: p.env,
+            model,
+            agent_session_id: p.agent_session_id,
+            created_at: now_millis(),
+            remote: p.remote,
+            restricted: p.restricted,
+            parent: place.0,
+            depth: place.1,
+            report: place.2,
+            switching: false,
+        };
+        if self.by_id(&spec.id).is_some() {
+            bail!("session id {} already exists", spec.id);
+        }
+        // A closed parent's id stays on its children as history: a new session must not take it over (it would
+        // be taken for that parent by `sub.close` and receive its children's reports).
+        if self.sessions.read().values().any(|e| e.spec().parent.as_deref() == Some(spec.id.as_str())) {
+            bail!("session id {} belongs to the history of a sub-session", spec.id);
+        }
+        let handle = self.next_handle.fetch_add(1, Ordering::Relaxed);
+        let entry = if let Some(argv) = p.chat_argv {
+            anyhow::ensure!(!argv.is_empty(), "chat_argv is empty");
+            let argv = if spec.kind == "claude" && spec.remote.is_none() { agents::claude_chat_argv(argv, &spec.env) } else { argv };
+            // A chat switched to bypass is started again with the flag in this command line, not in `args`.
+            let yolo = agents::preset_for(&spec.kind).map_or(&[][..], |p| p.yolo);
+            let (skips, bypass) = crate::subs::launch_permissions(&spec.kind, yolo, &argv);
+            // Kelpie's tools, while sub-sessions or browser control are allowed. The permission check above looks at the command line as
+            // the app sent it: what is added here is not a permission.
+            let tools = self.agent_tools_on() && spec.remote.is_none();
+            let argv = if tools { agents::chat_with_sub_tools(argv, &self.exe, &self.data_dir)? } else { argv };
+            let env = if tools { vec![("KELPIE_CLI".to_string(), self.exe.to_string_lossy().into_owned())] } else { Vec::new() };
+            let spec_id = spec.id.clone();
+            let chat = ChatSession::new(handle, spec);
+            chat.set_launch_permissions(skips, bypass);
+            // An ACP agent is told about Kelpie's tools in the conversation it opens: the daemon adds the server to that call.
+            if tools {
+                let token = crate::auth::session_token(&spec_id);
+                let key = kelpie_proto::endpoint_key(&kelpie_proto::endpoint());
+                chat.set_acp_mcp(Some(agents::acp_mcp_server(&self.exe, &spec_id, &token, &key, &agents::daemon_location_env())));
+            }
+            chat.spawn(&agents::platform_argv(argv)?, &env)?;
+            Entry::Chat(chat)
+        } else {
+            let fresh = Self::preset_conversation(&mut spec);
+            let resume = match spec.agent_session_id.as_deref() {
+                Some(id) if fresh => Resume::New(id),
+                Some(_) => Self::resume_for(&spec),
+                None => Resume::None,
+            };
+            let launch = Self::launch_for(&spec, resume, p.prompt.as_deref(), &self.exe, &self.data_dir, self.agent_tools_on())?;
+            let session = Session::new(handle, spec, p.cols, p.rows);
+            session.spawn(&launch)?;
+            Entry::Term(session)
+        };
+        let info = entry.info();
+        self.sessions.write().insert(handle, entry);
+        if let Some(old) = &replaced {
+            self.hand_over_lineage(&old.id, &info);
+        }
+        self.meta_dirty.store(true, Ordering::Relaxed);
+        self.notifier.seed(&info);
+        self.broadcast("session.updated", serde_json::to_value(&info)?);
+        self.checkpoint_baseline(&info.spec, "spawn");
+        Ok(info)
+    }
+
+    /// Session `new` replaces `old` (the same conversation, in the other view): its sub-sessions now belong to `new`, its mail and
+    /// its "allow for this session" follow, and `old` is no longer anybody's sub-session (its own end must not be reported to its
+    /// parent, nor count as a sub-session's end). The next tick tells the apps about the children's new parent.
+    pub(super) fn hand_over_lineage(&self, old: &str, new_info: &SessionInfo) {
+        let new = new_info.spec.id.as_str();
+        let entries: Vec<Entry> = self.sessions.read().values().cloned().collect();
+        let mut was: Option<(u32, Option<String>)> = None;
+        for entry in entries {
+            let (lock, handle) = match &entry {
+                Entry::Term(s) => (&s.spec, s.handle),
+                Entry::Chat(c) => (&c.spec, c.handle),
+            };
+            let mut spec = lock.lock();
+            if spec.id == old {
+                was = Some((handle, spec.parent.take()));
+                spec.depth = 0;
+                spec.report = None;
+                spec.switching = false;
+            } else if spec.parent.as_deref() == Some(old) && spec.id != new {
+                spec.parent = Some(new.to_string());
+            }
+        }
+        // Runs the old session made go on with the new one as their creator (their gate looks the creator up).
+        let moved: Vec<String> = {
+            let mut runs = self.runs.lock();
+            runs.list.iter_mut().filter(|r| r.creator.as_deref() == Some(old)).map(|r| {
+                r.creator = Some(new.to_string());
+                r.id.clone()
+            }).collect()
+        };
+        self.runs_changed(&moved);
+        self.subs.transfer(old, new);
+        self.subs.end_handover(old);
+        // The parent is told once, and in words: its handle for this child is the old one, which is closed now.
+        if let Some((old_handle, Some(parent))) = was {
+            if let Some(parent) = self.by_id(&parent) {
+                let view = if new_info.chat { "chat view" } else { "terminal" };
+                let text = format!("continues in the {view} as #{} (the same conversation); #{old_handle} is closed. Use #{} or its name from now on.", new_info.handle, new_info.handle);
+                let mail = crate::subs::NewMail { from_id: new.to_string(), from_label: self.session_tag(new_info), kind: crate::subs::MailKind::Report, status: Some("continues".into()), text };
+                if let Err(e) = self.subs.mail.lock().add(&parent.spec().id, mail, Instant::now(), now_millis(), false) {
+                    tracing::debug!("hand-over note not queued: {e}");
+                }
+            }
+        }
+        self.meta_dirty.store(true, Ordering::Relaxed);
+    }
+
+    pub fn restart(&self, handle: u32) -> Result<SessionInfo> {
+        let Entry::Term(session) = self.entry(handle)? else { bail!("chat sessions cannot be restarted") };
+        anyhow::ensure!(!session.is_alive(), "session is still running");
+        // A local session from before ids were preset, whose conversation the app could not
+        // find either, starts a new one with a known id. One over SSH keeps resuming the
+        // folder's latest conversation, which is the one it had.
+        let spec = {
+            let mut spec = session.spec.lock();
+            if spec.remote.is_none() && Self::preset_conversation(&mut spec) {
+                self.meta_dirty.store(true, Ordering::Relaxed);
+            }
+            spec.clone()
+        };
+        let launch = Self::launch_for(&spec, Self::resume_for(&spec), None, &self.exe, &self.data_dir, self.agent_tools_on())?;
+        self.drop_timer(&spec.id, "restarted");
+        // The program starts below the old output, which stays readable above it. A resumed agent
+        // redraws only the latest part of its conversation (Claude Code shows about a screenful),
+        // so clearing the scrollback here would lose everything said before the restart.
+        if matches!(spec.kind.as_str(), "shell" | "custom") {
+            session.ingest(b"\x1b[0m\r\n\x1b[2m--- restarted ---\x1b[0m\r\n");
+        } else {
+            session.ingest(b"\x1b[0m\r\n\x1b[2m--- resumed ---\x1b[0m\r\n");
+        }
+        session.spawn(&launch)?;
+        self.checkpoint_baseline(&spec, "restart");
+        Ok(session.info())
+    }
+
+    pub fn close(&self, handle: u32) -> Result<()> {
+        let entry = self.sessions.write().remove(&handle).ok_or_else(|| anyhow!("no session {handle}"))?;
+        self.notifier.forget(handle);
+        self.record_sub_close(&entry);
+        // Its mail, grants and the requests it was waiting on go; its children stay (they keep `parent` as history).
+        for request in self.subs.forget(&entry.spec().id) {
+            self.broadcast("sub.request_done", json!({"id": request, "decision": "cancelled"}));
+        }
+        self.drop_timer(&entry.spec().id, "exited");
+        entry.kill();
+        self.store.remove_snapshot(&entry.spec().id);
+        // Waits for a snapshot of its repository that is running: not on this request's worker.
+        let (checkpoints, id, now) = (self.checkpoints.clone(), entry.spec().id, now_millis());
+        let _ = std::thread::Builder::new().name("kelpie-checkpoint-drop".into()).spawn(move || checkpoints.close_session(&id, now));
+        // The windows of the programs it started are asked to close; the helper runs on a thread of its own, never on this request's worker.
+        if self.window.has_session(&entry.spec().id) {
+            let (window, id) = (self.window.clone(), entry.spec().id);
+            let _ = std::thread::Builder::new().name("kelpie-window-close".into()).spawn(move || crate::window_agent::end_session(&window, &id));
+        }
+        self.meta_dirty.store(true, Ordering::Relaxed);
+        self.broadcast_event("session.closed", json!({"handle": handle}), Some(&entry.spec().id));
+        Ok(())
+    }
+
+    pub fn update_spec(&self, handle: u32, params: &Value) -> Result<SessionInfo> {
+        let entry = self.entry(handle)?;
+        let spec_lock = match &entry {
+            Entry::Term(s) => &s.spec,
+            Entry::Chat(c) => &c.spec,
+        };
+        {
+            let mut spec = spec_lock.lock();
+            if let Some(name) = params.get("name") {
+                spec.name = name.as_str().map(str::to_string);
+            }
+            if let Some(project) = params.get("project_id") {
+                spec.project_id = project.as_str().map(str::to_string);
+            }
+            if let Some(id) = params.get("agent_session_id") {
+                spec.agent_session_id = id.as_str().map(str::to_string);
+            }
+            // The app is about to stop this session to continue its conversation in the other view (see `SessionSpec::switching`).
+            if let Some(on) = params.get("handover").and_then(Value::as_bool) {
+                spec.switching = on;
+                self.subs.set_handover(&spec.id, on, Instant::now());
+            }
+            if let Some(args) = params.get("args").and_then(Value::as_array) {
+                spec.args = args.iter().filter_map(|a| a.as_str().map(str::to_string)).collect();
+            }
+            if let Some(model) = params.get("model") {
+                spec.model = model.as_str().map(str::to_string);
+            }
+        }
+        self.meta_dirty.store(true, Ordering::Relaxed);
+        // Spec changes are user-visible: broadcast now (via tick, so the 250 ms ticker does not
+        // send the same change a second time).
+        let ticked = match &entry {
+            Entry::Term(s) => s.tick(Instant::now()),
+            Entry::Chat(c) => c.tick(Instant::now()),
+        };
+        if let Some(info) = &ticked {
+            self.observe(info, Instant::now());
+        }
+        if let Some(v) = ticked.and_then(|i| serde_json::to_value(&i).ok()) {
+            self.broadcast("session.updated", v);
+        }
+        Ok(entry.info())
+    }
+
+    /// `kelpied hook` reports from Claude Code / Codex running inside a session.
+    pub fn hook(&self, params: &Value) -> Result<()> {
+        let session_id = param(params, "session_id")?.as_str().unwrap_or_default();
+        let agent = params.get("agent").and_then(Value::as_str).unwrap_or("");
+        let payload = params.get("payload").cloned().unwrap_or(Value::Null);
+        let Some(Entry::Term(session)) = self.by_id(session_id) else { return Ok(()) };
+        // `auth` adds `verified`: true when the caller proved it is this session (its token), false for a
+        // claimed id. Only a proof makes the session strict; a caller with the user's token proves nothing
+        // about the agent. Once strict, unproven reports change nothing, not even the conversation id.
+        let (proven, claimed) = (params.get("verified") == Some(&Value::Bool(true)), params.get("verified") == Some(&Value::Bool(false)));
+        if !session.accepts_report(!claimed, proven) {
+            return Ok(());
+        }
+        let event = payload
+            .get("hook_event_name")
+            .or_else(|| payload.get("type"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        tracing::debug!(session_id, agent, event, keys = ?payload.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>()), "hook");
+        let agent_conv = match agent {
+            "claude" => payload.get("session_id"),
+            "codex" => payload.get("thread-id").or_else(|| payload.get("thread_id")),
+            _ => None,
+        }
+        .and_then(Value::as_str);
+        if let Some(conv) = agent_conv {
+            let mut spec = session.spec.lock();
+            if spec.agent_session_id.as_deref() != Some(conv) {
+                spec.agent_session_id = Some(conv.to_string());
+                self.meta_dirty.store(true, Ordering::Relaxed);
+            }
+        }
+        // Claude's SessionStart carries the model (string or {id, display_name}).
+        let model = payload.get("model").and_then(|m| m.as_str().map(str::to_string).or_else(|| {
+            m.get("display_name").or_else(|| m.get("id")).and_then(Value::as_str).map(str::to_string)
+        }));
+        if let Some(model) = model {
+            let mut spec = session.spec.lock();
+            if spec.model.as_deref() != Some(model.as_str()) {
+                spec.model = Some(model);
+                self.meta_dirty.store(true, Ordering::Relaxed);
+            }
+        }
+        // What a hook says is about to run is what an approval card labels.
+        session.request_hook(event, &payload);
+        self.usage_hook(session_id, &payload);
+        let project = { let spec = session.spec.lock(); spec.project_id.clone().unwrap_or_else(|| spec.cwd.clone()) };
+        self.resource_hook(session_id, agent, event, &payload, &project);
+        if let Some(status) = hook_event_status(agent, event, &payload) {
+            session.set_hook_status(status, hook_event_failed(event));
+            if hook_event_limited(event, &payload) {
+                session.set_limited();
+                if session.info().limited {
+                    let text: Vec<&str> = ["last_assistant_message", "error_details"].iter().filter_map(|k| payload.get(*k).and_then(Value::as_str)).collect();
+                    let (conversation, remote) = {
+                        let spec = session.spec.lock();
+                        (spec.agent_session_id.clone(), spec.remote.is_some())
+                    };
+                    // Another computer's agent prints that computer's clock, which this one cannot read.
+                    let reset_at = if remote { None } else { crate::limit_reset::reset_at_ms(&text.join("\n")) };
+                    self.auto_continue(session_id, session.generation(), conversation, session.turn_seq(), reset_at);
+                }
+            }
+            // The one signal that a sub-session's turn really ended.
+            if matches!((agent, event), ("claude", "Stop" | "StopFailure") | ("codex", "agent-turn-complete")) {
+                self.sub_turn_ended(&Entry::Term(session.clone()), Instant::now());
+            }
+        }
+        // The app reads the conversation's usage when a turn moves on (it debounces).
+        if !event.is_empty() {
+            self.broadcast("session.turn", turn_event(session_id, event, &payload, agent_conv));
+        }
+        Ok(())
+    }
+}
