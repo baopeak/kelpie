@@ -64,3 +64,60 @@ impl Daemon {
         }
     }
 }
+
+impl Daemon {
+    pub(super) fn notify_rpc(self: &Arc<Self>, client: u64, tx: &ClientTx, id: &Value, method: &str, params: Value) -> Result<Option<Value>> {
+        Ok(Some(match method {
+            "notify.get" => self.notifier.describe(params.get("reveal_topic").and_then(Value::as_bool) == Some(true)),
+            "notify.set" => {
+                let config = match params.get("config") {
+                    Some(c) if !c.is_null() => Some(serde_json::from_value(c.clone()).context("notify config")?),
+                    _ => None,
+                };
+                // `end_binding`: the person chose another Telegram mode than approvals, so a code shown for them binds nothing.
+                let ends_binding = params.get("end_binding").and_then(Value::as_bool) == Some(true);
+                self.notifier.update_choosing(config, params.get("secrets").unwrap_or(&Value::Null), ends_binding)?;
+                self.notifier.describe(false)
+            }
+            // The verified app only (`auth::APP_ONLY`), then the person: it lets a Telegram account approve low-risk requests with no Face ID.
+            // Turning it off is `notify.set` with another mode, which anyone of the user's may ask for.
+            "notify.telegram_bind" => {
+                self.after_verifying(client, tx, id, &params, crate::user_presence::Prompt::TelegramApprovals, |me| {
+                    let v = me.notifier.telegram_bind()?;
+                    me.mobile.audit("telegram", "telegram_bind_started", "a code to bind a Telegram account was shown");
+                    Ok(v)
+                })?;
+                return Ok(None);
+            }
+            "notify.rotate_topic" => json!({"topic": self.notifier.rotate_topic()?}),
+            "notify.clear" => {
+                self.notifier.clear()?;
+                self.notifier.describe(false)
+            }
+            // Sends on a thread of its own: a slow server holds no other request.
+            "notify.test" => {
+                let channel = notify::Channel::parse(param(&params, "channel")?.as_str().unwrap_or_default()).ok_or_else(|| anyhow!("unknown channel"))?;
+                let (me, tx, id) = (self.clone(), tx.clone(), id.clone());
+                std::thread::Builder::new().name("kelpie-notify-test".into()).spawn(move || {
+                    let reply = match me.notifier.test(channel) {
+                        Ok(()) => json!({"id": id, "result": true}),
+                        Err(e) => json!({"id": id, "error": {"message": e}}),
+                    };
+                    let _ = tx.send(json_out(&reply));
+                })?;
+                return Ok(None);
+            }
+            // Only the app reads usage, so only it knows a session passed its cost cap: the
+            // channels carry that on (the app shows it itself).
+            "notify.report" => {
+                anyhow::ensure!(param(&params, "kind")?.as_str() == Some("cost"), "unknown report");
+                let sid = param(&params, "session")?.as_str().unwrap_or_default();
+                let project = self.by_id(sid).and_then(|e| e.spec().project_id);
+                let detail = params.get("detail").and_then(Value::as_str).map(|s| s.chars().take(200).collect());
+                self.raise(Raised::cost(sid, project, detail), false);
+                json!(true)
+            }
+            other => bail!("unknown method {other}"),
+        }))
+    }
+}
