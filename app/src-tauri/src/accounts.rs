@@ -10,14 +10,11 @@ use base64::Engine as _;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::fs_ops::{err, CmdResult};
+use crate::fs_ops::{err, home, CmdResult};
 
 /// Marks a folder Kelpie created, so removal never touches anything else.
 const MARKER: &str = ".kelpie-account";
 
-pub(crate) fn home() -> PathBuf {
-    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from).unwrap_or_default()
-}
 
 fn valid_agent(agent: &str) -> CmdResult<()> {
     if matches!(agent, "claude" | "codex") { Ok(()) } else { Err(format!("accounts are not supported for {agent}")) }

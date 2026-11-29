@@ -17,7 +17,7 @@ use base64::Engine;
 use serde::{Deserialize, Serialize};
 use sha2::Digest;
 
-use crate::fs_ops::{blocking, err, CmdResult};
+use crate::fs_ops::{blocking, err, home, CmdResult};
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -120,9 +120,6 @@ static USER_CONFIG: RwLock<Option<String>> = RwLock::new(None);
 /// Serialises vault writes (the page saves while a connect records `lastConnected`).
 static WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-fn home() -> PathBuf {
-    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from).unwrap_or_default()
-}
 
 /// `~/.ssh`; `KELPIE_SSH_DIR` replaces it (the end-to-end tests never touch the real one).
 fn ssh_dir() -> PathBuf {

@@ -14,6 +14,10 @@ pub fn err<E: std::fmt::Display>(e: E) -> String {
     e.to_string()
 }
 
+pub(crate) fn home() -> PathBuf {
+    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from).unwrap_or_default()
+}
+
 /// Lexically normalises `path` and requires it to stay inside `root`.
 pub fn guard(root: &str, path: &str) -> CmdResult<PathBuf> {
     if crate::remote::is_remote(root) {

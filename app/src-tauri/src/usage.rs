@@ -9,7 +9,7 @@ use std::time::Duration;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::fs_ops::{err, CmdResult};
+use crate::fs_ops::{err, home, CmdResult};
 
 #[derive(Serialize, Default)]
 pub struct UsageWindow {
@@ -36,9 +36,6 @@ pub struct UsageReport {
 /// Kelpie identifies itself; it does not pose as the vendors' own CLIs.
 const USER_AGENT: &str = concat!("kelpie/", env!("CARGO_PKG_VERSION"));
 
-fn home() -> PathBuf {
-    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from).unwrap_or_default()
-}
 
 fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
