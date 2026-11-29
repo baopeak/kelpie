@@ -47,10 +47,13 @@ export function Modal(props: {
     });
   });
 
+  const overlayClasses = () => Object.fromEntries((props.overlayClass ?? "").split(/\s+/).filter(Boolean).map((c) => [c, true]));
+
   return (
     <div
       {...props.overlay}
-      class={`overlay ${props.overlayClass ?? ""}`}
+      class="overlay"
+      classList={overlayClasses()}
       onPointerDown={(e) => {
         if (e.target === e.currentTarget && (props.backdropCloses ?? true)) close();
       }}

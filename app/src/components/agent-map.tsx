@@ -7,10 +7,10 @@ import type { ChatController, ChatItem } from "../chat/chat-model";
 import { stripProjectRoot } from "../chat/tool-view";
 import { suspendKeymap } from "../lib/commands";
 import { t } from "../lib/i18n";
-import { setCovering } from "../lib/overlays";
 import type { Project } from "../lib/types";
 import { Clamped } from "./chat-rows";
 import { Icon } from "./icons";
+import { Modal } from "./modal";
 
 const nameOf = (run: AgentRun) => run.description || run.type || t("Agent");
 
@@ -175,7 +175,6 @@ export function AgentMapDialog(props: {
   };
   const giveBack = document.activeElement as HTMLElement | null;
   onMount(() => {
-    setCovering("agent-map", true);
     window.addEventListener("keydown", onKey, true);
     // The app's shortcuts listen in the capture phase on the window too, and came first.
     suspendKeymap(true, "agent-map");
@@ -183,7 +182,6 @@ export function AgentMapDialog(props: {
     const frame = requestAnimationFrame(() => modal.focus());
     onCleanup(() => {
       cancelAnimationFrame(frame);
-      setCovering("agent-map", false);
       window.removeEventListener("keydown", onKey, true);
       suspendKeymap(false, "agent-map");
       (giveBack?.isConnected && giveBack !== document.body ? giveBack : props.composerField())?.focus();
@@ -194,8 +192,8 @@ export function AgentMapDialog(props: {
   const used = () => props.ctrl.state.usage?.used;
 
   return (
-    <div class="overlay" onPointerDown={(e) => e.target === e.currentTarget && props.onClose()}>
-      <div class="modal agent-map" role="dialog" aria-modal="true" aria-label={t("Agent map")} tabIndex={-1} ref={modal}>
+    <Modal onClose={props.onClose} escapeCloses={false} class="agent-map" ref={(el) => { modal = el; }}
+      box={{ role: "dialog", "aria-modal": true, "aria-label": t("Agent map"), tabIndex: -1 }}>
         <div class="agent-map-head">
           <Show when={opened()}>
             <button class="icon-btn agent-map-back" title={t("Back to the list")} aria-label={t("Back to the list")} onClick={back}><Icon name="back" size={14} /></button>
@@ -224,7 +222,6 @@ export function AgentMapDialog(props: {
         >
           {(run) => <AgentDetails run={run()} ctrl={props.ctrl} project={props.project} now={now()} markdown={props.markdown} onShow={props.onShow} />}
         </Show>
-      </div>
-    </div>
+    </Modal>
   );
 }
