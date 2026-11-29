@@ -6,10 +6,10 @@ import * as ipc from "./ipc";
 import { t } from "./i18n";
 import { migrateLayout } from "./layout";
 import { isMac } from "./platform";
-import { disposeView, resetStreams } from "./terminal-host";
-import { kindShortName, loadAgentPresets } from "./agents";
+import { resetStreams } from "./terminal-host";
+import { kindShortName } from "./agents";
 import type { SettingsSection } from "./settings-catalog";
-import type { AppState, BranchInfo, Project, SessionInfo, SessionKind, Workspace, WorkspaceMeta } from "./types";
+import type { AppState, BranchInfo, Project, SessionInfo, Workspace, WorkspaceMeta } from "./types";
 import { defaultSettings } from "./default-settings";
 import { createPersistence } from "./store/persistence";
 import { createRecents } from "./store/recents";
@@ -22,6 +22,7 @@ import { createLayout } from "./store/layout";
 import { createLayoutFamily } from "./store/layout-family";
 import { createHibernation } from "./store/hibernation";
 import { createResume } from "./store/resume";
+import { createFloating } from "./store/floating";
 
 export { defaultSettings };
 
@@ -81,10 +82,10 @@ function createAppStore() {
   const { persist, update, saveNow, canPersist, notify, toggleZoom } = persistence;
   const recents = createRecents(ctx);
   Object.assign(ctx.deps, recents);
-  const { recordRecent, refreshProjectInfo, daemonNeedsSwitch, daemonApi, daemonExe, handOverHeldFor, switchDaemon, checkDaemonApi, openAnswer, revealNextWaiting } = recents;
+  const { recordRecent, refreshProjectInfo, daemonNeedsSwitch, daemonApi, daemonExe, handOverHeldFor, switchDaemon, openAnswer, revealNextWaiting } = recents;
   const sessionsSlice = createSessions(ctx);
   Object.assign(ctx.deps, sessionsSlice);
-  const { refreshSessions, sessionSince, inheritPlace, forgetPlace, endTakeover, takeovers, sessionTree, pendingEntries, loadSubState, loadPriorityState, loadOwed, loadPhoneStarts } = sessionsSlice;
+  const { refreshSessions, sessionSince, inheritPlace, forgetPlace, endTakeover, takeovers, sessionTree, pendingEntries } = sessionsSlice;
   const inbox = createInbox(ctx);
   Object.assign(ctx.deps, inbox);
   const { addInbox, markInbox, clearInbox, unreadInbox, desktopNotify, legacyNotify, onDaemonEvent } = inbox;
@@ -93,7 +94,7 @@ function createAppStore() {
   const { activeProject, workspace, addProject, removeProject, restoreProjects, topProjects, childrenOf, setProjectStatus, metaFor, setComment, loadMeta } = projects;
   const reviewNotes = createReviewNotes(ctx);
   Object.assign(ctx.deps, reviewNotes);
-  const { useDaemonNotes, notesFor, loadNotes, addNote, noteKeyFor, clearNotesAt, removeNotes, moveNotesToDaemon } = reviewNotes;
+  const { notesFor, addNote, noteKeyFor, clearNotesAt, removeNotes } = reviewNotes;
   const promptHistory = createPromptHistory(ctx);
   Object.assign(ctx.deps, promptHistory);
   const { promptsFor, rememberPrompt, approveSetup, approveChecks, togglePin, linkHost, unlinkHost, renameProject, moveProject, switchProject } = promptHistory;
@@ -109,82 +110,9 @@ function createAppStore() {
   const resume = createResume(ctx);
   Object.assign(ctx.deps, resume);
   const { setChatResumer, resumeSession, resumeInterrupted } = resume;
-
-  // ---------- floating terminal ----------
-  /** A floating-terminal session in the home folder (`opts` for a one-off command, e.g. an
-   *  agent's sign-in). */
-  async function newFloating(kind: SessionKind = "shell", opts: { args?: string[]; env?: Record<string, string>; name?: string } = {}) {
-    const home = (await ipc.platformInfo().catch(() => null))?.home ?? ".";
-    const launch = profileLaunch(kind);
-    try {
-      const env = opts.env ? { ...(launch.env ?? {}), ...opts.env } : launch.env;
-      const info = await ipc.createSession({ kind, cwd: home, name: opts.name, args: opts.args ?? (kind === "shell" ? state.settings.shellArgs : launch.args), env, cols: 120, rows: 24 });
-      setSessions(info.id, info);
-      update((s) => {
-        s.floating ??= { sessions: [], active: null, open: true };
-        s.floating.sessions.push(info.id);
-        s.floating.active = info.id;
-        s.floating.open = true;
-      });
-    } catch (e) {
-      notify(t("Could not start a terminal: {error}", { error: String(e) }));
-    }
-  }
-
-  function toggleFloating(open?: boolean) {
-    const next = open ?? !state.floating?.open;
-    update((s) => {
-      s.floating ??= { sessions: [], active: null, open: false };
-      // Forget sessions closed elsewhere.
-      s.floating.sessions = s.floating.sessions.filter((id) => sessions[id]);
-      if (s.floating.active && !sessions[s.floating.active]) s.floating.active = s.floating.sessions[0] ?? null;
-      s.floating.open = next;
-    });
-    if (next && !state.floating.sessions.length) void newFloating();
-  }
-
-  function selectFloating(id: string) {
-    update((s) => (s.floating.active = id));
-  }
-
-  async function closeFloating(id: string) {
-    const s = sessions[id];
-    disposeView(id);
-    if (s) await ipc.daemon("session.close", { handle: s.handle }).catch(() => {});
-    update((st) => {
-      st.floating.sessions = st.floating.sessions.filter((x) => x !== id);
-      if (st.floating.active === id) st.floating.active = st.floating.sessions[st.floating.sessions.length - 1] ?? null;
-      if (!st.floating.sessions.length) st.floating.open = false;
-    });
-  }
-
-  /** Sets (chord) or clears ("") a shortcut override; `null` restores the default. */
-  function setShortcut(commandId: string, chord: string | null) {
-    update((s) => {
-      s.keymap ??= {};
-      if (chord === null) delete s.keymap[commandId];
-      else s.keymap[commandId] = chord;
-    });
-  }
-
-  /** Per-connection setup: feature check, agent table, folder notes, keep-awake mode. */
-  async function onConnected() {
-    // Before any wait: a phone's start heard live meanwhile moves it on (`loadPhoneStarts`).
-    const phoneStartsSeen = state.phoneStartsSeen;
-    // Before resuming interrupted agents: a hand-over decision must see them start.
-    await checkDaemonApi();
-    void loadAgentPresets();
-    void loadMeta();
-    if (useDaemonNotes()) void loadNotes().then(moveNotesToDaemon);
-    void ipc.daemon("daemon.set_awake", { mode: state.settings.keepAwake ?? "off" }).catch(() => {});
-    void ipc.daemon("daemon.set_priority", { enabled: state.settings.prioritizeVisible ?? true }).catch(() => {});
-    void ipc.daemon("daemon.set_policy", { agents_control_others: state.settings.agentsScripting ?? true, auto_continue: state.settings.autoContinue ?? true }).catch(() => {});
-    void loadSubState();
-    void loadOwed();
-    void loadPriorityState();
-    void loadPhoneStarts(phoneStartsSeen);
-    resumeInterrupted();
-  }
+  const floating = createFloating(ctx);
+  Object.assign(ctx.deps, floating);
+  const { newFloating, toggleFloating, selectFloating, closeFloating, setShortcut, onConnected } = floating;
 
   // ---------- boot ----------
   async function init() {
