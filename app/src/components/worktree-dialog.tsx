@@ -9,6 +9,7 @@ import { normPath } from "../lib/platform";
 import { KeyHints } from "./key-hints";
 import { t, errorText } from "../lib/i18n";
 import { LoadBar } from "./load-bar";
+import { Modal } from "./modal";
 
 const [repoId, setRepoId] = createSignal<string | null>(null);
 const [initialBranch, setInitialBranch] = createSignal<string | null>(null);
@@ -104,11 +105,9 @@ export function WorktreeDialog() {
   };
 
   return (
-    <div class="overlay" onPointerDown={(e) => e.target === e.currentTarget && !busy() && store.setOverlay(null)}>
-      <div class="modal worktree-dialog" onKeyDown={(e) => {
-        if (e.key === "Escape" && !busy()) store.setOverlay(null);
-        if (e.key === "Enter" && !(e.target as HTMLElement).matches("textarea, input[type=checkbox]")) void create();
-      }}>
+    <Modal class="worktree-dialog" onClose={() => store.setOverlay(null)} canClose={() => !busy()} box={{ onKeyDown: (e) => {
+      if (e.key === "Enter" && !(e.target as HTMLElement).matches("textarea, input[type=checkbox]")) void create();
+    } }}>
         <LoadBar when={busy() || refs.loading || config.loading} />
         <h2>{existingMode ? t("Open {branch} in a new worktree of {name}", { branch: branch(), name: repo()?.name ?? "" }) : repo()?.name ? t("New worktree of {name}", { name: repo()!.name }) : t("New worktree")}</h2>
         <div class="form-row">
@@ -158,7 +157,6 @@ export function WorktreeDialog() {
           <button class="btn" disabled={busy()} onClick={() => store.setOverlay(null)}>{t("Cancel")}</button>
           <button class="btn primary" disabled={busy()} onClick={() => void create()}>{busy() ? t("Creating…") : t("Create worktree")}</button>
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }
