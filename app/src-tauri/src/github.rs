@@ -1,6 +1,7 @@
 //! GitHub pull requests through the user's own `gh` CLI (its sign-in, its host config): the
 //! PR of the current branch with its checks, and creating one.
 
+use kelpie_proto::command::NoWindow as _;
 use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
@@ -21,8 +22,7 @@ async fn gh(cwd: &Path, args: &[&str]) -> CmdResult<(bool, String, String)> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    #[cfg(windows)]
-    cmd.creation_flags(0x0800_0000);
+    cmd.no_window();
     let out = tokio::time::timeout(Duration::from_secs(60), cmd.output())
         .await
         .map_err(|_| "gh timed out".to_string())?

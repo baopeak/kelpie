@@ -5,6 +5,7 @@
 //! The user's work is only ever added to: nothing here uses `--force` or `reset`, user hooks do not
 //! run for this plumbing, and every ref moves with an expected old value.
 
+use kelpie_proto::command::NoWindow as _;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -890,8 +891,7 @@ async fn run_check(dir: &Path, line: &str, timeout: Duration, stop: impl std::fu
         .stderr(std::process::Stdio::piped())
         .env("NoDefaultCurrentDirectoryInExePath", "1") // cmd.exe would look in the candidate's folder first
         .kill_on_drop(true);
-    #[cfg(windows)]
-    cmd.creation_flags(0x0800_0000);
+    cmd.no_window();
     #[cfg(unix)]
     cmd.process_group(0);
     let tree = Tree::new();

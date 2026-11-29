@@ -6,6 +6,7 @@
 //! `crates/kelpied/src/askpass.rs`). Hosts and port-forward rules are stored in
 //! `<data>/ssh/hosts.json`.
 
+use kelpie_proto::command::NoWindow as _;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -202,8 +203,7 @@ pub fn tool(name: &str) -> tokio::process::Command {
     let mut cmd = tokio::process::Command::new(program(name));
     crate::daemon_runtime::clean_env(cmd.as_std_mut());
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
-    #[cfg(windows)]
-    cmd.creation_flags(0x0800_0000);
+    cmd.no_window();
     cmd
 }
 

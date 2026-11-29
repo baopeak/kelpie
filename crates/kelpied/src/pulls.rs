@@ -8,6 +8,7 @@
 //! The line a phone is shown (`merge_line`) follows GitHub's own merge state (`mergeStateStatus`, `mergeable`), and a check counts for or
 //! against it only when branch protection requires it. A read that failed is `unknown`, never "can merge".
 
+use kelpie_proto::command::NoWindow as _;
 use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -81,11 +82,7 @@ fn run(program: &str, args: &[String], cwd: &Path, env: &[(&str, &str)], unset: 
     for key in unset {
         cmd.env_remove(key);
     }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
+    cmd.no_window();
     let mut child = cmd.spawn().map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { RunError::Missing } else { RunError::Failed(e.to_string()) })?;
     let out = drain(child.stdout.take());
     let err = drain(child.stderr.take());

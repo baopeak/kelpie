@@ -7,6 +7,7 @@
 //! migrated after a `.bak` copy. A file that does not parse is moved aside (`.corrupt-<time>`) and the
 //! daemon refuses to write a new one over it, so a damaged list is never silently replaced by an empty one.
 
+use kelpie_proto::command::NoWindow as _;
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -1505,11 +1506,7 @@ pub fn head_of(root: &str) -> Option<(String, String)> {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
+    cmd.no_window();
     let mut child = cmd.spawn().ok()?;
     let mut stdout = child.stdout.take()?;
     let reader = std::thread::spawn(move || {

@@ -2,6 +2,7 @@
 //! Used for AI actions such as drafting a commit message from the staged diff. Runs on its own
 //! thread and replies later, so a slow model never blocks the client's other requests.
 
+use kelpie_proto::command::NoWindow as _;
 use std::io::{Read, Write};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -28,11 +29,7 @@ pub fn run(kind: &str, prompt: &str, cwd: &str, env: &std::collections::BTreeMap
     if std::path::Path::new(cwd).is_dir() {
         cmd.current_dir(cwd);
     }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
+    cmd.no_window(); // CREATE_NO_WINDOW
     let mut child = cmd.spawn().with_context(|| format!("start {kind}"))?;
     let mut stdin = child.stdin.take().context("stdin")?;
     let prompt = prompt.to_string();

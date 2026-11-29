@@ -1,5 +1,6 @@
 //! Session registry, client registry, RPC methods and the periodic status/persistence ticker.
 
+use kelpie_proto::command::NoWindow as _;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -2888,11 +2889,7 @@ fn create_task_worktree(run: &runs::Run, task: &runs::Task) -> Result<TaskWorktr
 fn run_git(args: &[&str]) -> Result<String> {
     let mut cmd = std::process::Command::new("git");
     cmd.args(args).stdin(std::process::Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
+    cmd.no_window();
     let out = cmd.output().context("run git")?;
     if !out.status.success() {
         bail!("git {}: {}", args.first().unwrap_or(&""), String::from_utf8_lossy(&out.stderr).trim());

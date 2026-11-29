@@ -6,6 +6,7 @@
 //! Lines travel as `KIND_OUTPUT` frames (one or more `\n`-terminated lines per frame); the
 //! log is replayed in full on attach so a reopened window rebuilds the conversation.
 
+use kelpie_proto::command::NoWindow as _;
 use std::collections::{HashMap, VecDeque};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -803,8 +804,7 @@ impl ChatSession {
         for (k, v) in spec.env.iter().filter(|(k, _)| !crate::session::is_injected_env(k)) {
             cmd.env(k, v);
         }
-        #[cfg(windows)]
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        cmd.no_window(); // CREATE_NO_WINDOW
         #[cfg(unix)]
         cmd.process_group(0);
         let mut child = cmd.spawn().with_context(|| format!("spawn {argv:?}"))?;

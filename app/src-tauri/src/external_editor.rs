@@ -1,5 +1,6 @@
 //! "Open in …" for a project folder: the code editors installed on this machine.
 
+use kelpie_proto::command::NoWindow as _;
 use std::path::PathBuf;
 
 use serde::Serialize;
@@ -101,10 +102,6 @@ pub fn editor_open(editor: String, path: String) -> CmdResult<()> {
         c
     };
     cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
+    cmd.no_window();
     cmd.spawn().map(|_| ()).map_err(|err| format!("could not start {}: {err}", e.label))
 }

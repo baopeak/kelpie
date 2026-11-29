@@ -4,6 +4,7 @@
 //! used before the user approves that exact manifest (its SHA-256): a changed manifest needs
 //! approving again. Approvals live here, in `plugins/approvals.json`, not in the UI state.
 
+use kelpie_proto::command::NoWindow as _;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -268,8 +269,7 @@ pub async fn plugin_install_git(url: String) -> CmdResult<String> {
             cmd.args(["--depth", "1"]);
         }
         cmd.args(["--", &url]).arg(&tmp).env("GIT_TERMINAL_PROMPT", "0").stdin(std::process::Stdio::null()).kill_on_drop(true);
-        #[cfg(windows)]
-        cmd.creation_flags(0x0800_0000);
+        cmd.no_window();
         async move { tokio::time::timeout(Duration::from_secs(120), cmd.output()).await.map_err(|_| "git clone timed out".to_string())?.map_err(err) }
     };
     let mut out = clone(true).await?;
@@ -411,8 +411,7 @@ pub async fn plugin_status(id: String, item: String, cwd: Option<String>) -> Cmd
         cmd.current_dir(dir);
     }
     cmd.stdin(std::process::Stdio::null()).kill_on_drop(true);
-    #[cfg(windows)]
-    cmd.creation_flags(0x0800_0000);
+    cmd.no_window();
     let out = tokio::time::timeout(Duration::from_secs(timeout), cmd.output()).await.map_err(|_| "timed out".to_string())?.map_err(err)?;
     let text: String = String::from_utf8_lossy(&out.stdout).chars().take(2000).collect();
     let mut error: String = String::from_utf8_lossy(&out.stderr).chars().take(500).collect::<String>().trim().to_string();

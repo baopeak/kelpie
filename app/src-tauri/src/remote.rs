@@ -5,6 +5,7 @@
 //! commands on the host; terminals and agents are `ssh -t` sessions owned by the local daemon
 //! (see `crates/kelpied/src/agents.rs`, optionally inside the host's tmux).
 
+use kelpie_proto::command::NoWindow as _;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
@@ -117,8 +118,7 @@ pub async fn exec(r: &RemoteRoot, script: &str, stdin: Option<Vec<u8>>, timeout:
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    #[cfg(windows)]
-    cmd.creation_flags(0x0800_0000);
+    cmd.no_window();
     let mut child = cmd.spawn().map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { "ssh is not installed (OpenSSH client)".to_string() } else { format!("ssh: {e}") })?;
     if let Some(data) = stdin {
         use tokio::io::AsyncWriteExt;
@@ -150,11 +150,7 @@ pub fn exec_blocking(r: &RemoteRoot, script: &str) -> Option<String> {
     let mut cmd = std::process::Command::new(crate::ssh_hosts::program("ssh"));
     crate::daemon_runtime::clean_env(&mut cmd);
     cmd.args(ssh_base(r)).envs(ssh_env(r)).arg(format!("sh -c {}", q(script))).stdin(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
+    cmd.no_window();
     let out = cmd.output().ok()?;
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
