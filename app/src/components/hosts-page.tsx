@@ -12,9 +12,9 @@ import { kindInfo } from "../lib/agents";
 import { tmuxInstall, type HostCheck } from "../lib/remote";
 import { openRootUserGuide } from "../lib/root-user";
 import {
-  CLAUDE_INSTALL, checkHost, connectHost, hasSecret, hostAddress, hostById, hostKeys, listKeys,
-  hostProject, importSshConfig, isHostKeyError, knownHosts, loadVault, newHost, parseDestination, removeHost, removeKnownHosts, runOnHosts,
-  saveHost, saveVault, setSecret, trustHost, vault, type HostKeys, type KnownHost, type SshHost,
+  CLAUDE_INSTALL, checkHost, connectHost, hasSecret, hostAddress, hostById, hostKeys, knownHosts, listKeys,
+  hostProject, importSshConfig, isHostKeyError, loadVault, newHost, parseDestination, removeHost, removeKnownHosts, runOnHosts,
+  saveHost, saveVault, setSecret, trustHost, vault, type HostKeys, type SshHost,
 } from "../lib/ssh-hosts";
 import { Icon } from "./icons";
 import { LoadBar } from "./load-bar";
@@ -24,6 +24,7 @@ import { confirmDialog } from "../lib/confirm-dialog";
 import { FilesPanes } from "./files/files-panes";
 import { ForwardsTab, HostForwards } from "./hosts/forwards";
 import { KeysTab } from "./hosts/keys";
+import { KnownHostsTab } from "./hosts/known-hosts";
 
 type Tab = "hosts" | "keys" | "known" | "forwards";
 const [tab, setTab] = createSignal<Tab>("hosts");
@@ -631,46 +632,6 @@ function HostEditor(props: { host: SshHost; onDone: (id?: string) => void }) {
           <button class="btn primary drawer-connect" data-action="connect-host" disabled={!h().hostname.trim() || connecting()} onClick={() => void connect()}>{connecting() ? t("Connectingâ€¦") : t("Connect")}</button>
         </div>
       </div>
-    </div>
-  );
-}
-
-// ---------- known hosts ----------
-
-function KnownHostsTab() {
-  const [list, { refetch }] = createResource(() => knownHosts().catch(() => []));
-  const [query, setQuery] = createSignal("");
-  const [error, setError] = createSignal<string | null>(null);
-  const shown = () => (list() ?? []).filter((k) => !query().trim() || k.hosts.toLowerCase().includes(query().trim().toLowerCase()) || k.fingerprint.includes(query().trim()));
-  const remove = async (k: KnownHost) => {
-    const name = k.hashed ? k.fingerprint : k.hosts;
-    if (!(await confirmDialog(t("Forget the key of {name}? ssh asks to trust it again on the next connection.", { name })))) return;
-    setError(null);
-    try {
-      await removeKnownHosts([k]);
-    } catch (e) {
-      setError(errorText(e));
-    }
-    void refetch();
-  };
-  return (
-    <div class="hosts-section">
-      <div class="inline-fields">
-        <input class="text-input" style={{ flex: 1, width: "auto" }} placeholder={t("Search known hosts")} value={query()} onInput={(e) => setQuery(e.currentTarget.value)} />
-        <button class="icon-btn" data-action="refresh-known" title={t("Refresh")} onClick={() => { setError(null); void refetch(); }}><Icon name="refresh" size={14} /></button>
-      </div>
-      <Show when={error()}><div class="form-note error">{error()}</div></Show>
-      <For each={shown()} fallback={<div class="muted">{t("No known hosts.")}</div>}>
-        {(k) => (
-          <div class="key-row" data-known={k.line}>
-            <div style={{ flex: 1, "min-width": 0 }}>
-              <div class="mono">{k.hashed ? t("(hashed host name)") : k.hosts} <Show when={k.marker}><span class="chip">{k.marker}</span></Show></div>
-              <div class="mono muted-inline" style={{ "font-size": "11.5px" }}>{k.kind} {k.fingerprint}</div>
-            </div>
-            <button class="btn" onClick={() => void remove(k)}>{t("Forget")}</button>
-          </div>
-        )}
-      </For>
     </div>
   );
 }
