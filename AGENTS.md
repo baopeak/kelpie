@@ -16,7 +16,7 @@ Kelpie is a Tauri 2 desktop workbench for coding-agent CLIs and shells across pr
 - `app/src/components/`: SolidJS views; `app/src/lib/`: shared state, IPC and application services; `app/src/chat/`: normalized chat state and agent adapters.
 - `app/src-tauri/src/`: native commands, daemon connection, filesystem/Git operations and agent configuration/history.
 - `crates/kelpied/src/`: daemon/session runtime; `crates/kelpie-proto/src/`: shared framing, endpoints and authentication helpers; `crates/kelpie-stt/`: optional native speech helper.
-- `scripts/e2e/` and `scripts/perf/`: real-app QA and performance gates. `docs/architecture.md` and `docs/user-guide.md` describe current contracts; `plans/` and the large Orca design assets are historical context, not implementation authority.
+- `scripts/e2e/` and `scripts/perf/`: real-app QA and performance gates. `docs/architecture.md` and `docs/user-guide.md` describe current contracts; `plans/` is historical context, not implementation authority.
 
 ## Development Commands
 
