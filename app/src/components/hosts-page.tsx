@@ -13,9 +13,9 @@ import { kindInfo } from "../lib/agents";
 import { tmuxInstall, type HostCheck } from "../lib/remote";
 import { openRootUserGuide } from "../lib/root-user";
 import {
-  CLAUDE_INSTALL, agentAdd, agentList, checkHost, connectHost, deleteKey, forwardStart, forwardStatus, forwardStop, generateKey, hasSecret, hostAddress, hostById, hostKeys,
-  hostProject, importKey, importSshConfig, installKey, isHostKeyError, knownHosts, listKeys, loadVault, newForward, newHost, parseDestination, removeForward, removeHost, removeKnownHosts, runOnHosts,
-  saveForward, saveHost, saveVault, setSecret, trustHost, vault, type HostKeys, type KnownHost, type SshForward, type SshHost,
+  CLAUDE_INSTALL, agentAdd, agentList, checkHost, connectHost, deleteKey, generateKey, hasSecret, hostAddress, hostById, hostKeys,
+  hostProject, importKey, importSshConfig, installKey, isHostKeyError, knownHosts, listKeys, loadVault, newHost, parseDestination, removeHost, removeKnownHosts, runOnHosts,
+  saveHost, saveVault, setSecret, trustHost, vault, type HostKeys, type KnownHost, type SshHost,
 } from "../lib/ssh-hosts";
 import { Icon } from "./icons";
 import { LoadBar } from "./load-bar";
@@ -24,6 +24,7 @@ import { relTimeShort } from "../lib/platform";
 import { confirmDialog } from "../lib/confirm-dialog";
 import { AskRow, type Ask } from "./ask-row";
 import { FilesPanes } from "./files/files-panes";
+import { ForwardsTab, HostForwards } from "./hosts/forwards";
 
 type Tab = "hosts" | "keys" | "known" | "forwards";
 const [tab, setTab] = createSignal<Tab>("hosts");
@@ -135,7 +136,7 @@ function HostsTab() {
     <div class="runs-body">
       <div class="runs-list hosts-list">
         <div class="quick-connect">
-          <input class="text-input" data-field="quick-connect" placeholder={t("Find a host or ssh user@hostname…")} value={query()} onInput={(e) => setQuery(e.currentTarget.value)}
+          <input class="text-input" data-field="quick-connect" placeholder={t("Find a host or ssh user@hostnameâ€¦")} value={query()} onInput={(e) => setQuery(e.currentTarget.value)}
             onKeyDown={(e) => e.key === "Enter" && quickConnect()} />
           <button class="btn" data-action="quick-connect" disabled={!parseDestination(query()) && vault().hosts.filter(matches).length !== 1} onClick={quickConnect}>{t("Connect")}</button>
         </div>
@@ -180,7 +181,7 @@ function HostsTab() {
             <div class="form-note">{t("Run a command on {n} selected host(s), one terminal each", { n: picked().length })}</div>
             <Show when={snippets().length}>
               <select class="text-input" data-field="run-snippet" value="" onChange={(e) => { const c = snippets().find((x) => x.id === e.currentTarget.value); if (c) setRunText(c.text); e.currentTarget.value = ""; }}>
-                <option value="">{t("Quick command…")}</option>
+                <option value="">{t("Quick commandâ€¦")}</option>
                 <For each={snippets()}>{(c) => <option value={c.id}>{c.label}</option>}</For>
               </select>
             </Show>
@@ -283,7 +284,7 @@ function HostDetail(props: { host: SshHost; onEdit: () => void }) {
       <div class="run-detail-head">
         <div style={{ flex: 1, "min-width": 0 }}>
           <h3><OsBadge os={h().os} size={24} /><span class="host-dot" style={{ background: h().color || "transparent" }} />{h().label}</h3>
-          <div class="run-objective mono">{hostAddress(h())}{h().jump ? ` ${t("via")} ${h().jump}` : ""} · {t("alias")} <b>{h().alias}</b></div>
+          <div class="run-objective mono">{hostAddress(h())}{h().jump ? ` ${t("via")} ${h().jump}` : ""} Â· {t("alias")} <b>{h().alias}</b></div>
           <div class="run-task-meta">
             <span>{h().auth === "password" ? t("Password login") : h().identityFile ? t("Key {file}", { file: h().identityFile.split(/[\\/]/).pop() ?? "" }) : t("Key or agent")}</span>
             <Show when={h().lastConnected}><span>{t("connected {when}", { when: relTimeShort(h().lastConnected) })}</span></Show>
@@ -314,9 +315,9 @@ function HostDetail(props: { host: SshHost; onEdit: () => void }) {
         </For>
         <button class={`btn${files() ? " active" : ""}`} data-action="files" onClick={() => setFiles(!files())}><Icon name="files" size={13} /> {t("Files")}</button>
         <button class="btn" disabled={!!busy()} onClick={() => void asProject()}><Icon name="folder" size={13} /> {t("Open as project")}</button>
-        <button class="btn" data-action="check" disabled={!!busy()} onClick={() => void probe()}><Icon name="refresh" size={13} /> {busy() === "check" ? t("Connecting…") : t("Check connection")}</button>
+        <button class="btn" data-action="check" disabled={!!busy()} onClick={() => void probe()}><Icon name="refresh" size={13} /> {busy() === "check" ? t("Connectingâ€¦") : t("Check connection")}</button>
       </div>
-      <Show when={busy() && busy() !== "check"}><div class="form-note">{t("Connecting…")}</div></Show>
+      <Show when={busy() && busy() !== "check"}><div class="form-note">{t("Connectingâ€¦")}</div></Show>
       <Show when={error()}><div class="form-note error" data-host-error>{error()}</div></Show>
       <Show when={trust()}><TrustPanel alias={h().alias} onDone={(ok) => { setTrust(false); if (ok) void probe(); }} /></Show>
       <Show when={check()}>
@@ -326,8 +327,8 @@ function HostDetail(props: { host: SshHost; onEdit: () => void }) {
             <Show when={c().root}>
               <span class="warn" data-host-root title={t("Claude Code refuses Yolo mode as root: on this host it asks for permissions.")}>{t("logs in as root")}</span>
             </Show>
-            <span class={c().git ? "ok" : "warn"}>{c().git ? t("git ✓") : t("git missing")}</span>
-            <span class={c().tmux ? "ok" : "muted-inline"} title={c().tmux ? "" : t("Without tmux a session ends when its connection drops; with it, sessions keep running on the host.")}>{c().tmux ? t("tmux ✓") : t("tmux not installed")}</span>
+            <span class={c().git ? "ok" : "warn"}>{c().git ? t("git âœ“") : t("git missing")}</span>
+            <span class={c().tmux ? "ok" : "muted-inline"} title={c().tmux ? "" : t("Without tmux a session ends when its connection drops; with it, sessions keep running on the host.")}>{c().tmux ? t("tmux âœ“") : t("tmux not installed")}</span>
             <span>{agents().length ? t("agents: {list}", { list: agents().map((k) => kindInfo(k).label).join(", ") }) : t("no agent CLIs found on its PATH")}</span>
             <Show when={!hasClaude()}>
               <button class="btn" title={CLAUDE_INSTALL} onClick={() => void open("shell", CLAUDE_INSTALL)}>{t("Install Claude Code")}</button>
@@ -336,7 +337,7 @@ function HostDetail(props: { host: SshHost; onEdit: () => void }) {
               {(cmd) => <button class="btn" title={cmd()} onClick={() => void open("shell", cmd())}>{t("Install tmux")}</button>}
             </Show>
             <Show when={c().root}>
-              <button class="btn" data-action="root-user-guide" onClick={() => { store.setOverlay(null); openRootUserGuide(h().id, here()?.id); }}>{t("Set up a regular user…")}</button>
+              <button class="btn" data-action="root-user-guide" onClick={() => { store.setOverlay(null); openRootUserGuide(h().id, here()?.id); }}>{t("Set up a regular userâ€¦")}</button>
               <Show when={store.state.settings.rootYoloOk?.includes(h().id)}>
                 <button class="btn" data-action="root-yolo-explain" title={t("Claude Code in Yolo mode on this host starts asking for permissions without saying why first.")}
                   onClick={() => store.setSettings({ rootYoloOk: (store.state.settings.rootYoloOk ?? []).filter((id) => id !== h().id) })}>{t("Explain again before Claude starts")}</button>
@@ -411,12 +412,12 @@ function TrustPanel(props: { alias: string; onDone: (trusted: boolean) => void }
   };
   return (
     <div class={`trust-panel${k()?.known && !k()?.matches ? " changed" : ""}`} data-trust>
-      <Show when={k()} fallback={<div class="form-note">{t("Reading the host's keys…")}</div>}>
+      <Show when={k()} fallback={<div class="form-note">{t("Reading the host's keysâ€¦")}</div>}>
         {(r) => (
           <Show when={!r().error} fallback={<div class="form-note error">{r().error}</div>}>
             <div class="trust-title">
               {r().known && !r().matches
-                ? t("WARNING: the host key of {name} changed. This happens after a reinstall — or when someone intercepts the connection. Trust the new key only if you expected the change.", { name: r().name })
+                ? t("WARNING: the host key of {name} changed. This happens after a reinstall â€” or when someone intercepts the connection. Trust the new key only if you expected the change.", { name: r().name })
                 : t("Kelpie has not connected to {name} before. Check that a fingerprint matches what the server's owner gave you:", { name: r().name })}
             </div>
             <For each={r().keys}>{(key) => <div class="mono trust-fp"><span class="muted-inline">{key.kind}</span> {key.fingerprint}</div>}</For>
@@ -448,7 +449,7 @@ function HostEditor(props: { host: SshHost; onDone: (id?: string) => void }) {
   /** The Appearance row's summary: the theme, and whether the font or cursor is the host's own. */
   const appearanceSummary = () => {
     const theme = findTerminalTheme(h().terminalTheme)?.label ?? t("App's terminal theme");
-    return ownFont() ? t("{theme} · own font and cursor", { theme }) : theme;
+    return ownFont() ? t("{theme} Â· own font and cursor", { theme }) : theme;
   };
   const envText = () => Object.entries(h().env).map(([k, v]) => `${k}=${v}`).join("\n");
   /** Saves the host (and its password); the saved id, or undefined after showing the error. */
@@ -524,7 +525,7 @@ function HostEditor(props: { host: SshHost; onDone: (id?: string) => void }) {
             <button class={h().auth === "password" ? "on" : ""} data-auth="password" onClick={() => set("auth", "password")}>{t("Password")}</button>
           </div>
           <Show when={h().auth === "password"}>
-            <input class="text-input" type="password" data-field="password" autocomplete="off" placeholder={hasPassword() ? t("Saved — type to replace") : t("Password")} value={password()} onInput={(e) => setPassword(e.currentTarget.value)} />
+            <input class="text-input" type="password" data-field="password" autocomplete="off" placeholder={hasPassword() ? t("Saved â€” type to replace") : t("Password")} value={password()} onInput={(e) => setPassword(e.currentTarget.value)} />
             <div class="form-note">{t("Kept in the system credential store, never in Kelpie's files.")}</div>
           </Show>
           <div class="inline-fields">
@@ -533,7 +534,7 @@ function HostEditor(props: { host: SshHost; onDone: (id?: string) => void }) {
               <For each={keys() ?? []}>{(k) => <option value={k.path}>{k.name} ({k.kind.replace("ssh-", "")})</option>}</For>
               <Show when={h().identityFile && !(keys() ?? []).some((k) => k.path === h().identityFile)}><option value={h().identityFile}>{h().identityFile}</option></Show>
             </select>
-            <button class="btn" onClick={() => void browseKey()}>{t("Browse…")}</button>
+            <button class="btn" onClick={() => void browseKey()}>{t("Browseâ€¦")}</button>
           </div>
         </div>
         <div class="drawer-card drawer-opts">
@@ -574,7 +575,7 @@ function HostEditor(props: { host: SshHost; onDone: (id?: string) => void }) {
                   <option value="">{t("App's terminal theme")}</option>
                   <For each={terminalThemes()}>{(th) => <option value={th.id}>{th.label}</option>}</For>
                 </select>
-                <button class="btn" data-action="edit-themes" onClick={() => openThemeEditor(isCustomTheme(h().terminalTheme) ? h().terminalTheme : undefined)}>{t("Edit themes…")}</button>
+                <button class="btn" data-action="edit-themes" onClick={() => openThemeEditor(isCustomTheme(h().terminalTheme) ? h().terminalTheme : undefined)}>{t("Edit themesâ€¦")}</button>
               </div>
             </div>
             <label class="drawer-field">
@@ -619,7 +620,7 @@ function HostEditor(props: { host: SshHost; onDone: (id?: string) => void }) {
           <Opt label={t("SSH alias")} value={h().alias || t("from the name")}>
             <input class="text-input mono" value={h().alias} placeholder={t("from the name")} onInput={(e) => set("alias", e.currentTarget.value)} />
           </Opt>
-          <Opt label={t("Notes")} value={h().notes.trim() ? "…" : t("None")}>
+          <Opt label={t("Notes")} value={h().notes.trim() ? "â€¦" : t("None")}>
             <textarea class="text-input" rows={3} style={{ height: "auto" }} value={h().notes} onInput={(e) => set("notes", e.currentTarget.value)} />
           </Opt>
         </div>
@@ -628,146 +629,9 @@ function HostEditor(props: { host: SshHost; onDone: (id?: string) => void }) {
         <Show when={error()}><div class="form-note error">{error()}</div></Show>
         <div class="inline-fields">
           <button class="btn" data-action="save-host" disabled={!h().hostname.trim()} onClick={() => void save().then((id) => id && props.onDone(id))}>{t("Save")}</button>
-          <button class="btn primary drawer-connect" data-action="connect-host" disabled={!h().hostname.trim() || connecting()} onClick={() => void connect()}>{connecting() ? t("Connecting…") : t("Connect")}</button>
+          <button class="btn primary drawer-connect" data-action="connect-host" disabled={!h().hostname.trim() || connecting()} onClick={() => void connect()}>{connecting() ? t("Connectingâ€¦") : t("Connect")}</button>
         </div>
       </div>
-    </div>
-  );
-}
-
-// ---------- port forwards ----------
-
-const [states, setStates] = createSignal<Record<string, { running: boolean; error: string }>>({});
-const refreshStates = () => forwardStatus().then(setStates).catch(() => {});
-
-function ForwardRow(props: { f: SshForward; onEdit?: () => void }) {
-  const [error, setError] = createSignal<string | null>(null);
-  const [busy, setBusy] = createSignal(false);
-  const st = () => states()[props.f.id];
-  const host = () => hostById(props.f.hostId);
-  const toggle = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      if (st()?.running) await forwardStop(props.f.id);
-      else await forwardStart(props.f.id);
-    } catch (e) {
-      setError(errorText(e));
-    } finally {
-      setBusy(false);
-      void refreshStates();
-    }
-  };
-  const describe = () => {
-    const f = props.f;
-    const bind = `${f.bindAddress || "localhost"}:${f.bindPort}`;
-    if (f.kind === "dynamic") return t("SOCKS proxy on {bind}", { bind });
-    if (f.kind === "remote") return t("{host} port {bind} → {dest} here", { host: host()?.label ?? "?", bind, dest: `${f.destHost}:${f.destPort}` });
-    return t("{bind} here → {dest} from {host}", { bind, dest: `${f.destHost}:${f.destPort}`, host: host()?.label ?? "?" });
-  };
-  return (
-    <div class="forward-row" data-forward={props.f.id}>
-      <LoadBar when={busy()} />
-      <span class={`fw-state ${st()?.running ? "on" : st()?.error ? "err" : ""}`} />
-      <div style={{ flex: 1, "min-width": 0 }}>
-        <div>{props.f.label || describe()}</div>
-        <div class="muted-inline" style={{ "font-size": "11.5px" }}>{props.f.label ? describe() : ""}{props.f.autoStart ? ` · ${t("starts with Kelpie")}` : ""}</div>
-        <Show when={error() || (!st()?.running && st()?.error)}><div class="form-note error">{error() || st()?.error}</div></Show>
-      </div>
-      <button class={`btn${st()?.running ? "" : " primary"}`} data-action="toggle-forward" disabled={busy()} onClick={() => void toggle()}>{st()?.running ? t("Stop") : t("Start")}</button>
-      <Show when={props.onEdit}><button class="btn" onClick={props.onEdit}>{t("Edit")}</button></Show>
-    </div>
-  );
-}
-
-function ForwardEditor(props: { f: SshForward; onDone: () => void }) {
-  const [f, setF] = createSignal<SshForward>(props.f);
-  const [error, setError] = createSignal<string | null>(null);
-  const set = <K extends keyof SshForward>(k: K, v: SshForward[K]) => setF({ ...f(), [k]: v });
-  const save = async () => {
-    try {
-      await saveForward(f());
-      props.onDone();
-    } catch (e) {
-      setError(errorText(e));
-    }
-  };
-  const del = async () => {
-    await removeForward(f().id).catch((e) => setError(errorText(e)));
-    props.onDone();
-  };
-  return (
-    <div class="forward-editor">
-      <div class="form-row"><label>{t("Host")}</label>
-        <select class="text-input" value={f().hostId} onChange={(e) => set("hostId", e.currentTarget.value)}>
-          <For each={vault().hosts}>{(h) => <option value={h.id}>{h.label}</option>}</For>
-        </select>
-      </div>
-      <div class="form-row"><label>{t("Type")}</label>
-        <div class="seg" style={{ width: "360px" }}>
-          <button class={f().kind === "local" ? "on" : ""} onClick={() => set("kind", "local")}>{t("Local (-L)")}</button>
-          <button class={f().kind === "remote" ? "on" : ""} onClick={() => set("kind", "remote")}>{t("Remote (-R)")}</button>
-          <button class={f().kind === "dynamic" ? "on" : ""} onClick={() => set("kind", "dynamic")}>{t("SOCKS (-D)")}</button>
-        </div>
-      </div>
-      <div class="form-row"><label>{f().kind === "remote" ? t("Listen on the host") : t("Listen here")}</label>
-        <div class="inline-fields">
-          <input class="text-input mono" placeholder="localhost" value={f().bindAddress} onInput={(e) => set("bindAddress", e.currentTarget.value)} /> {/* i18n-ignore */}
-          <span>:</span>
-          <input class="text-input mono" data-field="bind-port" style={{ width: "80px" }} placeholder="8080" value={f().bindPort || ""} onInput={(e) => set("bindPort", Number(e.currentTarget.value) || 0)} />
-        </div>
-      </div>
-      <Show when={f().kind !== "dynamic"}>
-        <div class="form-row"><label>{f().kind === "remote" ? t("Send to (from here)") : t("Destination (from the host)")}</label>
-          <div class="inline-fields">
-            <input class="text-input mono" data-field="dest-host" value={f().destHost} onInput={(e) => set("destHost", e.currentTarget.value)} />
-            <span>:</span>
-            <input class="text-input mono" data-field="dest-port" style={{ width: "80px" }} placeholder="80" value={f().destPort || ""} onInput={(e) => set("destPort", Number(e.currentTarget.value) || 0)} />
-          </div>
-        </div>
-      </Show>
-      <div class="form-row"><label>{t("Name (optional)")}</label><input class="text-input" value={f().label} onInput={(e) => set("label", e.currentTarget.value)} /></div>
-      <div class="form-row"><label /><label class="check-label"><input type="checkbox" checked={f().autoStart} onChange={(e) => set("autoStart", e.currentTarget.checked)} /> {t("Start when Kelpie opens")}</label></div>
-      <Show when={error()}><div class="form-note error">{error()}</div></Show>
-      <div class="inline-fields">
-        <button class="btn primary" data-action="save-forward" disabled={!f().hostId || !f().bindPort} onClick={() => void save()}>{t("Save")}</button>
-        <button class="btn" onClick={props.onDone}>{t("Cancel")}</button>
-        <Show when={f().id}><button class="btn" onClick={() => void del()}>{t("Delete")}</button></Show>
-      </div>
-    </div>
-  );
-}
-
-function usePolling() {
-  void refreshStates();
-  const timer = setInterval(() => void refreshStates(), 2000);
-  onCleanup(() => clearInterval(timer));
-}
-
-function HostForwards(props: { host: SshHost }) {
-  usePolling();
-  const [editing, setEditing] = createSignal<SshForward | null>(null);
-  const mine = () => vault().forwards.filter((f) => f.hostId === props.host.id);
-  return (
-    <div class="host-forwards">
-      <div class="section-label">{t("Port forwarding")}<span class="spacer" /><button class="btn" data-action="new-forward" onClick={() => setEditing(newForward(props.host.id))}><Icon name="plus" size={12} /> {t("Add")}</button></div>
-      <Show when={editing()} keyed>{(f) => <ForwardEditor f={f} onDone={() => setEditing(null)} />}</Show>
-      <For each={mine()} fallback={<div class="muted-inline" style={{ "font-size": "12px" }}>{t("No port forwards for this host.")}</div>}>{(f) => <ForwardRow f={f} onEdit={() => setEditing({ ...f })} />}</For>
-    </div>
-  );
-}
-
-function ForwardsTab() {
-  usePolling();
-  const [editing, setEditing] = createSignal<SshForward | null>(null);
-  return (
-    <div class="hosts-section">
-      <div class="inline-fields">
-        <div class="form-note" style={{ flex: 1 }}>{t("Forwards run while Kelpie is open; the ones marked to start with Kelpie come back when it opens.")}</div>
-        <button class="btn primary" disabled={!vault().hosts.length} onClick={() => setEditing(newForward(vault().hosts[0]?.id ?? ""))}><Icon name="plus" size={13} /> {t("New forward")}</button>
-      </div>
-      <Show when={editing()} keyed>{(f) => <ForwardEditor f={f} onDone={() => setEditing(null)} />}</Show>
-      <For each={vault().forwards} fallback={<div class="muted">{t("No port forwards yet.")}</div>}>{(f) => <ForwardRow f={f} onEdit={() => setEditing({ ...f })} />}</For>
     </div>
   );
 }
@@ -806,7 +670,7 @@ function KeysTab() {
     <div class="hosts-section">
       <div class="inline-fields">
         <button class="btn primary" data-action="generate-key" onClick={() => setGen({ name: "id_ed25519_kelpie", kind: "ed25519", passphrase: "", comment: "", save: true })}><Icon name="plus" size={13} /> {t("Generate key")}</button>
-        <button class="btn" onClick={() => void doImport()}>{t("Import key…")}</button>
+        <button class="btn" onClick={() => void doImport()}>{t("Import keyâ€¦")}</button>
         <span style={{ flex: 1 }} />
         <span class="muted-inline">{agent()?.running ? t("SSH agent: {n} key(s) loaded", { n: agent()!.keys.length }) : t("SSH agent not running")}</span>
         <button class="icon-btn" data-action="refresh-keys" title={t("Refresh")} onClick={() => { setError(null); void refetch(); void refetchAgent(); }}><Icon name="refresh" size={14} /></button>
@@ -837,13 +701,13 @@ function KeysTab() {
           <div class="key-row" data-key={k.name}>
             <Icon name="target" size={16} />
             <div style={{ flex: 1, "min-width": 0 }}>
-              <div><b>{k.name}</b> <span class="muted-inline">{k.kind.replace("ssh-", "")} {k.bits ? `· ${k.bits}` : ""} {k.comment ? `· ${k.comment}` : ""}</span></div>
+              <div><b>{k.name}</b> <span class="muted-inline">{k.kind.replace("ssh-", "")} {k.bits ? `Â· ${k.bits}` : ""} {k.comment ? `Â· ${k.comment}` : ""}</span></div>
               <div class="mono muted-inline" style={{ "font-size": "11.5px" }}>{k.fingerprint}</div>
               <div class="muted-inline" style={{ "font-size": "11.5px" }}>{k.encrypted ? (k.passphraseSaved ? t("passphrase saved") : t("protected by a passphrase")) : t("no passphrase")}</div>
             </div>
             <button class="btn" onClick={() => void writeText(k.public).then(() => store.notify(t("Public key copied")))}>{t("Copy public key")}</button>
-            <button class="btn" disabled={!vault().hosts.length} onClick={() => setInstallFor(installFor() === k.path ? null : k.path)}>{t("Install on host…")}</button>
-            <Show when={k.encrypted}><button class="btn" onClick={() => savePassphrase(k.path)}>{t("Passphrase…")}</button></Show>
+            <button class="btn" disabled={!vault().hosts.length} onClick={() => setInstallFor(installFor() === k.path ? null : k.path)}>{t("Install on hostâ€¦")}</button>
+            <Show when={k.encrypted}><button class="btn" onClick={() => savePassphrase(k.path)}>{t("Passphraseâ€¦")}</button></Show>
             <button class="btn" onClick={() => void act(() => agentAdd(k.path), t("Added to the SSH agent"))}>{t("Add to agent")}</button>
             <button class="btn" onClick={async () => (await confirmDialog(t("Move {name} and {name}.pub to the trash?", { name: k.name }))) && void act(() => deleteKey(k.path))}>{t("Delete")}</button>
             <Show when={installFor() === k.path}>
