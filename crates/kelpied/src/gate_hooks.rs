@@ -65,23 +65,69 @@ pub fn posix_command(exe: &str, args: &str) -> String {
     format!("'{}' {args}", exe.replace('\'', "'\\''"))
 }
 
-/// A command line that runs `exe` with `args` on Windows, where Gemini and Codex run a hook through PowerShell (`-Command`),
-/// which takes a quoted path as a string, not as a program. A path without spaces or symbols goes bare (PowerShell and `cmd`
-/// both run it); another is called with PowerShell's `.` (not `&`, which `cmd` would take as the end of a command when
-/// Codex is started through a batch file).
-pub fn windows_command(exe: &str, args: &str) -> String {
-    let exe = exe.replace('/', "\\");
-    if exe.chars().all(|c| c.is_ascii_alphanumeric() || "\\:._-".contains(c)) {
-        format!("{exe} {args}")
+/// The shell a Windows agent runs its hooks with.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum WinShell {
+    PowerShell,
+    Bash,
+}
+
+/// The Windows 8.3 short path for `p` (`C:\Users\John Doe\...` → `C:\Users\JOHNDO~1\...`): ASCII, without spaces, so it can
+/// go bare in a command line. None when the file is missing, the volume has short names off, or the platform has none.
+#[cfg(windows)]
+fn short_path(p: &str) -> Option<String> {
+    use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
+    let wide: Vec<u16> = p.encode_utf16().chain(std::iter::once(0)).collect();
+    let len = unsafe { GetShortPathNameW(wide.as_ptr(), std::ptr::null_mut(), 0) };
+    if len == 0 {
+        return None;
+    }
+    let mut buf = vec![0u16; len as usize];
+    let written = unsafe { GetShortPathNameW(wide.as_ptr(), buf.as_mut_ptr(), len) };
+    if written == 0 || written >= len {
+        return None;
+    }
+    String::from_utf16(&buf[..written as usize]).ok()
+}
+
+#[cfg(not(windows))]
+fn short_path(_: &str) -> Option<String> {
+    None
+}
+
+/// A command line that runs `exe` with `args` on Windows. Gemini and Codex run hooks through PowerShell (`-Command`, Codex
+/// sometimes through `cmd` first), Devin through Git Bash (PowerShell when Git Bash is missing). A bare path with forward
+/// slashes runs in all three: PowerShell and `cmd` take `/` in a path, and bash takes neither `\` (an escape) nor quoting
+/// for a path without spaces or symbols. A path that is not safe for that (spaces, a non-ASCII name) is first tried as its
+/// Windows 8.3 short path, which is plain ASCII. When even that fails (short names off, or the file missing), the command
+/// is the shell's quoted form: PowerShell's `.` call (not `&`, which `cmd` would take as the end of a command when Codex is
+/// started through a batch file), or bash's single quotes.
+pub fn windows_command(exe: &str, args: &str, shell: WinShell) -> String {
+    let safe = |p: &str| p.chars().all(|c| c.is_ascii_alphanumeric() || "/\\:._-".contains(c));
+    let mut path = exe.to_string();
+    if !safe(&path) {
+        if let Some(short) = short_path(&path) {
+            if safe(&short) {
+                path = short;
+            }
+        }
+    }
+    let path = path.replace('\\', "/");
+    if safe(&path) {
+        format!("{path} {args}")
     } else {
-        format!(". \"{exe}\" {args}")
+        match shell {
+            WinShell::PowerShell => format!(". \"{}\" {args}", path.replace('/', "\\")),
+            WinShell::Bash => posix_command(&path, args),
+        }
     }
 }
 
-/// The command for this platform.
-fn command_for(exe: &str, args: &str) -> String {
+/// The command for this platform. On Windows the shell is the one `cli` runs its hooks with: bash for Devin, PowerShell for
+/// the rest.
+fn command_for(cli: &str, exe: &str, args: &str) -> String {
     if cfg!(windows) {
-        windows_command(exe, args)
+        windows_command(exe, args, if cli == "devin" { WinShell::Bash } else { WinShell::PowerShell })
     } else {
         posix_command(exe, args)
     }
@@ -106,7 +152,7 @@ fn apply(doc: &mut Value, t: &Target, cli: &str, exe: Option<&str>) -> bool {
         let ours = |g: &Value| g["hooks"].as_array().is_some_and(|hs| !hs.is_empty() && hs.iter().all(|h| h["command"].as_str().is_some_and(|c| is_ours(c, cli))));
         match exe {
             Some(exe) => {
-                let entry = json!({ "matcher": t.matcher, "hooks": [{ "type": "command", "command": command_for(exe, &format!("hook {cli}-{suffix}")), "timeout": if suffix == "gate" { t.timeout } else { t.timeout / 12 } }] });
+                let entry = json!({ "matcher": t.matcher, "hooks": [{ "type": "command", "command": command_for(cli, exe, &format!("hook {cli}-{suffix}")), "timeout": if suffix == "gate" { t.timeout } else { t.timeout / 12 } }] });
                 match groups.iter().position(ours) {
                     Some(i) => groups[i] = entry,
                     None => groups.push(entry),
@@ -236,9 +282,9 @@ mod tests {
         let doc: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
         assert_eq!(doc["model"], "x");
         assert_eq!(doc["hooks"]["Stop"][0]["hooks"][0]["command"], "say done");
-        let ours = command_for("C:/k/a/kelpied.exe", "hook devin-gate");
+        let ours = command_for("devin", "C:/k/a/kelpied.exe", "hook devin-gate");
         assert_eq!(pre_commands(&file), vec!["./mine.sh".to_string(), ours]);
-        assert_eq!(doc["hooks"]["PostToolUse"][0]["hooks"][0]["command"], command_for("C:/k/a/kelpied.exe", "hook devin-gate-end"));
+        assert_eq!(doc["hooks"]["PostToolUse"][0]["hooks"][0]["command"], command_for("devin", "C:/k/a/kelpied.exe", "hook devin-gate-end"));
         assert_eq!(std::fs::read_to_string(dir.join("config.json.kelpie-backup")).unwrap(), theirs, "the file as it was, kept");
         // Again: nothing to do.
         assert!(!update(&file, &target, "devin", Some("C:/k/a/kelpied.exe")).unwrap());
@@ -247,7 +293,7 @@ mod tests {
         doc["hooks"]["PreToolUse"].as_array_mut().unwrap().push(json!({"matcher": "^exec$", "hooks": [{"type": "command", "command": "./later.sh"}]}));
         std::fs::write(&file, doc.to_string()).unwrap();
         assert!(update(&file, &target, "devin", Some("C:/k/b/kelpied.exe")).unwrap());
-        assert_eq!(pre_commands(&file), vec!["./mine.sh".to_string(), command_for("C:/k/b/kelpied.exe", "hook devin-gate"), "./later.sh".to_string()]);
+        assert_eq!(pre_commands(&file), vec!["./mine.sh".to_string(), command_for("devin", "C:/k/b/kelpied.exe", "hook devin-gate"), "./later.sh".to_string()]);
         // Off: only Kelpie's entries go.
         assert!(update(&file, &target, "devin", None).unwrap());
         assert_eq!(pre_commands(&file), vec!["./mine.sh".to_string(), "./later.sh".to_string()]);
@@ -288,29 +334,59 @@ mod tests {
 
     #[test]
     fn hook_commands_run_in_each_shell() {
-        assert_eq!(windows_command("C:/Users/me/AppData/Local/Kelpie/kelpied.exe", "hook gemini-gate"), "C:\\Users\\me\\AppData\\Local\\Kelpie\\kelpied.exe hook gemini-gate");
-        assert_eq!(windows_command("C:\\Program Files\\Kelpie\\kelpied.exe", "hook x"), ". \"C:\\Program Files\\Kelpie\\kelpied.exe\" hook x");
+        let bare = "C:/Users/me/AppData/Local/Kelpie/kelpied.exe hook gemini-gate";
+        assert_eq!(windows_command("C:/Users/me/AppData/Local/Kelpie/kelpied.exe", "hook gemini-gate", WinShell::PowerShell), bare);
+        assert_eq!(windows_command("C:\\Users\\me\\AppData\\Local\\Kelpie\\kelpied.exe", "hook gemini-gate", WinShell::PowerShell), bare, "backslashes become forward slashes");
+        assert_eq!(windows_command("C:\\Users\\me\\AppData\\Local\\Kelpie\\kelpied.exe", "hook gemini-gate", WinShell::Bash), bare);
+        // A path that cannot be made safe (here the file is missing, so there is no short path) is quoted for the shell.
+        assert_eq!(windows_command("C:\\Program Files\\Kelpie\\kelpied.exe", "hook x", WinShell::PowerShell), ". \"C:\\Program Files\\Kelpie\\kelpied.exe\" hook x");
+        assert_eq!(windows_command("C:\\Program Files\\Kelpie\\kelpied.exe", "hook x", WinShell::Bash), "'C:/Program Files/Kelpie/kelpied.exe' hook x");
         assert_eq!(posix_command("/opt/it's/kelpied", "hook x"), "'/opt/it'\\''s/kelpied' hook x");
     }
 
-    /// The forms really run: PowerShell (`-Command`, as Gemini and Codex call it) and `cmd /C` on Windows, `sh -c` elsewhere.
+    #[test]
+    fn an_entry_written_with_the_old_backslash_command_is_replaced_not_duplicated() {
+        let dir = std::env::temp_dir().join(format!("kelpie-gate-hooks-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("config.json");
+        // As a daemon before this fix wrote it: a bare path with backslashes, which bash cannot run.
+        let old = r#"{"hooks":{"PreToolUse":[{"matcher":"^exec$","hooks":[{"type":"command","command":"C:\\Users\\me\\kelpied.exe hook devin-gate","timeout":120}]}]}}"#;
+        std::fs::write(&file, old).unwrap();
+        let target = t(file.clone());
+        assert!(update(&file, &target, "devin", Some("C:/k/a/kelpied.exe")).unwrap());
+        let commands = pre_commands(&file);
+        assert_eq!(commands, vec![command_for("devin", "C:/k/a/kelpied.exe", "hook devin-gate")], "one entry, the new command");
+        assert!(!commands[0].contains('\\'), "no bare backslashes: {}", commands[0]);
+        assert!(!update(&file, &target, "devin", Some("C:/k/a/kelpied.exe")).unwrap(), "then nothing to do");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The forms really run: PowerShell (`-Command`, as Gemini and Codex call it) and `cmd /C` on Windows, Git Bash when it is
+    /// installed (as Devin calls it), `sh -c` elsewhere.
     #[test]
     fn hook_commands_run_for_real() {
-        let dir = std::env::temp_dir().join(format!("kelpie gate exe {}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("kelpie gate ả {}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         #[cfg(windows)]
         {
             let src = PathBuf::from(std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into())).join("System32").join("where.exe");
+            // Git Bash, as Devin runs hooks through it; not `C:\Windows\System32\bash.exe`, which is WSL.
+            let git_bash = std::env::var("ProgramFiles").ok().map(|p| PathBuf::from(p).join("Git").join("bin").join("bash.exe")).filter(|p| p.is_file());
             for exe in [src.clone(), dir.join("where.exe")] {
                 if exe != src {
                     std::fs::copy(&src, &exe).unwrap();
                 }
-                let line = windows_command(&exe.to_string_lossy(), "where");
+                let line = windows_command(&exe.to_string_lossy(), "where", WinShell::PowerShell);
                 let ps = std::process::Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &line]).output().unwrap();
                 assert!(ps.status.success(), "PowerShell ran {line}: {}", String::from_utf8_lossy(&ps.stderr));
                 if !line.starts_with('.') {
                     let cmd = std::process::Command::new("cmd").args(["/C", &line]).output().unwrap();
                     assert!(cmd.status.success(), "cmd ran {line}");
+                }
+                if let Some(bash) = &git_bash {
+                    let line = windows_command(&exe.to_string_lossy(), "where", WinShell::Bash);
+                    let sh = std::process::Command::new(bash).args(["-c", &line]).output().unwrap();
+                    assert!(sh.status.success(), "Git Bash ran {line}: {}", String::from_utf8_lossy(&sh.stderr));
                 }
             }
         }

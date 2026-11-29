@@ -652,7 +652,7 @@ fn toml_string(text: &str) -> String {
 fn codex_gate_args(exe: &str) -> Vec<String> {
     let group = |suffix: &str, timeout: u32| {
         let args = format!("hook codex-{suffix}");
-        let (posix, windows) = (crate::gate_hooks::posix_command(exe, &args), crate::gate_hooks::windows_command(exe, &args));
+        let (posix, windows) = (crate::gate_hooks::posix_command(exe, &args), crate::gate_hooks::windows_command(exe, &args, crate::gate_hooks::WinShell::PowerShell));
         format!("[{{matcher=\"Bash\",hooks=[{{type=\"command\",command={},commandWindows={},timeout={timeout}}}]}}]", toml_string(&posix), toml_string(&windows))
     };
     vec!["-c".into(), format!("hooks.PreToolUse={}", group("gate", 120)), "-c".into(), format!("hooks.PostToolUse={}", group("gate-end", 10))]
