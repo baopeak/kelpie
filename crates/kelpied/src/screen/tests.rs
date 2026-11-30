@@ -220,7 +220,7 @@ async fn targets_come_from_the_app_checked_and_the_stream_goes_on_the_media_lane
     r.verb("sc_stop", json!({"sc": sc})).await.unwrap();
     assert_eq!(r.next("sc_end").await.unwrap()["reason"], "phone");
     assert_eq!(r.told_now("screen.stop").await.len(), 1);
-    let audit = r.d.mobile.audit_entries(20).to_string();
+    let audit = r.d.mobile.audit_of(20, None).to_string();
     assert!(audit.contains("screen_start") && audit.contains("window: Code.exe") && audit.contains("screen_stop") && !audit.contains("\"x\""), "{audit}");
     assert!(!audit.contains("main.rs"), "never the window's title: {audit}");
 }
@@ -820,7 +820,7 @@ async fn a_newer_connection_of_the_device_takes_the_screen_over_at_once() {
 
 #[tokio::test]
 async fn a_screen_whose_phone_comes_back_another_way_ends_and_is_started_again() {
-    let mut r = rig();
+    let r = rig();
     let sc = r.start().await;
     r.d.screen.link_closed(&r.d, 1);
     let (out2, _phone2) = mpsc::channel(8);

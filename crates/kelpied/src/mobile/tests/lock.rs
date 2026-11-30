@@ -364,7 +364,7 @@ async fn a_challenge_is_used_once_and_for_a_minute() {
     let c = challenge(&mut r).await;
     assert_eq!(code(&r.ask_write(unlock_message(&mut a, &c)).await), Some("too_many"));
     // And it is in the audit log, with nothing of what was sent.
-    let log = r.daemon.mobile.audit_entries(50).to_string();
+    let log = r.daemon.mobile.audit_of(50, None).to_string();
     assert!(log.contains("lock_refused") && log.contains("signature"));
     assert!(!log.contains(&b(&a.spki())));
 }
@@ -1189,7 +1189,7 @@ async fn turning_the_lock_off_takes_a_pages_control_back_to_typing_until_it_is_g
         }
     }
     assert_eq!(changed, Some(Permission::Write), "its connection starts again with the new record");
-    assert!(m.audit_entries(20).to_string().contains("the app lock was turned off"));
+    assert!(m.audit_of(20, None).to_string().contains("the app lock was turned off"));
     assert!(m.raise_prompt("phone", Permission::Control).is_err(), "with the lock off it cannot be given control");
     m.set_lock(store::LockOptions { on: true, ..m.lock_options() }).unwrap();
     assert_eq!(m.permission("phone"), Some(Permission::Write), "the lock on again does not bring control back");
@@ -1363,7 +1363,7 @@ async fn the_screen_through_the_relay_needs_the_switch_and_a_fresh_face_id_used_
     // Turned off again: holds through the relay let go; a direct one is untouched.
     m.set_screen(store::ScreenOptions { remote: false, ..m.screen_options() }).unwrap();
     assert!(!m.screen_held("phone", true, true, Via::Relay) && !m.screen_held("phone", true, true, Via::P2p) && m.screen_held("phone", true, false, Via::Tailscale));
-    let audit = m.audit_entries(50).to_string();
+    let audit = m.audit_of(50, None).to_string();
     assert!(audit.contains("screen without Tailscale: true (was false)") && audit.contains("screen without Tailscale: false (was true)"), "{audit}");
 }
 

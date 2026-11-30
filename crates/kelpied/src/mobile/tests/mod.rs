@@ -207,7 +207,7 @@ async fn control_holds_only_while_the_passkey_has_opened_a_device_that_may_have_
     // The audit log never sees what a takeover or a screen sends.
     r.conn.note("tk_text", &json!({"type": "tk_text", "tk": "t", "text": "hunter2"}), Some(&json!({"type": "ack", "result": "sent"})));
     r.conn.note("sc_text", &json!({"type": "sc_text", "sc": "s", "text": "hunter3"}), Some(&json!({"type": "ack", "result": "sent"})));
-    let audit = r.daemon.mobile.audit_entries(50).to_string();
+    let audit = r.daemon.mobile.audit_of(50, None).to_string();
     assert!(!audit.contains("hunter2") && !audit.contains("hunter3"));
 }
 
@@ -1124,7 +1124,7 @@ async fn turning_phone_access_on_and_off_is_in_the_audit_log() {
     let mut network = NetworkRig::new().await;
     let d = network.rig.daemon.clone();
     let (tx, _rx) = crate::session::client_channel();
-    let actions = |d: &Daemon| d.mobile.audit_entries(50)["entries"].as_array().unwrap().iter().map(|e| e["action"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let actions = |d: &Daemon| d.mobile.audit_of(50, None)["entries"].as_array().unwrap().iter().map(|e| e["action"].as_str().unwrap().to_string()).collect::<Vec<_>>();
     d.dispatch(1, &tx, &json!(1), "mobile.disable", json!({})).unwrap();
     assert!(actions(&d).contains(&"phone_access_off".to_string()));
     assert!(!actions(&d).contains(&"phone_access_on".to_string()));
@@ -1368,7 +1368,7 @@ async fn a_table_full_of_answered_places_turns_newcomers_away_and_says_so() {
         assert!(ws_recv(&mut newcomer.tcp).await.is_none(), "turned away");
     }
     assert_eq!(d.mobile.handshakes.lock().all.len(), HANDSHAKES_PENDING, "nobody was let go");
-    let log = d.mobile.audit_entries(50);
+    let log = d.mobile.audit_of(50, None);
     assert!(log["entries"].as_array().unwrap().iter().any(|e| e["action"] == "flood" && e["summary"].as_str().unwrap().contains("no room")), "{log}");
     drop(held);
     phone_gets_through(&network).await;
@@ -1383,7 +1383,7 @@ fn running_out_of_the_budget_is_recorded() {
         m.handshake_budget.lock().at = Instant::now() + Duration::from_secs(60);
         assert!(!m.handshake_allowed(IpAddr::from([127, 0, 0, 1])));
     }
-    let log = m.audit_entries(50);
+    let log = m.audit_of(50, None);
     assert!(log["entries"].as_array().unwrap().iter().any(|e| e["action"] == "flood" && e["summary"].as_str().unwrap().contains("budget")), "{log}");
 }
 
@@ -1425,7 +1425,7 @@ fn a_flood_that_goes_on_is_in_the_audit_log_once_in_a_while() {
     let m = &r.daemon.mobile;
     let ip: IpAddr = "192.168.1.50".parse().unwrap();
     let held: Vec<_> = (0..HANDSHAKES_PENDING).map(|i| m.handshake_slot(IpAddr::from([10, 0, 1, i as u8])).unwrap()).collect();
-    let noted = |m: &Mobile| m.audit_entries(50)["entries"].as_array().unwrap().iter().filter(|e| e["action"] == "flood").count();
+    let noted = |m: &Mobile| m.audit_of(50, None)["entries"].as_array().unwrap().iter().filter(|e| e["action"] == "flood").count();
     assert_eq!(noted(m), 0);
     let mut slots = Vec::new();
     for i in 0..(FLOOD_EVENTS as usize - 1) {
@@ -1434,7 +1434,7 @@ fn a_flood_that_goes_on_is_in_the_audit_log_once_in_a_while() {
     assert_eq!(noted(m), 0, "a few are no flood");
     let flood: Vec<_> = (0..200).map(|i| m.handshake_slot(IpAddr::from([10, 0, 3, i as u8])).unwrap()).collect();
     assert_eq!(noted(m), 1, "and it is said once, not two hundred times");
-    assert!(m.audit_entries(50)["entries"].as_array().unwrap().iter().any(|e| e["action"] == "flood" && e["summary"].as_str().unwrap().contains("10.0.3.")));
+    assert!(m.audit_of(50, None)["entries"].as_array().unwrap().iter().any(|e| e["action"] == "flood" && e["summary"].as_str().unwrap().contains("10.0.3.")));
     drop((held, slots, flood, ip));
 }
 
@@ -1483,7 +1483,7 @@ async fn a_removal_that_cannot_be_saved_says_so_and_is_saved_when_it_can_be() {
     assert_eq!(d.mobile.status(false)["error"], Value::Null);
     let on_disk: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
     assert_eq!((on_disk["enabled"].as_bool(), on_disk["devices"].as_array().map(Vec::len)), (Some(false), Some(0)), "what a restart would load");
-    let log = d.mobile.audit_entries(50);
+    let log = d.mobile.audit_of(50, None);
     assert!(log["entries"].as_array().unwrap().iter().any(|e| e["action"] == "save_failed"), "{log}");
     assert_eq!(d.mobile.unsaved_text.lock().as_deref(), None, "said only until it is written");
 }
@@ -1700,7 +1700,7 @@ async fn a_prompt_past_its_time_answers_an_error_frees_the_screen_and_its_late_p
     assert_eq!(devices(&d), before, "the late pass adds nothing");
     assert!(d.mobile.pending.lock().contains_key(&id), "and the request still waits");
     assert!(replies.try_recv().is_err(), "nor is it answered twice");
-    let log = d.mobile.audit_entries(10);
+    let log = d.mobile.audit_of(10, None);
     assert!(log["entries"].as_array().unwrap().iter().any(|e| e["action"] == "verify_failed" && e["summary"].as_str().unwrap().contains("Slow")), "{log}");
 }
 
@@ -1715,7 +1715,7 @@ async fn a_refused_verification_leaves_a_line_and_three_stop_the_prompts_for_a_w
         assert_eq!(d.dispatch(57, &tx, &json!(i), "mobile.set_permission", json!({"id": "phone", "permission": "write"})).unwrap(), None);
         assert!(later_reply(&mut replies).await["error"].is_object());
     }
-    let log = d.mobile.audit_entries(20);
+    let log = d.mobile.audit_of(20, None);
     let entries = log["entries"].as_array().unwrap();
     let failed: Vec<_> = entries.iter().filter(|e| e["action"] == "verify_failed").collect();
     assert_eq!(failed.len(), 3, "{log}");
@@ -2514,7 +2514,7 @@ async fn the_kill_switch_stops_listening_and_removes_every_device_online_or_not(
     let mut again = network.websocket().await;
     assert!(again.reconnect().await.is_none());
     assert_eq!(again.closed, Some(NOT_PAIRED));
-    let log = d.mobile.audit_entries(10);
+    let log = d.mobile.audit_of(10, None);
     assert!(log["entries"].as_array().unwrap().iter().any(|e| e["action"] == "revoke_all"), "{log}");
 }
 
@@ -2559,7 +2559,7 @@ async fn what_a_phone_does_is_in_the_audit_log_without_what_it_typed() {
     r.ask(Permission::Read, json!({"type": "input", "id": "t1", "text": "refused"})).await;
     r.daemon.mobile.set_write("phone", false).unwrap();
     r.daemon.mobile.revoke("phone").unwrap();
-    let log = r.daemon.mobile.audit_entries(50);
+    let log = r.daemon.mobile.audit_of(50, None);
     assert_eq!(log["intact"], true);
     let actions: Vec<&str> = log["entries"].as_array().unwrap().iter().rev().map(|e| e["action"].as_str().unwrap()).collect();
     assert_eq!(actions, ["input", "key", "chat_send", "permission", "revoke"], "{log}");
@@ -3779,7 +3779,7 @@ async fn turning_phone_access_off_with_tailscale_down_removes_the_entry_later() 
     let (tx, _replies) = crate::session::client_channel();
     assert!(d.dispatch(99, &tx, &json!(1), "mobile.disable", json!({})).unwrap().is_some());
     for _ in 0..200 {
-        if d.mobile.audit_entries(50)["entries"].as_array().unwrap().iter().any(|e| e["summary"].as_str().is_some_and(|s| s.contains("could not be removed"))) {
+        if d.mobile.audit_of(50, None)["entries"].as_array().unwrap().iter().any(|e| e["summary"].as_str().is_some_and(|s| s.contains("could not be removed"))) {
             break;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
@@ -4297,7 +4297,7 @@ async fn a_phone_subscribes_with_read_permission_and_its_secret_never_reaches_th
     assert!(status.contains("\"push\":true") && !status.contains(ENDPOINT), "the desktop hears whether, not where");
     let all = json!(["needs_you", "approval", "failed", "done", "automation", "cost"]);
     assert_eq!(r.daemon.mobile.push_facts("phone"), json!({"vapid": vapid, "subscribed": true, "prefs": null, "events": all}));
-    let audit = r.daemon.mobile.audit_entries(50).to_string();
+    let audit = r.daemon.mobile.audit_of(50, None).to_string();
     assert!(audit.contains("push_on") && !audit.contains(ENDPOINT));
 }
 

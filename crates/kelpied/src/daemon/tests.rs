@@ -684,7 +684,7 @@ async fn the_phones_kill_switch_stops_approvals_from_telegram_too() {
         }
         let t = d.notifier.config().telegram;
         assert!(!t.approving() && t.user_id.is_empty() && t.mode == notify::TelegramMode::AlertLink, "{method}");
-        let log = d.mobile.audit_entries(20).to_string();
+        let log = d.mobile.audit_of(20, None).to_string();
         assert!(log.contains("telegram_off"), "{method}: {log}");
         let _ = std::fs::remove_dir_all(dir);
     }

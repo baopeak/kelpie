@@ -62,35 +62,6 @@ pub struct AgentStats {
     pub usd_per_done: Option<f64>,
 }
 
-/// One seat's record: sub-sessions of a role, agent and model (the model asked for, or none for the agent's default).
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct SeatStats {
-    pub role: Option<String>,
-    pub agent: String,
-    pub model: Option<String>,
-    #[serde(flatten)]
-    pub stats: AgentStats,
-}
-
-/// Per role, agent and model, in the order each first appears: what a pair's sidekick cost next to the lead.
-pub fn by_seat(outcomes: &[Outcome]) -> Vec<SeatStats> {
-    let mut seats: Vec<(Option<String>, String, Option<String>)> = Vec::new();
-    for o in outcomes {
-        let seat = (o.role.clone(), o.agent.clone(), o.model.clone());
-        if !seats.contains(&seat) {
-            seats.push(seat);
-        }
-    }
-    seats
-        .into_iter()
-        .map(|(role, agent, model)| {
-            let mine: Vec<Outcome> = outcomes.iter().filter(|o| o.role == role && o.agent == agent && o.model == model).cloned().collect();
-            let stats = aggregate(&mine).pop().expect("a seat has outcomes");
-            SeatStats { role, agent, model, stats }
-        })
-        .collect()
-}
-
 /// Per agent, in the order each first appears.
 pub fn aggregate(outcomes: &[Outcome]) -> Vec<AgentStats> {
     let mut agents: Vec<&str> = Vec::new();
@@ -168,9 +139,6 @@ impl SubStats {
         aggregate(&self.outcomes.lock())
     }
 
-    pub fn by_seat(&self) -> Vec<SeatStats> {
-        by_seat(&self.outcomes.lock())
-    }
 }
 
 #[cfg(test)]
@@ -198,21 +166,6 @@ mod tests {
         // Never judged: no share, so it is not scored as a failure; no time known: no median.
         assert_eq!(stats[2], AgentStats { agent: "gemini".into(), count: 2, judged: 0, done_share: None, median_minutes: None, usd_per_done: None });
         assert!(aggregate(&[]).is_empty());
-    }
-
-    #[test]
-    fn each_seat_of_a_pair_has_its_record_and_its_cost_per_task_done() {
-        let stats = SubStats::default();
-        let spent = |role: &str, model: &str, usd: f64| Spent { role: Some(role.into()), model: Some(model.into()), tokens: Some(1000), usd: Some(usd) };
-        stats.record("l1", "claude", "done", true, Some(5.0), spent("plan", "opus", 2.0));
-        stats.record("s1", "claude", "done", true, Some(9.0), spent("implement", "haiku", 0.4));
-        stats.record("s2", "claude", "done", true, Some(7.0), spent("implement", "haiku", 0.6));
-        stats.record("s3", "claude", "failed", true, None, spent("implement", "haiku", 9.0));
-        let seats = stats.by_seat();
-        assert_eq!(seats.len(), 2);
-        let sidekick = seats.iter().find(|s| s.role.as_deref() == Some("implement")).unwrap();
-        assert_eq!((sidekick.model.as_deref(), sidekick.stats.count, sidekick.stats.usd_per_done), (Some("haiku"), 3, Some(0.5)), "a failed one is not a task done");
-        assert_eq!(stats.by_agent()[0].usd_per_done, Some(1.0), "per agent, the seats together");
     }
 
     #[test]

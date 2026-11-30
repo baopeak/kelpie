@@ -144,7 +144,7 @@ async fn panes_come_from_the_app_and_a_takeover_streams_the_newest_frame_on_cred
     assert_eq!(r.next("tk_end").await.unwrap()["reason"], "phone");
     assert_eq!(r.told_now("browser.takeover_stop").await.len(), 1);
     assert_eq!(r.d.takeover.count(), 0);
-    let audit = r.d.mobile.audit_entries(20).to_string();
+    let audit = r.d.mobile.audit_of(20, None).to_string();
     assert!(audit.contains("takeover_start") && audit.contains("takeover_stop") && !audit.contains("\"x\""), "{audit}");
 }
 

@@ -1263,11 +1263,6 @@ impl Mobile {
         self.audit.add(device, action, summary);
     }
 
-    /// What the audit log holds (reads a file: off the event loop).
-    pub fn audit_entries(&self, limit: usize) -> Value {
-        self.audit.read(limit)
-    }
-
     /// `mobile.audit`: the newest `limit` entries, of one action only when `action` names one (`audit::AuditLog::read_of`).
     pub fn audit_of(&self, limit: usize, action: Option<&str>) -> Value {
         self.audit.read_of(limit, action)
