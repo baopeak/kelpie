@@ -473,5 +473,6 @@
   "The list holds {n} sites at most.": "Danh sách chứa tối đa {n} trang web.",
   "No agent has acted in a browser pane yet.": "Chưa có agent nào thao tác trong khung trình duyệt.",
   "Not done: {error}": "Không thực hiện được: {error}",
-  "Not done": "Không thực hiện được"
+  "Not done": "Không thực hiện được",
+  "Memory used by Kelpie, its session daemon and the sessions, and the memory free in the status bar.": "Bộ nhớ Kelpie, daemon phiên và các phiên đang dùng, cùng bộ nhớ còn trống trên thanh trạng thái."
 }
