@@ -164,7 +164,7 @@ fn busy(delta: i64) {
         if delta > 0 {
             h.busy.fetch_add(1, Ordering::Relaxed);
         } else {
-            let _ = h.busy.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_sub(1));
+            let _ = h.busy.try_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_sub(1));
         }
     }
 }
