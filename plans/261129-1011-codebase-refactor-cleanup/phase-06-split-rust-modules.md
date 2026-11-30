@@ -1,7 +1,7 @@
 ---
 phase: 6
 title: "Split oversized Rust modules"
-status: in-progress
+status: completed
 priority: P2
 effort: "4-6 PRs (one per module)"
 dependencies: [2]
@@ -19,7 +19,12 @@ A few daemon modules hold thousands of lines. This phase splits them along the s
 ## Rust split status (2026-11-30)
 The Rust half of the phase is complete. `daemon.rs` is 1,418 lines and keeps `dispatch` plus the shared state; `mobile.rs` is 2,035 lines after the specified test, RPC, HTTP, connection and translation moves. The mobile core that remains is the device/store state machine, pairing and rate limiting, server startup and permission rules; it has no further marked seam of the kind this phase moves, so it was not split merely to hit the approximate line guide. The remaining inline dispatch wrappers are the entangled `run.*` guard arm (session-caller creation, orphan adoption and immediate ticking around `run_rpc`) and the threaded `checkpoint.undo*`/`checkpoint.drop` arm; the ordinary checkpoint methods already delegate to `checkpoint_rpc`.
 
-No inline `mod tests` block over 400 lines remains in `crates/kelpied` (largest: 382 lines in `runs.rs`). Re-measured non-test files still over the approximate guide are `chat.rs` 2,344, `files/queue.rs` 1,855, `session.rs` 1,734, `checkpoints.rs` 1,806, `automations.rs` 1,570 and `src-tauri/browser/agent.rs` 1,751; as instructed, these were measured rather than split without a seam. The frontend half of this phase (`mobile-settings.tsx` and `hosts-page.tsx`) is still open.
+No inline `mod tests` block over 400 lines remains in `crates/kelpied` (largest: 382 lines in `runs.rs`). Re-measured non-test files still over the approximate guide are `chat.rs` 2,344, `files/queue.rs` 1,855, `session.rs` 1,734, `checkpoints.rs` 1,806, `automations.rs` 1,570 and `src-tauri/browser/agent.rs` 1,751; as instructed, these were measured rather than split without a seam. The frontend half is now complete as well.
+
+## Frontend split status (2026-11-30)
+The frontend half of the phase is complete. `app/src/components/settings/mobile-settings.tsx` is 369 lines and keeps the page's shared state, data loading, daemon-event handling and actions; the visible access, pairing, alert, advanced and approval sections are under `app/src/components/settings/mobile/`, with shared page state passed through typed context props. `app/src/components/hosts-page.tsx` is 210 lines and keeps the page shell, module-level page navigation state, host list and drawer wiring; the detail, editor, port-forward, keychain and known-host sections are under `app/src/components/hosts/`.
+
+No reactive primitive was moved out of `MobileSettings`; the extracted mobile sections receive the existing accessors and callbacks. Host primitives that already belonged to the extracted components moved with them. The GUI scenarios for mobile settings, phone pairing and SSH hosts remain deferred to the final gate on a GUI-capable machine.
 
 ## Architecture
 Two patterns that already exist in the repository:
@@ -45,6 +50,7 @@ Frontend counterparts in the same phase, as their own PRs: `components/settings/
 3. Review with `git diff --color-moved=dimmed-zebra --color-moved-ws=allow-indentation-change`: only moved lines, `mod`/`use` lines and visibility changes may appear as added.
 
 ## Success Criteria
+- [x] Frontend counterparts are split along their visible sections: `mobile-settings.tsx` 1,132 → 369 lines and `hosts-page.tsx` 903 → 210 lines, with no new file over 400 lines. GUI e2e remains deferred as noted above.
 - [ ] `mobile.rs` and `daemon.rs` are each under ~1,500 non-test lines; `daemon.rs` keeps `dispatch` and the shared state. Rust measurement: `daemon.rs` 1,418 lines, `mobile.rs` 2,035 lines after all specified seams (see the Rust split status above).
 - [x] No inline `#[cfg(test)] mod tests { … }` above ~400 lines remains in `kelpied`. Largest remaining: 382 lines in `runs.rs`.
 - [ ] `cargo test -p kelpie-proto -p kelpied -p kelpie` green on Windows; CI green on macOS. Windows is green (1,500 `kelpied`, 369 `kelpie` and 68 `kelpie-proto` unit tests passed; no failures). macOS CI remains for the final gate.

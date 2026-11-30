@@ -55,7 +55,7 @@ What is already in good shape and stays: `kelpie_proto::durable` (atomic, durabl
 | 3 | [`src-tauri` error and blocking plumbing](./phase-03-tauri-plumbing.md) | P2 | 2 | completed |
 | 4 | [Frontend shared helpers and `<Modal>`](./phase-04-frontend-helpers-modal.md) | P1 | 1 | completed |
 | 5 | [Split `store.ts` into slices](./phase-05-store-slices.md) | P2 | 4 | completed |
-| 6 | [Split oversized Rust modules](./phase-06-split-rust-modules.md) | P2 | 2 | in progress: Rust done |
+| 6 | [Split oversized Rust modules](./phase-06-split-rust-modules.md) | P2 | 2 | completed |
 | 7 | [Dead code, dependencies and stray files](./phase-07-dead-code.md) | P3 | 2-6 | pending |
 | 8 | [Guard rails and final gate](./phase-08-guard-rails.md) | P2 | 2-7 | pending |
 
