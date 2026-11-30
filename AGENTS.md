@@ -47,6 +47,11 @@ The release script **bumps patch versions** in the workspace manifest, frontend 
 - Use Tokio for asynchronous transport and `spawn_blocking`/`fs_ops::blocking` for substantial filesystem/config/history work. PTY reading, writing/resizing and exit observation have dedicated threads; preserve that ownership.
 - Reuse Tauri managed services (`app.manage`, `State`, shared `Arc<DaemonClient>`) rather than adding a DI framework. Chat adapters receive an explicit context, also used by tests.
 - Preserve path/input guards, compare-before-write checks and atomic state persistence. A failed state read is not permission to overwrite the state with defaults.
+- Shared helpers: use the canonical implementation instead of copying it.
+  - Rust processes, time and durable files: `kelpie_proto::command::{NoWindow, CREATE_NO_WINDOW, which, which_in}`, `kelpie_proto::time::{now_ms, epoch_ms}` and `kelpie_proto::durable`.
+  - Tauri bridge plumbing: `fs_ops::{CmdResult, err, blocking, home}`.
+  - Frontend shared code: `lib/platform.ts` (`basename`, `joinPath`, `sleep`, `utf8Bytes`, `uid`), `lib/i18n.ts` (`errorText`, `formatTimeLeft`), `components/modal.tsx` for every modal dialog except `image-lightbox.tsx`, and `lib/overlays.ts` for anything else over a browser pane.
+  - Store slices and large modules: `lib/store/` slices receive `StoreCtx`; large Rust test modules live in sibling `tests.rs`; daemon RPC families live in `daemon/<family>_rpc.rs`.
 
 ## Important Files
 
