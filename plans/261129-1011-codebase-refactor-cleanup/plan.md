@@ -1,7 +1,7 @@
 ---
 title: "Codebase refactor and cleanup: shared modules, smaller files, no behaviour change"
 description: "Consolidate duplicated helpers into canonical shared modules, split oversized modules, remove dead code, and fix the Devin gate-hook command found on the way."
-status: in-progress
+status: "completed locally; CI and GUI e2e pending on push"
 priority: P1
 effort: "8 PRs"
 tags: [refactor, cleanup, rust, solidjs, tech-debt]
@@ -11,7 +11,7 @@ related: [261128-1026-cross-project-session-orchestrator]
 
 # Codebase refactor and cleanup
 
-Status: **approved 2026-11-29; phase 0 done, phases 1-8 in progress on one branch**
+Status: **completed locally; CI and GUI e2e pending on push**
 Base: `origin/master` at `c72dcfbc` (release 0.1.32), worktree `D:\Works\Kelpie-worktrees\refactor-plan`, branch `refactor/codebase-cleanup`.
 
 ## Outcome
@@ -57,7 +57,7 @@ What is already in good shape and stays: `kelpie_proto::durable` (atomic, durabl
 | 5 | [Split `store.ts` into slices](./phase-05-store-slices.md) | P2 | 4 | completed |
 | 6 | [Split oversized Rust modules](./phase-06-split-rust-modules.md) | P2 | 2 | completed |
 | 7 | [Dead code, dependencies and stray files](./phase-07-dead-code.md) | P3 | 2-6 | completed |
-| 8 | [Guard rails and final gate](./phase-08-guard-rails.md) | P2 | 2-7 | pending |
+| 8 | [Guard rails and final gate](./phase-08-guard-rails.md) | P2 | 2-7 | completed locally; CI and GUI e2e pending |
 
 Phases 2/3/6 (Rust) and 4/5 (frontend) touch different files and can proceed in parallel after phase 1.
 
