@@ -28,9 +28,7 @@ russh-sftp = "=3.0.1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 # Mobile companion (LAN web app). TLS uses the ring provider only: aws-lc needs NASM.
 axum = { version = "0.8", features = ["ws"] }
-hyper = "1"
 hyper-util = { version = "0.1", features = ["server-auto", "tokio", "service"] }
-tower = { version = "0.5", default-features = false, features = ["util"] }
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 sha2 = "0.10"
 # Phone records are MAC'd (mobile/store.rs); phone traffic is end-to-end encrypted (kelpie-link).
@@ -43,8 +41,6 @@ kelpie-rtc = { path = "../kelpie-rtc" }
 regex = "1"
 # The address an agent asks the window to open (`page.open`), read by the WHATWG rules the window's own parser follows.
 url = "2.5"
-# SSH passwords / key passphrases saved by the app, read when ssh asks (askpass.rs).
-keyring = { version = "3.6", default-features = false, features = ["windows-native", "apple-native"] }
 if-addrs = "0.15"
 # TCP keep-alive on phone connections (the heartbeat is the first line, this the backstop).
 socket2 = { version = "0.6", features = ["all"] }
@@ -76,9 +72,6 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
-# Linux: the freedesktop Secret Service (GNOME Keyring, KWallet) over D-Bus, as in kelpie-proto.
-[target.'cfg(target_os = "linux")'.dependencies]
-keyring = { version = "3.6", default-features = false, features = ["sync-secret-service", "crypto-rust"] }
 # Verifying the person (user_presence.rs): Touch ID or the login password.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

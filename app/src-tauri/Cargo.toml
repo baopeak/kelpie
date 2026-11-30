@@ -36,7 +36,6 @@ regex = "1"
 trash = "5"
 sha2 = "0.10"
 ureq = { version = "3", features = ["json"] }
-keyring = { version = "3.6", default-features = false, features = ["windows-native", "apple-native"] }
 sysinfo = { version = "0.39.6", default-features = false, features = ["system"] }
 zstd = "0.14.3"
 # Markdown structure of exported messages (session_export.rs): parsing only, no HTML output.
@@ -61,10 +60,9 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = ["s
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "NSBitmapImageRep", "NSImage", "NSImageRep", "NSResponder", "NSView", "NSWindow"] }
 objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "objc2-app-kit", "block2", "WKSnapshotConfiguration", "WKWebView"] }
 
-# Linux: the freedesktop Secret Service (GNOME Keyring, KWallet) over D-Bus, as in kelpie-proto. Browser pane screenshots through
+# Linux: browser pane screenshots through
 # WebKitGTK's snapshots, encoded with gdk-pixbuf (browser/native_shot.rs); the versions wry already uses.
 [target.'cfg(target_os = "linux")'.dependencies]
-keyring = { version = "3.6", default-features = false, features = ["sync-secret-service", "crypto-rust"] }
 webkit2gtk = "2.0.2"
 gtk = "0.18"
 
