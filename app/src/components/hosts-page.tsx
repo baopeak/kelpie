@@ -122,7 +122,7 @@ function HostsTab() {
     <div class="runs-body">
       <div class="runs-list hosts-list">
         <div class="quick-connect">
-          <input class="text-input" data-field="quick-connect" placeholder={t("Find a host or ssh user@hostnameâ€¦")} value={query()} onInput={(e) => setQuery(e.currentTarget.value)}
+          <input class="text-input" data-field="quick-connect" placeholder={t("Find a host or ssh user@hostname…")} value={query()} onInput={(e) => setQuery(e.currentTarget.value)}
             onKeyDown={(e) => e.key === "Enter" && quickConnect()} />
           <button class="btn" data-action="quick-connect" disabled={!parseDestination(query()) && vault().hosts.filter(matches).length !== 1} onClick={quickConnect}>{t("Connect")}</button>
         </div>
@@ -167,7 +167,7 @@ function HostsTab() {
             <div class="form-note">{t("Run a command on {n} selected host(s), one terminal each", { n: picked().length })}</div>
             <Show when={snippets().length}>
               <select class="text-input" data-field="run-snippet" value="" onChange={(e) => { const c = snippets().find((x) => x.id === e.currentTarget.value); if (c) setRunText(c.text); e.currentTarget.value = ""; }}>
-                <option value="">{t("Quick commandâ€¦")}</option>
+                <option value="">{t("Quick command…")}</option>
                 <For each={snippets()}>{(c) => <option value={c.id}>{c.label}</option>}</For>
               </select>
             </Show>

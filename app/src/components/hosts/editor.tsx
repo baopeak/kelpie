@@ -28,7 +28,7 @@ export function HostEditor(props: { host: SshHost; onDone: (id?: string) => void
   /** The Appearance row's summary: the theme, and whether the font or cursor is the host's own. */
   const appearanceSummary = () => {
     const theme = findTerminalTheme(h().terminalTheme)?.label ?? t("App's terminal theme");
-    return ownFont() ? t("{theme} Â· own font and cursor", { theme }) : theme;
+    return ownFont() ? t("{theme} · own font and cursor", { theme }) : theme;
   };
   const envText = () => Object.entries(h().env).map(([k, v]) => `${k}=${v}`).join("\n");
   /** Saves the host (and its password); the saved id, or undefined after showing the error. */
@@ -104,7 +104,7 @@ export function HostEditor(props: { host: SshHost; onDone: (id?: string) => void
             <button class={h().auth === "password" ? "on" : ""} data-auth="password" onClick={() => set("auth", "password")}>{t("Password")}</button>
           </div>
           <Show when={h().auth === "password"}>
-            <input class="text-input" type="password" data-field="password" autocomplete="off" placeholder={hasPassword() ? t("Saved â€” type to replace") : t("Password")} value={password()} onInput={(e) => setPassword(e.currentTarget.value)} />
+            <input class="text-input" type="password" data-field="password" autocomplete="off" placeholder={hasPassword() ? t("Saved — type to replace") : t("Password")} value={password()} onInput={(e) => setPassword(e.currentTarget.value)} />
             <div class="form-note">{t("Kept in the system credential store, never in Kelpie's files.")}</div>
           </Show>
           <div class="inline-fields">
@@ -113,7 +113,7 @@ export function HostEditor(props: { host: SshHost; onDone: (id?: string) => void
               <For each={keys() ?? []}>{(k) => <option value={k.path}>{k.name} ({k.kind.replace("ssh-", "")})</option>}</For>
               <Show when={h().identityFile && !(keys() ?? []).some((k) => k.path === h().identityFile)}><option value={h().identityFile}>{h().identityFile}</option></Show>
             </select>
-            <button class="btn" onClick={() => void browseKey()}>{t("Browseâ€¦")}</button>
+            <button class="btn" onClick={() => void browseKey()}>{t("Browse…")}</button>
           </div>
         </div>
         <div class="drawer-card drawer-opts">
@@ -154,7 +154,7 @@ export function HostEditor(props: { host: SshHost; onDone: (id?: string) => void
                   <option value="">{t("App's terminal theme")}</option>
                   <For each={terminalThemes()}>{(th) => <option value={th.id}>{th.label}</option>}</For>
                 </select>
-                <button class="btn" data-action="edit-themes" onClick={() => openThemeEditor(isCustomTheme(h().terminalTheme) ? h().terminalTheme : undefined)}>{t("Edit themesâ€¦")}</button>
+                <button class="btn" data-action="edit-themes" onClick={() => openThemeEditor(isCustomTheme(h().terminalTheme) ? h().terminalTheme : undefined)}>{t("Edit themes…")}</button>
               </div>
             </div>
             <label class="drawer-field">
@@ -199,7 +199,7 @@ export function HostEditor(props: { host: SshHost; onDone: (id?: string) => void
           <Opt label={t("SSH alias")} value={h().alias || t("from the name")}>
             <input class="text-input mono" value={h().alias} placeholder={t("from the name")} onInput={(e) => set("alias", e.currentTarget.value)} />
           </Opt>
-          <Opt label={t("Notes")} value={h().notes.trim() ? "â€¦" : t("None")}>
+          <Opt label={t("Notes")} value={h().notes.trim() ? "…" : t("None")}>
             <textarea class="text-input" rows={3} style={{ height: "auto" }} value={h().notes} onInput={(e) => set("notes", e.currentTarget.value)} />
           </Opt>
         </div>
@@ -208,7 +208,7 @@ export function HostEditor(props: { host: SshHost; onDone: (id?: string) => void
         <Show when={error()}><div class="form-note error">{error()}</div></Show>
         <div class="inline-fields">
           <button class="btn" data-action="save-host" disabled={!h().hostname.trim()} onClick={() => void save().then((id) => id && props.onDone(id))}>{t("Save")}</button>
-          <button class="btn primary drawer-connect" data-action="connect-host" disabled={!h().hostname.trim() || connecting()} onClick={() => void connect()}>{connecting() ? t("Connectingâ€¦") : t("Connect")}</button>
+          <button class="btn primary drawer-connect" data-action="connect-host" disabled={!h().hostname.trim() || connecting()} onClick={() => void connect()}>{connecting() ? t("Connecting…") : t("Connect")}</button>
         </div>
       </div>
     </div>

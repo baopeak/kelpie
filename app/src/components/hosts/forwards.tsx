@@ -31,8 +31,8 @@ function ForwardRow(props: { f: SshForward; onEdit?: () => void }) {
     const f = props.f;
     const bind = `${f.bindAddress || "localhost"}:${f.bindPort}`;
     if (f.kind === "dynamic") return t("SOCKS proxy on {bind}", { bind });
-    if (f.kind === "remote") return t("{host} port {bind} â†’ {dest} here", { host: host()?.label ?? "?", bind, dest: `${f.destHost}:${f.destPort}` });
-    return t("{bind} here â†’ {dest} from {host}", { bind, dest: `${f.destHost}:${f.destPort}`, host: host()?.label ?? "?" });
+    if (f.kind === "remote") return t("{host} port {bind} → {dest} here", { host: host()?.label ?? "?", bind, dest: `${f.destHost}:${f.destPort}` });
+    return t("{bind} here → {dest} from {host}", { bind, dest: `${f.destHost}:${f.destPort}`, host: host()?.label ?? "?" });
   };
   return (
     <div class="forward-row" data-forward={props.f.id}>
@@ -40,7 +40,7 @@ function ForwardRow(props: { f: SshForward; onEdit?: () => void }) {
       <span class={`fw-state ${st()?.running ? "on" : st()?.error ? "err" : ""}`} />
       <div style={{ flex: 1, "min-width": 0 }}>
         <div>{props.f.label || describe()}</div>
-        <div class="muted-inline" style={{ "font-size": "11.5px" }}>{props.f.label ? describe() : ""}{props.f.autoStart ? ` Â· ${t("starts with Kelpie")}` : ""}</div>
+        <div class="muted-inline" style={{ "font-size": "11.5px" }}>{props.f.label ? describe() : ""}{props.f.autoStart ? ` · ${t("starts with Kelpie")}` : ""}</div>
         <Show when={error() || (!st()?.running && st()?.error)}><div class="form-note error">{error() || st()?.error}</div></Show>
       </div>
       <button class={`btn${st()?.running ? "" : " primary"}`} data-action="toggle-forward" disabled={busy()} onClick={() => void toggle()}>{st()?.running ? t("Stop") : t("Start")}</button>

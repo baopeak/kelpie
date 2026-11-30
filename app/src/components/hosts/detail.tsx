@@ -76,7 +76,7 @@ export function HostDetail(props: { host: SshHost; onEdit: () => void; ctx: Host
       <div class="run-detail-head">
         <div style={{ flex: 1, "min-width": 0 }}>
           <h3><OsBadge os={h().os} size={24} /><span class="host-dot" style={{ background: h().color || "transparent" }} />{h().label}</h3>
-          <div class="run-objective mono">{hostAddress(h())}{h().jump ? ` ${t("via")} ${h().jump}` : ""} Â· {t("alias")} <b>{h().alias}</b></div>
+          <div class="run-objective mono">{hostAddress(h())}{h().jump ? ` ${t("via")} ${h().jump}` : ""} · {t("alias")} <b>{h().alias}</b></div>
           <div class="run-task-meta">
             <span>{h().auth === "password" ? t("Password login") : h().identityFile ? t("Key {file}", { file: h().identityFile.split(/[\\/]/).pop() ?? "" }) : t("Key or agent")}</span>
             <Show when={h().lastConnected}><span>{t("connected {when}", { when: relTimeShort(h().lastConnected) })}</span></Show>
@@ -107,9 +107,9 @@ export function HostDetail(props: { host: SshHost; onEdit: () => void; ctx: Host
         </For>
         <button class={`btn${files() ? " active" : ""}`} data-action="files" onClick={() => setFiles(!files())}><Icon name="files" size={13} /> {t("Files")}</button>
         <button class="btn" disabled={!!busy()} onClick={() => void asProject()}><Icon name="folder" size={13} /> {t("Open as project")}</button>
-        <button class="btn" data-action="check" disabled={!!busy()} onClick={() => void probe()}><Icon name="refresh" size={13} /> {busy() === "check" ? t("Connectingâ€¦") : t("Check connection")}</button>
+        <button class="btn" data-action="check" disabled={!!busy()} onClick={() => void probe()}><Icon name="refresh" size={13} /> {busy() === "check" ? t("Connecting…") : t("Check connection")}</button>
       </div>
-      <Show when={busy() && busy() !== "check"}><div class="form-note">{t("Connectingâ€¦")}</div></Show>
+      <Show when={busy() && busy() !== "check"}><div class="form-note">{t("Connecting…")}</div></Show>
       <Show when={error()}><div class="form-note error" data-host-error>{error()}</div></Show>
       <Show when={trust()}><TrustPanel alias={h().alias} onDone={(ok) => { setTrust(false); if (ok) void probe(); }} /></Show>
       <Show when={check()}>
@@ -119,8 +119,8 @@ export function HostDetail(props: { host: SshHost; onEdit: () => void; ctx: Host
             <Show when={c().root}>
               <span class="warn" data-host-root title={t("Claude Code refuses Yolo mode as root: on this host it asks for permissions.")}>{t("logs in as root")}</span>
             </Show>
-            <span class={c().git ? "ok" : "warn"}>{c().git ? t("git âœ“") : t("git missing")}</span>
-            <span class={c().tmux ? "ok" : "muted-inline"} title={c().tmux ? "" : t("Without tmux a session ends when its connection drops; with it, sessions keep running on the host.")}>{c().tmux ? t("tmux âœ“") : t("tmux not installed")}</span>
+            <span class={c().git ? "ok" : "warn"}>{c().git ? t("git ✓") : t("git missing")}</span>
+            <span class={c().tmux ? "ok" : "muted-inline"} title={c().tmux ? "" : t("Without tmux a session ends when its connection drops; with it, sessions keep running on the host.")}>{c().tmux ? t("tmux ✓") : t("tmux not installed")}</span>
             <span>{agents().length ? t("agents: {list}", { list: agents().map((k) => kindInfo(k).label).join(", ") }) : t("no agent CLIs found on its PATH")}</span>
             <Show when={!hasClaude()}>
               <button class="btn" title={CLAUDE_INSTALL} onClick={() => void open("shell", CLAUDE_INSTALL)}>{t("Install Claude Code")}</button>
@@ -129,7 +129,7 @@ export function HostDetail(props: { host: SshHost; onEdit: () => void; ctx: Host
               {(cmd) => <button class="btn" title={cmd()} onClick={() => void open("shell", cmd())}>{t("Install tmux")}</button>}
             </Show>
             <Show when={c().root}>
-              <button class="btn" data-action="root-user-guide" onClick={() => { store.setOverlay(null); openRootUserGuide(h().id, here()?.id); }}>{t("Set up a regular userâ€¦")}</button>
+              <button class="btn" data-action="root-user-guide" onClick={() => { store.setOverlay(null); openRootUserGuide(h().id, here()?.id); }}>{t("Set up a regular user…")}</button>
               <Show when={store.state.settings.rootYoloOk?.includes(h().id)}>
                 <button class="btn" data-action="root-yolo-explain" title={t("Claude Code in Yolo mode on this host starts asking for permissions without saying why first.")}
                   onClick={() => store.setSettings({ rootYoloOk: (store.state.settings.rootYoloOk ?? []).filter((id) => id !== h().id) })}>{t("Explain again before Claude starts")}</button>
@@ -204,12 +204,12 @@ function TrustPanel(props: { alias: string; onDone: (trusted: boolean) => void }
   };
   return (
     <div class={`trust-panel${k()?.known && !k()?.matches ? " changed" : ""}`} data-trust>
-      <Show when={k()} fallback={<div class="form-note">{t("Reading the host's keysâ€¦")}</div>}>
+      <Show when={k()} fallback={<div class="form-note">{t("Reading the host's keys…")}</div>}>
         {(r) => (
           <Show when={!r().error} fallback={<div class="form-note error">{r().error}</div>}>
             <div class="trust-title">
               {r().known && !r().matches
-                ? t("WARNING: the host key of {name} changed. This happens after a reinstall â€” or when someone intercepts the connection. Trust the new key only if you expected the change.", { name: r().name })
+                ? t("WARNING: the host key of {name} changed. This happens after a reinstall — or when someone intercepts the connection. Trust the new key only if you expected the change.", { name: r().name })
                 : t("Kelpie has not connected to {name} before. Check that a fingerprint matches what the server's owner gave you:", { name: r().name })}
             </div>
             <For each={r().keys}>{(key) => <div class="mono trust-fp"><span class="muted-inline">{key.kind}</span> {key.fingerprint}</div>}</For>

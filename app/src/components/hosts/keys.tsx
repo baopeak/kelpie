@@ -42,7 +42,7 @@ export function KeysTab() {
     <div class="hosts-section">
       <div class="inline-fields">
         <button class="btn primary" data-action="generate-key" onClick={() => setGen({ name: "id_ed25519_kelpie", kind: "ed25519", passphrase: "", comment: "", save: true })}><Icon name="plus" size={13} /> {t("Generate key")}</button>
-        <button class="btn" onClick={() => void doImport()}>{t("Import keyâ€¦")}</button>
+        <button class="btn" onClick={() => void doImport()}>{t("Import key…")}</button>
         <span style={{ flex: 1 }} />
         <span class="muted-inline">{agent()?.running ? t("SSH agent: {n} key(s) loaded", { n: agent()!.keys.length }) : t("SSH agent not running")}</span>
         <button class="icon-btn" data-action="refresh-keys" title={t("Refresh")} onClick={() => { setError(null); void refetch(); void refetchAgent(); }}><Icon name="refresh" size={14} /></button>
@@ -73,13 +73,13 @@ export function KeysTab() {
           <div class="key-row" data-key={k.name}>
             <Icon name="target" size={16} />
             <div style={{ flex: 1, "min-width": 0 }}>
-              <div><b>{k.name}</b> <span class="muted-inline">{k.kind.replace("ssh-", "")} {k.bits ? `Â· ${k.bits}` : ""} {k.comment ? `Â· ${k.comment}` : ""}</span></div>
+              <div><b>{k.name}</b> <span class="muted-inline">{k.kind.replace("ssh-", "")} {k.bits ? `· ${k.bits}` : ""} {k.comment ? `· ${k.comment}` : ""}</span></div>
               <div class="mono muted-inline" style={{ "font-size": "11.5px" }}>{k.fingerprint}</div>
               <div class="muted-inline" style={{ "font-size": "11.5px" }}>{k.encrypted ? (k.passphraseSaved ? t("passphrase saved") : t("protected by a passphrase")) : t("no passphrase")}</div>
             </div>
             <button class="btn" onClick={() => void writeText(k.public).then(() => store.notify(t("Public key copied")))}>{t("Copy public key")}</button>
-            <button class="btn" disabled={!vault().hosts.length} onClick={() => setInstallFor(installFor() === k.path ? null : k.path)}>{t("Install on hostâ€¦")}</button>
-            <Show when={k.encrypted}><button class="btn" onClick={() => savePassphrase(k.path)}>{t("Passphraseâ€¦")}</button></Show>
+            <button class="btn" disabled={!vault().hosts.length} onClick={() => setInstallFor(installFor() === k.path ? null : k.path)}>{t("Install on host…")}</button>
+            <Show when={k.encrypted}><button class="btn" onClick={() => savePassphrase(k.path)}>{t("Passphrase…")}</button></Show>
             <button class="btn" onClick={() => void act(() => agentAdd(k.path), t("Added to the SSH agent"))}>{t("Add to agent")}</button>
             <button class="btn" onClick={async () => (await confirmDialog(t("Move {name} and {name}.pub to the trash?", { name: k.name }))) && void act(() => deleteKey(k.path))}>{t("Delete")}</button>
             <Show when={installFor() === k.path}>
