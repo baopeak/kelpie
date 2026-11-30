@@ -88,3 +88,5 @@ export interface MobileAudit {
 /** The pairing guide's two steps, for the page phones install from: the app the relay hosts, or this computer's Tailscale origin. */
 export type Guide = { via: "hosted" | "tailscale"; step: 1 | 2 };
 
+export type PairingQr = { url: string; qr: string; until: number; tls: boolean; tailscale?: boolean; hosted?: boolean; passkey?: boolean };
+
