@@ -388,6 +388,8 @@ fn advance(agent: UsageAgent, file: &Path, prev: Option<&FileUsage>) -> Option<F
     let len = meta.len();
     let mtime = meta.modified().ok().map_or(0, kelpie_proto::time::epoch_ms);
     // Where it stopped must still be the end of a line: a file written anew (shorter, or other lines) is counted afresh.
+    // The old buckets are dropped on purpose: keeping them would count a file rewritten with its earlier lines twice,
+    // which is worse than under-counting a rare in-place rewrite.
     let at_line_end = |offset: u64| {
         offset == 0
             || std::fs::File::open(file).ok().and_then(|mut f| {
