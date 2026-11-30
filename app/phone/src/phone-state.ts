@@ -134,7 +134,7 @@ function deliverScreenMedia(bytes: Uint8Array) {
   if (remoteScreens.incoming(bytes)) screenMediaSink?.(bytes);
 }
 /** This browser can connect peer to peer, to a computer that offers it. */
-export const canP2p = () => daemonApi() >= SCREEN_P2P_API && typeof RTCPeerConnection === "function";
+const canP2p = () => daemonApi() >= SCREEN_P2P_API && typeof RTCPeerConnection === "function";
 export const connected = () => canAct(conn());
 /** The banner under the header says what is wrong with the connection, and as of when the screen is: not while it is live, nor while a first
  *  connection is made with nothing painted from before. */
@@ -640,7 +640,7 @@ let unwatchSender: (() => void) | undefined;
 const newCid = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 
 /** What the daemon said to a `chat_send`, as the sender reads it. */
-export function sendOutcome(o: Outcome): SendOutcome {
+function sendOutcome(o: Outcome): SendOutcome {
   switch (o.t) {
     case "ack":
       if (o.result === "dup") return { result: "dup", qid: String(o.qid), state: (o.state ?? "queued") as "queued" };
@@ -677,7 +677,7 @@ function chatTransport(id: string): ChatTransport {
   };
 }
 
-export function chatOutcome(o: Outcome): AnswerOutcome {
+function chatOutcome(o: Outcome): AnswerOutcome {
   switch (o.t) {
     case "ack":
       return { result: "ok" };

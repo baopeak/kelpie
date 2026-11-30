@@ -24,8 +24,6 @@ import { createHibernation } from "./store/hibernation";
 import { createResume } from "./store/resume";
 import { createFloating } from "./store/floating";
 import type { Overlay, StoreDeps, Toast } from "./store/context";
-
-export { defaultSettings };
 export type { Overlay, PaneTarget, Toast } from "./store/context";
 
 /** app-state.json format; older files are migrated (after a backup) on load. */

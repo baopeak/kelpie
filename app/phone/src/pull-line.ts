@@ -4,7 +4,7 @@ import { t } from "./i18n";
 import type { Outcome, PullStatus } from "./link";
 
 /** Why a pull request cannot be merged, as the computer names it (the first that holds). */
-export type PullReason = "unknown" | "not_open" | "draft" | "conflicts" | "checks_failing" | "checks_running" | "blocked";
+type PullReason = "unknown" | "not_open" | "draft" | "conflicts" | "checks_failing" | "checks_running" | "blocked";
 
 export interface PullInfo {
   repo: string;

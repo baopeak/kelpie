@@ -65,7 +65,7 @@ export async function loadChecksPlan(repo: Project, base: string, candidateEdits
 }
 
 /** The agent that worked in the folder most recently: names the WIP commit. */
-export function agentLabel(p: Project): string {
+function agentLabel(p: Project): string {
   const s = Object.values(store.sessions)
     .filter((x) => x.project_id === p.id && isAgentKind(x.kind))
     .sort((a, b) => b.last_activity - a.last_activity)[0];

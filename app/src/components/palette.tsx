@@ -45,7 +45,7 @@ interface Group {
 }
 
 /** Subsequence fuzzy scorer for small in-memory lists. */
-export function fuzzy(query: string, text: string): { score: number; marks: number[] } | null {
+function fuzzy(query: string, text: string): { score: number; marks: number[] } | null {
   if (!query) return { score: 0, marks: [] };
   const q = query.toLowerCase();
   const lower = text.toLowerCase();

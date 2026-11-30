@@ -12,7 +12,7 @@ import { errorText, t } from "./i18n";
 import type { ProviderUsage, SessionInfo } from "./types";
 import { setScheduled } from "./continue-timers";
 
-export { scheduled, continueAt, continueTime } from "./continue-timers";
+export { scheduled, continueTime } from "./continue-timers";
 
 /** A session the banner is for: an agent (terminal or chat) the daemon says the usage limit stopped. */
 export const isLimited = (s: SessionInfo | undefined): s is SessionInfo => !!s && !!s.limited && s.alive;

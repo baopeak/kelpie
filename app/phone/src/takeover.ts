@@ -33,9 +33,9 @@ export const FREEZE_MS = 3000;
 /** A press held this long before it moves drags (a slider, a selection); a quicker one scrolls. */
 export const LONG_PRESS_MS = 400;
 /** A touch that moves less than this is a tap. */
-export const DRAG_PX = 8;
+const DRAG_PX = 8;
 /** Moves and scrolls are merged and sent at most this often. */
-export const FLUSH_MS = 33;
+const FLUSH_MS = 33;
 
 export const KEYS = ["Enter", "Tab", "Backspace", "Escape", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"] as const;
 
@@ -198,7 +198,7 @@ export interface TakeoverState {
 const fresh = (project: string | null): TakeoverState => ({ phase: "pick", project, panes: null, tk: null, title: "", host: "", frame: null, message: null, text: null, broken: false });
 
 /** Why a takeover ended, in the phone's words; the reason codes are the daemon's. */
-export function endedText(reason: string, t: (s: string) => string): string {
+function endedText(reason: string, t: (s: string) => string): string {
   switch (reason) {
     case "desktop":
       return t("Stopped on the computer.");

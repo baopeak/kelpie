@@ -41,7 +41,7 @@ function pixelsOf(canvas: HTMLCanvasElement) {
   };
 }
 
-export function browserScanEnv(): ScanEnv {
+function browserScanEnv(): ScanEnv {
   const media = navigator.mediaDevices;
   return {
     camera: media?.getUserMedia ? () => media.getUserMedia({ audio: false, video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 } } }) : undefined,

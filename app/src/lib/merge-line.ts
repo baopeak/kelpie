@@ -95,7 +95,7 @@ export interface FlagPaths {
 }
 
 /** The defaults, from how this kind of repository is laid out. */
-export const DEFAULT_FLAG_PATHS: FlagPaths = {
+const DEFAULT_FLAG_PATHS: FlagPaths = {
   workflows: [".github/workflows/**", ".gitlab-ci.yml"],
   checkScripts: ["scripts/check-*", ".kelpie.yaml", "**/vitest.config.*", "**/jest.config.*", "**/playwright.config.*"],
   baselines: ["scripts/perf/baseline.json", "**/__snapshots__/**"],

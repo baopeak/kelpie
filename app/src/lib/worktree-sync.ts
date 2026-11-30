@@ -123,7 +123,7 @@ const keptPaths = new Set<string>();
 
 /** A worktree has a session when a session (running, waiting or stopped) belongs to it or runs in its
  *  folder, or one of its panes holds a session (a sleeping agent too). */
-export function worktreeHasSessions(wt: Project): boolean {
+function worktreeHasSessions(wt: Project): boolean {
   const root = normPath(wt.path);
   const inside = (cwd: string) => !!cwd && (normPath(cwd) === root || normPath(cwd).startsWith(root + "/"));
   if (Object.values(store.sessions).some((s) => s.project_id === wt.id || inside(s.cwd))) return true;

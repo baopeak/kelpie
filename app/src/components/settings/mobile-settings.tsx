@@ -25,7 +25,6 @@ import { LoadBar } from "../load-bar";
 import { createRelayForm } from "./mobile-relay-settings";
 import { mobileStatus, type Guide, type MobileAudit, type MobileDevice, type MobilePermission, type MobileStatus, type PairingQr, type TailscaleStatus } from "./mobile/types";
 export type { MobileDevice, MobilePermission, MobileStatus } from "./mobile/types";
-export { mobileStatus } from "./mobile/types";
 export { MobileApprovals } from "./mobile/approvals";
 import { MobileAccess } from "./mobile/access";
 import { MobilePairing } from "./mobile/pairing";

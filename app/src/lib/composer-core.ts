@@ -7,7 +7,7 @@ import { remember, stepHistory } from "./prompt-history";
 export const MAX_SEND_CHARS = 16 * 1024;
 /** A paste longer than this asks before it goes in: it is probably the wrong clipboard. */
 export const LONG_PASTE_CHARS = 1500;
-export const LONG_PASTE_LINES = 25;
+const LONG_PASTE_LINES = 25;
 
 /** The part of a keyboard event the Enter guard looks at. */
 export interface KeyLike {

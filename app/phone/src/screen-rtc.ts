@@ -19,7 +19,7 @@ export const DISCONNECTED_MS = 3000;
 /** A way that failed is not tried again on its own for this long (the person can still choose it). */
 export const P2P_RETRY_MS = 10 * 60_000;
 /** Cloudflare's STUN server, used until the computer names its own. */
-export const STUN = "stun:stun.cloudflare.com:3478";
+const STUN = "stun:stun.cloudflare.com:3478";
 
 /** Puts the chunks of "m" back into media messages; a message cut short by a newer one is dropped whole. */
 export class Reassembly {

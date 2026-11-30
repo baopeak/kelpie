@@ -189,7 +189,7 @@ const projectsOf = (c: Candidate) => {
  * records what it holds. Done when the user confirms, so nothing changes after the snapshot unless
  * someone makes it change; null when it could not be stopped or read.
  */
-export async function stopAndSnapshot(run: Run, c: Candidate): Promise<Snapshot | null> {
+async function stopAndSnapshot(run: Run, c: Candidate): Promise<Snapshot | null> {
   const task = run.tasks.find((x) => x.id === c.id);
   if (task && !finishedTask(task.status)) await taskAction("task_skip", run.id, task.id);
   const p = projectsOf(c);
@@ -240,7 +240,7 @@ export async function discardSafely(c: Candidate, before: Snapshot | null): Prom
   return fate;
 }
 
-export function fateText(f: Fate): string {
+function fateText(f: Fate): string {
   if (f.kept) return t("{name}: kept, {why}", { name: f.title, why: f.kept });
   const saved = f.saved ? t("; its {n} uncommitted files were saved in a commit", { n: f.saved }) : "";
   return f.branchDeleted ? t("{name}: removed with its branch{saved}", { name: f.title, saved }) : t("{name}: worktree removed, branch {branch} kept with its work{saved}", { name: f.title, branch: f.branch ?? "", saved });

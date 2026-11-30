@@ -7,7 +7,7 @@ import { t } from "./i18n";
 /** Daemon API level that has `owed.list|open|close` and the `owed.changed` event. */
 export const OWED_API = 47;
 
-export type OwedKind = "real_app" | "phone" | "clean_machine" | "soak" | "owner";
+type OwedKind = "real_app" | "phone" | "clean_machine" | "soak" | "owner";
 
 /** An entry as the daemon sends it (`owed.rs`); only the fields the window shows. */
 export interface Owed {

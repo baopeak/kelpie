@@ -17,7 +17,7 @@ export interface UpdateInfo {
 }
 
 /** First check after start (the app settles first), then every 6 hours. */
-export const CHECK_DELAY_MS = 30_000;
+const CHECK_DELAY_MS = 30_000;
 export const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
 /** How long the notice of a new release stays up; the status bar keeps offering it afterwards. */
 const ANNOUNCE_MS = 20_000;

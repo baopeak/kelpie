@@ -7,12 +7,11 @@ import { daemon } from "./ipc";
 import { store } from "./store";
 import { errorText, t } from "./i18n";
 import type { Budget } from "./priorities";
-export type { Budget };
 
 /** Daemon API level with `usage.get`, budgets, pairs and tier models. */
 export const USAGE_API = 54;
 
-export interface UsageWindow {
+interface UsageWindow {
   start: number | null;
   end: number | null;
   tokens: number;
@@ -45,7 +44,7 @@ export interface UsageSnapshot {
 const [usage, setUsage] = createSignal<UsageSnapshot | null>(null);
 export { usage };
 
-export const getUsage = () => daemon<UsageSnapshot>("usage.get");
+const getUsage = () => daemon<UsageSnapshot>("usage.get");
 
 /** Reads the ledger again; an older daemon answers nothing and the views show nothing of it. */
 export async function refreshUsage() {

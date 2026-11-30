@@ -16,7 +16,7 @@ export interface Viewer {
 export const [viewers, setViewers] = createRoot(() => createSignal<readonly Viewer[]>([]));
 
 /** Why a screen ended, said on the desktop; the reason codes are the daemon's and the helper's. */
-export function endedText(reason: string, device: string): string | null {
+function endedText(reason: string, device: string): string | null {
   switch (reason) {
     case "desktop":
       return null;

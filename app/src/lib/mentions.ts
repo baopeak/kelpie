@@ -17,7 +17,7 @@ export const MAX_TOTAL_BYTES = 64 * 1024;
 const AT_PATH_AGENTS = new Set(["claude", "codex", "gemini"]);
 export const readsAtPath = (kind: string) => AT_PATH_AGENTS.has(kind);
 
-export type MentionKind = "path" | "selection" | "diff" | "note" | "issue" | "terminal";
+type MentionKind = "path" | "selection" | "diff" | "note" | "issue" | "terminal";
 
 export interface Mention {
   kind: MentionKind;

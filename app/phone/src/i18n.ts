@@ -11,7 +11,7 @@ export type LocaleSetting = "auto" | Locale;
 
 const KEY = "kelpie-lang";
 
-export function systemLocale(): Locale {
+function systemLocale(): Locale {
   return (navigator.languages?.[0] ?? navigator.language ?? "en").toLowerCase().startsWith("vi") ? "vi" : "en";
 }
 

@@ -9,9 +9,9 @@ import { P2P_RETRY_MS, STUN_ONLY, VideoOrder, type PathStats, type PeerEvents, t
 import { BUSY_RETRY_MS, busyText, type BusyInfo } from "./screen-busy";
 
 export const MEDIA = 0x01;
-export const KIND_VIDEO = 1;
-export const KIND_TILE = 2;
-export const KIND_CURSOR = 3;
+const KIND_VIDEO = 1;
+const KIND_TILE = 2;
+const KIND_CURSOR = 3;
 const FLAG_KEY = 1;
 const FLAG_UNPAINT_ALL = 2;
 const VIDEO_HEADER = 20;
@@ -22,18 +22,18 @@ export const FREEZE_MS = 3000;
 /** Frames arriving but none decoded for this long: ask for a keyframe. */
 export const STUCK_MS = 1000;
 /** The computer says it sends frames and none was shown for this long: the picture is called stuck. */
-export const STUCK_SHOW_MS = 2000;
+const STUCK_SHOW_MS = 2000;
 /** Moves and scrolls are merged and sent at most this often. */
-export const FLUSH_MS = 33;
+const FLUSH_MS = 33;
 /** A press held this long without moving is a long press. */
 export const LONG_PRESS_MS = 450;
 /** A touch that moves less than this (screen pixels) is a tap. */
-export const TAP_SLOP = 10;
+const TAP_SLOP = 10;
 /** Trackpad: a finger that, once down this long (ms), moves this far (screen pixels) from where it was then, short of the slop, is a slow
  *  nudge of the cursor, not a tap: a quick tap stays a click however the finger rolls as it lands or lifts, a long press keeps the drift a
  *  finger has as it flattens, and a small, deliberate correction moves the cursor. */
-export const NUDGE_MS = 120;
-export const NUDGE_PX = 4;
+const NUDGE_MS = 120;
+const NUDGE_PX = 4;
 /** Trackpad mode: the cursor moves this many times as far on the picture as the finger moves on the glass, at an ordinary speed. */
 export const TRACKPAD_GAIN = 1.2;
 /** Pointer acceleration: the gain's factor for the finger's speed (screen pixels a millisecond), straight between these points and flat past
@@ -42,7 +42,7 @@ export const TRACKPAD_CURVE: readonly (readonly [number, number])[] = [[0.05, 0.
 /** Two taps this close in time (ms), and in direct mode in place (screen pixels), are a double click, at the first one's point. */
 export const DOUBLE_TAP_MS = 350;
 export const DOUBLE_TAP_PX = 32;
-export const MAX_ZOOM = 6;
+const MAX_ZOOM = 6;
 /** How long the computer keeps a screen whose connection dropped, for this phone's next connection: counted down while the phone reconnects. */
 export const REBIND_GRACE_MS = 45_000;
 /** While the picture is frozen, the connection is checked (and made again when it is gone) at most this often. */
@@ -520,9 +520,9 @@ export function fedSince(fedAt: number | null, outputAt: number | null, now: num
 }
 
 /** A decoder this many chunks behind its own usual queue is behind. */
-export const BACKLOG_OVER = 2;
+const BACKLOG_OVER = 2;
 /** Its usual queue: the least seen over this long (some Android decoders always keep two or three). */
-export const BACKLOG_WINDOW_MS = 2000;
+const BACKLOG_WINDOW_MS = 2000;
 /** Behind for this many deltas in a row: skipped to the next keyframe. */
 export const BACKLOG_RUN = 3;
 
@@ -549,9 +549,9 @@ export class Backlog {
 }
 
 /** Intervals longer than these count as gaps (the second is the threshold that decides on another transport). */
-export const GAP_MS = [100, 250] as const;
+const GAP_MS = [100, 250] as const;
 /** How many of the latest frames the timings keep. */
-export const TIMES_KEPT = 2000;
+const TIMES_KEPT = 2000;
 
 /** The `q` quantile of `v` (sorted ascending), null for none. */
 function quantile(v: number[], q: number): number | null {

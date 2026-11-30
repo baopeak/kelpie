@@ -4,14 +4,12 @@
 import { createSignal } from "solid-js";
 
 /** How long a pulse lasts: the CSS animation's length. */
-export const PULSE_MS = 900;
+const PULSE_MS = 900;
 
 const [pulse, setPulse] = createSignal<{ id: string; n: number } | null>(null);
 let count = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
 
-/** The session pulsing now, or null. */
-export const pulsingSession = () => pulse()?.id ?? null;
 
 /** The class that plays the pulse on an element of session `id` (with its leading space), or "". Two names alternate so that a
  *  second reveal of the same session restarts the animation instead of leaving it where it was. */

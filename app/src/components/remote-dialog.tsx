@@ -11,9 +11,6 @@ import { t, errorText } from "../lib/i18n";
 import { LoadBar } from "./load-bar";
 import { Modal } from "./modal";
 
-export function openRemoteDialog() {
-  store.setOverlay("remote");
-}
 
 export function RemoteDialog() {
   const [hosts] = createResource(() => remoteHosts().catch(() => [] as string[]));

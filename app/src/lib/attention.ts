@@ -66,7 +66,7 @@ export const SCREEN_TURN_API = 43;
 export const PR_API = 49;
 
 /** Daemon API level that owns the queue of messages for a chat (`chat.send`, `chat.queue`, a phone's `chat_send`). Below it the window queues and writes its own messages. */
-export const CHAT_QUEUE_API = 21;
+const CHAT_QUEUE_API = 21;
 
 /** Whether a daemon at level `api` owns the queue. A lower level has no `chat.send`, however close the number. */
 export const daemonOwnsQueue = (api: number) => api >= CHAT_QUEUE_API;

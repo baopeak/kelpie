@@ -44,7 +44,7 @@ export const FONT_SIZE = { min: 8, max: 28 } as const;
 export const LINE_HEIGHT = { min: 1, max: 2 } as const;
 
 const inRange = (v: unknown, r: { min: number; max: number }): v is number => typeof v === "number" && Number.isFinite(v) && v >= r.min && v <= r.max;
-export const isCursorStyle = (v: unknown): v is CursorStyle => CURSOR_STYLES.includes(v as CursorStyle);
+const isCursorStyle = (v: unknown): v is CursorStyle => CURSOR_STYLES.includes(v as CursorStyle);
 
 /** The theme id a pane uses: its own pick, else its host's, else the app's. An id no longer known
  *  (a deleted theme, a removed plugin) is skipped. */

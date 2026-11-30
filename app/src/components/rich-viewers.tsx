@@ -12,7 +12,7 @@ import { LoadBar } from "./load-bar";
 const MAX_ROWS = 5000;
 
 /** RFC 4180 parser: quoted fields, doubled quotes, newlines inside quotes. */
-export function parseDelimited(text: string, sep: string): string[][] {
+function parseDelimited(text: string, sep: string): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];
   let field = "";
@@ -130,7 +130,7 @@ function loadMermaid() {
   return mermaidReady;
 }
 
-export async function renderMermaid(source: string): Promise<string> {
+async function renderMermaid(source: string): Promise<string> {
   const mermaid = await loadMermaid();
   mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: store.state.settings.theme === "light" ? "default" : "dark" });
   const { svg } = await mermaid.render(`kelpie-mmd-${++diagramSeq}`, source);

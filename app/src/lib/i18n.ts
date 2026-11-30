@@ -20,7 +20,7 @@ const VI: Record<string, string> = Object.assign({}, ...Object.values(fragments)
 const [locale, setLocaleSignal] = createSignal<Locale>("en");
 export { locale };
 
-export function systemLocale(): Locale {
+function systemLocale(): Locale {
   return (navigator.languages?.[0] ?? navigator.language ?? "en").toLowerCase().startsWith("vi") ? "vi" : "en";
 }
 

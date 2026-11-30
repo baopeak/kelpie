@@ -12,7 +12,7 @@ import { t } from "../lib/i18n";
 import "./review.css";
 
 /** Shows the worktree's diff against its base in the right panel. */
-export function openReview(p: Project) {
+function openReview(p: Project) {
   store.setOverlay(null);
   store.switchProject(p.id);
   store.showRightPanel("review");
@@ -22,7 +22,7 @@ export function openReview(p: Project) {
 }
 
 /** Sends the review notes written on the diff to an agent in the worktree and moves the card back to In progress. */
-export async function requestChanges(e: MouseEvent, p: Project) {
+async function requestChanges(e: MouseEvent, p: Project) {
   const notes = store.notesFor(p.id);
   if (!notes.length) return store.notify(t("Write review notes first: click the + beside a line of the diff, then ask for changes."), undefined, 7000);
   const { notesPrompt } = await import("./diff-view");

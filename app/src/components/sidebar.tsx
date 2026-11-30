@@ -39,7 +39,7 @@ import { boostSession, endBoost, openPriorities } from "../lib/priority-actions"
 
 export const STATUS_WORDS = { idle: msg("idle"), working: msg("working"), waiting: msg("waiting"), exited: msg("exited") } as const;
 
-export { sessionState, reportedState, type SessionState } from "../lib/session-state";
+export { reportedState } from "../lib/session-state";
 
 /** States that ask for the user: they get a glyph, a brighter row and (for the first two) a word. */
 const GLYPH: Partial<Record<SessionState, string>> = { waiting: "alert", error: "close", done: "check" };
@@ -110,7 +110,7 @@ const sameList = <T,>(prev: T[] | undefined, next: T[]) => (prev && prev.length 
 const [now, setNow] = createSignal(Date.now());
 setInterval(() => setNow(Date.now()), 30_000);
 
-export const shortModel = (m: string | null | undefined) =>
+const shortModel = (m: string | null | undefined) =>
   m ? m.replace(/^(claude|anthropic)[-/]/i, "").replace(/^openai[-/]/i, "").replace(/\[.*\]$/, "") : "";
 
 /** A project's sessions in a stable order: oldest first, a session switched between terminal and chat (a new session that took

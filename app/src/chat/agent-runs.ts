@@ -25,7 +25,7 @@ import { claudeCategory, describeTool } from "./tool-view";
 export type RunStatus = "running" | "done" | "error" | "stopped";
 
 /** One tool call of a subagent. Its output is not kept. */
-export interface RunActivity {
+interface RunActivity {
   id: string;
   name: string;
   target: string;

@@ -45,7 +45,7 @@ export function reviewMessage(i: ReviewInput): string {
 }
 
 /** The bounded diffs of a worktree against its base: committed work first, what is not committed after. */
-export async function collectDiff(p: Project, base: string): Promise<{ committed: string; uncommitted: string }> {
+async function collectDiff(p: Project, base: string): Promise<{ committed: string; uncommitted: string }> {
   const [committed, uncommitted] = await Promise.all([
     ipc.gitContext(p.path, "branch", base, Math.floor(REVIEW_DIFF_MAX * 0.7)),
     ipc.gitContext(p.path, "worktree", undefined, Math.floor(REVIEW_DIFF_MAX * 0.3)).catch(() => ""),

@@ -150,7 +150,7 @@ export function Composer(props: { id: string; notice: string | null; setNotice: 
 }
 
 /** What a refused message is told as. The daemon's own words are English; these are the phone's. */
-export function refusalText(code: string | undefined, message?: string): string {
+function refusalText(code: string | undefined, message?: string): string {
   switch (code) {
     case "rate_limited": return t("Sending too fast: wait a moment, then send again.");
     case "queue_full": return t("Too many messages are waiting for this chat. Wait for some to go out.");

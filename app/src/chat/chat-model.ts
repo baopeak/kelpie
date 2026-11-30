@@ -129,7 +129,7 @@ export interface QueuedMessage {
 
 /** Work the agent runs alongside its turn (a background shell, a subagent), from its task events;
  *  listed while it runs. `background`: the turn does not wait for it. */
-export interface AgentTask {
+interface AgentTask {
   id: string;
   description: string;
   background: boolean;
