@@ -6,6 +6,8 @@ import { getResources, type ResourcesSnapshot } from "./resources";
 
 /** A command the gate holds now. */
 export interface Held {
+  /** This acquire's own number (daemon API with unique holds; absent from older daemons). */
+  id?: number;
   session: string;
   call: string;
   /** What it is (`cargo build`), not its whole command line. */

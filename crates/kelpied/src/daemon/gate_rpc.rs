@@ -10,7 +10,7 @@
 //! Only a program in the session itself may ask, and only for itself (`auth` puts the caller's own id in `session_id`).
 //! A session holds at most a few grants and a few holds at once. Turned off with `KELPIE_COMMAND_GATE=0`.
 
-use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicU64, AtomicUsize};
 use std::time::Duration;
 
 use super::*;
@@ -40,8 +40,10 @@ pub(super) fn gate_enabled() -> bool {
 }
 
 /// A command the gate holds now, as the person sees it (`gate.holds`), and whether they said to run it now (`gate.run_now`).
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Held {
+    /// This acquire's own number, unique in the process.
+    pub id: u64,
     pub session: String,
     pub call: String,
     /// What it is (`cargo build`), never the whole command line.
@@ -53,7 +55,7 @@ pub(crate) struct Held {
     pub run_now: bool,
 }
 
-/// The commands held now, by `session/call`.
+/// The commands held now, by `session/call#id`: two hook calls of one tool call never overwrite each other.
 pub(crate) static HELD: std::sync::LazyLock<parking_lot::Mutex<std::collections::BTreeMap<String, Held>>> = std::sync::LazyLock::new(Default::default);
 
 /// A command the gate let through.
@@ -66,6 +68,8 @@ pub(super) struct Granted {
 
 /// Holds waiting now (each on a thread of its own).
 static HOLDS: AtomicUsize = AtomicUsize::new(0);
+/// The next acquire's number, unique in the process.
+static NEXT_HOLD: AtomicU64 = AtomicU64::new(1);
 
 impl Daemon {
     /// The machine as the gate sees it: cores, available memory, what is kept free, the disk. `pending_mb` is filled in
@@ -126,6 +130,8 @@ impl Daemon {
         let tool_timeout = params.get("timeout_ms").and_then(Value::as_u64).map(Duration::from_millis);
         let limit = tool_timeout.map_or(HOLD_AT_MOST, |t| (t / 2).min(HOLD_AT_MOST));
         let lifetime = tool_timeout.unwrap_or(GRANT_DEFAULT) + GRANT_MARGIN;
+        let id = NEXT_HOLD.fetch_add(1, Ordering::SeqCst);
+        let own_key = format!("{session}/{call}#{id}");
         let began = Instant::now();
         let mut held_for: Option<String> = None;
         let mut holding = false;
@@ -147,7 +153,7 @@ impl Daemon {
             machine.pending_mb = grants.values().filter(|g| g.at.elapsed() < PENDING_FOR).map(|g| g.running.ram_mb).sum();
             let running: Vec<Running> = grants.values().map(|g| g.running.clone()).collect();
             // The person said to run it now: it runs as if its wait were over.
-            let run_now = HELD.lock().get(&format!("{session}/{call}")).is_some_and(|h| h.run_now);
+            let run_now = HELD.lock().get(&own_key).is_some_and(|h| h.run_now);
             let verdict = match decide_or_give_up(&ask, &running, &machine, run_now || began.elapsed() >= limit) {
                 Verdict::Hold(why) => {
                     drop(grants);
@@ -159,10 +165,10 @@ impl Daemon {
                         }
                         holding = true;
                         tracing::info!(session = %session, command = %f.key, why = %why, "command held");
-                        HELD.lock().insert(format!("{session}/{call}"), Held { session: session.clone(), call: call.clone(), command: f.key.clone(), why: why.clone(), since: now_millis(), run_now: false });
+                        HELD.lock().insert(own_key.clone(), Held { id, session: session.clone(), call: call.clone(), command: f.key.clone(), why: why.clone(), since: now_millis(), run_now: false });
                         self.broadcast_holds();
                     } else {
-                        let changed = HELD.lock().get_mut(&format!("{session}/{call}")).is_some_and(|h| h.why != why && {
+                        let changed = HELD.lock().get_mut(&own_key).is_some_and(|h| h.why != why && {
                             h.why = why.clone();
                             true
                         });
@@ -189,7 +195,7 @@ impl Daemon {
             };
             let now = Instant::now();
             grants.insert(
-                format!("{session}/{call}"),
+                own_key.clone(),
                 Granted { running: Running { session: session.clone(), fingerprint: f.key.clone(), ram_mb: estimate.ram_mb, cores: estimate.cores, io: profile.io, gpu: profile.gpu, weight }, at: now, until: now + lifetime },
             );
             drop(grants);
@@ -212,7 +218,7 @@ impl Daemon {
         };
         if holding {
             HOLDS.fetch_sub(1, Ordering::SeqCst);
-            HELD.lock().remove(&format!("{session}/{call}"));
+            HELD.lock().remove(&own_key);
             self.broadcast_holds();
         }
         result
@@ -232,8 +238,13 @@ impl Daemon {
         match method {
             "gate.holds" => Ok(Self::holds_json()),
             "gate.run_now" => {
-                let key = format!("{}/{}", param(params, "session")?.as_str().unwrap_or_default(), param(params, "call")?.as_str().unwrap_or_default());
-                let found = HELD.lock().get_mut(&key).map(|h| h.run_now = true).is_some();
+                let session = param(params, "session")?.as_str().unwrap_or_default();
+                let call = param(params, "call")?.as_str().unwrap_or_default();
+                let mut found = false;
+                for h in HELD.lock().values_mut().filter(|h| h.session == session && h.call == call) {
+                    h.run_now = true;
+                    found = true;
+                }
                 anyhow::ensure!(found, "that command is no longer held");
                 Ok(json!(true))
             }
@@ -298,7 +309,9 @@ impl Daemon {
         let mut g = self.gate.lock();
         match call {
             Some(call) => {
-                g.remove(&format!("{session}/{call}"));
+                let exact = format!("{session}/{call}");
+                let unique = format!("{exact}#");
+                g.retain(|k, _| k != &exact && !k.starts_with(&unique));
             }
             None => g.retain(|k, _| !k.starts_with(&format!("{session}/"))),
         }
@@ -341,7 +354,7 @@ mod tests {
         assert!(d.gate.lock().is_empty(), "a light command is not kept");
         let heavy = d.gate_acquire(&json!({"session_id": "s", "call": "c1", "command": "cargo build"}), &here).unwrap();
         assert!(matches!(heavy["decision"].as_str(), Some("run" | "rewrite")), "{heavy}");
-        assert!(d.gate.lock().contains_key("s/c1"));
+        assert!(d.gate.lock().keys().any(|k| k.starts_with("s/c1#")), "the unique grant key");
         d.gate_release("s", Some("c1"));
         assert!(d.gate.lock().is_empty());
         let auto = d.gate_acquire(&json!({"session_id": "s", "call": "c2", "command": "cargo build", "permission_mode": "auto"}), &here).unwrap();
@@ -357,14 +370,102 @@ mod tests {
         let here = || false;
         // A grant whose end is never reported goes after the tool's timeout and a minute.
         d.gate_acquire(&json!({"session_id": "s", "call": "old", "command": "cargo build", "timeout_ms": 1}), &here).unwrap();
-        d.gate.lock().get_mut("s/old").unwrap().until = Instant::now();
+        let old = d.gate.lock().keys().find(|k| k.starts_with("s/old#")).cloned().unwrap();
+        d.gate.lock().get_mut(&old).unwrap().until = Instant::now();
         for i in 0..MAX_GRANTS_PER_SESSION + 3 {
             d.gate_acquire(&json!({"session_id": "s", "call": format!("c{i}"), "command": "cargo build"}), &here).unwrap();
         }
         let g = d.gate.lock();
-        assert!(!g.contains_key("s/old"), "expired");
+        assert!(!g.keys().any(|k| k.starts_with("s/old")), "expired");
         assert_eq!(g.len(), MAX_GRANTS_PER_SESSION, "past the cap a command runs as written and holds nothing");
         drop(g);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+
+    fn daemon_with_session(session: &str) -> (Arc<Daemon>, PathBuf) {
+        let (d, dir) = daemon();
+        let spec = SessionSpec { id: session.into(), kind: "claude".into(), cwd: dir.to_string_lossy().into_owned(), ..Default::default() };
+        d.insert_for_test(Entry::Term(Session::new(2, spec, 80, 24)));
+        (d, dir)
+    }
+
+    /// Puts another session's impossible command in the grants, so a heavy ask is held no matter the test machine.
+    fn impossible_grant(d: &Daemon) {
+        d.resources.record(now_millis(), crate::resources::MachineReading { cores: 4, mem_total_mb: Some(8192), mem_avail_mb: Some(4096), ..Default::default() }, &[], Vec::new(), 1.0);
+        d.gate.lock().insert("other/block".into(), Granted {
+            running: Running { session: "other".into(), fingerprint: "cargo build".into(), ram_mb: 1e9, cores: 1e4, io: true, gpu: true, weight: 1.0 },
+            at: Instant::now(),
+            until: Instant::now() + GRANT_DEFAULT,
+        });
+    }
+
+    fn held_of(session: &str) -> Vec<Held> {
+        Daemon::holds_json()["holds"].as_array().unwrap().iter().filter(|h| h["session"] == session).map(|h| serde_json::from_value(h.clone()).unwrap()).collect()
+    }
+
+    #[test]
+    fn run_now_lets_a_real_hold_go_and_cleans_up_its_own_entry() {
+        let session = format!("gate-one-{}", uuid::Uuid::new_v4());
+        let (d, dir) = daemon_with_session(&session);
+        impossible_grant(&d);
+        let me = d.clone();
+        let ask = session.clone();
+        let worker = std::thread::spawn(move || me.gate_acquire(&json!({"session_id": ask, "call": "c", "command": "cargo build", "timeout_ms": 60_000}), &|| false));
+        for _ in 0..100 {
+            if !held_of(&session).is_empty() { break }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let held = held_of(&session);
+        if held.is_empty() {
+            panic!("never held: {:?}", worker.join().unwrap());
+        }
+        assert_eq!(held.len(), 1, "the hold is listed");
+        assert!(held[0].id > 0);
+        d.gate_user_rpc("gate.run_now", &json!({"session": session, "call": "c"})).unwrap();
+        let answer = worker.join().unwrap().unwrap();
+        assert!(matches!(answer["decision"].as_str(), Some("run" | "rewrite")), "{answer}");
+        assert!(answer["note"].as_str().unwrap_or_default().contains("held this command"), "{answer}");
+        assert!(held_of(&session).is_empty(), "its own entry is cleaned up");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn two_acquires_of_one_call_have_two_holds_and_run_now_releases_both() {
+        let session = format!("gate-two-{}", uuid::Uuid::new_v4());
+        let (d, dir) = daemon_with_session(&session);
+        impossible_grant(&d);
+        let spawn = || {
+            let me = d.clone();
+            let ask = session.clone();
+            std::thread::spawn(move || me.gate_acquire(&json!({"session_id": ask, "call": "same", "command": "cargo build", "timeout_ms": 60_000}), &|| false))
+        };
+        let one = spawn();
+        let two = spawn();
+        for _ in 0..100 {
+            if held_of(&session).len() == 2 { break }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let held = held_of(&session);
+        assert_eq!(held.len(), 2, "neither acquire overwrites the other");
+        assert_ne!(held[0].id, held[1].id);
+        d.gate_user_rpc("gate.run_now", &json!({"session": session, "call": "same"})).unwrap();
+        for answer in [one.join().unwrap().unwrap(), two.join().unwrap().unwrap()] {
+            assert!(matches!(answer["decision"].as_str(), Some("run" | "rewrite")), "{answer}");
+        }
+        assert!(held_of(&session).is_empty(), "both entries are cleaned up");
+        let keys: Vec<String> = d.gate.lock().keys().filter(|k| k.starts_with(&format!("{session}/same#"))).cloned().collect();
+        assert_eq!(keys.len(), 2, "both grants are kept: {keys:?}");
+        d.gate_release(&session, Some("same"));
+        assert!(d.gate.lock().keys().all(|k| !k.starts_with(&format!("{session}/"))), "one release ends both calls of the tool call");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn run_now_of_a_command_not_held_is_refused() {
+        let (d, dir) = daemon();
+        let err = d.gate_user_rpc("gate.run_now", &json!({"session": "none", "call": "x"})).unwrap_err();
+        assert!(err.to_string().contains("no longer held"), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
