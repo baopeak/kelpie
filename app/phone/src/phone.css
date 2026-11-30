@@ -92,7 +92,6 @@ h2, h3 { margin: 0; line-height: 1.25; }
 }
 :root[data-theme="light"] .only-light { display: block; }
 :root[data-theme="light"] .only-dark { display: none; }
-.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 /* ---------- header ---------- */
 header { display: flex; align-items: center; gap: var(--s1); min-height: var(--header-h); padding: var(--s1) var(--s2) var(--s1) var(--s3); border-bottom: 1px solid var(--border); background: var(--bg); z-index: 2; }
