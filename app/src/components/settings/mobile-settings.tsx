@@ -16,95 +16,24 @@ import { HOSTED_API, LOCK_API, RELAY_API, SCREEN_API, SCREEN_REMOTE_API, TAILSCA
 import { formatRelative, t, errorText } from "../../lib/i18n";
 import { isMac } from "../../lib/platform";
 import {
-  approvalChoices, approveWithReplace, connectionLine, deviceMethodLabel, groupDevices, hostedPairing, hostedReason, hostedTrust, joinGroup, mobileSummary, newSetup, offerNewRoom, optionState, pageKindLabel,
-  macPermissionRows, pairMethods, permissionChoices, permissionLabel, prunePhoneGroups, samePhoneSuggestion, screenDoubtedNote, screenMethodRows, screenRemoteShown, screenUsageLine, TURN_CAP_MAX, TURN_CAP_MIN, TURN_CAPS, turnUsageLine, telegramChoice, turnOnAccess, withConnection, withNewerConnections, type ConnectionNews, type MobileRoute, type OptionFacts, type OptionId,
+  connectionLine, deviceMethodLabel, groupDevices, hostedPairing, hostedReason, hostedTrust, mobileSummary, newSetup, offerNewRoom, optionState, pageKindLabel,
+  macPermissionRows, pairMethods, permissionChoices, permissionLabel, screenDoubtedNote, screenMethodRows, screenRemoteShown, screenUsageLine, TURN_CAP_MAX, TURN_CAP_MIN, TURN_CAPS, turnUsageLine, telegramChoice, turnOnAccess, withConnection, withNewerConnections, type ConnectionNews, type MobileRoute, type OptionFacts, type OptionId,
   type PairMethodId, type PhoneGroup,
 } from "../../lib/mobile-options";
 import { pushChanged, pushRevision, telegramProblems, type PushState, type TelegramMode } from "../../lib/push-config";
 import { catalogEntry, entryMatches } from "../../lib/settings-catalog";
-import type { MobileDevicePage, MobileHostedFields, MobilePairRequest, MobilePairStart, MobileScreenStatus } from "../../lib/types";
+import type { MobilePairStart } from "../../lib/types";
 import { LoadBar } from "../load-bar";
 import { Icon } from "../icons";
 import { OptionRow } from "./option-row";
 import { Modal } from "../modal";
-import { createRelayForm, NewRoomOffer, RelayDetails, type RelayStatus } from "./mobile-relay-settings";
+import { createRelayForm, NewRoomOffer, RelayDetails } from "./mobile-relay-settings";
+import { mobileStatus, type Guide, type MobileAudit, type MobileDevice, type MobilePermission, type MobileStatus, type TailscaleStatus } from "./mobile/types";
+export type { MobileDevice, MobilePermission, MobileStatus } from "./mobile/types";
+export { mobileStatus } from "./mobile/types";
+export { MobileApprovals } from "./mobile/approvals";
 import { SettingRow, settingsQuery, Toggle } from "./setting-row";
 import { confirmDialog } from "../../lib/confirm-dialog";
-
-export type MobilePermission = "read" | "write" | "control";
-
-export interface MobileDevice extends MobileDevicePage {
-  id: string;
-  name: string;
-  permission: MobilePermission;
-  kind: "app" | "pwa";
-  can_write: boolean;
-  created_at: number;
-  last_seen: number;
-  /** It paired on an HTTPS origin. */
-  secure_origin?: boolean;
-  /** It turned alerts on (absent below `PHONE_API`). */
-  push?: boolean;
-  /** Which alerts it chose on the phone, kept while its alerts are off (null: everything; absent below `ALERT_PREFS_API`). */
-  alerts?: { kinds: string[] | null; quiet: { from: string; to: string; tz_min: number; needs_you_through: boolean } | null } | null;
-  /** Its passkey is on record, it may set up a new one now, it is unlocked now (absent below `LOCK_API`). */
-  passkey?: boolean;
-  lock_reset?: boolean;
-  unlocked?: boolean;
-  /** Its record may be given control: the native app, or a browser device paired on a secure origin with its app lock set up and on (absent below `TAKEOVER_API`). */
-  may_control?: boolean;
-  /** `unverified`: its record was changed outside Kelpie (or the key that checks it is gone): it must be paired again.
-   *  `unchecked`: the key that checks it cannot be read right now; nothing is concluded, and it is checked again when it can be. */
-  state: "ok" | "unverified" | "unchecked";
-  /** How it is connected now and since when, kept current by the `mobile.connection` event (null: not connected; absent below API 36, which does not say). */
-  connection?: { route: "relay" | "tailscale" | "lan" | "local"; since: number } | null;
-}
-
-/** `mobile.status`; `lan` and `new_store` absent below `HOSTED_API`. */
-export interface MobileStatus extends Partial<MobileHostedFields> {
-  enabled: boolean;
-  running: boolean;
-  url: string | null;
-  urls: string[];
-  error: string | null;
-  /** The settings file could not be read: phone access stays off until it is reset (a copy was kept). */
-  store_error: string | null;
-  ip: string | null;
-  port: number;
-  tls: boolean;
-  cert: string | null;
-  key: string | null;
-  ips: { ip: string; name: string }[];
-  devices: MobileDevice[];
-  /** Phones paired with a token before end-to-end encryption: they must be paired again. */
-  legacy: { id: string; name: string; created_at: number }[];
-  pairing_expires_in: number | null;
-  pending: MobilePairRequest[];
-  /** Phones not seen for this many days are removed (0: never). */
-  dormant_days: number;
-  /** Tailscale mode, as the daemon holds it (absent from a daemon older than `TAILSCALE_API`). `origin`: `<name>:8443` while phones can use it. */
-  tailscale?: { on: boolean; origin: string | null; to_remove?: boolean };
-  /** The phones' app lock, as the daemon applies it (absent below `LOCK_API`). */
-  lock?: { on: boolean; idle_s: number; recheck: boolean; plain_read: boolean };
-  /** The relay, as the daemon holds it (absent below `RELAY_API`). */
-  relay?: RelayStatus;
-  /** The screen without Tailscale (absent below `SCREEN_REMOTE_API`). */
-  screen?: MobileScreenStatus;
-  /** This window is the verified Kelpie app: it may approve phones and raise what they may do. */
-  app: boolean;
-}
-
-/** What Tailscale says now (`mobile.tailscale_status`, which runs its CLI: asked for only while this page is open). */
-interface TailscaleStatus {
-  on: boolean;
-  state: "not_installed" | "stopped" | "needs_login" | "https_off" | "unreadable" | "no_answer" | "ready";
-  fqdn: string | null;
-  /** `off` nothing of ours; `ours` published; `missing` the mode is on and the entry was removed; `left_behind` the mode is off and the entry could not be removed; `port_busy` another program holds our local port and the entry could not be removed; `not_listening` the mode is on and Kelpie's listener is not up; `renamed` the entry is under this machine's old Tailscale name; `taken` port 8443 is used by something else; `unknown` it could not be read; `no_answer` it did not answer in time. */
-  serve: "off" | "ours" | "missing" | "left_behind" | "port_busy" | "not_listening" | "renamed" | "taken" | "unknown" | "no_answer";
-  origin: string | null;
-  /** A QR code of the page's address, with no secret. */
-  install_qr: string | null;
-}
 
 /** The one thing to do about the state Tailscale is in. */
 function tailscaleInstruction(s: TailscaleStatus): string {
@@ -147,21 +76,10 @@ function tailscaleInstruction(s: TailscaleStatus): string {
   }
 }
 
-export const mobileStatus = () => daemon<MobileStatus>("mobile.status");
-
-/** What phones did, newest first. `intact` is false when the log's hash chain does not hold: it was edited or damaged. */
-interface MobileAudit {
-  entries: { at: number; device: string; action: string; summary: string }[];
-  intact: boolean;
-}
-
 const DORMANT_DAYS = [30, 90, 180, 0];
 const IDLE_SECONDS = [60, 300, 900, 1800, 3600];
 /** The rows under Advanced. */
 const ADVANCED = ["mobile-lan", "mobile-network", "mobile-tls", "mobile-screen", "mobile-screen-ways", "mobile-devices"];
-
-/** The pairing guide's two steps, for the page phones install from: the app the relay hosts, or this computer's Tailscale origin. */
-type Guide = { via: "hosted" | "tailscale"; step: 1 | 2 };
 
 /** Said by the choice and by the question before it: what approving from Telegram gives up. */
 const telegramWarning = () =>
@@ -967,162 +885,5 @@ export function MobileSettings() {
         </details>
       </Show>
     </>
-  );
-}
-
-/** Asks whether a phone that scanned the pairing code may connect (shown over everything): the person types the six digits
- *  the phone shows. Also says when a phone was added, changed or removed. A phone on the hosted app is offered reading first, and hears what typing
- *  from it means; control is never offered at approval. */
-export function MobileApprovals() {
-  const [requests, setRequests] = createSignal<MobilePairRequest[]>([]);
-  const [codes, setCodes] = createSignal<Record<string, string>>({});
-  const [errors, setErrors] = createSignal<Record<string, string>>({});
-  /** The request being allowed: a second click would burn another of its three tries and raise a second prompt. */
-  const [allowing, setAllowing] = createSignal<string | null>(null);
-  const add = (p: MobilePairRequest) => setRequests((r) => (r.some((x) => x.id === p.id) ? r : [...r, p]));
-  // The paired records, for "Same phone as": a request may be a phone already paired another way. Per request: the record chosen ("" a new device;
-  // absent, the suggestion) and whether that record is removed once this one is approved.
-  const [paired, setPaired] = createSignal<MobileStatus | null>(null);
-  const [same, setSame] = createSignal<Record<string, string>>({});
-  const [replace, setReplace] = createSignal<Record<string, boolean>>({});
-  const okDevices = () => (paired()?.devices ?? []).filter((d) => d.state === "ok");
-  const sameOf = (r: MobilePairRequest) => same()[r.id] ?? samePhoneSuggestion(r, okDevices()) ?? "";
-  const known = (s: MobileStatus) => {
-    // A store that could not be read lists no device, which says nothing about the ones grouped here.
-    if (!s.store_error) setPaired(s);
-  };
-  const groups = () => store.state.settings.phoneGroups ?? {};
-  const keepOnly = (paired: string[]) => {
-    const kept = prunePhoneGroups(groups(), paired);
-    if (kept) store.setSettings({ phoneGroups: kept });
-  };
-  const forget = (ids: string[]) => keepOnly(Object.keys(groups()).filter((id) => !ids.includes(id)));
-  // The paired records, and the requests waiting already (this window was reloaded, or came up after the phone scanned), each time the daemon connects.
-  // The grouping is not pruned from this list: a development app pointed at another daemon shares these settings and would drop this daemon's groups.
-  // It is pruned on the removals this app hears and after an approval it makes; an id left by a record removed while the app was closed lists nothing.
-  createEffect(() => {
-    if (!store.connected()) return;
-    void mobileStatus().then((s) => {
-      known(s);
-      s.pending.forEach(add);
-    }).catch(() => {});
-  });
-  onMount(() => {
-    const un = onEvent<{ event: string; params: any }>("daemon-event", (m) => {
-      if (m.event === "mobile.pair_request") add({ id: m.params.id, name: m.params.name, kind: m.params.kind ?? "pwa", fingerprint: m.params.fingerprint ?? "", want: m.params.want ?? "read", address: m.params.address ?? "", origin_kind: m.params.origin_kind ?? undefined });
-      if (m.event === "mobile.lockout") {
-        store.notify(m.params.reason === "sas" ? t("A pairing request was declined after three wrong codes.") : t("Too many failed phone connections from {address}: that address is blocked for a while.", { address: m.params.address ?? "" }), undefined, 10000);
-      }
-      if (m.event === "mobile.updated") {
-        void mobileStatus().then((s) => {
-          known(s);
-          setRequests((r) => r.filter((x) => s.pending.some((p) => p.id === x.id)));
-        }).catch(() => {});
-      }
-      if (m.event === "mobile.device_changed") {
-        const p = m.params as { id?: string; name: string; change: string; permission: MobilePermission | null };
-        // A revoke is announced as `removed`. A record the daemon replaces itself (the same key paired again) is told only to phones, never here:
-        // the approval that caused it prunes the grouping from the list it reads afterwards.
-        if (p.id && p.change === "removed") forget([p.id]);
-        const what = p.permission === "control" ? t("may take control") : p.permission === "write" ? t("may type") : t("may read");
-        if (p.change === "lock_enrolled") return store.notify(t("Phone “{name}” set up its app lock. If that was not you, unpair it.", { name: p.name }), undefined, 10000);
-        store.notify(p.change === "added" ? t("Phone “{name}” was paired ({what}).", { name: p.name, what }) : p.change === "removed" ? t("Phone “{name}” was removed.", { name: p.name }) : t("Phone “{name}” now {what}.", { name: p.name, what }), undefined, 6000);
-      }
-    });
-    onCleanup(() => void un.then((f) => f()));
-  });
-  const close = (id: string) => setRequests((r) => r.filter((x) => x.id !== id));
-  const deny = (id: string) => {
-    close(id);
-    void mobileSecure("mobile.approve", { id, allow: false }).catch((e) => store.notify(errorText(e)));
-  };
-  const wayOf = (d: MobileDevice) => deviceMethodLabel(d, paired()?.relay);
-  // After the approval: the new record joins the phone chosen, then that phone's old record goes if asked (`approveWithReplace`). The old one is removed
-  // only once the new one is paired; if that is refused, both stay, and the person hears so.
-  const allow = async (r: MobilePairRequest, permission: MobilePermission) => {
-    const code = (codes()[r.id] ?? "").replace(/\D/g, "");
-    if (code.length !== 6) return setErrors((e) => ({ ...e, [r.id]: t("Type the six digits the phone shows.") }));
-    if (allowing()) return;
-    const sameId = sameOf(r);
-    const old = sameId && replace()[r.id] ? okDevices().find((d) => d.id === sameId) : undefined;
-    if (old && !(await confirmDialog(t("Remove “{name}” ({way}) once this phone is paired? That pairing is disconnected at once.", { name: old.name, way: wayOf(old) })))) return;
-    setAllowing(r.id);
-    try {
-      const { kept } = await approveWithReplace({ same: sameId || null, replace: old?.id ?? null }, {
-        approve: () => mobileSecure<{ id?: string } | null>("mobile.approve", { id: r.id, allow: true, code, permission }),
-        join: (id, same) => store.setSettings({ phoneGroups: joinGroup(groups(), id, same) }),
-        revoke: (id) => daemon("mobile.revoke", { id }),
-        status: () => mobileStatus(),
-        keepOnly,
-      });
-      close(r.id);
-      if (old && kept) {
-        store.notify(t("“{name}” is paired, but “{old}” ({way}) could not be removed, so both stay ({error}). Remove it under Settings → Mobile → Paired devices.", { name: r.name, old: old.name, way: wayOf(old), error: errorText(kept.error) }), undefined, 12000);
-      }
-    } catch (e) {
-      setErrors((x) => ({ ...x, [r.id]: errorText(e) }));
-      // A request declined after three wrong codes is gone.
-      void mobileStatus().then((s) => !s.pending.some((p) => p.id === r.id) && close(r.id)).catch(() => {});
-    } finally {
-      setAllowing(null);
-    }
-  };
-  return (
-    <For each={requests()}>
-      {(r) => {
-        const choice = approvalChoices(r);
-        return (
-          <Modal overlayClass="mobile-approve" onClose={() => deny(r.id)} backdropCloses={false} escapeCloses={false}
-            overlay={{ "data-request": r.id, "data-origin-kind": r.origin_kind }} box={{ style: { width: "460px" } }}>
-              <h2>{t("Pair “{name}”?", { name: r.name })}</h2>
-              <div style={{ "font-weight": 600, margin: "4px 0" }}>{t("Did you just scan a QR code on your phone?")}</div>
-              <div style={{ color: "var(--text-dim)" }}>{t("A device that scanned your pairing code wants to see your sessions. Only approve a device you are holding: type the six digits it shows.")}</div>
-              <div class="muted-inline" style={{ margin: "8px 0 0" }} data-request-details>
-                <div>{t("Device key (the phone shows the same): {fingerprint}", { fingerprint: r.fingerprint })}</div>
-                <div>{t("It asks to: {what}", { what: choice.asks === "read" ? t("read") : choice.asks === "control" ? t("read, type and take control") : t("read and type") })}</div>
-                <Show when={pageKindLabel(r.origin_kind)}><div data-request-page>{t("It pairs on: {page}", { page: pageKindLabel(r.origin_kind)! })}</div></Show>
-                <Show when={r.address}><div>{t("From address: {address}", { address: r.address })}</div></Show>
-              </div>
-              <Show when={choice.typing}><div class="form-note warn-note" data-request-typing>{choice.typing}</div></Show>
-              <Show when={okDevices().length}>
-                <div class="inline-fields" style={{ "align-items": "center", margin: "8px 0 0" }} data-same-phone>
-                  <span>{t("Same phone as")}</span>
-                  {/* Each option says whether it is the one applied: the list is drawn again whenever the paired records are read again, and a select
-                      whose options are new would otherwise show its first one while another is applied. Another choice drops the Replace tick. */}
-                  <select class="text-input" data-same-phone-select value={sameOf(r)} disabled={allowing() === r.id} onChange={(e) => {
-                    const id = e.currentTarget.value;
-                    setSame((x) => ({ ...x, [r.id]: id }));
-                    setReplace((x) => ({ ...x, [r.id]: false }));
-                  }}>
-                    <option value="" selected={sameOf(r) === ""}>{t("A new device")}</option>
-                    <For each={okDevices()}>{(d) => <option value={d.id} selected={d.id === sameOf(r)}>{`${d.name} (${wayOf(d)})`}</option>}</For>
-                  </select>
-                </div>
-                <Show when={okDevices().find((d) => d.id === sameOf(r))}>
-                  {(old) => (
-                    <>
-                      <div class="muted-inline" data-same-phone-note>{t("Settings lists the two as one phone, each way with its own permission and its own Unpair.")}</div>
-                      <label class="inline-fields" style={{ "align-items": "center", margin: "6px 0 0" }} data-replace-pairing>
-                        <input type="checkbox" checked={!!replace()[r.id]} disabled={allowing() === r.id} onChange={(e) => setReplace((x) => ({ ...x, [r.id]: e.currentTarget.checked }))} />
-                        <span>{t("Replace that pairing: remove “{name}” ({way}) once this one is approved", { name: old().name, way: wayOf(old()) })}</span>
-                      </label>
-                    </>
-                  )}
-                </Show>
-              </Show>
-              <input class="text-input mono mobile-approve-code" inputmode="numeric" maxlength="7" autocomplete="off" placeholder="000000" style={{ "font-size": "20px", "letter-spacing": "4px", width: "160px", margin: "12px 0" }}
-                value={codes()[r.id] ?? ""} onInput={(e) => setCodes((c) => ({ ...c, [r.id]: e.currentTarget.value }))} />
-              <Show when={errors()[r.id]}><div class="form-note error">{errors()[r.id]}</div></Show>
-              <div class="footer">
-                <button class="btn" onClick={() => deny(r.id)}>{t("Deny")}</button>
-                <span style={{ flex: 1 }} />
-                <For each={choice.choices}>
-                  {(p) => <button class={choice.primary === p ? "btn primary" : "btn"} data-allow={p} disabled={allowing() === r.id} onClick={() => void allow(r, p)}>{p === "read" ? t("Allow reading") : t("Allow reading and typing")}</button>}
-                </For>
-              </div>
-          </Modal>
-        );
-      }}
-    </For>
   );
 }
