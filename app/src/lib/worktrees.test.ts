@@ -1,10 +1,46 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { SessionInfo } from "./types";
 
 vi.mock("./store", () => ({ store: { state: { approvedSetups: {} }, sessions: {}, notify: vi.fn() } }));
-vi.mock("./ipc", () => ({}));
+vi.mock("./ipc", () => ({ daemon: vi.fn(async () => ({})) }));
 vi.mock("./terminal-host", () => ({ disposeView: vi.fn() }));
 
-const { branchFromPrompt, parseKelpieConfig, uniqueName } = await import("./worktrees");
+const { branchFromPrompt, closeProjectSessions, parseKelpieConfig, sessionsOfProjects, uniqueName } = await import("./worktrees");
+const { store } = await import("./store");
+const { daemon } = await import("./ipc");
+const { disposeView } = await import("./terminal-host");
+
+const session = (id: string, projectId: string, cwd: string, handle: number): SessionInfo => ({
+  id,
+  project_id: projectId,
+  cwd,
+  handle,
+  name: null,
+  kind: "shell",
+  args: [],
+  env: {},
+  agent_session_id: null,
+  model: null,
+  created_at: 0,
+  title: null,
+  status: "idle",
+  unread: false,
+  alive: true,
+  exit_code: null,
+  pid: 100 + handle,
+  cols: 80,
+  rows: 24,
+  seq: 0,
+  chat: false,
+  last_activity: 0,
+  interrupted: false,
+});
+
+beforeEach(() => {
+  for (const id of Object.keys(store.sessions)) delete store.sessions[id];
+  vi.mocked(daemon).mockClear();
+  vi.mocked(disposeView).mockClear();
+});
 
 describe("check: in .kelpie.yaml", () => {
   it("is a list of commands, or a single one", () => {
@@ -46,5 +82,25 @@ describe("uniqueName", () => {
     expect(uniqueName("fix-login", ["fix-login", "fix-login-2"])).toBe("fix-login-3");
     expect(uniqueName("fix-login", ["Fix-Login"])).toBe("fix-login-2");
     expect(uniqueName("fix-login", [], (n) => n === "fix-login")).toBe("fix-login-2");
+  });
+});
+
+describe("closeProjectSessions", () => {
+  it("closes only sessions whose project id is in the set, never sessions of another project inside its folder", async () => {
+    store.sessions.root = session("root", "repo", "C:/w/repo", 1);
+    store.sessions.child = session("child", "child-worktree", "C:/w/repo-worktrees/a", 2);
+    store.sessions.other = session("other", "other-project", "C:/w/repo/subfolder", 3);
+
+    const ids = new Set(["repo", "child-worktree"]);
+    expect(sessionsOfProjects(ids).map((s) => s.id).sort()).toEqual(["child", "root"]);
+    await closeProjectSessions(ids);
+
+    expect(disposeView).toHaveBeenCalledWith("root");
+    expect(disposeView).toHaveBeenCalledWith("child");
+    expect(disposeView).not.toHaveBeenCalledWith("other");
+    expect(daemon).toHaveBeenCalledTimes(2);
+    expect(daemon).toHaveBeenCalledWith("session.close", { handle: 1 });
+    expect(daemon).toHaveBeenCalledWith("session.close", { handle: 2 });
+    expect(daemon).not.toHaveBeenCalledWith("session.close", { handle: 3 });
   });
 });
