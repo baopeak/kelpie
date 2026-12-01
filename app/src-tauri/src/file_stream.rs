@@ -83,6 +83,10 @@ fn parse_range(header: &str, size: u64) -> Result<Option<(u64, u64)>, ()> {
     }
     let start: u64 = a.trim().parse().map_err(|_| ())?;
     let end = if b.trim().is_empty() { size.saturating_sub(1) } else { b.trim().parse::<u64>().map_err(|_| ())? };
+    // A range that ends before it starts is unsatisfiable (and would underflow the length).
+    if !b.trim().is_empty() && end < start {
+        return Err(());
+    }
     Ok(Some((start, end)))
 }
 
@@ -257,6 +261,10 @@ pub fn file_stream_close(token: &str) -> CmdResult<()> {
 #[tauri::command]
 pub fn file_open_default(root: &str, rel: &str) -> CmdResult<()> {
     let abs = guard(root, rel)?;
+    // Only what the player shows: never a program, a script or a document that runs macros.
+    if !mime_for(&abs).starts_with("video/") && !mime_for(&abs).starts_with("audio/") {
+        return Err("only a video or audio file opens in its default app from here".into());
+    }
     tauri_plugin_opener::open_path(abs, None::<&str>).map_err(|e| format!("could not open the file: {e}"))
 }
 
@@ -273,6 +281,7 @@ mod tests {
         assert_eq!(parse_range("bytes=200-", 100), Ok(Some((200, 99))), "past the end is for the answer to refuse");
         assert_eq!(parse_range("other", 100), Ok(None));
         assert_eq!(parse_range("bytes=-0", 100), Err(()));
+        assert_eq!(parse_range("bytes=50-10", 100), Err(()), "an end before the start");
         assert_eq!(parse_range("bytes=x-y", 100), Err(()));
     }
 
