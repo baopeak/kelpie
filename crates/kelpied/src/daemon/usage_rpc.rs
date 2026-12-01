@@ -41,6 +41,23 @@ impl Daemon {
         spec.project_id.clone().unwrap_or_else(|| spec.cwd.clone())
     }
 
+    /// What `usage_turn_ended` does, synchronously and without the broadcast: a run task's outcome is recorded the
+    /// moment its agent reports, before the turn's end would be seen, and its cost line would otherwise miss the
+    /// last — usually the whole — turn. The read is incremental (it starts where the last one stopped), so this is
+    /// cheap for everything but the first read of a long transcript.
+    pub(super) fn usage_read_now(&self, spec: &SessionSpec) {
+        let (Some(agent), Some(conv)) = (usage_agent(&spec.kind), spec.agent_session_id.clone()) else { return };
+        if spec.remote.is_some() {
+            return;
+        }
+        let Some(home) = agent_home(&spec.kind, &spec.env) else { return };
+        let hook_path = self.transcripts.lock().get(&spec.id).cloned();
+        let project = Self::usage_project(spec);
+        if let Some(file) = find_transcript(agent, &home, &conv, &spec.cwd, hook_path.as_deref()) {
+            let _ = self.usage.read(agent, &file, &spec.id, &project);
+        }
+    }
+
     /// A turn of `info`'s session ended: what its transcript added is counted, off the event loop, and the windows told.
     pub(super) fn usage_turn_ended(self: &Arc<Self>, info: &SessionInfo) {
         let spec = &info.spec;

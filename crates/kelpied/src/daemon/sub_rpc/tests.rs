@@ -1186,7 +1186,7 @@ fn only_busy_children_count_and_a_run_of_three_tasks_finishes_under_a_cap_of_two
     d.runs.lock().list.insert(0, run);
     assert_eq!(d.live_sub_counts("p", &Default::default()), (2, 2), "counted as running, the two places are taken");
     assert_eq!(d.live_sub_counts("p", &d.finished_task_sessions()), (0, 0), "a finished task's agent holds no place");
-    let (actions, _) = d.runs.lock().step_gated(1, |_| None, |ready, finished| d.run_gate("p", finished));
+    let (actions, _) = d.runs.lock().step_gated(1, |_| None, |_ready, finished| d.run_gate("p", finished));
     assert_eq!(actions, vec![Action::Start { run: "r1".into(), task: "c".into() }], "the third task starts");
     // The agent that reported itself done holds no place either.
     d.runs.lock().list[0].tasks[2].status = TaskStatus::Pending;
@@ -1216,7 +1216,7 @@ fn a_task_that_waits_for_room_says_why_once_and_tells_its_session_once() {
     let mut run = runs::build_run(new_run(&folder, json!([{"id": "c", "title": "the third", "prompt": "p", "kind": "codex"}])), "r1".into(), 0).unwrap();
     run.creator = Some("p".into());
     d.runs.lock().list.insert(0, run);
-    let step = |now: u64| d.runs.lock().step_gated(now, |_| None, |ready, finished| d.run_gate("p", finished)).0;
+    let step = |now: u64| d.runs.lock().step_gated(now, |_| None, |_ready, finished| d.run_gate("p", finished)).0;
     let actions = step(1);
     let [Action::Waiting { run, task, reason }] = actions.as_slice() else { panic!("{actions:?}") };
     assert_eq!(reason, "waiting for a free sub-session slot (2 of 2 busy)");
@@ -1319,7 +1319,7 @@ fn a_session_that_replaces_another_takes_its_place_among_the_sub_sessions() {
         crate::runs::NewRun {
             name: "R".into(), objective: "o".into(), cwd: ".".into(), project_id: None, idle_done_secs: Some(60), materialize: None,
             tasks: vec![crate::runs::NewTask { id: Some("a".into()), title: "a".into(), prompt: "do a".into(), kind: None, args: vec![], env: Default::default(), deps: vec![], approve: false, worktree: false, host: None, reviews: None, role: None, model: None }],
-        },
+         report_required: None, },
         "r1".into(),
         0,
     );
@@ -1786,7 +1786,7 @@ fn a_review_that_reports_failure_sends_its_findings_back_and_its_old_sessions_cl
         id: Some(id.into()), title: id.into(), prompt: format!("do {id}"), kind: None, args: vec![], env: Default::default(),
         deps: deps.iter().map(|s| s.to_string()).collect(), approve: false, worktree: false, host: None, reviews: reviews.map(str::to_string), role: None, model: None,
     };
-    let new = crate::runs::NewRun { name: "R".into(), objective: "o".into(), cwd: dir.to_string_lossy().into_owned(), project_id: None, tasks: vec![task("impl", &[], None), task("review", &["impl"], Some("impl"))], idle_done_secs: None, materialize: None };
+    let new = crate::runs::NewRun { name: "R".into(), objective: "o".into(), cwd: dir.to_string_lossy().into_owned(), project_id: None, tasks: vec![task("impl", &[], None), task("review", &["impl"], Some("impl"))], idle_done_secs: None, materialize: None, report_required: None, };
     let mut run = crate::runs::build_run(new, "run1".into(), 0).unwrap();
     run.tasks[0].status = TaskStatus::Done;
     run.tasks[0].session_id = Some("impl-s".into());
@@ -1886,7 +1886,7 @@ fn a_board_built_run_tasks_end_records_its_role_model_project_and_review_rounds(
         name: "R".into(), objective: "o".into(), cwd: "C:/tmp/proj".into(), project_id: Some("web".into()),
         tasks: vec![task("implement", &[], None, Some("implement"), Some("opus")), task("review", &["implement"], Some("implement"), Some("review"), None)],
         idle_done_secs: None, materialize: None,
-    };
+     report_required: None, };
     let mut run = crate::runs::build_run(new, "run1".into(), 0).unwrap();
     run.project_id = Some("web".into());
     run.tasks[0].status = crate::runs::TaskStatus::Done;

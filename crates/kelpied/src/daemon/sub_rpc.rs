@@ -889,6 +889,9 @@ impl Daemon {
     /// run's project, and for an implement task how often a review sent it back. Unlike a bare sub-session, a run
     /// task's session counts without a parent: the run is the work's own verdict, whoever started it.
     pub(super) fn record_run_task_outcome(&self, spec: &SessionSpec, status: &str, run: &runs::Run, task: &runs::Task) {
+        // The report that ends the task comes before the turn's end: read what the transcript has first, or the
+        // seat's cost line misses the turn the report closes.
+        self.usage_read_now(spec);
         let minutes = self.subs.births.lock().get(&spec.id).map(|born| born.elapsed().as_secs_f64() / 60.0);
         let (seat_role, seat_model) = self.subs.seats.lock().get(&spec.id).cloned().unwrap_or_default();
         let t = self.usage.session_totals(&spec.id);

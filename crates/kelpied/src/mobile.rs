@@ -1548,6 +1548,15 @@ impl Mobile {
         *self.projects.lock() = map;
     }
 
+    /// The launch catalogue's entry for an agent `kind`: its arguments and environment as the person starts it from
+    /// the window. None while no catalogue was sent since this daemon started (or the last was refused), or the kind
+    /// is not in it — the board's dispatches then wait for the window to open once.
+    pub fn catalogue_agent(&self, kind: &str) -> Option<(Vec<String>, std::collections::BTreeMap<String, String>)> {
+        let launch = self.launch.lock();
+        let cat = launch.as_ref().ok()?;
+        cat.agents.iter().find(|a| a.kind == kind).map(|a| (a.args.clone(), a.env.clone()))
+    }
+
     /// `mobile.set_launch`: the whole launch catalogue in place of the last (`launch`). Kept in memory only, and never logged: profile
     /// environments can hold keys. A catalogue that is refused clears the last one too: what it held may be what the person just changed
     /// (bypass turned off), so phones start nothing until the app sends one that is accepted. The error says why, for the app to show.

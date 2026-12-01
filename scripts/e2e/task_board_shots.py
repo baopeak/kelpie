@@ -111,7 +111,7 @@ try:
         raise SystemExit("the daemon did not start")
 
     c.call("agent.set_custom", {"agents": [fake("fakea"), fake("fakeb")]})
-    c.call("mobile.set_launch", {"projects": [{"id": "proj-a", "name": "shots-a", "path": REPO_A}], "agents": []})
+    c.call("mobile.set_launch", {"projects": [{"id": "proj-a", "name": "shots-a", "path": REPO_A}], "agents": [{"kind": "fakea", "label": "Fake fakea", "args": [], "env": {"KELPIE_EXE": kelpied}}, {"kind": "fakeb", "label": "Fake fakeb", "args": [], "env": {"KELPIE_EXE": kelpied}}]})
     roster = {
         "plan": [{"agent": "fakea"}, {"agent": "fakeb"}],
         "implement": [{"agent": "fakea"}, {"agent": "fakeb"}],

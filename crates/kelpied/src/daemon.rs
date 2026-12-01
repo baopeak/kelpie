@@ -914,7 +914,7 @@ impl Daemon {
         let view = |sid: &str| {
             self.by_id(sid).map(|e| {
                 let i = e.info();
-                SessionView { alive: i.alive, working: i.status == Status::Working, idle: i.status == Status::Idle, exit_code: i.exit_code, last_activity: i.last_activity, interrupted: i.interrupted }
+                SessionView { alive: i.alive, working: i.status == Status::Working, idle: i.status == Status::Idle, exit_code: i.exit_code, last_activity: i.last_activity, interrupted: i.interrupted, waiting: i.status == Status::Waiting }
             })
         };
         // The admission queue's answer for every ready task, worked out before the run list is locked for the step.
@@ -922,6 +922,37 @@ impl Daemon {
         // A task that became ready inside this step (its dependency just finished) was not asked about: it waits for the next.
         let gate = |ready: runs::Ready<'_>, _: &HashSet<String>| admission.get(&format!("{}/{}", ready.run, ready.task)).cloned().unwrap_or(runs::Gate::Later);
         let (actions, changed) = self.runs.lock().step_gated(now_millis(), view, gate);
+        // A board run task whose agent has waited at a prompt for a minute asks the person: the step only knows that
+        // it waits; what it asks is the screen's last line, read here where the sessions are (once per task — the
+        // step's bare marker is the tell that the line has not been put yet).
+        let waiting_bare: Vec<(String, String, String)> = {
+            let runs = self.runs.lock();
+            runs.list
+                .iter()
+                .filter(|r| r.status == runs::RunStatus::Running && r.report_required)
+                .flat_map(|r| {
+                    r.tasks
+                        .iter()
+                        .filter(|t| t.needs_user.as_deref() == Some(runs::PROMPT_WAITING))
+                        .filter_map(|t| t.session_id.clone().map(|sid| (r.id.clone(), t.id.clone(), sid)))
+                        .collect::<Vec<_>>()
+                })
+                .collect()
+        };
+        for (rid, tid, sid) in waiting_bare {
+            let line = self.by_id(&sid).and_then(|e| match e {
+                Entry::Term(s) => Some(s.screen_text()),
+                Entry::Chat(_) => None,
+            });
+            let line = line.and_then(|text| text.lines().rev().find(|l| !l.trim().is_empty()).map(|l| l.trim().chars().take(200).collect::<String>()));
+            let Some(line) = line else { continue };
+            let mut runs = self.runs.lock();
+            if let Some(t) = runs.get_mut(&rid).and_then(|r| r.tasks.iter_mut().find(|t| t.id == tid)) {
+                if t.needs_user.as_deref() == Some(runs::PROMPT_WAITING) {
+                    t.needs_user = Some(format!("{}: {}", runs::PROMPT_WAITING, line));
+                }
+            }
+        }
         self.runs_changed(&changed);
         for a in actions {
             // Said to the session that made the run, once; quick enough for the ticker.
@@ -1070,7 +1101,7 @@ impl Daemon {
         let view = |sid: &str| {
             self.by_id(sid).map(|e| {
                 let i = e.info();
-                SessionView { alive: i.alive, working: i.status == Status::Working, idle: i.status == Status::Idle, exit_code: i.exit_code, last_activity: i.last_activity, interrupted: i.interrupted }
+                SessionView { alive: i.alive, working: i.status == Status::Working, idle: i.status == Status::Idle, exit_code: i.exit_code, last_activity: i.last_activity, interrupted: i.interrupted, waiting: i.status == Status::Waiting }
             })
         };
         let (sessions, changed) = self.runs.lock().settle_interrupted_hosts(now_millis(), view);
@@ -3124,7 +3155,7 @@ mod tests {
                 }],
                 idle_done_secs: None,
                 materialize: None,
-            },
+             report_required: None, },
             "r1".into(),
             now_millis(),
         )
@@ -3470,7 +3501,7 @@ mod tests {
 
     fn worktree_run(repo: &std::path::Path, ids: &[&str], materialize: Option<runs::Materialize>) -> runs::Run {
         let task = |id: &str| runs::NewTask { id: Some(id.into()), title: id.into(), prompt: "p".into(), kind: None, args: vec![], env: BTreeMap::new(), deps: vec![], approve: false, worktree: true, host: None, reviews: None, role: None, model: None };
-        let new = NewRun { name: "Try".into(), objective: String::new(), cwd: repo.to_string_lossy().into_owned(), project_id: None, tasks: ids.iter().map(|i| task(i)).collect(), idle_done_secs: None, materialize };
+        let new = NewRun { name: "Try".into(), objective: String::new(), cwd: repo.to_string_lossy().into_owned(), project_id: None, tasks: ids.iter().map(|i| task(i)).collect(), idle_done_secs: None, materialize, report_required: None, };
         runs::build_run(new, "abcdef012345".into(), 0).unwrap()
     }
 
@@ -3670,7 +3701,7 @@ mod tests {
         daemon.sessions.write().insert(7, Entry::Term(session));
         let host = runs::TaskHost { dest: "devbox".into(), port: None, config: None, path: "/srv/app".into() };
         let task = |id: &str| runs::NewTask { id: Some(id.into()), title: id.into(), prompt: "p".into(), kind: None, args: vec![], env: BTreeMap::new(), deps: vec![], approve: false, worktree: false, host: Some(host.clone()), reviews: None, role: None, model: None };
-        let new = NewRun { name: "Hosted".into(), objective: String::new(), cwd: "/srv/app".into(), project_id: None, tasks: vec![task("a")], idle_done_secs: None, materialize: None };
+        let new = NewRun { name: "Hosted".into(), objective: String::new(), cwd: "/srv/app".into(), project_id: None, tasks: vec![task("a")], idle_done_secs: None, materialize: None, report_required: None, };
         {
             let mut runs = daemon.runs.lock();
             runs.list.push(runs::build_run(new, "r1".into(), 0).unwrap());

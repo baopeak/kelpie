@@ -997,8 +997,17 @@ The run's ending lands back on the board: done with the review's summary and the
 branch, failed with what the run said, or *needs you* when a task of the run asks you something.
 **Finish stays yours**: nothing merges the branch — open the run from the row, review it and finish
 it as any other run. A failed or waiting task can be retried; cancelling a task cancels its run too.
-An agent never waits at a prompt in these runs: it reports progress and questions through the
-worker contract (see Orchestration runs).
+Agents in these runs report progress and questions through the worker contract (see Orchestration
+runs), and only a report or the session's own exit ends a task — an agent that goes quiet is never
+read as done, and one whose session exits without ever reporting has failed, whatever the exit code.
+
+The board starts each agent exactly as you start it from the window — the same arguments and
+environment the launch catalogue holds, the roster seat's model after them — so a daemon that has
+not heard from the window since it started dispatches nothing, and the task says so. One prompt
+even the permission flags never skip: the first run of an agent in a new worktree may ask to trust
+the folder. When the agent waits at any prompt for a minute, the task comes to you as *needs you*
+with the prompt's line — answering it yourself once is enough for Claude Code and Codex, whose
+trust then counts for the repository's worktrees too.
 
 **Racing two agents.** File with the *single* template and tick *race two agents*: two implementers —
 the first two seats the roster can fill, never the same agent twice — work the same brief, each in its

@@ -442,9 +442,38 @@ impl Daemon {
                 }
             }
         }
+        // Each pick's agent starts as the person starts it from the window: the launch catalogue's arguments and
+        // environment (a phone's `new_session` does the same), the seat's model and effort after them. Without the
+        // catalogue the daemon would start the agents bare, and they would stop at their first permission prompt.
+        let mut launches: std::collections::HashMap<String, (Vec<String>, std::collections::BTreeMap<String, String>)> = std::collections::HashMap::new();
+        for (_, seat) in &picks {
+            if launches.contains_key(&seat.agent) {
+                continue;
+            }
+            match self.mobile.catalogue_agent(&seat.agent) {
+                Some(a) => {
+                    launches.insert(seat.agent.clone(), a);
+                }
+                None => {
+                    let label = crate::agents::preset_for(&seat.agent).map(|p| p.label).unwrap_or(seat.agent.as_str());
+                    let note = format!("Open Kelpie's window once so the board knows how you start {label}.");
+                    let mut board = self.board.lock();
+                    if let Some(t) = board.get_mut(&tid) {
+                        if t.status == BoardStatus::Ready {
+                            t.status = BoardStatus::NeedsYou;
+                            t.note = Some(note);
+                            t.updated_at = now;
+                            let _ = board.save();
+                            self.broadcast("task.changed", json!({"id": tid}));
+                        }
+                    }
+                    return Ok(true);
+                }
+            }
+        }
         // The run of the template: each role's task with its pick's kind, model and effort.
         let seat_args = |seat: &crate::resource_policy::Seat| -> Vec<String> {
-            let mut args = Vec::new();
+            let mut args: Vec<String> = launches.get(&seat.agent).map(|a| a.0.clone()).unwrap_or_default();
             if let Some(model) = &seat.model {
                 args.extend(crate::subs::model_args(&seat.agent, model).unwrap_or_default());
             }
@@ -453,6 +482,7 @@ impl Daemon {
             }
             args
         };
+        let seat_env = |seat: &crate::resource_policy::Seat| serde_json::to_value(launches.get(&seat.agent).map(|a| a.1.clone()).unwrap_or_default()).unwrap_or(json!({}));
         let spec = task.spec.clone();
         let mut run_tasks: Vec<Value> = Vec::new();
         let pick_of = |role: crate::resource_policy::Role| picks.iter().find(|(r, _)| *r == role).map(|(_, s)| s.clone()).expect("picked");
@@ -464,6 +494,7 @@ impl Daemon {
                 "prompt": spec,
                 "kind": seat.agent,
                 "args": seat_args(&seat),
+                "env": seat_env(&seat),
                 "role": "implement",
                 "model": seat.model,
                 "worktree": true,
@@ -479,6 +510,7 @@ impl Daemon {
                 "prompt": format!("Plan this task. Do not change files. Report the plan as your summary.\n\n{spec}"),
                 "kind": plan.agent,
                 "args": seat_args(&plan),
+                "env": seat_env(&plan),
                 "role": "plan",
                 "model": plan.model,
                 "approve": false,
@@ -489,6 +521,7 @@ impl Daemon {
                 "prompt": format!("Implement this task following the plan you are given.\n\n{spec}"),
                 "kind": implement.agent,
                 "args": seat_args(&implement),
+                "env": seat_env(&implement),
                 "role": "implement",
                 "model": implement.model,
                 "deps": ["plan"],
@@ -501,6 +534,7 @@ impl Daemon {
                 "prompt": format!("Review the implementation on its branch against the task and the plan. Run the checks. Report done if it is correct, failed with concrete findings if not.\n\n{spec}"),
                 "kind": review.agent,
                 "args": seat_args(&review),
+                "env": seat_env(&review),
                 "role": "review",
                 "model": review.model,
                 "deps": ["implement"],
@@ -514,6 +548,8 @@ impl Daemon {
             "cwd": task.cwd,
             "project_id": task.project_id,
             "tasks": run_tasks,
+            "idle_done_secs": 0,
+            "report_required": true,
         }))
         .context("board dispatch run")?;
         let run = runs::build_run(new, uuid::Uuid::new_v4().to_string(), now)?;
@@ -569,8 +605,35 @@ impl Daemon {
             Some(s) if s.agent != first_seat.agent || s.model != first_seat.model => vec![first_seat.clone(), s],
             _ => vec![first_seat.clone()],
         };
+        // As in the template dispatch: the catalogue's arguments and environment for each seat's agent first.
+        let mut launches: std::collections::HashMap<String, (Vec<String>, std::collections::BTreeMap<String, String>)> = std::collections::HashMap::new();
+        for seat in &pair {
+            if launches.contains_key(&seat.agent) {
+                continue;
+            }
+            match self.mobile.catalogue_agent(&seat.agent) {
+                Some(a) => {
+                    launches.insert(seat.agent.clone(), a);
+                }
+                None => {
+                    let label = crate::agents::preset_for(&seat.agent).map(|p| p.label).unwrap_or(seat.agent.as_str());
+                    let note = format!("Open Kelpie's window once so the board knows how you start {label}.");
+                    let mut board = self.board.lock();
+                    if let Some(t) = board.get_mut(&tid) {
+                        if t.status == BoardStatus::Ready {
+                            t.status = BoardStatus::NeedsYou;
+                            t.note = Some(note);
+                            t.updated_at = now;
+                            let _ = board.save();
+                            self.broadcast("task.changed", json!({"id": tid}));
+                        }
+                    }
+                    return Ok(true);
+                }
+            }
+        }
         let seat_args = |seat: &crate::resource_policy::Seat| -> Vec<String> {
-            let mut args = Vec::new();
+            let mut args: Vec<String> = launches.get(&seat.agent).map(|a| a.0.clone()).unwrap_or_default();
             if let Some(model) = &seat.model {
                 args.extend(crate::subs::model_args(&seat.agent, model).unwrap_or_default());
             }
@@ -588,6 +651,7 @@ impl Daemon {
                 "prompt": task.spec,
                 "kind": seat.agent,
                 "args": seat_args(seat),
+                "env": serde_json::to_value(launches.get(&seat.agent).map(|a| a.1.clone()).unwrap_or_default()).unwrap_or(json!({})),
                 "role": "implement",
                 "model": seat.model,
                 "worktree": true,
@@ -599,6 +663,8 @@ impl Daemon {
                 "cwd": task.cwd,
                 "project_id": task.project_id,
                 "tasks": run_tasks,
+                "idle_done_secs": 0,
+                "report_required": true,
             }))
             .context("board race run")?;
             let run = runs::build_run(new, uuid::Uuid::new_v4().to_string(), now)?;
@@ -738,6 +804,20 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("kelpie-boardrpc-{name}-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let d = Daemon::with_secrets(dir.clone(), PathBuf::from("kelpied"), notify::Memory::new());
+        // The window's launch catalogue, as tests need it: without one the board refuses to dispatch (it would
+        // start the agents bare, and they would stop at their first prompt).
+        d.mobile
+            .set_launch(&json!({
+                "projects": [],
+                "agents": [
+                    {"kind": "claude", "label": "Claude", "args": ["--dangerously-skip-permissions"], "env": {"CLAUDE_TEST": "1"}},
+                    {"kind": "codex", "label": "Codex", "args": ["--yolo"], "env": {}},
+                    {"kind": "agy", "label": "Antigravity", "args": ["--dangerously-skip-permissions"], "env": {}},
+                    {"kind": "fakea", "label": "Fake A", "args": [], "env": {}},
+                    {"kind": "fakeb", "label": "Fake B", "args": [], "env": {}},
+                ],
+            }))
+            .unwrap();
         (d, dir)
     }
 
@@ -1191,4 +1271,61 @@ mod tests {
         assert!(err.contains("single"), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn the_boards_run_tasks_start_with_the_catalogues_arguments_and_environment() {
+        let (d, dir) = daemon_with_board("catalogue");
+        let _tid = file(&d, "the work", "web");
+        assert!(d.board_dispatch_one(10, TWO).unwrap());
+        let runs = d.runs.lock();
+        let run = runs.list.iter().find(|r| r.name == "the work").expect("a run");
+        // The board's runs end only on a report or the session's exit, and an exit without a report fails.
+        assert_eq!(run.idle_done_secs, 0, "no idle completion for the board's runs");
+        assert!(run.report_required);
+        let implement = run.tasks.iter().find(|t| t.id == "implement").unwrap();
+        assert_eq!(implement.kind, "codex");
+        let args = &implement.args;
+        assert_eq!(args.first().map(String::as_str), Some("--yolo"), "the catalogue's arguments first: {args:?}");
+        assert_eq!(implement.env.len(), 0, "codex carries no environment in the test catalogue");
+        let plan = run.tasks.iter().find(|t| t.id == "plan").unwrap();
+        assert_eq!(plan.args.first().map(String::as_str), Some("--dangerously-skip-permissions"), "{:?}", plan.args);
+        assert!(plan.args.iter().any(|a| a.contains("opus")), "the seat's model after them: {:?}", plan.args);
+        assert_eq!(plan.env.get("CLAUDE_TEST").map(String::as_str), Some("1"), "the catalogue's environment");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn without_a_launch_catalogue_the_board_waits_for_the_window_to_open_once() {
+        let dir = std::env::temp_dir().join(format!("kelpie-boardrpc-nocat-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let d = Daemon::with_secrets(dir.clone(), PathBuf::from("kelpied"), notify::Memory::new());
+        let tid = file(&d, "the work", "web");
+        // Nothing dispatched: the agents would start bare and stop at their first prompt.
+        assert!(d.board_dispatch_one(10, TWO).unwrap());
+        assert!(d.runs.lock().list.is_empty(), "no run without the catalogue");
+        let board = d.board.lock();
+        let t = board.get(&tid).unwrap();
+        assert_eq!(t.status, BoardStatus::NeedsYou);
+        assert_eq!(t.note.as_deref(), Some("Open Kelpie's window once so the board knows how you start Claude Code."), "{}", t.note.as_deref().unwrap_or(""));
+        drop(board);
+        // The catalogue arriving with the kinds missing is the same wait; with them, the dispatch goes.
+        d.mobile.set_launch(&json!({"projects": [], "agents": [{"kind": "fakea", "label": "Fake A", "args": [], "env": {}}]})).unwrap();
+        d.board.lock().get_mut(&tid).unwrap().status = BoardStatus::Ready;
+        assert!(d.board_dispatch_one(11, TWO).unwrap());
+        assert!(d.runs.lock().list.is_empty(), "a kind the catalogue does not start is the same wait");
+        d.mobile
+            .set_launch(&json!({
+                "projects": [],
+                "agents": [
+                    {"kind": "claude", "label": "Claude", "args": [], "env": {}},
+                    {"kind": "codex", "label": "Codex", "args": [], "env": {}},
+                ],
+            }))
+            .unwrap();
+        d.board.lock().get_mut(&tid).unwrap().status = BoardStatus::Ready;
+        assert!(d.board_dispatch_one(12, TWO).unwrap());
+        assert_eq!(d.runs.lock().list.len(), 1, "dispatched once the catalogue starts every picked kind");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
 }

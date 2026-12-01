@@ -17,6 +17,7 @@ import importlib.util
 import json
 import os
 import subprocess
+import re
 import sys
 import tempfile
 import time
@@ -124,7 +125,7 @@ daemon, c = start()
 try:
     check("daemon starts on its own endpoint", c is not None)
     c.call("agent.set_custom", {"agents": [fake("fakea"), fake("fakeb")]})
-    c.call("mobile.set_launch", {"projects": [{"id": "proj-a", "name": "project-a", "path": REPO_A}, {"id": "proj-b", "name": "project-b", "path": REPO_B}], "agents": []})
+    c.call("mobile.set_launch", {"projects": [{"id": "proj-a", "name": "project-a", "path": REPO_A}, {"id": "proj-b", "name": "project-b", "path": REPO_B}], "agents": [{"kind": "fakea", "label": "Fake fakea", "args": [], "env": {"KELPIE_EXE": exe}}, {"kind": "fakeb", "label": "Fake fakeb", "args": [], "env": {"KELPIE_EXE": exe}}]})
     roster = {
         "plan": [{"agent": "fakea"}, {"agent": "fakeb"}],
         "implement": [{"agent": "fakea"}, {"agent": "fakeb"}],
@@ -134,7 +135,7 @@ try:
     c.call("policy.resources.set", {"projects": {"proj-a": {"roster": roster, "roster_only": True}, "proj-b": {"roster": roster, "roster_only": True}}})
     stop(daemon, c)
     daemon, c = start()
-    c.call("mobile.set_launch", {"projects": [{"id": "proj-a", "name": "project-a", "path": REPO_A}, {"id": "proj-b", "name": "project-b", "path": REPO_B}], "agents": []})
+    c.call("mobile.set_launch", {"projects": [{"id": "proj-a", "name": "project-a", "path": REPO_A}, {"id": "proj-b", "name": "project-b", "path": REPO_B}], "agents": [{"kind": "fakea", "label": "Fake fakea", "args": [], "env": {"KELPIE_EXE": exe}}, {"kind": "fakeb", "label": "Fake fakeb", "args": [], "env": {"KELPIE_EXE": exe}}]})
     seats = c.call("policy.roster", {"project": "proj-a"})
     impl = seats["roster"]["implement"]
     check("the roster survives a daemon restart", len(impl) == 2 and impl[0]["agent"] == "fakea", impl)
@@ -264,7 +265,13 @@ def run_ai():
         repos[name] = path
     daemon, c = start()
     try:
-        c.call("mobile.set_launch", {"projects": [{"id": "ai-a", "name": "ai-a", "path": repos["ai-a"]}, {"id": "ai-b", "name": "ai-b", "path": repos["ai-b"]}], "agents": []})
+        # The launch catalogue as the window would push it: the agents with the person's permission flags (the yolo
+        # preset of each — the real app profile is not readable here, and these are what its "skip permissions" mode sends).
+        c.call("mobile.set_launch", {"projects": [{"id": "ai-a", "name": "ai-a", "path": repos["ai-a"]}, {"id": "ai-b", "name": "ai-b", "path": repos["ai-b"]}], "agents": [
+            {"kind": "claude", "label": "Claude Code", "args": ["--dangerously-skip-permissions"], "env": {}},
+            {"kind": "codex", "label": "Codex", "args": ["--dangerously-bypass-approvals-and-sandbox"], "env": {}},
+            {"kind": "agy", "label": "Antigravity", "args": ["--dangerously-skip-permissions"], "env": {}},
+        ]})
         c.call("policy.resources.set", {"projects": {
             "ai-a": {"roster": {"implement": [{"agent": "codex"}]}, "roster_only": False},
             "ai-b": {"roster": {"implement": [{"agent": "agy", "model": "gemini-4-hydrogen-low"}]}, "roster_only": False},
@@ -278,12 +285,38 @@ def run_ai():
         for project, title, spec_text in specs:
             c.call("task.add", {"project": project, "title": title, "spec": spec_text, "template": "plan_implement_review"})
             filed.append(title)
+        def answer_trust_prompts():
+            # What the person would do on the first dispatch into a fresh project: the agent asks to trust the
+            # folder once (claude and codex key the answer on the repository's main root, so once covers the
+            # worktrees that come after). The harness answers as the person would.
+            try:
+                sessions = {x["id"]: x for x in c.call("session.list")}
+                for r in runs(c).values():
+                    if r["status"] != "running":
+                        continue
+                    for t in r["tasks"]:
+                        sid = t.get("session_id")
+                        if not sid or sid not in sessions or t.get("status") != "running":
+                            continue
+                        text = c.call("session.read", {"handle": sessions[sid]["handle"], "lines": 40})["text"]
+                        if not re.search(r"trust (this|the contents)|Do you trust|Trust this folder", text, re.I):
+                            continue
+                        handle = sessions[sid]["handle"]
+                        if "No, exit" in text and text.find("No, exit") < text.find("Yes"):
+                            c.call("session.input", {"handle": handle, "data": "\x1b[B"})
+                            time.sleep(0.4)
+                        c.call("session.input", {"handle": handle, "data": "\r"})
+                        print(f"answered a trust prompt for {t.get('kind')} in run {r['id'][:8]}", flush=True)
+            except Exception as e:
+                print("trust watch hiccup:", str(e)[:120], flush=True)
+
         deadline = time.time() + 40 * 60
         while time.time() < deadline:
             tasks = board_tasks(c)
             states = {t["title"]: t["status"] for t in tasks.values() if t["title"] in filed}
             if len(states) == 3 and all(st in ("done", "failed", "cancelled", "needs_you") for st in states.values()):
                 break
+            answer_trust_prompts()
             time.sleep(20)
         seats = c.call("policy.roster", {"project": "ai-a"}).get("costs", {})
         seats_b = c.call("policy.roster", {"project": "ai-b"}).get("costs", {})
