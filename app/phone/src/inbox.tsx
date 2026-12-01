@@ -5,7 +5,7 @@ import { endedAgo } from "./conn-text";
 import { intlLocale, msg, t } from "./i18n";
 import { groupByWorkspace, groupOf, groupSessions, labelOf, shownRows, whereOf, type GroupKey } from "./inbox-order";
 import type { SessionRow } from "./link";
-import { canSeeScreen, canStartSessions, connected, discardNotSent, notSent, now, openScreenPicker, openSession, paintedFrom, projects, sessions } from "./phone-state";
+import { canSeeScreen, canStartSessions, connected, discardNotSent, notSent, now, openScreenPicker, openSession, paintedFrom, projects, sessions, setTasksOpen } from "./phone-state";
 import { Icon, type IconName } from "./icons";
 import kip from "../../src/assets/brand/kip-peek.svg";
 import { INBOX_VIEWS, inboxView, order, showStopped, type InboxView } from "./prefs";
@@ -126,6 +126,11 @@ export function Inbox() {
           <Icon name="forward" size={18} class="chev" />
         </button>
       </Show>
+      <button class="entry" data-open-tasks disabled={!connected()} onClick={() => setTasksOpen(true)}>
+        <span class="entry-icon"><Icon name="done" size={20} /></span>
+        <span class="grow">{t("Tasks")}</span>
+        <Icon name="forward" size={18} class="chev" />
+      </button>
       <div class="view-switch" role="group" aria-label={t("Inbox view")} data-inbox-view={inboxView.get()}>
         <For each={INBOX_VIEWS}>
           {(v) => <button classList={{ on: inboxView.get() === v }} data-view={v} aria-pressed={inboxView.get() === v} onClick={() => inboxView.set(v)}>{inboxViewName(v)}</button>}

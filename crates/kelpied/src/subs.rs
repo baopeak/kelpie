@@ -98,11 +98,13 @@ pub struct SubPolicy {
     /// How often a sub-session or run-task agent says how its long work goes, in minutes; 0 = never, and the worker
     /// contract in its brief leaves the progress sentence out.
     pub heartbeat_minutes: u32,
+    /// Task-board dispatches running at once across all projects (1..10); one project never has more than one at a time.
+    pub board_parallel: u32,
 }
 
 impl Default for SubPolicy {
     fn default() -> Self {
-        Self { mode: Mode::default(), max: 0, heartbeat_minutes: 10 }
+        Self { mode: Mode::default(), max: 0, heartbeat_minutes: 10, board_parallel: 3 }
     }
 }
 
@@ -1509,7 +1511,7 @@ mod tests {
             assert_eq!(m.as_str(), text);
         }
         assert_eq!(Mode::parse("yes"), None);
-        assert_eq!(SubPolicy::default(), SubPolicy { mode: Mode::Ask, max: 0, heartbeat_minutes: 10 });
+        assert_eq!(SubPolicy::default(), SubPolicy { mode: Mode::Ask, max: 0, heartbeat_minutes: 10, board_parallel: 3 });
     }
 
     #[test]

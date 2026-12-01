@@ -10,6 +10,7 @@
 //!   kelpied review add <file>:<line> "<text>" [--old] [--base REF]    a review note on this worktree's diff
 //!   kelpied review list [--json]
 //!   kelpied run create|list|show|approve|retry|done|skip|cancel|delete|report|wait …  (see `run`)
+//!   kelpied task add|list|approve|retry|cancel …                     the cross-project task board
 //!   kelpied browser tabs|snapshot|click|type|press|navigate|wait|screenshot|console|network|eval …  (see `browser`)
 //!
 //! `<session>` is a handle number, a session id (or its prefix) or a session name.
@@ -568,6 +569,77 @@ pub async fn sub(args: &[String]) -> Result<()> {
     Ok(())
 }
 
+/// `kelpied task …`: the cross-project task board, for scripts and for filing work without the window.
+/// The params of `task add` from its words and flags, pure so the parsing is tested without a daemon.
+fn parse_task_add(args: &[String]) -> Result<Value> {
+    let mut args = args.to_vec();
+    let project = take_opt(&mut args, "--project").ok_or_else(|| anyhow!("missing --project <id|path>"))?;
+    let template = take_opt(&mut args, "--template");
+    let priority = take_opt(&mut args, "--priority");
+    let hold = take_flag(&mut args, "--hold");
+    let title = args.first().cloned().ok_or_else(|| anyhow!("usage: kelpied task add --project <id|path> [--template single|plan_implement_review] [--priority low|normal|high] [--hold] \"<title>\" \"<spec>\""))?;
+    let spec = args.get(1).cloned().ok_or_else(|| anyhow!("task add takes the spec as its second argument"))?;
+    let mut params = json!({"project": project, "title": title, "spec": spec});
+    if let Some(t) = template {
+        params["template"] = json!(t);
+    }
+    if let Some(p) = priority {
+        params["priority"] = json!(p);
+    }
+    if hold {
+        params["approve"] = json!(true);
+    }
+    Ok(params)
+}
+
+pub async fn task(args: &[String]) -> Result<()> {
+    let mut args = args.to_vec();
+    let json_out = take_flag(&mut args, "--json");
+    let sub = if args.is_empty() { String::new() } else { args.remove(0) };
+    let mut c = Client::connect().await?;
+    match sub.as_str() {
+        "add" => {
+            let params = parse_task_add(&args)?;
+            let r = c.call("task.add", params).await?;
+            if json_out {
+                println!("{}", serde_json::to_string_pretty(&r)?);
+            } else {
+                println!("{}  [{}]  {}", str_of(&r, "id"), str_of(&r, "status"), str_of(&r, "title"));
+            }
+        }
+        "list" => {
+            let project = take_opt(&mut args, "--project");
+            let mut params = json!({});
+            if let Some(p) = project {
+                params["project"] = json!(p);
+            }
+            let list = c.call("task.list", params).await?;
+            if json_out {
+                println!("{}", serde_json::to_string_pretty(&list)?);
+                return Ok(());
+            }
+            for t in list.as_array().into_iter().flatten() {
+                println!(
+                    "{:<6} {:<11} {:<7} {:<14} {}{}",
+                    str_of(t, "id"),
+                    str_of(t, "status"),
+                    str_of(t, "priority"),
+                    str_of(t, "project_name"),
+                    str_of(t, "title"),
+                    t["note"].as_str().map(|n| format!("  — {n}")).unwrap_or_default()
+                );
+            }
+        }
+        "approve" | "retry" | "cancel" => {
+            let id = args.first().cloned().ok_or_else(|| anyhow!("missing a task id"))?;
+            c.call(&format!("task.{sub}"), json!({"id": id})).await?;
+            println!("{id}: {}", match sub.as_str() { "approve" => "approved", "retry" => "retried", _ => "cancelled" });
+        }
+        _ => bail!("usage: kelpied task add|list|approve|retry|cancel …"),
+    }
+    Ok(())
+}
+
 const BROWSER_USAGE: &str = "\
 usage: kelpied browser <tool> [--pane P] [--json]
   tabs                                          the panes you may use
@@ -711,6 +783,21 @@ pub async fn browser(args: &[String]) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn task_add_parses_its_flags_and_defaults() {
+        let v = |args: &[&str]| parse_task_add(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        let full = v(&["--project", "web", "--template", "single", "--priority", "high", "--hold", "the title", "the spec"]).unwrap();
+        assert_eq!(
+            full,
+            json!({"project": "web", "title": "the title", "spec": "the spec", "template": "single", "priority": "high", "approve": true})
+        );
+        let plain = v(&["--project", "web", "t", "s"]).unwrap();
+        assert_eq!(plain, json!({"project": "web", "title": "t", "spec": "s"}), "absent flags leave no keys: no hold, defaults server-side");
+        assert!(v(&["t", "s"]).is_err(), "the project is required");
+        assert!(v(&["--project", "web"]).is_err(), "the title is required");
+        assert!(v(&["--project", "web", "t"]).is_err(), "the spec is required");
+    }
+
     use super::*;
 
     fn parse(line: &str) -> Result<(&'static str, Value, bool)> {

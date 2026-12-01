@@ -904,3 +904,20 @@ async fn a_rostered_projects_text_names_the_pick_and_the_skips() {
     assert!(out.text.contains("strong: a shorter brief is fine"), "{}", out.text);
     assert!(out.data["roster"].is_object());
 }
+
+#[tokio::test]
+async fn kelpie_task_adds_for_the_persons_approval_and_lists() {
+    let fake = Fake::new("s1")
+        .reply("task.add", json!({"id": "k-7", "status": "inbox", "title": "the work"}))
+        .reply("task.list", json!([{"id": "k-7", "status": "inbox", "project_name": "web", "title": "the work"}]));
+    let mut b = fake.clone();
+    // add: project/title/spec are required; the answer says the person approves it.
+    let out = task(&mut b, &json!({"action": "add", "project": "web", "title": "the work", "spec": "do it", "priority": "high"})).await.unwrap();
+    assert!(out.text.contains("waits for the person's approval"), "{}", out.text);
+    assert_eq!(fake.calls_of("task.add"), vec![json!({"project": "web", "title": "the work", "spec": "do it", "priority": "high"})]);
+    // no approve/cancel through this tool at all
+    assert!(task(&mut b, &json!({"action": "approve", "project": "web", "title": "t", "spec": "s"})).await.is_err());
+    // list reads the board back
+    let out = task(&mut b, &json!({"action": "list"})).await.unwrap();
+    assert!(out.text.contains("k-7 [inbox] web — the work"), "{}", out.text);
+}

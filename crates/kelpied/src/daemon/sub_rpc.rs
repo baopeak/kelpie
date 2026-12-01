@@ -192,6 +192,7 @@ impl Daemon {
             "sub_sessions": sub.mode.as_str(),
             "sub_max": sub.max,
             "sub_heartbeat": sub.heartbeat_minutes,
+            "board_parallel": sub.board_parallel,
             // What 0 means on this computer, for the settings page to show.
             "sub_auto_max": subs::machine_cap(),
             "browser_agents": browser.mode.as_str(),
@@ -218,11 +219,19 @@ impl Daemon {
         let heartbeat = given("sub_heartbeat")
             .map(|v| v.as_u64().filter(|n| *n <= 1440).ok_or_else(|| anyhow!("sub_heartbeat must be a whole number of minutes from 0 (none) to 1440")))
             .transpose()?;
-        if mode.is_none() && max.is_none() && heartbeat.is_none() {
+        let board_parallel = given("board_parallel")
+            .map(|v| v.as_u64().filter(|n| (1..=10).contains(n)).ok_or_else(|| anyhow!("board_parallel must be a whole number from 1 to 10")))
+            .transpose()?;
+        if mode.is_none() && max.is_none() && heartbeat.is_none() && board_parallel.is_none() {
             return Ok(None);
         }
         let now = *self.subs.policy.read();
-        Ok(Some(SubPolicy { mode: mode.unwrap_or(now.mode), max: max.map_or(now.max, |n| n as u32), heartbeat_minutes: heartbeat.map_or(now.heartbeat_minutes, |n| n as u32) }))
+        Ok(Some(SubPolicy {
+            mode: mode.unwrap_or(now.mode),
+            max: max.map_or(now.max, |n| n as u32),
+            heartbeat_minutes: heartbeat.map_or(now.heartbeat_minutes, |n| n as u32),
+            board_parallel: board_parallel.map_or(now.board_parallel, |n| n as u32),
+        }))
     }
 
     // ---------- naming ----------
@@ -366,7 +375,7 @@ impl Daemon {
     /// The roster's pick for `role` of `project` (seats and their source already read): installed agents only, skipping
     /// the limited and the unhealthy, and — for a review the project did not fix — preferring another agent than the
     /// implement pick's.
-    fn roster_pick(&self, role: crate::resource_policy::Role, seats: &[crate::resource_policy::Seat], source: &str, project: &str, installed: &[&str]) -> crate::resource_policy::Pick {
+    pub(crate) fn roster_pick(&self, role: crate::resource_policy::Role, seats: &[crate::resource_policy::Seat], source: &str, project: &str, installed: &[&str]) -> crate::resource_policy::Pick {
         let prefer_not = if role == crate::resource_policy::Role::Review && source != "project" {
             let (impl_seats, impl_source) = crate::resource_policy::role_seats(&self.priorities.lock().file, project, crate::resource_policy::Role::Implement);
             self.pick_plain(crate::resource_policy::Role::Implement, &impl_seats, impl_source, installed, None).seat.map(|s| s.agent)
@@ -376,7 +385,7 @@ impl Daemon {
         self.pick_plain(role, seats, source, installed, prefer_not.as_deref())
     }
 
-    fn pick_plain(&self, role: crate::resource_policy::Role, seats: &[crate::resource_policy::Seat], _source: &str, installed: &[&str], prefer_not: Option<&str>) -> crate::resource_policy::Pick {
+    pub(crate) fn pick_plain(&self, role: crate::resource_policy::Role, seats: &[crate::resource_policy::Seat], _source: &str, installed: &[&str], prefer_not: Option<&str>) -> crate::resource_policy::Pick {
         let is_installed = |agent: &str| installed.contains(&agent);
         let label = |agent: &str| agents::all_presets().into_iter().find(|p| p.id == agent).map(|p| p.label.to_string()).unwrap_or_else(|| agent.to_string());
         let limited = |agent: &str| self.agent_limited_until(agent);

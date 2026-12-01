@@ -322,7 +322,7 @@ fn instructions(offered: Offered) -> String {
 // ---------- tools ----------
 
 /// The sub-session tools, always listed (the browser tools are `browser::NAMES`).
-pub const TOOL_NAMES: [&str; 9] = ["kelpie_agents", "kelpie_spawn", "kelpie_sessions", "kelpie_message", "kelpie_read", "kelpie_wait", "kelpie_report", "kelpie_close", "kelpie_open_page"];
+pub const TOOL_NAMES: [&str; 10] = ["kelpie_agents", "kelpie_spawn", "kelpie_sessions", "kelpie_message", "kelpie_read", "kelpie_wait", "kelpie_report", "kelpie_close", "kelpie_task", "kelpie_open_page"];
 
 fn tool(name: &str, description: &str, properties: Value, required: &[&str], read_only: bool) -> Value {
     json!({
@@ -427,6 +427,21 @@ pub fn tool_list() -> Vec<Value> {
             false,
         ),
         tool(
+            "kelpie_task",
+            "File work on Kelpie's task board for any project, or list the board. `add` takes the project (its catalogue id or name), a title and the spec: the task waits for the person's approval in the board before it is dispatched as a run — say so when you file it, and never file duplicates. `list` shows the board's tasks with their status. Approving, editing and cancelling are the person's; agents cannot do them.",
+            json!({
+                "action": {"type": "string", "enum": ["add", "list"], "description": "add files a task, list reads the board"},
+                "project": {"type": "string", "description": "the project's id or name in the launch catalogue (add)"},
+                "title": {"type": "string", "description": "what the work is called, at most 120 characters (add)"},
+                "spec": {"type": "string", "description": "the full brief the implementing agent works from (add)"},
+                "template": {"type": "string", "enum": ["single", "plan_implement_review"], "description": "single: one implement run task; plan_implement_review (the default): plan, implement in a worktree, review"},
+                "priority": {"type": "string", "enum": ["low", "normal", "high"]},
+                "deps": {"type": "array", "items": {"type": "string"}, "description": "board task ids this one waits for"},
+            }),
+            &["action"],
+            false,
+        ),
+        tool(
             "kelpie_open_page",
             "Open a web page for the person in Kelpie's window: a browser tab in your project, in the background (it takes neither the focus nor the keyboard from you), with a short notice they can click. Use it when the person asks to see a page, or when you started a server whose page they should look at. Only http:// and https:// addresses, without a user name or password; at most 10 pages a minute. A tab already showing the same address is not opened twice. Refused when Kelpie's window is not open: then give the person the address.",
             json!({
@@ -502,6 +517,7 @@ async fn dispatch<B: Backend>(b: &mut B, name: &str, args: &Value) -> Result<Too
         "kelpie_report" => report(b, args).await,
         "kelpie_close" => close(b, args).await,
         "kelpie_open_page" => open_page(b, args).await,
+        "kelpie_task" => task(b, args).await,
         "kelpie_inbox" => inbox(b).await,
         other => match browser::short(other) {
             Some(tool) => browser::run(b, tool, args).await,
@@ -933,6 +949,61 @@ async fn report<B: Backend>(b: &mut B, args: &Value) -> Result<ToolOut, String> 
         }
     }
     Ok(ToolOut::ok(text, r))
+}
+
+/// `kelpie_task`: filing work on the board for the person to approve, and reading it back.
+async fn task<B: Backend>(b: &mut B, args: &Value) -> Result<ToolOut, String> {
+    match req_str(args, "action")?.as_str() {
+        "add" => {
+            let mut params = json!({
+                "project": req_str(args, "project")?,
+                "title": req_str(args, "title")?,
+                "spec": req_str(args, "spec")?,
+            });
+            for key in ["template", "priority"] {
+                if let Some(v) = opt_str(args, key)? {
+                    params[key] = json!(v);
+                }
+            }
+            if let Some(deps) = args.get("deps").filter(|v| !v.is_null()) {
+                params["deps"] = deps.clone();
+            }
+            let r = ask(b, "task.add", params).await?;
+            let id = r["id"].as_str().unwrap_or("?");
+            let status = r["status"].as_str().unwrap_or("inbox");
+            let text = if status == "inbox" {
+                format!("Filed {id} on the task board. It waits for the person's approval there before anything runs — do not file it again, and go on with your own work in the meantime.")
+            } else {
+                format!("Filed {id} on the task board ({status}).")
+            };
+            Ok(ToolOut::ok(text, r))
+        }
+        "list" => {
+            let mut params = json!({});
+            if let Some(p) = opt_str(args, "project")? {
+                params["project"] = json!(p);
+            }
+            let r = ask(b, "task.list", params).await?;
+            let mut text = String::new();
+            for t in r.as_array().into_iter().flatten() {
+                let line = format!(
+                    "{} [{}] {} — {}{}
+",
+                    t["id"].as_str().unwrap_or("?"),
+                    t["status"].as_str().unwrap_or("?"),
+                    t["project_name"].as_str().unwrap_or("?"),
+                    t["title"].as_str().unwrap_or("?"),
+                    t["note"].as_str().map(|n| format!(" ({n})")).unwrap_or_default()
+                );
+                text.push_str(&line);
+            }
+            if text.is_empty() {
+                text = "The task board is empty.".into();
+            }
+            Ok(ToolOut::ok(text, r))
+        }
+        other => Err(format!("`action` is add or list, not {other}")),
+    }
 }
 
 async fn close<B: Backend>(b: &mut B, args: &Value) -> Result<ToolOut, String> {
