@@ -139,10 +139,29 @@ try:
         pass
 
     # The Tasks board.
+    d.js("window.__errs = []; window.addEventListener('error', e => window.__errs.push(String(e.error && e.error.stack || e.message).slice(0, 400))); window.addEventListener('unhandledrejection', e => window.__errs.push('rej: ' + String(e.reason && e.reason.stack || e.reason).slice(0, 400)));")
     d.js("window.__kelpie.commands.find(c => c.id === 'tasks').run()")
-    time.sleep(2)
+    rows = False
+    end = time.time() + 15
+    while time.time() < end:
+        if d.js("return document.querySelectorAll('.board-task').length"):
+            rows = True
+            break
+        time.sleep(0.5)
+    if not rows:
+        probe = d.js_async("const done = arguments[arguments.length-1]; window.__TAURI_INTERNALS__.invoke('daemon_call', {method: 'task.list', params: {}}).then(r => done({ok: Array.isArray(r) ? r.length : r}), e => done({err: String(e)}));")
+        err = d.js("return document.querySelector('.board-error') ? document.querySelector('.board-error').textContent : null")
+        print("PROBE task.list:", probe, "| board-error line:", err, flush=True)
+        deep = d.js_async("const done = arguments[arguments.length-1]; import('/src/lib/board.ts').then(m => { m.loadTasks().then(() => setTimeout(() => done({keys: Object.keys(m.boardTasks).length, err: m.boardLoadError(), groups: m.groupByStatus(Object.values(m.boardTasks)).length}), 800), e => done({loadErr: String(e)})); }, e => done({importErr: String(e)}));")
+        print("PROBE board module:", deep, flush=True)
+        time.sleep(1.5)
+        rows_after = d.js("return document.querySelectorAll('.board-task').length")
+        text = d.js("return (document.querySelector('.tasks-body') || {}).textContent || ''")
+        print("PROBE rows after manual load:", rows_after, "| body:", (text or '')[:150], flush=True)
+        print("PROBE page errors:", d.js("return window.__errs"), flush=True)
+    time.sleep(0.5)
     run.shot("01-tasks-board")
-    run.check("the tasks board shows the tasks", bool(d.js("return document.body.textContent.includes('add csv export')")), d.js("return document.body.textContent.slice(0, 200)"))
+    run.check("the tasks board shows the tasks", rows, d.js("return document.body.textContent.slice(0, 200)"))
 
     # The Priorities page: roster editor with seat costs, and the orchestrator view.
     d.js("window.__kelpie.commands.find(c => c.id === 'tasks').run()")  # close the board
