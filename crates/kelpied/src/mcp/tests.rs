@@ -305,6 +305,18 @@ async fn report_checks_the_status_and_says_who_was_told() {
 }
 
 #[tokio::test]
+async fn report_carries_the_dispatch_the_session_works_under() {
+    let fake = Fake::new("c").reply("sub.report", json!({"delivered_to": null}));
+    std::env::set_var("KELPIE_DISPATCH_ID", "d-env0000001");
+    run_tool(&mut fake.clone(), "kelpie_report", &json!({"status": "done", "summary": "x"})).await;
+    std::env::remove_var("KELPIE_DISPATCH_ID");
+    run_tool(&mut fake.clone(), "kelpie_report", &json!({"status": "done", "summary": "y"})).await;
+    let calls = fake.calls_of("sub.report");
+    assert_eq!(calls[0]["dispatch_id"], "d-env0000001", "the environment's dispatch goes with the report");
+    assert!(calls[1].get("dispatch_id").is_none(), "none without it");
+}
+
+#[tokio::test]
 async fn report_passes_the_checks_it_owes_and_says_which_were_refused() {
     let owes = json!([{"kind": "phone", "what": "open the link on a phone", "closes_by": "a photo"}, {"kind": "later", "what": "w", "closes_by": "c"}]);
     let fake = Fake::new("c").reply("sub.report", json!({"delivered_to": null, "owes": {"opened": [{"id": "o1"}], "refused": ["owes[1]: kind must be one of real_app, phone, clean_machine, soak, owner"]}}));

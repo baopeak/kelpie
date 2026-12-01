@@ -164,11 +164,11 @@ fn is_set(v: &Value) -> bool {
 /// What the child is started with (`session.create`'s parameters) and its depth. The arguments are the daemon's, never the
 /// program's: the model it chose and, when the caller runs without asking (`parent_skips`), the child agent's own flags for
 /// that, so a child has no more permission than the session that opened it.
-fn child_params(plan: &SpawnPlan, caller: &SessionSpec, parent_skips: bool, parent_label: &str, cwd: &str, name: Option<&str>) -> (Value, u8) {
+fn child_params(plan: &SpawnPlan, caller: &SessionSpec, parent_skips: bool, parent_label: &str, cwd: &str, name: Option<&str>, heartbeat_minutes: u32) -> (Value, u8) {
     let yolo = agents::preset_for(&plan.agent).map_or(&[][..], |p| p.yolo);
     let args = subs::child_args(yolo, parent_skips, plan.model_args.clone());
     let prompt = match plan.shape {
-        Shape::Sub => Some(subs::child_brief(parent_label, &plan.task)),
+        Shape::Sub => Some(subs::child_brief(parent_label, &plan.task, heartbeat_minutes)),
         Shape::Create => (!plan.task.is_empty()).then(|| plan.task.clone()),
     };
     let mut params = json!({"kind": plan.agent, "cwd": cwd, "project_id": caller.project_id, "name": name, "args": args, "prompt": prompt});
@@ -191,6 +191,7 @@ impl Daemon {
             "auto_continue": self.auto_continue.load(std::sync::atomic::Ordering::Relaxed),
             "sub_sessions": sub.mode.as_str(),
             "sub_max": sub.max,
+            "sub_heartbeat": sub.heartbeat_minutes,
             // What 0 means on this computer, for the settings page to show.
             "sub_auto_max": subs::machine_cap(),
             "browser_agents": browser.mode.as_str(),
@@ -214,11 +215,14 @@ impl Daemon {
         let max = given("sub_max")
             .map(|v| v.as_u64().filter(|n| *n <= u64::from(subs::MAX_SUB_CAP)).ok_or_else(|| anyhow!("sub_max must be a whole number from 0 (automatic) to {}", subs::MAX_SUB_CAP)))
             .transpose()?;
-        if mode.is_none() && max.is_none() {
+        let heartbeat = given("sub_heartbeat")
+            .map(|v| v.as_u64().filter(|n| *n <= 1440).ok_or_else(|| anyhow!("sub_heartbeat must be a whole number of minutes from 0 (none) to 1440")))
+            .transpose()?;
+        if mode.is_none() && max.is_none() && heartbeat.is_none() {
             return Ok(None);
         }
         let now = *self.subs.policy.read();
-        Ok(Some(SubPolicy { mode: mode.unwrap_or(now.mode), max: max.map_or(now.max, |n| n as u32) }))
+        Ok(Some(SubPolicy { mode: mode.unwrap_or(now.mode), max: max.map_or(now.max, |n| n as u32), heartbeat_minutes: heartbeat.map_or(now.heartbeat_minutes, |n| n as u32) }))
     }
 
     // ---------- naming ----------
@@ -569,7 +573,9 @@ impl Daemon {
             None
         };
         let cwd = worktree.as_ref().map_or_else(|| plan.cwd.clone(), |w| w.path.clone());
-        let (params, depth) = child_params(&plan, &caller_spec, bypasses_permissions(&caller), &self.session_tag(&caller.info()), &cwd, name.as_deref());
+        let heartbeat = self.subs.policy.read().heartbeat_minutes;
+        let (mut params, depth) = child_params(&plan, &caller_spec, bypasses_permissions(&caller), &self.session_tag(&caller.info()), &cwd, name.as_deref(), heartbeat);
+        params["dispatch_id"] = json!(crate::runs::new_dispatch_id());
         let info = match self.create_inner(params, Some((caller_id.to_string(), depth))) {
             Ok(info) => info,
             Err(e) => {
@@ -692,11 +698,30 @@ impl Daemon {
         let summary = subs::clean_text(params.get("summary").and_then(Value::as_str).unwrap_or_default(), subs::MAX_MAIL_TEXT);
         let entry = self.by_id(&sid).ok_or_else(|| anyhow!("the calling session no longer exists"))?;
         let info = entry.info();
+        // A report naming another dispatch than the session's own is an earlier attempt's: the parent still hears of it,
+        // prefixed, but neither the row nor the outcomes move.
+        let stale = params
+            .get("dispatch_id")
+            .and_then(Value::as_str)
+            .filter(|d| !d.is_empty() && info.spec.dispatch_id.as_deref().is_some_and(|mine| mine != *d))
+            .map(str::to_string);
         // The parent's mail first: a report refused for going too fast changes nothing, not even the row.
         let parent_info = info.spec.parent.as_deref().and_then(|p| self.by_id(p)).map(|p| p.info());
         if let Some(parent_info) = &parent_info {
-            let mail = NewMail { from_id: sid.clone(), from_label: self.session_tag(&info), kind: MailKind::Report, status: Some(status.to_string()), text: summary.clone() };
-            self.subs.mail.lock().add(&parent_info.spec.id, mail, Instant::now(), now_millis(), true).map_err(|e| anyhow!(e))?;
+            let text = match &stale {
+                Some(d) => format!("(earlier attempt {d}) {summary}"),
+                None => summary.clone(),
+            };
+            let mail = NewMail { from_id: sid.clone(), from_label: self.session_tag(&info), kind: MailKind::Report, status: Some(status.to_string()), text };
+            let mut boxes = self.subs.mail.lock();
+            let added = boxes.add(&parent_info.spec.id, mail, Instant::now(), now_millis(), true).map_err(|e| anyhow!(e))?;
+            // A progress note is never worth waking a parent idle past its prompt cache.
+            if added == crate::subs::Added::Queued && status == "progress" {
+                boxes.let_wait(&parent_info.spec.id);
+            }
+        }
+        if stale.is_some() {
+            return Ok(json!({"delivered_to": parent_info.map(|p| self.session_tag(&p)), "earlier_attempt": true}));
         }
         // First: a turn that began since the last look clears an old question from the row, and must not clear this report.
         self.sync_turn(&entry, Instant::now());

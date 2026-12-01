@@ -916,6 +916,10 @@ async fn report<B: Backend>(b: &mut B, args: &Value) -> Result<ToolOut, String> 
     if let Some(owes) = args.get("owes").filter(|v| !v.is_null()) {
         params["owes"] = owes.clone();
     }
+    // The dispatch the reporting session works under: a report of an attempt replaced by a retry changes nothing.
+    if let Some(d) = std::env::var("KELPIE_DISPATCH_ID").ok().filter(|d| !d.is_empty()) {
+        params["dispatch_id"] = json!(d);
+    }
     let r = ask(b, "sub.report", params).await?;
     let mut text = match r["delivered_to"].as_str() {
         Some(parent) => format!("Reported {status} to {parent}. It arrives there as a new message."),

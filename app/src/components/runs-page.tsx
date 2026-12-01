@@ -58,10 +58,16 @@ function TaskCard(props: { run: Run; task: RunTask }) {
         <Show when={tk().deps.length}><span>{t("after {deps}", { deps: tk().deps.join(", ") })}</span></Show>
         <Show when={tk().branch}><span class="mono" title={tk().cwd ?? ""}><Icon name="branch" size={11} /> {tk().branch}</span></Show>
         <Show when={tk().approve}><span>{t("approval")}</span></Show>
+        <Show when={(tk().attempts ?? 0) > 1}><span title={t("Every retry is a new attempt; a report of an earlier one changes nothing")}>{t("attempt {n}", { n: String(tk().attempts) })}</span></Show>
         <Show when={tk().host}><span class="mono" title={`${tk().host!.dest}:${tk().host!.path}`}>{t("on {host}", { host: tk().host!.dest })}</span></Show>
         <Show when={tk().brought}><span title={broughtText(tk().brought!).full}>{broughtText(tk().brought!).short}</span></Show>
       </div>
       <Show when={tk().error}><div class="run-task-summary error">{tk().error}</div></Show>
+      <Show when={tk().needs_user && !finishedTask(tk().status)}><div class="run-task-summary needs-user">{t("Needs you: {question}", { question: tk().needs_user! })}</div></Show>
+      <Show when={tk().progress && tk().status === "running"}><div class="run-task-summary progress">{tk().progress}</div></Show>
+      <Show when={tk().late_reports?.length}>
+        <For each={tk().late_reports}>{(late) => <div class="run-task-summary late" title={t("A report of an earlier attempt; it changed nothing")}>{late}</div>}</For>
+      </Show>
       {/* Ready but held back: why, and its place in the queue (the computer’s limits, or the sub-session limits). */}
       <Show when={tk().status === "pending" && tk().note}><div class="run-task-summary queued">{errorText(tk().note)}</div></Show>
       <Show when={tk().summary}>

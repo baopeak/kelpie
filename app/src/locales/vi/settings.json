@@ -473,5 +473,9 @@
   "The list holds {n} sites at most.": "Danh sách chứa tối đa {n} trang web.",
   "No agent has acted in a browser pane yet.": "Chưa có agent nào thao tác trong khung trình duyệt.",
   "Not done: {error}": "Không thực hiện được: {error}",
-  "Not done": "Không thực hiện được"
+  "Not done": "Không thực hiện được",
+  "How often a sub-session or run-task agent reports progress on long work, in minutes (0 = never)": "Tần suất agent phiên phụ hoặc task run báo cáo tiến độ khi làm việc dài, tính bằng phút (0 = không bao giờ)",
+  "minutes between progress reports (0 = none)": "phút giữa các báo cáo tiến độ (0 = không có)",
+  "Progress reports": "Báo cáo tiến độ",
+  "How often a sub-session or run-task agent reports its progress on long work, in minutes. Zero means the agent is not asked to report progress at all.": "Tần suất agent phiên phụ hoặc task run báo cáo tiến độ khi làm việc dài, tính bằng phút. Bằng 0 nghĩa là agent không được yêu cầu báo cáo tiến độ."
 }

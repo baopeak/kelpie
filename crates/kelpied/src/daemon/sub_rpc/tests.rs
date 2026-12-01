@@ -811,13 +811,13 @@ fn a_session_create_child_is_linked_and_gets_only_the_model_the_caller_chose() {
     let plan = |params: Value| d.parse_create(&params, &spec, &known, &known).unwrap();
     let careful = plan(json!({"kind": "claude", "cwd": folder, "args": ["--model", "x"], "prompt": "  do it ", "name": "n", "cols": 90, "rows": 30, "restricted": true, "project_id": "other"}));
     assert_eq!(careful.model.as_deref(), Some("x"));
-    let (params, depth) = child_params(&careful, &spec, false, "session p", &folder, Some("n"));
+    let (params, depth) = child_params(&careful, &spec, false, "session p", &folder, Some("n"), 10);
     assert_eq!(depth, 2, "one below the caller");
     assert_eq!(params["args"], json!(["--model", "x"]), "the prompts stay on");
     assert_eq!((params["project_id"].clone(), params["prompt"].clone(), params["cols"].clone(), params["restricted"].clone()), (json!("proj"), json!("do it"), json!(90), json!(true)));
     let codex = plan(json!({"kind": "codex", "cwd": folder}));
-    assert_eq!(child_params(&codex, &spec, false, "p", &folder, None).0["args"], json!([]));
-    assert_eq!(child_params(&codex, &spec, false, "p", &folder, None).0["prompt"], Value::Null, "no prompt, none sent");
+    assert_eq!(child_params(&codex, &spec, false, "p", &folder, None, 10).0["args"], json!([]));
+    assert_eq!(child_params(&codex, &spec, false, "p", &folder, None, 10).0["prompt"], Value::Null, "no prompt, none sent");
     // Nothing but a model, whatever the agent and whoever asks.
     for (kind, args) in [
         ("omp", json!(["--auto-approve"])),
@@ -841,16 +841,16 @@ fn a_session_create_child_is_linked_and_gets_only_the_model_the_caller_chose() {
         s.spec.lock().args = bold.args.clone();
         s
     })));
-    let (params, _) = child_params(&careful, &bold, true, "p", &folder, Some("n"));
+    let (params, _) = child_params(&careful, &bold, true, "p", &folder, Some("n"), 10);
     assert_eq!(params["args"], json!(["--dangerously-skip-permissions", "--model", "x"]));
-    let (params, _) = child_params(&plan(json!({"kind": "omp", "cwd": folder})), &bold, true, "p", &folder, None);
+    let (params, _) = child_params(&plan(json!({"kind": "omp", "cwd": folder})), &bold, true, "p", &folder, None, 10);
     assert_eq!(params["args"], json!(["--auto-approve"]), "omp has its flag now");
     // The sub.spawn shape: the brief and the model; the agent's own flags only when the caller skips prompts.
     let sub = d.parse_spawn(&json!({"agent": "codex", "task": "fix it", "model": "m"}), &spec, &known, &known).unwrap();
-    let (params, depth) = child_params(&sub, &spec, false, "session p", &folder, Some("fix it"));
+    let (params, depth) = child_params(&sub, &spec, false, "session p", &folder, Some("fix it"), 10);
     assert_eq!((depth, params["args"].clone()), (2, json!(["--model", "m"])));
     assert!(params["prompt"].as_str().unwrap().contains("Task:\nfix it"));
-    let (params, _) = child_params(&sub, &bold, true, "session p", &folder, Some("fix it"));
+    let (params, _) = child_params(&sub, &bold, true, "session p", &folder, Some("fix it"), 10);
     assert_eq!(params["args"], json!(["--dangerously-bypass-approvals-and-sandbox", "--model", "m"]));
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -1119,7 +1119,7 @@ fn a_child_inherits_only_from_a_parent_in_full_bypass() {
     let child_args = |parent: &Arc<Session>, agent: &str| {
         let spec = parent.spec.lock().clone();
         let plan = d.parse_spawn(&json!({"agent": agent, "task": "t"}), &spec, &known, &known).unwrap();
-        child_params(&plan, &spec, bypasses_permissions(&Entry::Term(parent.clone())), "p", &folder, None).0["args"].clone()
+        child_params(&plan, &spec, bypasses_permissions(&Entry::Term(parent.clone())), "p", &folder, None, 10).0["args"].clone()
     };
     // Partial or sandboxed ways of not asking: the child asks.
     for (kind, args) in [
@@ -1806,5 +1806,68 @@ fn a_review_that_reports_failure_sends_its_findings_back_and_its_old_sessions_cl
         d.close_by_id(id);
     }
     assert!(d.by_id("impl-s").is_none() && d.by_id("review-s").is_none());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+
+#[test]
+fn a_report_of_another_dispatch_is_mailed_prefixed_and_changes_nothing() {
+    let (d, dir) = daemon("sub-stale-dispatch");
+    add(&d, 1, "p", "claude", None);
+    let (child, _) = add(&d, 2, "c", "codex", Some(("p", 1)));
+    child.spec.lock().dispatch_id = Some("d-current01".into());
+    let out = d.sub_rpc("sub.report", &json!({"session_id": "c", "status": "done", "summary": "old result", "dispatch_id": "d-stale999"})).unwrap();
+    assert_eq!(out["earlier_attempt"], true, "{out}");
+    // Mailed to the parent, prefixed; the row and the outcomes are untouched.
+    let peek = d.sub_rpc("sub.inbox", &json!({"session_id": "p"})).unwrap();
+    assert_eq!(peek["mails"][0]["text"].as_str().unwrap(), "(earlier attempt d-stale999) old result");
+    assert!(child.spec.lock().report.is_none(), "no row for an earlier attempt");
+    assert!(d.subs.stats.by_agent().iter().all(|a| a.count == 0), "no outcome");
+    // The session's own dispatch reports as before, without the prefix.
+    d.sub_rpc("sub.report", &json!({"session_id": "c", "status": "done", "summary": "real", "dispatch_id": "d-current01"})).unwrap();
+    let peek = d.sub_rpc("sub.inbox", &json!({"session_id": "p"})).unwrap();
+    let texts: Vec<&str> = peek["mails"].as_array().unwrap().iter().filter_map(|m| m["text"].as_str()).collect();
+    assert!(texts.contains(&"real"), "{texts:?}");
+    assert!(child.spec.lock().report.is_some());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_second_done_of_the_same_dispatch_records_one_outcome() {
+    let (d, dir) = daemon("sub-outcome-once");
+    add(&d, 1, "p", "claude", None);
+    let (child, _) = add(&d, 2, "c", "codex", Some(("p", 1)));
+    child.spec.lock().dispatch_id = Some("d-current01".into());
+    for _ in 0..2 {
+        d.sub_rpc("sub.report", &json!({"session_id": "c", "status": "done", "summary": "x", "dispatch_id": "d-current01"})).unwrap();
+    }
+    let outcomes: usize = d.subs.stats.by_agent().iter().map(|a| a.count).sum();
+    assert_eq!(outcomes, 1, "one outcome per dispatch");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_progress_report_is_mail_that_may_wait() {
+    let (d, dir) = daemon("sub-progress-wait");
+    add(&d, 1, "p", "claude", None);
+    add(&d, 2, "c", "codex", Some(("p", 1)));
+    d.sub_rpc("sub.report", &json!({"session_id": "c", "status": "progress", "summary": "halfway"})).unwrap();
+    assert!(d.subs.mail.lock().all_may_wait("p"), "progress mail waits for the parent to work again rather than wake it cache-cold");
+    // Other reports still go at once.
+    d.sub_rpc("sub.report", &json!({"session_id": "c", "status": "blocked", "summary": "stuck"})).unwrap();
+    assert!(!d.subs.mail.lock().all_may_wait("p"), "a blocked report is not held back");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_spawned_child_works_under_a_dispatch_of_its_own() {
+    let (d, dir) = daemon("sub-spawn-dispatch");
+    add(&d, 1, "p", "claude", None);
+    // What spawn_child hands create_inner: a dispatch id the session keeps and breathes.
+    let spec = crate::session::SessionSpec { dispatch_id: Some(crate::runs::new_dispatch_id()), ..Default::default() };
+    assert!(spec.dispatch_id.as_deref().is_some_and(|x| x.starts_with("d-")));
+    // It survives the spec's serialization, the way the role does not have to.
+    let round: crate::session::SessionSpec = serde_json::from_str(&serde_json::to_string(&spec).unwrap()).unwrap();
+    assert_eq!(round.dispatch_id, spec.dispatch_id);
     let _ = std::fs::remove_dir_all(dir);
 }

@@ -119,6 +119,49 @@ pub struct Task {
     /// Why a ready task has not started (the sub-session limits are full): shown on the task, gone when it starts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// The attempt the running session belongs to (`d-` + hex). Fresh at every start; a report naming another is the
+    /// answer of an earlier attempt and changes nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dispatch_id: Option<String>,
+    /// How many times the task's session was started (the first start counts).
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub attempts: u32,
+    /// Reports that arrived from earlier attempts, newest last ("attempt d-…: done — summary"), at most 5.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub late_reports: Vec<String>,
+    /// The dispatch ids of attempts before the current one, at most 10: a late report naming one is still known as such.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub past_dispatches: Vec<String>,
+    /// The last progress note the agent reported (`run report progress`), at most 300 characters; the status is unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<String>,
+    /// The question the agent is blocked on (`run report needs_user`); the task is not finished.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs_user: Option<String>,
+}
+
+/// A dispatch id of a new attempt: `d-` plus ten lowercase hex characters.
+pub fn new_dispatch_id() -> String {
+    format!("d-{}", &uuid::Uuid::new_v4().simple().to_string()[..10])
+}
+
+/// A fresh dispatch id for the attempt that is about to start: the one it replaces moves to `past_dispatches`
+/// (at most 10), so a late report of it is still known as an earlier attempt's.
+pub fn redispatch(t: &mut Task) {
+    if let Some(old) = t.dispatch_id.take() {
+        t.past_dispatches.push(old);
+        while t.past_dispatches.len() > 10 {
+            t.past_dispatches.remove(0);
+        }
+    }
+    t.dispatch_id = Some(new_dispatch_id());
+    t.attempts += 1;
+    t.progress = None;
+    t.needs_user = None;
+}
+
+fn is_zero_u32(n: &u32) -> bool {
+    *n == 0
 }
 
 /// Ignored files and folders of the repository a run's worktrees get (`.kelpie.yaml` `copy:` and
@@ -419,6 +462,12 @@ pub fn build_run(new: NewRun, id: String, now: u64) -> Result<Run> {
             worked: false,
             brought: None,
             note: None,
+            dispatch_id: None,
+            attempts: 0,
+            late_reports: Vec::new(),
+            past_dispatches: Vec::new(),
+            progress: None,
+            needs_user: None,
         });
     }
     for t in &tasks {
@@ -509,6 +558,11 @@ impl Runs {
             for t in &mut r.tasks {
                 if t.status == TaskStatus::Starting {
                     t.status = TaskStatus::Pending;
+                }
+                // Runs saved before dispatch ids: a task with a session gets one, so a report of it is its attempt's.
+                if t.session_id.is_some() && t.dispatch_id.is_none() {
+                    t.dispatch_id = Some(new_dispatch_id());
+                    t.attempts = t.attempts.max(1);
                 }
             }
         }
@@ -742,7 +796,7 @@ fn fail_after_restart(t: &mut Task, now: u64) {
 }
 
 /// The prompt a task's agent starts with.
-pub fn task_prompt(run: &Run, task: &Task, kelpied: &Path) -> String {
+pub fn task_prompt(run: &Run, task: &Task, kelpied: &Path, heartbeat_minutes: u32) -> String {
     let mut p = task.prompt.trim().to_string();
     p.push_str("\n\n---\n");
     p.push_str(&format!("This is task \"{}\" ({}) of the run \"{}\"", task.title, task.id, run.name));
@@ -768,7 +822,22 @@ pub fn task_prompt(run: &Run, task: &Task, kelpied: &Path) -> String {
     p.push_str(&format!(
         "\nWhen the task is finished, report it by running this shell command (PowerShell needs `&` in front):\n  \"{exe}\" run report done \"<one-line summary of the result>\"\nIf you cannot complete it, run:\n  \"{exe}\" run report failed \"<the reason>\"\n"
     ));
+    p.push_str(&worker_contract("run", heartbeat_minutes));
     p
+}
+
+/// The worker contract every dispatched agent works under, in its brief: report the end exactly once, with evidence;
+/// say how it goes on long work (unless heartbeats are off); ask the person instead of waiting at a prompt.
+pub fn worker_contract(kind: &str, heartbeat_minutes: u32) -> String {
+    let mut out = String::from("Report done or failed exactly once, with evidence: what changed, the checks you ran and what they said.");
+    if heartbeat_minutes > 0 {
+        out.push_str(&format!(" On work that takes long, report progress at most every {heartbeat_minutes} minutes."));
+    }
+    if kind == "run" {
+        out.push_str(" When you are blocked on a question for the person, run the report command with `needs_user` and the question instead of waiting at an interactive prompt.");
+    }
+    out.push('\n');
+    out
 }
 
 /// `name` as a short branch / folder slug.
@@ -922,7 +991,7 @@ mod tests {
         let mut r = run_of(vec![new_task("a", &[]), new_task("b", &["a"])]);
         r.tasks[0].summary = Some("added the parser".into());
         r.tasks[0].branch = Some("kelpie/r-a".into());
-        let p = task_prompt(&r, &r.tasks[1], Path::new("C:\\bin\\kelpied.exe"));
+        let p = task_prompt(&r, &r.tasks[1], Path::new("C:\\bin\\kelpied.exe"), 10);
         assert!(p.starts_with("do b"));
         assert!(p.contains("objective is: obj"));
         assert!(p.contains("- a (a) [branch kelpie/r-a]: added the parser"));
@@ -1052,9 +1121,9 @@ mod tests {
     fn the_prompt_of_a_task_on_a_host_has_no_report_command_of_this_computer() {
         let run = build(vec![hosted("a"), new_task("b", &[])]).unwrap();
         let exe = Path::new("C:\\bin\\kelpied.exe");
-        let on_host = task_prompt(&run, &run.tasks[0], exe);
+        let on_host = task_prompt(&run, &run.tasks[0], exe, 10);
         assert!(on_host.contains("This is task") && !on_host.contains("run report") && !on_host.contains("kelpied.exe"), "{on_host}");
-        assert!(task_prompt(&run, &run.tasks[1], exe).contains("run report done"));
+        assert!(task_prompt(&run, &run.tasks[1], exe, 10).contains("run report done"));
     }
 
     #[test]
@@ -1160,4 +1229,65 @@ mod tests {
         // Nothing left to settle: the next tick has nothing to release.
         assert_eq!(runs.settle_interrupted_hosts(11, view), (vec![], vec![]));
     }
+
+    #[test]
+    fn a_task_started_before_dispatch_ids_gets_one_on_load() {
+        let dir = std::env::temp_dir().join(format!("kelpie-runs-migration-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut run = run_of(vec![new_task("a", &[])]);
+        run.tasks[0].status = TaskStatus::Running;
+        run.tasks[0].session_id = Some("s1".into());
+        std::fs::write(dir.join("runs.json"), serde_json::to_vec(&vec![&run]).unwrap()).unwrap();
+        // Written without the new fields, as an older daemon would save it.
+        let raw: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("runs.json")).unwrap()).unwrap();
+        assert!(raw[0]["tasks"][0].get("dispatch_id").is_none() || raw[0]["tasks"][0]["dispatch_id"].is_null());
+        let runs = Runs::load(&dir);
+        let t = &runs.list[0].tasks[0];
+        assert!(t.dispatch_id.as_deref().is_some_and(|d| d.starts_with("d-")), "{:?}", t.dispatch_id);
+        assert_eq!(t.attempts, 1);
+        // A task without a session gets none: nothing can report for it yet.
+        let mut run2 = run_of(vec![new_task("b", &[])]);
+        run2.tasks[0].session_id = None;
+        std::fs::write(dir.join("runs.json"), serde_json::to_vec(&vec![&run2]).unwrap()).unwrap();
+        let runs = Runs::load(&dir);
+        assert!(runs.list[0].tasks[0].dispatch_id.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn redispatch_is_a_fresh_id_counts_attempts_and_remembers_the_old() {
+        let mut t = run_of(vec![new_task("a", &[])]).tasks.remove(0);
+        redispatch(&mut t);
+        let first = t.dispatch_id.clone().unwrap();
+        assert!(first.starts_with("d-") && first.len() == 12);
+        assert_eq!(t.attempts, 1);
+        assert!(t.past_dispatches.is_empty());
+        t.progress = Some("half".into());
+        t.needs_user = Some("which?".into());
+        redispatch(&mut t);
+        let second = t.dispatch_id.clone().unwrap();
+        assert_ne!(first, second);
+        assert_eq!(t.attempts, 2);
+        assert_eq!(t.past_dispatches, vec![first]);
+        // A new attempt clears what the old one reported while working.
+        assert!(t.progress.is_none() && t.needs_user.is_none());
+        for _ in 0..12 {
+            redispatch(&mut t);
+        }
+        assert!(t.past_dispatches.len() <= 10, "past dispatches are capped");
+    }
+
+    #[test]
+    fn the_prompt_carries_the_worker_contract() {
+        let r = run_of(vec![new_task("a", &[])]);
+        let p = task_prompt(&r, &r.tasks[0], Path::new("k"), 10);
+        assert!(p.contains("Report done or failed exactly once"), "{p}");
+        assert!(p.contains("at most every 10 minutes"), "{p}");
+        assert!(p.contains("needs_user"), "{p}");
+        // Heartbeats off: no progress sentence.
+        let p = task_prompt(&r, &r.tasks[0], Path::new("k"), 0);
+        assert!(!p.contains("at most every"), "{p}");
+        assert!(p.contains("Report done or failed exactly once"), "{p}");
+    }
+
 }
