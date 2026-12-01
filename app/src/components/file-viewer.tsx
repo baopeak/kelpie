@@ -15,6 +15,9 @@ import { Icon } from "./icons";
 import { baseExtensions, languageFor } from "../lib/codemirror";
 import { isMac } from "../lib/platform";
 import { CsvView, MermaidView, NotebookView, PdfView, renderMermaidBlocks } from "./rich-viewers";
+import { mediaKind } from "../lib/media-kind";
+import { lazy } from "solid-js";
+const MediaView = lazy(() => import("./media-view"));
 import type { FileContent, Project } from "../lib/types";
 import { msg, t } from "../lib/i18n";
 import { confirmDialog } from "../lib/confirm-dialog";
@@ -33,10 +36,11 @@ const IMAGE_EXT: Record<string, string> = { png: "image/png", jpg: "image/jpeg",
 
 const ext = (path: string) => path.split(".").pop()?.toLowerCase() ?? "";
 
-type Kind = "image" | "pdf" | "markdown" | "csv" | "notebook" | "mermaid" | "text";
+type Kind = "image" | "pdf" | "markdown" | "csv" | "notebook" | "mermaid" | "media" | "text";
 
 function kindOf(path: string): Kind {
   const e = ext(path);
+  if (mediaKind(path)) return "media";
   if (IMAGE_EXT[e]) return "image";
   if (e === "pdf") return "pdf";
   if (e === "md" || e === "markdown") return "markdown";
@@ -61,7 +65,7 @@ export function FileViewer(props: { project: Project; path: string; line?: numbe
   const kind = () => kindOf(props.path);
   // Opening at a line (search hit, go to file) means the source.
   const [mode, setMode] = createSignal<"rendered" | "source">(RENDERED[kindOf(props.path)] && !props.line ? "rendered" : "source");
-  const rendered = () => kind() === "image" || kind() === "pdf" || (!!RENDERED[kind()] && mode() === "rendered");
+  const rendered = () => kind() === "image" || kind() === "pdf" || kind() === "media" || (!!RENDERED[kind()] && mode() === "rendered");
   const [version, setVersion] = createSignal(0);
   // Zoom of what the viewer shows (1 = as it fits): buttons, and Ctrl (⌘ on a Mac) + wheel or a trackpad pinch over the content.
   // A PDF has its own viewer, with its own zoom.
@@ -113,6 +117,7 @@ export function FileViewer(props: { project: Project; path: string; line?: numbe
               <Switch>
                 <Match when={kind() === "image"}><ImageView project={at().project} path={at().path} zoom={zoom()} /></Match>
                 <Match when={kind() === "pdf"}><PdfView project={at().project} path={at().path} /></Match>
+                <Match when={kind() === "media"}><MediaView project={at().project} path={at().path} /></Match>
                 {/* Laid out again at the zoom, as a browser's own zoom does: lines wrap to the width, and the view scrolls. */}
                 <Match when={true}>
                   <div class="viewer-zoomed" style={{ zoom: zoom() }}>

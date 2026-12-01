@@ -10,6 +10,7 @@ mod config_transfer;
 mod daemon_client;
 mod daemon_runtime;
 mod external_editor;
+mod file_stream;
 mod fs_ops;
 mod git;
 mod git_basics;
@@ -609,6 +610,13 @@ pub fn run() {
     }
     move_legacy_webview_profile();
     tauri::Builder::default()
+        .register_asynchronous_uri_scheme_protocol("kelpie-file", |ctx, request, responder| {
+            let label = ctx.webview_label().to_string();
+            tauri::async_runtime::spawn(async move {
+                let response = file_stream::handle(&label, request).await;
+                responder.respond(response);
+            });
+        })
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         // Its link interception would also run in browser panes, where it cannot work (no IPC):
@@ -673,6 +681,9 @@ pub fn run() {
             fs_ops::e2e_revealed,
             fs_ops::fs_write_temp,
             fs_ops::fs_read_image,
+            file_stream::file_stream_open,
+            file_stream::file_stream_close,
+            file_stream::file_open_default,
             search::quick_open,
             search::search_text,
             watcher::fs_watch,

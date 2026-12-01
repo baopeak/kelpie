@@ -800,8 +800,12 @@ the app state is made.
 ### Files
 
 Besides the editor and markdown preview, CSV / TSV files open as a sortable, filterable
-table, PDFs in a viewer, Jupyter notebooks with their outputs, and Mermaid diagrams (`.mmd`
-files and ```` ```mermaid ```` blocks in markdown). `Alt+Z` toggles word wrap. A file view zooms from 25 % to 500 %: the **−** and
+table, PDFs in a viewer, Jupyter notebooks with their outputs, Mermaid diagrams (`.mmd`
+files and ```` ```mermaid ```` blocks in markdown), and video (mp4, m4v, webm, mov, mkv) and
+audio (mp3, wav, m4a, aac, ogg, opus, flac) in a player: the bar says duration, resolution
+and size, space pauses, the arrows seek five seconds, F fills the screen — while the player
+has the focus. A format the system cannot play says so and offers to open the file with its
+default app; media of a project on an SSH host cannot play yet. `Alt+Z` toggles word wrap. A file view zooms from 25 % to 500 %: the **−** and
 **+** in its bar, the percentage to go back to 100 %, or Ctrl (⌘ on a Mac) + wheel and a
 trackpad pinch over it. Images grow from the size they fit at, and text and tables are laid
 out again at the zoom. A PDF keeps its own viewer's zoom. Right-click a
