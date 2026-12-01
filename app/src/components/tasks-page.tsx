@@ -5,7 +5,7 @@ import { For, Show, createSignal, onCleanup, onMount } from "solid-js";
 import { store } from "../lib/store";
 import { t } from "../lib/i18n";
 import { onEvent } from "../lib/ipc";
-import { addTask, boardTasks, BOARD_STATUS_LABEL, groupByStatus, loadTasks, raceChoices, sortGroup, taskApprove, taskCancel, taskPick, taskRetry, taskUpdate, type BoardTask } from "../lib/board";
+import { addTask, boardLoadError, boardTasks, BOARD_STATUS_LABEL, groupByStatus, loadTasks, raceChoices, sortGroup, taskApprove, taskCancel, taskPick, taskRetry, taskUpdate, type BoardTask } from "../lib/board";
 import { openRuns } from "./runs-page";
 import { Icon } from "./icons";
 import { confirmDialog } from "../lib/confirm-dialog";
@@ -154,7 +154,7 @@ export function TasksPage() {
     window.addEventListener("keydown", onKey);
     el.focus();
     void loadTasks();
-    void onEvent("task.changed", () => void loadTasks()).then((u) => (un = u));
+    void onEvent<{ event: string }>("daemon-event", (msg) => { if (msg.event === "task.changed") void loadTasks(); }).then((u) => (un = u));
   });
   onCleanup(() => {
     window.removeEventListener("keydown", onKey);
@@ -171,7 +171,10 @@ export function TasksPage() {
         <button class="btn primary" onClick={() => setAdding(!adding())}><Icon name="plus" size={13} /> {t("Add task")}</button>
       </div>
       <div class="tasks-body">
-        <Show when={adding()}><AddForm /></Show>
+        <Show when={boardLoadError()}>
+          {(err) => <div class="board-error">{t("The task board could not be read: {error}", { error: err() })}</div>}
+        </Show>
+                <Show when={adding()}><AddForm /></Show>
         <Show when={!groups().length && !adding()}>
           <p class="muted">{t("Nothing on the board yet.")}</p>
         </Show>

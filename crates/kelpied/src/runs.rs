@@ -323,8 +323,6 @@ fn is_zero(n: &u64) -> bool {
 pub struct Ready<'a> {
     pub run: &'a str,
     pub task: &'a str,
-    /// The session whose program made the run, if one did.
-    pub creator: Option<&'a str>,
 }
 
 /// A task that is ready, for the daemon's admission queue (what it runs, where, and since when it waits).
@@ -757,7 +755,7 @@ impl Runs {
                                 moved = true;
                             }
                         } else {
-                            match gate(Ready { run: &run.id, task: &t.id, creator: run.creator.as_deref() }, &finished) {
+                            match gate(Ready { run: &run.id, task: &t.id }, &finished) {
                                 Gate::Later => {}
                                 Gate::Open => {
                                     t.note = None;
@@ -891,7 +889,7 @@ mod tests {
         let none = |_: &str| None;
         // Full: ready, not started, not failed; asked again at the next step.
         let wait = || Gate::Wait("full".into());
-        let (actions, _) = runs.step_gated(1, none, |ready, _| if ready.creator == Some("p") { wait() } else { Gate::Open });
+        let (actions, _) = runs.step_gated(1, none, |ready, _| if ready.task == "a" { wait() } else { Gate::Open });
         assert_eq!(actions, vec![Action::Waiting { run: "r1".into(), task: "a".into(), reason: "full".into() }], "said once");
         assert_eq!(runs.list[0].tasks[0].status, TaskStatus::Pending);
         assert_eq!(runs.list[0].tasks[0].waiting_since, 1, "its wait counts from here");
@@ -915,7 +913,7 @@ mod tests {
         assert_eq!(runs.list[0].tasks[1].status, TaskStatus::Skipped);
         // A run a person made is asked about too (the admission queue), with no creator; `step` opens every gate.
         let mut plain = Runs { path: std::env::temp_dir().join("kelpie-gate-runs2.json"), list: vec![run_of(vec![new_task("a", &[])])] };
-        let (actions, _) = plain.step_gated(1, none, |ready, _| if ready.creator.is_none() { Gate::Wait("queued".into()) } else { Gate::Open });
+        let (actions, _) = plain.step_gated(1, none, |_, _| Gate::Wait("queued".into()));
         assert_eq!(actions, vec![Action::Waiting { run: "r1".into(), task: "a".into(), reason: "queued".into() }]);
         let (actions, _) = Runs { path: plain.path.clone(), list: vec![run_of(vec![new_task("a", &[])])] }.step(1, none);
         assert_eq!(actions.len(), 1);

@@ -30,11 +30,6 @@ impl AgentLimits {
     pub fn limited_until(&self, agent: &str, now: u64) -> Option<u64> {
         self.until.get(agent).copied().filter(|until| *until > now)
     }
-
-    /// Drops what has passed.
-    pub fn prune(&mut self, now: u64) {
-        self.until.retain(|_, until| *until > now);
-    }
 }
 
 #[cfg(test)]
@@ -53,8 +48,8 @@ mod tests {
         // A later report never shortens the reset.
         limits.set("claude", Some(5_000), 0);
         assert_eq!(limits.limited_until("claude", 0), Some(10_000));
-        limits.prune(11_000);
-        assert!(limits.until.get("claude").is_none());
+        // A passed reset answers nothing even while the entry lingers.
+        assert_eq!(limits.limited_until("claude", 11_000), None);
         assert_eq!(limits.until.get("codex"), Some(&UNKNOWN_MS));
     }
 }

@@ -1,5 +1,6 @@
 // The cross-project task board (crates/kelpied/src/board.rs): work the person, a phone, the CLI or an agent files
 // for any project, dispatched as a run when its turn comes. Kept in sync through `task.changed`.
+import { createSignal } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import { daemon } from "./ipc";
 import { store } from "./store";
@@ -71,11 +72,19 @@ export function sortGroup(list: BoardTask[]): BoardTask[] {
   return [...list].sort((a, b) => prio(a.priority) - prio(b.priority) || a.created_at - b.created_at);
 }
 
+const [loadError, setLoadError] = createSignal<string | null>(null);
+export const boardLoadError = loadError;
+
 export async function loadTasks() {
-  const list = await daemon<BoardTask[]>("task.list").catch(() => null);
+  // A failure must surface: a silent empty board looks like there is no work while there is.
+  const list = await daemon<BoardTask[]>("task.list").catch((e) => {
+    setLoadError(String(e));
+    return null;
+  });
   if (!list) return;
+  setLoadError(null);
   const map: Record<string, BoardTask> = {};
-  for (const t of list) map[t.id] = t;
+  for (const t of list) map[t.id] = { ...t, dispatches: t.dispatches ?? [] };
   setTasks(reconcile(map));
 }
 
