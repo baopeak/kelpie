@@ -80,6 +80,10 @@ export interface RunTask {
   progress?: string | null;
   /** The question the agent is blocked on. */
   needs_user?: string | null;
+  /** The roster role a board template gave it (daemon API 59). */
+  role?: string | null;
+  /** The seat's model a board template gave it (daemon API 59). */
+  model?: string | null;
 }
 
 export interface Run {

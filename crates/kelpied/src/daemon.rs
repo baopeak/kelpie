@@ -1253,9 +1253,13 @@ impl Daemon {
                                 t.finished_at = now_millis();
                                 let mut out = json!({"run": r.id, "task": t.id});
                                 let rid = r.id.clone();
+                                let tid = t.id.clone();
                                 let run_project = r.project_id.clone();
                                 drop(runs);
-                                self.runs_changed(&[rid]);
+                                self.runs_changed(std::slice::from_ref(&rid));
+                                // The report is the work's verdict: the seat's cost record. A session that only exits
+                                // never reaches this (its end is recorded where the exit ends the task instead).
+                                self.record_task_outcome(&rid, &tid, &sid);
                                 // Checks the report says it owes are recorded once it stands: one that is refused is told, and loses nothing.
                                 if let Some(owes) = self.report_owes(&sid, params, run_project) {
                                     out["owes"] = owes;

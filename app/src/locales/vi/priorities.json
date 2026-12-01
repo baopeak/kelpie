@@ -127,5 +127,8 @@
   "+ seat": "+ ghế",
   "pick: {seat}": "chọn: {seat}",
   "Refuse agents that are not on the roster when a role is named.": "Từ chối agent không có trong đội hình khi vai trò được chỉ định.",
-  "Only these agents": "Chỉ những agent này"
+  "Only these agents": "Chỉ những agent này",
+  "Roster picks": "Roster đang chọn",
+  "Cost per finished task": "Chi phí mỗi tác vụ hoàn thành",
+  "none": "không có"
 }

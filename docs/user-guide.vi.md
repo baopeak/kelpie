@@ -155,7 +155,11 @@ Chi tiết nằm ở các phần [Source control and review](user-guide.md#sourc
 
 **Issue tracker.** Settings → Integrations kết nối Kelpie với Linear, Jira và GitLab. Khi đó, panel *Issues* liệt kê các issue đang mở, và bạn có thể giao issue cho agent, tạo worktree cho issue hoặc đổi trạng thái của issue.
 
-Chi tiết nằm ở các phần [Specs and tasks](user-guide.md#specs-and-tasks-the-plan-tab), [Orchestration runs](user-guide.md#orchestration-runs), [Automations](user-guide.md#automations), [Quick commands](user-guide.md#quick-commands) và [Issue trackers](user-guide.md#issue-trackers-and-gitlab).
+**Bảng tác vụ (`Ctrl+Shift+T`).** Bảng Tasks nhận việc cho mọi project: bạn ghi một việc (tiêu đề và brief đầy đủ), hoặc agent ghi khi thấy việc đó quá lớn cho một phiên — việc của agent luôn chờ bạn duyệt. Đến lượt, daemon tạo một run cho việc đó: mặc định là *lên kế hoạch → implement trong worktree → review*, mỗi bước do agent mà roster của project chọn cho vai trò đó làm, và review không bao giờ do chính agent implement thực hiện khi roster còn lựa chọn khác. Việc implement xong nằm trên branch riêng và phần merge vẫn là của bạn. Với template *single*, bạn cũng có thể cho hai agent đua cùng một brief rồi chọn kết quả tốt hơn.
+
+**Roster và chi phí mỗi seat.** Trên trang Priorities, mỗi project có một roster xếp agent (kèm model, effort) cho các vai trò plan, implement, review và research. Kelpie ghi lại mỗi phiên con và nhiệm vụ run hoàn thành thuộc về seat nào, tốn bao nhiêu token, tiền và thời gian. Khi một seat khác làm cùng vai trò rẻ hơn rõ rệt mà tỉ lệ xong việc không kém đi, Kelpie gợi ý đổi seat ngay trong roster và trong câu trả lời của `kelpie_agents`.
+
+Chi tiết nằm ở các phần [Specs and tasks](user-guide.md#specs-and-tasks-the-plan-tab), [Orchestration runs](user-guide.md#orchestration-runs), [Task board](user-guide.md#task-board), [Automations](user-guide.md#automations), [Quick commands](user-guide.md#quick-commands) và [Issue trackers](user-guide.md#issue-trackers-and-gitlab).
 
 ## Tệp, trình duyệt và tiến trình
 

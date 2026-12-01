@@ -98,3 +98,40 @@ export function raceChoices(task: BoardTask): { run: string; label: string }[] {
   const branches = [...(task.note ?? "").matchAll(/([^:,()]+) \(([^()]+)\)/g)].map((m) => `${m[1].trim().replace(/^or /, "")} (${m[2]})`);
   return runs.map((run, i) => ({ run, label: branches[i] ?? run.slice(0, 8) }));
 }
+
+/** Counts per status, in the order the board groups them. */
+export function boardCounts(tasks: BoardTask[]): [BoardStatus, number][] {
+  const grouped = groupByStatus(tasks);
+  return grouped.map(([status, list]) => [status, list.length]);
+}
+
+/** A dispatched task's live row for the orchestrator view: its run, and each run task with role, agent and status. */
+export interface LiveDispatch {
+  id: string;
+  title: string;
+  project: string;
+  run_id: string;
+  race: boolean;
+  tasks: { role: string; kind: string; model?: string | null; status: string; started_at?: number; finished_at?: number }[];
+}
+
+export function liveDispatches(tasks: BoardTask[], runs: { id: string; tasks: { id: string; kind: string; model?: string | null; role?: string | null; status: string; started_at?: number; finished_at?: number }[] }[]): LiveDispatch[] {
+  const out: LiveDispatch[] = [];
+  for (const task of tasks) {
+    if (task.status !== "dispatched" && task.status !== "needs_you") continue;
+    const ids = [task.run_id, ...(task.race_runs ?? [])].filter((r): r is string => !!r);
+    for (const run_id of ids) {
+      const run = runs.find((r) => r.id === run_id);
+      if (!run) continue;
+      out.push({
+        id: task.id,
+        title: task.title,
+        project: task.project_name,
+        run_id,
+        race: !!task.race,
+        tasks: run.tasks.map((tk) => ({ role: tk.role ?? tk.id, kind: tk.kind, model: tk.model, status: tk.status, started_at: tk.started_at, finished_at: tk.finished_at })),
+      });
+    }
+  }
+  return out;
+}

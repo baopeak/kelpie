@@ -27,5 +27,7 @@
   "Filing…": "Đang gửi…",
   "race two agents": "cho hai agent đua nhau",
   "Two implement agents work the same spec, each in its own worktree; you pick the better result": "Hai agent implement cùng làm một spec, mỗi agent một worktree riêng; bạn chọn kết quả tốt hơn",
-  "Use {branch}": "Dùng {branch}"
+  "Use {branch}": "Dùng {branch}",
+  "Task board": "Bảng tác vụ",
+  "Open the board": "Mở bảng tác vụ"
 }

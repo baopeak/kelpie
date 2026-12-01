@@ -9,7 +9,7 @@ import { boostLeft, orderTier, priorities, projectsByTier, setProjectPolicy, set
 import { USAGE_API, refreshUsage, usage } from "../lib/usage-ledger";
 import { BudgetEditor, PairEditor, TierModels } from "./spend-editors";
 import { RosterEditor } from "./roster-editor";
-import { HoldsList, MachineStrip, QueueList, SessionResources } from "./orchestrator-view";
+import { BoardSummary, HoldsList, MachineStrip, QueueList, RosterPicks, SeatCosts, SessionResources } from "./orchestrator-view";
 import { applied, boostSession, endBoost, priorityFocus, setSessionReserve, setSessionTier } from "../lib/priority-actions";
 import { Icon } from "./icons";
 import type { Project, SessionInfo } from "../lib/types";
@@ -193,6 +193,9 @@ export default function PrioritiesPage() {
         {(pr) => (
           <>
             <MachineStrip />
+            <BoardSummary now={now()} />
+            <RosterPicks />
+            <SeatCosts />
             <HoldsList now={now()} />
             <QueueList />
             <div class="prio-summary">
