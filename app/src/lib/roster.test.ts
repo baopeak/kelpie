@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { moveSeat, normalizeRoster, cleanSeat, rosterError, emptyRoster } from "./roster";
+import { moveSeat, normalizeRoster, cleanSeat, rosterError, emptyRoster, costText } from "./roster";
 
 describe("roster helpers", () => {
   it("cleanSeat drops the empty bits", () => {
@@ -34,5 +34,12 @@ describe("roster helpers", () => {
     const r = emptyRoster("codex");
     expect(r.plan?.[0].agent).toBe("codex");
     expect(r.research?.[0].agent).toBe("codex");
+  });
+});
+
+describe("costText", () => {
+  it("says dollars for a priced seat and tokens for an unpriced one", () => {
+    expect(costText({ agent: "claude", model: "opus", finished: 12, judged: 12, done_share: 0.92, median_usd_per_done: 0.4 } as never)).toBe("claude opus: $0.40 per done over 12 (done 92%)");
+    expect(costText({ agent: "codex", finished: 5, judged: 5, done_share: 1, median_tokens_per_done: 48000 } as never)).toBe("codex: 48k tokens per done over 5 (done 100%)");
   });
 });

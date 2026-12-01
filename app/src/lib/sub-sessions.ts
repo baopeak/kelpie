@@ -284,6 +284,8 @@ export interface SubPolicy {
   sub_heartbeat?: number;
   /** Task-board dispatches running at once across all projects, 1..10 (daemon API 58). */
   board_parallel?: number;
+  /** Finished outcomes of one seat before its cost is evidence enough for a roster hint, 1..100 (daemon API 59). */
+  hint_min_tasks?: number;
 }
 
 /** The policy as the daemon last said it (null: not read yet, or a daemon without sub-sessions). */
@@ -296,7 +298,7 @@ export function toSubPolicy(raw: unknown): SubPolicy | null {
   const mode = r.sub_sessions;
   if (mode !== "off" && mode !== "ask" && mode !== "allow") return null;
   const num = (v: unknown, fallback: number) => (typeof v === "number" && Number.isFinite(v) ? Math.max(0, Math.round(v)) : fallback);
-  return { sub_sessions: mode, sub_max: num(r.sub_max, 0), sub_auto_max: num(r.sub_auto_max, 2), sub_heartbeat: num(r.sub_heartbeat, 10), board_parallel: Math.max(1, Math.min(10, num(r.board_parallel, 3))) };
+  return { sub_sessions: mode, sub_max: num(r.sub_max, 0), sub_auto_max: num(r.sub_auto_max, 2), sub_heartbeat: num(r.sub_heartbeat, 10), board_parallel: Math.max(1, Math.min(10, num(r.board_parallel, 3))), hint_min_tasks: Math.max(1, Math.min(100, num(r.hint_min_tasks, 10))) };
 }
 
 /** The number typed for "Max running": 1 to 16, else null (not a number we send). */

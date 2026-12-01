@@ -27,7 +27,9 @@ export interface BoardTask {
   approved: boolean;
   created_by: string;
   status: BoardStatus;
+  race?: boolean;
   run_id?: string | null;
+  race_runs?: string[];
   dispatches: BoardDispatch[];
   result?: { summary: string; branch?: string | null; owed: string[] } | null;
   created_at: number;
@@ -77,14 +79,22 @@ export async function loadTasks() {
   setTasks(reconcile(map));
 }
 
-export const addTask = (spec: { project: string; title: string; spec: string; template?: string; priority?: string; approve?: boolean }) =>
+export const addTask = (spec: { project: string; title: string; spec: string; template?: string; priority?: string; approve?: boolean; race?: boolean }) =>
   daemon<BoardTask>("task.add", spec).catch((e) => {
     store.notify(String(e));
     throw e;
   });
 
 export const taskApprove = (id: string) => daemon("task.approve", { id }).catch((e) => store.notify(String(e)));
+export const taskPick = (id: string, run_id: string) => daemon("task.pick", { id, run_id }).catch((e) => store.notify(String(e)));
 export const taskRetry = (id: string) => daemon("task.retry", { id }).catch((e) => store.notify(String(e)));
 export const taskCancel = (id: string) => daemon("task.cancel", { id }).catch((e) => store.notify(String(e)));
 export const taskUpdate = (id: string, edit: { title?: string; spec?: string; priority?: string; deps?: string[] }) =>
   daemon("task.update", { id, ...edit }).catch((e) => store.notify(String(e)));
+
+/** The runs of a race waiting for its pick, labelled by branch and agent as the note names them. */
+export function raceChoices(task: BoardTask): { run: string; label: string }[] {
+  const runs = [task.run_id, ...(task.race_runs ?? [])].filter((r): r is string => !!r);
+  const branches = [...(task.note ?? "").matchAll(/([^:,()]+) \(([^()]+)\)/g)].map((m) => `${m[1].trim().replace(/^or /, "")} (${m[2]})`);
+  return runs.map((run, i) => ({ run, label: branches[i] ?? run.slice(0, 8) }));
+}

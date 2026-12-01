@@ -37,6 +37,12 @@ pub struct Outcome {
     pub tokens: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usd: Option<f64>,
+    /// The project it worked for (its id, or its folder when the project is not in the catalogue).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    /// An implement task's count of reviews that sent it back with findings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_rounds: Option<u32>,
 }
 
 /// What a sub-session was started as and spent, recorded with how it ended.
@@ -46,6 +52,8 @@ pub struct Spent {
     pub role: Option<String>,
     pub tokens: Option<u64>,
     pub usd: Option<f64>,
+    pub project: Option<String>,
+    pub review_rounds: Option<u32>,
 }
 
 /// One agent's record.
@@ -125,6 +133,143 @@ pub fn aggregate(outcomes: &[Outcome]) -> Vec<AgentStats> {
         .collect()
 }
 
+/// What one seat cost in a project (or on the whole computer): the per-done medians are over the outcomes that
+/// ended `done` alone, so a seat that often fails is not made cheaper by its failures costing little.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SeatCost {
+    pub role: Option<String>,
+    pub agent: String,
+    pub model: Option<String>,
+    pub finished: usize,
+    pub judged: usize,
+    pub done_share: Option<f64>,
+    pub median_tokens_per_done: Option<u64>,
+    /// None when nothing it did was priced (a subscription agent: tokens are the measure then).
+    pub median_usd_per_done: Option<f64>,
+    pub median_minutes: Option<f64>,
+    pub median_review_rounds: Option<f64>,
+}
+
+fn median<T: PartialOrd + Copy>(mut xs: Vec<T>, combine: impl Fn(T, T) -> T) -> Option<T> {
+    xs.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    match xs.len() {
+        0 => None,
+        n if n % 2 == 1 => Some(xs[n / 2]),
+        n => Some(combine(xs[n / 2 - 1], xs[n / 2])),
+    }
+}
+
+/// Per (role, agent, model) within `project` — or the whole computer when `project` is None — in the order each
+/// seat first appears.
+pub fn seat_costs(outcomes: &[Outcome], project: Option<&str>) -> Vec<SeatCost> {
+    let mine: Vec<&Outcome> = outcomes.iter().filter(|o| project.is_none() || o.project.as_deref() == project).collect();
+    let mut seats: Vec<(Option<String>, String, Option<String>)> = Vec::new();
+    for o in &mine {
+        let seat = (o.role.clone(), o.agent.clone(), o.model.clone());
+        if !seats.contains(&seat) {
+            seats.push(seat);
+        }
+    }
+    seats
+        .into_iter()
+        .map(|(role, agent, model)| {
+            let os: Vec<&&Outcome> = mine.iter().filter(|o| o.role == role && o.agent == agent && o.model == model).collect();
+            let judged = os.iter().filter(|o| o.judged).count();
+            let done: Vec<&&&Outcome> = os.iter().filter(|o| o.judged && o.status == "done").collect();
+            let done_tokens = median(done.iter().filter_map(|o| o.tokens).collect(), |a, b| (a + b) / 2);
+            let done_usd = median(done.iter().filter_map(|o| o.usd).filter(|u| *u > 0.0).collect(), |a, b| (a + b) / 2.0);
+            let done_rounds = median(done.iter().filter_map(|o| o.review_rounds).collect(), |a, b| (a + b) / 2);
+            SeatCost {
+                role,
+                agent,
+                model,
+                finished: os.len(),
+                judged,
+                done_share: (judged > 0).then(|| round1(done.len() as f64 / judged as f64)),
+                median_tokens_per_done: done_tokens,
+                median_usd_per_done: done_usd.map(|u| (u * 100.0).round() / 100.0),
+                median_minutes: median(os.iter().filter_map(|o| o.minutes).collect(), |a, b| (a + b) / 2.0).map(round1),
+                median_review_rounds: done_rounds.map(|r| r as f64),
+            }
+        })
+        .collect()
+}
+
+/// A hint that another seat does this role cheaper without doing it worse: its cost per done task is lower by a
+/// fifth or more, and its done share is not more than 0.1 below the pick's. Cost is the median dollars per done
+/// when both seats are priced, the median tokens otherwise. Only seats with at least `min_tasks` finished outcomes
+/// count as evidence; when the pick itself has fewer than that in the project, the machine-wide figures speak
+/// instead, and the hint says so. `label` names an agent for the person.
+pub fn cost_hint(
+    role: &str,
+    pick: &(String, Option<String>),
+    project_costs: &[SeatCost],
+    machine_costs: &[SeatCost],
+    min_tasks: usize,
+    label: &dyn Fn(&str) -> String,
+) -> Option<String> {
+    let is_pick = |c: &SeatCost| c.agent == pick.0 && c.model == pick.1;
+    let in_role = |costs: &[SeatCost]| -> Vec<SeatCost> { costs.iter().filter(|c| c.role.as_deref() == Some(role)).cloned().collect() };
+    let project_costs = in_role(project_costs);
+    let machine_costs = in_role(machine_costs);
+    let project_pick = project_costs.iter().find(|c| is_pick(c));
+    // The project's own figures first; a pick without enough of them is measured on the whole computer.
+    let (costs, wide) = match project_pick {
+        Some(c) if c.finished >= min_tasks => (project_costs, false),
+        _ => (machine_costs, true),
+    };
+    let pick_cost = costs.iter().find(|c| is_pick(c))?.clone();
+    let share_of = |c: &SeatCost| c.done_share.unwrap_or(0.0);
+    let seat_name = |c: &SeatCost| match &c.model {
+        Some(m) => format!("{}/{}", label(&c.agent), m),
+        None => label(&c.agent),
+    };
+    let mut best: Option<(SeatCost, f64, bool)> = None;
+    for other in costs.iter().filter(|c| !is_pick(c) && c.finished >= min_tasks) {
+        // Dollars when both are priced, tokens otherwise; a seat with neither says nothing.
+        let (ocost, pcost, usd) = match (pick_cost.median_usd_per_done, other.median_usd_per_done) {
+            (Some(p), Some(o)) => (o, p, true),
+            _ => match (pick_cost.median_tokens_per_done, other.median_tokens_per_done) {
+                (Some(p), Some(o)) => (o as f64, p as f64, false),
+                _ => continue,
+            },
+        };
+        if ocost > 0.8 * pcost {
+            continue; // not cheaper by a fifth
+        }
+        if share_of(other) < share_of(&pick_cost) - 0.1 {
+            continue; // cheaper but worse
+        }
+        if best.as_ref().is_none_or(|(_, bcost, _)| ocost < *bcost) {
+            best = Some((other.clone(), ocost, usd));
+        }
+    }
+    let (other, _, usd) = best?;
+    let money = |c: &SeatCost| {
+        if usd {
+            format!("${:.2}", c.median_usd_per_done.unwrap_or(0.0))
+        } else {
+            format!("{}k tokens", c.median_tokens_per_done.unwrap_or(0) / 1000)
+        }
+    };
+    let mut text = format!(
+        "{} costs {} per done {} task over {} (done {:.0}%), {} {} over {} (done {:.0}%)",
+        seat_name(&other),
+        money(&other),
+        role,
+        other.finished,
+        share_of(&other) * 100.0,
+        seat_name(&pick_cost),
+        money(&pick_cost),
+        pick_cost.finished,
+        share_of(&pick_cost) * 100.0,
+    );
+    if wide {
+        text.push_str(" on this computer");
+    }
+    Some(text)
+}
+
 fn round1(x: f64) -> f64 {
     (x * 10.0).round() / 10.0
 }
@@ -149,7 +294,7 @@ impl SubStats {
             if all.iter().any(|o| o.id == id) {
                 return;
             }
-            all.push(Outcome { id: id.into(), agent: agent.into(), status: status.into(), judged, minutes: minutes.map(round1), model: spent.model, role: spent.role, tokens: spent.tokens, usd: spent.usd });
+            all.push(Outcome { id: id.into(), agent: agent.into(), status: status.into(), judged, minutes: minutes.map(round1), model: spent.model, role: spent.role, tokens: spent.tokens, usd: spent.usd, project: spent.project, review_rounds: spent.review_rounds });
             if all.len() > KEEP {
                 let extra = all.len() - KEEP;
                 all.drain(..extra);
@@ -166,6 +311,11 @@ impl SubStats {
 
     pub fn by_agent(&self) -> Vec<AgentStats> {
         aggregate(&self.outcomes.lock())
+    }
+
+    /// What each seat cost in `project` (the whole computer for None), for the roster's hints.
+    pub fn costs(&self, project: Option<&str>) -> Vec<SeatCost> {
+        seat_costs(&self.outcomes.lock(), project)
     }
 
     /// Whether the last 3 judged outcomes of `(role, agent)` — newest first — are all `failed` (the roster's health skip).
@@ -185,7 +335,7 @@ mod tests {
     use super::*;
 
     fn o(id: &str, agent: &str, status: &str, judged: bool, minutes: Option<f64>) -> Outcome {
-        Outcome { id: id.into(), agent: agent.into(), status: status.into(), judged, minutes, model: None, role: None, tokens: None, usd: None }
+        Outcome { id: id.into(), agent: agent.into(), status: status.into(), judged, minutes, model: None, role: None, tokens: None, usd: None, project: None, review_rounds: None }
     }
 
     #[test]
@@ -210,7 +360,7 @@ mod tests {
     #[test]
     fn each_seat_of_a_pair_has_its_record_and_its_cost_per_task_done() {
         let stats = SubStats::default();
-        let spent = |role: &str, model: &str, usd: f64| Spent { role: Some(role.into()), model: Some(model.into()), tokens: Some(1000), usd: Some(usd) };
+        let spent = |role: &str, model: &str, usd: f64| Spent { role: Some(role.into()), model: Some(model.into()), tokens: Some(1000), usd: Some(usd), project: None, review_rounds: None };
         stats.record("l1", "claude", "done", true, Some(5.0), spent("plan", "opus", 2.0));
         stats.record("s1", "claude", "done", true, Some(9.0), spent("implement", "haiku", 0.4));
         stats.record("s2", "claude", "done", true, Some(7.0), spent("implement", "haiku", 0.6));
@@ -249,5 +399,104 @@ mod tests {
         std::fs::write(&path, b"not json").unwrap();
         assert!(SubStats::load(path).by_agent().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn cost(role: &str, agent: &str, model: Option<&str>, finished: usize, done_share: Option<f64>, tokens: Option<u64>, usd: Option<f64>) -> SeatCost {
+        SeatCost {
+            role: Some(role.into()),
+            agent: agent.into(),
+            model: model.map(str::to_string),
+            finished,
+            judged: finished,
+            done_share,
+            median_tokens_per_done: tokens,
+            median_usd_per_done: usd,
+            median_minutes: Some(5.0),
+            median_review_rounds: None,
+        }
+    }
+
+    #[test]
+    fn seat_costs_group_within_a_project_and_an_unpriced_seat_has_no_dollar_median() {
+        let mut priced = o("1", "claude", "done", true, Some(10.0));
+        priced.role = Some("implement".into());
+        priced.project = Some("web".into());
+        priced.usd = Some(2.0);
+        priced.tokens = Some(50_000);
+        let mut unpriced = o("2", "codex", "done", true, Some(4.0));
+        unpriced.role = Some("implement".into());
+        unpriced.project = Some("web".into());
+        unpriced.tokens = Some(20_000);
+        let mut elsewhere = o("3", "claude", "done", true, Some(6.0));
+        elsewhere.role = Some("implement".into());
+        elsewhere.project = Some("api".into());
+        elsewhere.usd = Some(9.0);
+        let web = seat_costs(&[priced.clone(), unpriced.clone(), elsewhere.clone()], Some("web"));
+        assert_eq!(web.len(), 2, "the api outcome is not the web project's");
+        let codex = web.iter().find(|c| c.agent == "codex").unwrap();
+        assert_eq!(codex.median_usd_per_done, None, "an unpriced seat has no dollar figure");
+        assert_eq!(codex.median_tokens_per_done, Some(20_000));
+        let machine = seat_costs(&[priced, unpriced, elsewhere], None);
+        let claude = machine.iter().find(|c| c.agent == "claude").unwrap();
+        assert_eq!(claude.finished, 2, "the machine-wide figure spans projects");
+        assert_eq!(claude.median_usd_per_done, Some((2.0 + 9.0) / 2.0));
+    }
+
+    #[test]
+    fn a_done_seats_medians_skip_the_failures() {
+        let mut done = o("1", "claude", "done", true, Some(10.0));
+        done.role = Some("implement".into());
+        done.usd = Some(2.0);
+        let mut failed = o("2", "claude", "failed", true, Some(1.0));
+        failed.role = Some("implement".into());
+        failed.usd = Some(100.0);
+        let costs = seat_costs(&[done, failed], None);
+        assert_eq!(costs[0].median_usd_per_done, Some(2.0), "the failed task's cost is not a cost per done");
+        assert_eq!(costs[0].done_share, Some(0.5));
+    }
+
+    fn label(agent: &str) -> String {
+        agent.to_string()
+    }
+
+    #[test]
+    fn a_hint_names_the_cheaper_seat_in_dollars_when_both_are_priced() {
+        let pick_cost = cost("implement", "claude", Some("opus"), 15, Some(0.95), None, Some(1.10));
+        let cheap = cost("implement", "codex", None, 12, Some(0.92), None, Some(0.40));
+        let hint = cost_hint("implement", &("claude".into(), Some("opus".into())), &[pick_cost, cheap], &[], 10, &label).unwrap();
+        assert!(hint.contains("codex costs $0.40 per done implement task over 12 (done 92%)"), "{hint}");
+        assert!(hint.contains("claude/opus $1.10 over 15 (done 95%)"), "{hint}");
+        assert!(!hint.contains("on this computer"), "the pick has enough project figures: {hint}");
+    }
+
+    #[test]
+    fn a_hint_falls_back_to_tokens_when_a_seat_is_unpriced() {
+        let pick_cost = cost("implement", "claude", None, 15, Some(0.9), Some(96_000), Some(1.0));
+        let cheap = cost("implement", "codex", None, 12, Some(0.9), Some(48_000), None);
+        let hint = cost_hint("implement", &("claude".into(), None), &[pick_cost, cheap], &[], 10, &label).unwrap();
+        assert!(hint.contains("48k tokens"), "{hint}");
+    }
+
+    #[test]
+    fn no_hint_when_the_cheaper_seat_fails_much_more_or_saves_too_little_or_lacks_evidence() {
+        let pick_cost = cost("implement", "claude", None, 15, Some(0.95), None, Some(1.10));
+        // Cheaper but the done share is more than 0.1 lower.
+        let worse = cost("implement", "codex", None, 12, Some(0.80), None, Some(0.40));
+        assert!(cost_hint("implement", &("claude".into(), None), &[pick_cost.clone(), worse], &[], 10, &label).is_none());
+        // Not cheaper by a fifth.
+        let close = cost("implement", "codex", None, 12, Some(0.95), None, Some(0.95));
+        assert!(cost_hint("implement", &("claude".into(), None), &[pick_cost.clone(), close], &[], 10, &label).is_none());
+        // Not enough finished outcomes to count as evidence.
+        let thin = cost("implement", "codex", None, 5, Some(0.95), None, Some(0.40));
+        assert!(cost_hint("implement", &("claude".into(), None), &[pick_cost, thin], &[], 10, &label).is_none());
+    }
+
+    #[test]
+    fn a_pick_without_enough_project_figures_is_measured_on_the_computer_and_says_so() {
+        let project_pick = cost("implement", "claude", None, 2, Some(0.9), None, Some(1.10));
+        let machine_pick = cost("implement", "claude", None, 20, Some(0.9), None, Some(1.10));
+        let machine_cheap = cost("implement", "codex", None, 12, Some(0.9), None, Some(0.40));
+        let hint = cost_hint("implement", &("claude".into(), None), &[project_pick], &[machine_pick, machine_cheap], 10, &label).unwrap();
+        assert!(hint.ends_with("on this computer"), "{hint}");
     }
 }

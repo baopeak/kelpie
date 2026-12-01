@@ -2953,6 +2953,7 @@ fn load_policy(data_dir: &std::path::Path) -> Policy {
             mode: get("sub_sessions").and_then(Value::as_str).and_then(crate::subs::Mode::parse).unwrap_or_default(),
             max: get("sub_max").and_then(Value::as_u64).map_or(0, |n| n.min(u64::from(crate::subs::MAX_SUB_CAP)) as u32),
             board_parallel: get("board_parallel").and_then(Value::as_u64).map_or(3, |n| n.clamp(1, 10) as u32),
+            hint_min_tasks: get("hint_min_tasks").and_then(Value::as_u64).map_or(10, |n| n.clamp(1, 100) as u32),
         },
         browser: crate::browser_agent::Policy::from_file(file.as_ref()),
         window: crate::window_agent::Policy::from_file(file.as_ref()),
@@ -2981,6 +2982,7 @@ fn save_policy(data_dir: &std::path::Path, policy: &Policy) {
     file["sub_max"] = json!(policy.sub.max);
     file["sub_heartbeat"] = json!(policy.sub.heartbeat_minutes);
     file["board_parallel"] = json!(policy.sub.board_parallel);
+    file["hint_min_tasks"] = json!(policy.sub.hint_min_tasks);
     policy.browser.write_into(&mut file);
     policy.window.write_into(&mut file);
     if let Err(e) = crate::persist::save_state(&path, file.to_string().as_bytes()) {
@@ -3113,6 +3115,8 @@ mod tests {
                     worktree: false,
                     host: None,
                     reviews: None,
+                    role: None,
+                    model: None,
                 }],
                 idle_done_secs: None,
                 materialize: None,
@@ -3461,7 +3465,7 @@ mod tests {
     }
 
     fn worktree_run(repo: &std::path::Path, ids: &[&str], materialize: Option<runs::Materialize>) -> runs::Run {
-        let task = |id: &str| runs::NewTask { id: Some(id.into()), title: id.into(), prompt: "p".into(), kind: None, args: vec![], env: BTreeMap::new(), deps: vec![], approve: false, worktree: true, host: None, reviews: None };
+        let task = |id: &str| runs::NewTask { id: Some(id.into()), title: id.into(), prompt: "p".into(), kind: None, args: vec![], env: BTreeMap::new(), deps: vec![], approve: false, worktree: true, host: None, reviews: None, role: None, model: None };
         let new = NewRun { name: "Try".into(), objective: String::new(), cwd: repo.to_string_lossy().into_owned(), project_id: None, tasks: ids.iter().map(|i| task(i)).collect(), idle_done_secs: None, materialize };
         runs::build_run(new, "abcdef012345".into(), 0).unwrap()
     }
@@ -3661,7 +3665,7 @@ mod tests {
         session.mark_interrupted(5);
         daemon.sessions.write().insert(7, Entry::Term(session));
         let host = runs::TaskHost { dest: "devbox".into(), port: None, config: None, path: "/srv/app".into() };
-        let task = |id: &str| runs::NewTask { id: Some(id.into()), title: id.into(), prompt: "p".into(), kind: None, args: vec![], env: BTreeMap::new(), deps: vec![], approve: false, worktree: false, host: Some(host.clone()), reviews: None };
+        let task = |id: &str| runs::NewTask { id: Some(id.into()), title: id.into(), prompt: "p".into(), kind: None, args: vec![], env: BTreeMap::new(), deps: vec![], approve: false, worktree: false, host: Some(host.clone()), reviews: None, role: None, model: None };
         let new = NewRun { name: "Hosted".into(), objective: String::new(), cwd: "/srv/app".into(), project_id: None, tasks: vec![task("a")], idle_done_secs: None, materialize: None };
         {
             let mut runs = daemon.runs.lock();

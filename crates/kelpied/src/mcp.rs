@@ -660,6 +660,23 @@ pub fn roster_text(roster: &Value) -> String {
             }
             _ => line.push_str("no seat is available"),
         }
+        // What the pick has cost in this project, one line, when it has done anything here yet.
+        if let Some(seat) = pick["seat"].as_object() {
+            let mine = roster["costs"][role].as_array().into_iter().flatten().find(|c| {
+                c["agent"].as_str() == seat.get("agent").and_then(|a| a.as_str()) && c["model"].as_str() == seat.get("model").and_then(|m| m.as_str())
+            });
+            if let Some(cost) = mine {
+                let share = cost["done_share"].as_f64().map_or("no verdict yet".to_string(), |sh| format!("done {:.0}%", sh * 100.0));
+                let per = match cost["median_usd_per_done"].as_f64() {
+                    Some(u) => format!("${u:.2} per done"),
+                    None => cost["median_tokens_per_done"].as_u64().map_or("unmeasured".to_string(), |t| format!("{}k tokens per done", t / 1000)),
+                };
+                line.push_str(&format!(" — {per} over {} ({share})", cost["finished"].as_u64().unwrap_or(0)));
+            }
+        }
+        for hint in roster["hints"][role].as_array().into_iter().flatten().filter_map(|h| h.as_str()) {
+            line.push_str(&format!("; hint: {hint}"));
+        }
         let skipped: Vec<String> = pick["skipped"].as_array().into_iter().flatten().map(|s| format!("{} — {}", seat_line(&s["seat"]), str_of(s, "reason"))).collect();
         if !skipped.is_empty() {
             line.push_str(&format!("; skipped: {}", skipped.join("; ")));

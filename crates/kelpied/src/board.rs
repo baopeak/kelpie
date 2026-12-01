@@ -79,8 +79,15 @@ pub struct BoardTask {
     pub approved: bool,
     pub created_by: String,
     pub status: BoardStatus,
+    /// Two implement picks race the same spec, each in its own run and worktree (only with the `single` template);
+    /// the person picks the result.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub race: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_id: Option<String>,
+    /// The second run of a race (the first is `run_id`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub race_runs: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dispatches: Vec<Dispatch>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -182,6 +189,9 @@ impl Board {
         }
         if !matches!(task.priority.as_str(), "low" | "normal" | "high") {
             return Err("priority is low, normal or high".into());
+        }
+        if task.race && task.template != "single" {
+            return Err("a race is run with the single template only".into());
         }
         for dep in &task.deps {
             if !self.tasks.iter().any(|t| &t.id == dep) {
@@ -388,7 +398,9 @@ mod tests {
             approved: false,
             created_by: "person".into(),
             status: BoardStatus::Inbox,
+            race: false,
             run_id: None,
+            race_runs: vec![],
             dispatches: vec![],
             result: None,
             created_at: 0,

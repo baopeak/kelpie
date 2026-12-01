@@ -81,6 +81,13 @@ pub struct Task {
     /// The findings were sent back once already.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub revised: bool,
+    /// The roster role this task works in (`plan`, `implement`, `review`, `research`) when it was made from one —
+    /// the board's templates set it; the cost record of its session is kept per seat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    /// The model its seat asked for (the cost record keys on it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     /// The task's agent reported how it ended (`run.report`), rather than its session closing, crashing or not starting.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reported: bool,
@@ -405,6 +412,12 @@ pub struct NewTask {
     /// The task this one reviews; it must depend on it (see [`Task::reviews`]).
     #[serde(default)]
     pub reviews: Option<String>,
+    /// The roster role it works in (`plan`, `implement`, `review` or `research`); the cost of its session is kept per seat.
+    #[serde(default)]
+    pub role: Option<String>,
+    /// The model its seat asked for (the cost record keys on it).
+    #[serde(default)]
+    pub model: Option<String>,
 }
 
 /// Validates ids and dependencies (known, no cycles) of a new run.
@@ -446,6 +459,8 @@ pub fn build_run(new: NewRun, id: String, now: u64) -> Result<Run> {
             worktree: t.worktree,
             host: t.host,
             reviews: t.reviews.filter(|r| !r.is_empty()),
+            role: t.role.filter(|r| !r.is_empty()),
+            model: t.model.filter(|m| !m.is_empty()),
             revised: false,
             reported: false,
             status: TaskStatus::Pending,
@@ -478,6 +493,9 @@ pub fn build_run(new: NewRun, id: String, now: u64) -> Result<Run> {
             if d == &t.id {
                 bail!("task `{}` depends on itself", t.id);
             }
+        }
+        if let Some(role) = &t.role {
+            anyhow::ensure!(crate::resource_policy::Role::parse(role).is_some(), "task `{}`: `role` is plan, implement, review or research", t.id);
         }
         if let Some(r) = &t.reviews {
             anyhow::ensure!(t.deps.contains(r), "task `{}` reviews `{r}`, so it must depend on it", t.id);
@@ -853,7 +871,7 @@ mod tests {
     use super::*;
 
     fn new_task(id: &str, deps: &[&str]) -> NewTask {
-        NewTask { id: Some(id.into()), title: id.into(), prompt: format!("do {id}"), kind: None, args: vec![], env: BTreeMap::new(), deps: deps.iter().map(|s| s.to_string()).collect(), approve: false, worktree: false, host: None, reviews: None }
+        NewTask { id: Some(id.into()), title: id.into(), prompt: format!("do {id}"), kind: None, args: vec![], env: BTreeMap::new(), deps: deps.iter().map(|s| s.to_string()).collect(), approve: false, worktree: false, host: None, reviews: None, role: None, model: None }
     }
 
     fn run_of(tasks: Vec<NewTask>) -> Run {

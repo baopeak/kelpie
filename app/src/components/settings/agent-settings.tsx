@@ -124,7 +124,7 @@ function SubSessionSettings() {
   createEffect(() => {
     if (store.connected() && supported()) void policyGet().then((r) => setSubPolicy(toSubPolicy(r)), () => {});
   });
-  const send = async (patch: { sub_sessions?: "off" | "ask" | "allow"; sub_max?: number; sub_heartbeat?: number; board_parallel?: number }) => {
+  const send = async (patch: { sub_sessions?: "off" | "ask" | "allow"; sub_max?: number; sub_heartbeat?: number; board_parallel?: number; hint_min_tasks?: number }) => {
     if (busy()) return;
     setBusy(true);
     try {
@@ -173,6 +173,17 @@ function SubSessionSettings() {
                 void send({ sub_heartbeat: n });
               }} />
             <span class="muted-inline">{t("minutes between progress reports (0 = none)")}</span>
+          </div>
+        </SettingRow>
+        <SettingRow id="hint-min-tasks">
+          <div class="inline-fields" style={{ "align-items": "center" }}>
+            <input class="text-input" type="number" min="1" max="100" style={{ width: "80px" }} value={subPolicy()?.hint_min_tasks ?? 10}
+              title={t("Finished tasks of one seat before its cost is evidence enough for a roster hint")}
+              onChange={(e) => {
+                const n = Math.max(1, Math.min(100, Math.round(+e.currentTarget.value || 10)));
+                void send({ hint_min_tasks: n });
+              }} />
+            <span class="muted-inline">{t("finished tasks before a cost hint")}</span>
           </div>
         </SettingRow>
         <SettingRow id="board-parallel">

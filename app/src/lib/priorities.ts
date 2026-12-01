@@ -49,11 +49,27 @@ export const ROSTER_ROLES: readonly RosterRole[] = ["plan", "implement", "review
 export type Roster = Partial<Record<RosterRole, Seat[]>>;
 
 /** What `policy.roster`/`sub.roster` answer: the effective seats per role, where each list comes from, and the pick now. */
+export interface SeatCost {
+  role?: string | null;
+  agent: string;
+  model?: string | null;
+  finished: number;
+  judged: number;
+  done_share?: number | null;
+  median_tokens_per_done?: number | null;
+  median_usd_per_done?: number | null;
+  median_minutes?: number | null;
+  median_review_rounds?: number | null;
+}
+
 export interface RosterInfo {
   roster: Record<RosterRole, Seat[]>;
   sources: Record<RosterRole, "project" | "pair" | "default" | "builtin">;
   roster_only: boolean;
   picks: Record<RosterRole, { seat: Seat | null; skipped: { seat: Seat; reason: string }[] }>;
+  /** What each seat cost in this project, per role, and a hint when another seat does it cheaper (daemon API 59). */
+  costs?: Partial<Record<RosterRole, SeatCost[]>>;
+  hints?: Partial<Record<RosterRole, string[]>>;
 }
 
 export interface ProjectPolicy {
