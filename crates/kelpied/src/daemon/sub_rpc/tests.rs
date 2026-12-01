@@ -1679,7 +1679,7 @@ fn a_role_opens_the_pairs_seat_and_a_tier_gives_its_model_when_none_is_named() {
 
 #[test]
 fn a_role_without_an_agent_uses_the_roster_pick() {
-    use crate::resource_policy::{Role, Roster, Seat};
+    use crate::resource_policy::{Roster, Seat};
     let (d, dir) = daemon("sub-roster-pick");
     let (lead, _) = add(&d, 1, "lead", "claude", None);
     lead.spec.lock().project_id = Some("proj".into());

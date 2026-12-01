@@ -971,6 +971,35 @@ kelpied review list [--json]
 The same prompt to several agents, with a compare view to pick the best, is *Try with several agents…*
 (see Review and Finish).
 
+### Task board
+
+The **Tasks** page (`Ctrl+Shift+T` / `⌘⇧T`) is a board of work for any of your projects, across
+them all. File a task here — a title and the brief the implementing agent will work from — or
+from the command line (`kelpied task add --project <id|folder> "<title>" "<spec>"`), from the
+phone, or let an agent file one with its `kelpie_task` tool when it judges the work is too big
+for one session or belongs to another project. What you file is ready at once (unless you tick
+*wait for my approval*); what an **agent** files waits in the inbox for your click — approving,
+editing, retrying and cancelling are always yours alone, and a session can file at most ten
+tasks an hour.
+
+The daemon dispatches a ready task as a **run** when its turn comes: projects in your priority
+order, then high priority first, then the oldest. One project runs one board task at a time;
+the machine at most the *Task board dispatches at once* setting (Settings → Agents, 3 by
+default); a project whose usage budget is spent waits, with the note on the row. A task can
+depend on others (`deps`): it waits until they are done, and one whose dependency fails or is
+cancelled comes back to you with the reason. With the default template the run is *plan →
+implement in a worktree → review*, each step taken by the project roster's pick for its role
+(and the review never by the implementer's own agent when the roster leaves the choice); the
+*single* template is one implementer in a worktree. When no seat of a role can take the task —
+not installed, limited, or failing — the task waits for you with the reasons on its row.
+
+The run's ending lands back on the board: done with the review's summary and the implementation's
+branch, failed with what the run said, or *needs you* when a task of the run asks you something.
+**Finish stays yours**: nothing merges the branch — open the run from the row, review it and finish
+it as any other run. A failed or waiting task can be retried; cancelling a task cancels its run too.
+An agent never waits at a prompt in these runs: it reports progress and questions through the
+worker contract (see Orchestration runs).
+
 ### Sub-sessions
 
 An agent can open other agent sessions to share a job. Unlike the subagents some agents run

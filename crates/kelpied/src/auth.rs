@@ -132,7 +132,7 @@ const SCRIPTING: &[&str] = &[
     "daemon.info", "agent.presets", "session.list", "session.read", "session.input", "session.create",
     "meta.list", "meta.get", "meta.set", "run.list", "run.get", "run.create", "run.retry",
     "run.task_done", "run.task_skip", "run.cancel", "run.report", "hook.report", "gate.acquire", "gate.release", "note.add", "note.list", "owed.open", "owed.list",
-    "sub.spawn", "sub.message", "sub.report", "sub.inbox", "sub.close", "sub.pair", "sub.roster", "page.open", "browser.call", "browser.policy", "window.call", "window.policy",
+    "sub.spawn", "sub.message", "sub.report", "sub.inbox", "sub.close", "sub.pair", "sub.roster", "task.list", "task.add", "page.open", "browser.call", "browser.policy", "window.call", "window.policy",
 ];
 /// Methods a restricted session's programs may call, on their own session only. `page.open` shows a page in the session's own project;
 /// `browser.call` uses the panes the window lets this session use, under the same policy as any other session.
@@ -190,7 +190,7 @@ pub fn authorize(d: &Daemon, role: &Role, method: &str, params: &mut Value) -> R
     // the sub-sessions of, or message as another session. `sub.answer` and `sub.pending` are the user's. A page is opened in the
     // caller's own project, and browser panes are used as the caller.
     // The command gate is asked for the caller's own commands only.
-    if matches!(method, "hook.report" | "run.report" | "owed.open" | "owed.list" | "sub.spawn" | "sub.message" | "sub.report" | "sub.inbox" | "sub.close" | "sub.pair" | "sub.roster" | "page.open" | "browser.call" | "window.call" | "gate.acquire" | "gate.release") {
+    if matches!(method, "hook.report" | "run.report" | "owed.open" | "owed.list" | "sub.spawn" | "sub.message" | "sub.report" | "sub.inbox" | "sub.close" | "sub.pair" | "sub.roster" | "task.add" | "page.open" | "browser.call" | "window.call" | "gate.acquire" | "gate.release") {
         if let Some(obj) = params.as_object_mut() {
             obj.insert("session_id".into(), Value::String(id.clone()));
             // Whether the caller proved it is that session (a claimed id proves nothing).
@@ -483,6 +483,21 @@ mod tests {
         assert!(allowed(&s, true, "sub.roster"));
         // Changing any roster — a project's or the machine-wide default — is the person's alone (plan D6).
         for m in ["policy.resources.set", "policy.roster"] {
+            assert!(!allowed(&s, true, m), "scripting session: {m}");
+            assert!(!allowed(&s, false, m), "own-only session: {m}");
+            assert!(!allowed(&Role::Claimed("s".into()), true, m), "claimed: {m}");
+            assert!(allowed(&Role::User, false, m), "user: {m}");
+        }
+    }
+
+    #[test]
+    fn an_agent_files_and_reads_the_board_but_never_acts_on_it() {
+        let s = Role::Session("s".into());
+        // Filing and reading the task board is a scripting session's (plan: agents file for the person's approval).
+        assert!(allowed(&s, true, "task.add"));
+        assert!(allowed(&s, true, "task.list"));
+        // Approving, editing, retrying and cancelling are the person's alone.
+        for m in ["task.approve", "task.update", "task.retry", "task.cancel"] {
             assert!(!allowed(&s, true, m), "scripting session: {m}");
             assert!(!allowed(&s, false, m), "own-only session: {m}");
             assert!(!allowed(&Role::Claimed("s".into()), true, m), "claimed: {m}");

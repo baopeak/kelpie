@@ -1,0 +1,90 @@
+// The cross-project task board (crates/kelpied/src/board.rs): work the person, a phone, the CLI or an agent files
+// for any project, dispatched as a run when its turn comes. Kept in sync through `task.changed`.
+import { createStore, reconcile } from "solid-js/store";
+import { daemon } from "./ipc";
+import { store } from "./store";
+import { msg } from "./i18n";
+
+export type BoardStatus = "inbox" | "ready" | "dispatched" | "needs_you" | "done" | "failed" | "cancelled";
+
+export interface BoardDispatch {
+  run_id: string;
+  at: number;
+  status: string;
+}
+
+export interface BoardTask {
+  id: string;
+  project_id: string;
+  project_name: string;
+  cwd: string;
+  title: string;
+  spec: string;
+  template: "single" | "plan_implement_review";
+  priority: "low" | "normal" | "high";
+  deps: string[];
+  approve: boolean;
+  approved: boolean;
+  created_by: string;
+  status: BoardStatus;
+  run_id?: string | null;
+  dispatches: BoardDispatch[];
+  result?: { summary: string; branch?: string | null; owed: string[] } | null;
+  created_at: number;
+  updated_at: number;
+  note?: string | null;
+}
+
+export const STATUS_ORDER: BoardStatus[] = ["inbox", "needs_you", "ready", "dispatched", "failed", "done", "cancelled"];
+
+export const BOARD_STATUS_LABEL: Record<BoardStatus, string> = {
+  inbox: msg("Inbox"),
+  ready: msg("Ready"),
+  dispatched: msg("Dispatched"),
+  needs_you: msg("Needs you"),
+  done: msg("Done"),
+  failed: msg("Failed"),
+  cancelled: msg("Cancelled"),
+};
+
+const [tasks, setTasks] = createStore<Record<string, BoardTask>>({});
+export const boardTasks = tasks;
+
+export const taskList = () => Object.values(tasks).sort((a, b) => a.created_at - b.created_at);
+
+/** The board grouped by status for the page's sections, in the order they matter to the person (what waits for a
+ *  click or an answer first, finished last). */
+export function groupByStatus(list: BoardTask[]): [BoardStatus, BoardTask[]][] {
+  const out: [BoardStatus, BoardTask[]][] = [];
+  for (const status of STATUS_ORDER) {
+    const group = list.filter((t) => t.status === status);
+    if (group.length) out.push([status, group]);
+  }
+  return out;
+}
+
+/** The rows of one status group: high priority first, then the older ones (they were filed first). */
+export function sortGroup(list: BoardTask[]): BoardTask[] {
+  const prio = (p: string) => (p === "high" ? 0 : p === "normal" ? 1 : 2);
+  return [...list].sort((a, b) => prio(a.priority) - prio(b.priority) || a.created_at - b.created_at);
+}
+
+export async function loadTasks() {
+  const list = await daemon<BoardTask[]>("task.list").catch(() => null);
+  if (!list) return;
+  const map: Record<string, BoardTask> = {};
+  for (const t of list) map[t.id] = t;
+  setTasks(reconcile(map));
+}
+
+export const addTask = (spec: { project: string; title: string; spec: string; template?: string; priority?: string; approve?: boolean }) =>
+  daemon<BoardTask>("task.add", spec).catch((e) => {
+    store.notify(String(e));
+    throw e;
+  });
+
+export const taskApprove = (id: string) => daemon("task.approve", { id }).catch((e) => store.notify(String(e)));
+export const taskRetry = (id: string) => daemon("task.retry", { id }).catch((e) => store.notify(String(e)));
+export const taskCancel = (id: string) => daemon("task.cancel", { id }).catch((e) => store.notify(String(e)));
+export const taskUpdate = (id: string, edit: { title?: string; spec?: string; priority?: string; deps?: string[] }) =>
+  daemon("task.update", { id, ...edit }).catch((e) => store.notify(String(e)));

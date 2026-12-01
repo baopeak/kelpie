@@ -30,6 +30,7 @@ use crate::session::{json_out, now_millis, Answer, AnswerError, By, ClientTx, Se
 use crate::status::{hook_event_failed, hook_event_limited, hook_event_status, turn_event};
 
 mod admission_gate;
+mod board_rpc;
 mod automation;
 mod gate_rpc;
 mod browser_rpc;
@@ -228,6 +229,13 @@ pub struct Daemon {
     /// What the automations that events set off need to remember (see `daemon/automation.rs`).
     auto_rt: automation::Runtime,
     runs: Mutex<Runs>,
+    /// The cross-project task board (`board.rs`), stepped in the same tick as the runs.
+    /// Lock order: `board` is always the outermost — `board` may be held while `runs`, `priorities` or the usage
+    /// ledger are taken (the dispatcher's gates read them), never the other way round; nothing that holds `runs`,
+    /// `priorities` or the ledger may take `board`.
+    board: Mutex<crate::board::Board>,
+    /// `task.add` per session in the last hour (the agent rate limit), in memory only.
+    task_adds: Mutex<std::collections::HashMap<String, Vec<u64>>>,
     pub mobile: crate::mobile::Mobile,
     /// The OS verification of the person (one prompt at a time).
     pub presence: crate::user_presence::Presence,
@@ -418,6 +426,8 @@ impl Daemon {
                 automations: Mutex::new(Automations::load(&data_dir)),
                 auto_rt: automation::Runtime::new(),
                 runs: Mutex::new(Runs::load(&data_dir)),
+                board: Mutex::new(crate::board::Board::load(&data_dir)),
+                task_adds: Mutex::new(std::collections::HashMap::new()),
                 mobile: crate::mobile::Mobile::load_with(&data_dir, secrets.clone(), destinations.clone()),
                 presence: crate::user_presence::Presence::default(),
                 awake: Awake::new(),
@@ -2027,6 +2037,7 @@ impl Daemon {
             if now.duration_since(last_run_tick) >= Duration::from_secs(1) {
                 last_run_tick = now;
                 self.run_tick();
+                self.board_tick();
                 self.priority_sweep();
                 self.mobile.lock_sweep();
             }
@@ -2707,6 +2718,7 @@ impl Daemon {
                 }
                 out
             }
+            m if m.starts_with("task.") => self.task_rpc(m, &params)?,
             m if m.starts_with("note.") => self.note_rpc(m, &params)?,
             m if m.starts_with("owed.") => self.owed_rpc(m, &params)?,
             m if m.starts_with("pr.") => return self.pr_rpc(tx, id, m, params),
@@ -2940,6 +2952,7 @@ fn load_policy(data_dir: &std::path::Path) -> Policy {
             heartbeat_minutes: get("sub_heartbeat").and_then(Value::as_u64).unwrap_or(10) as u32,
             mode: get("sub_sessions").and_then(Value::as_str).and_then(crate::subs::Mode::parse).unwrap_or_default(),
             max: get("sub_max").and_then(Value::as_u64).map_or(0, |n| n.min(u64::from(crate::subs::MAX_SUB_CAP)) as u32),
+            board_parallel: get("board_parallel").and_then(Value::as_u64).map_or(3, |n| n.clamp(1, 10) as u32),
         },
         browser: crate::browser_agent::Policy::from_file(file.as_ref()),
         window: crate::window_agent::Policy::from_file(file.as_ref()),
@@ -2967,6 +2980,7 @@ fn save_policy(data_dir: &std::path::Path, policy: &Policy) {
     file["sub_sessions"] = json!(policy.sub.mode.as_str());
     file["sub_max"] = json!(policy.sub.max);
     file["sub_heartbeat"] = json!(policy.sub.heartbeat_minutes);
+    file["board_parallel"] = json!(policy.sub.board_parallel);
     policy.browser.write_into(&mut file);
     policy.window.write_into(&mut file);
     if let Err(e) = crate::persist::save_state(&path, file.to_string().as_bytes()) {

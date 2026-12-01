@@ -124,7 +124,7 @@ function SubSessionSettings() {
   createEffect(() => {
     if (store.connected() && supported()) void policyGet().then((r) => setSubPolicy(toSubPolicy(r)), () => {});
   });
-  const send = async (patch: { sub_sessions?: "off" | "ask" | "allow"; sub_max?: number; sub_heartbeat?: number }) => {
+  const send = async (patch: { sub_sessions?: "off" | "ask" | "allow"; sub_max?: number; sub_heartbeat?: number; board_parallel?: number }) => {
     if (busy()) return;
     setBusy(true);
     try {
@@ -173,6 +173,17 @@ function SubSessionSettings() {
                 void send({ sub_heartbeat: n });
               }} />
             <span class="muted-inline">{t("minutes between progress reports (0 = none)")}</span>
+          </div>
+        </SettingRow>
+        <SettingRow id="board-parallel">
+          <div class="inline-fields" style={{ "align-items": "center" }}>
+            <input class="text-input" type="number" min="1" max="10" style={{ width: "80px" }} value={subPolicy()?.board_parallel ?? 3}
+              title={t("The most task-board dispatches running at the same time across all projects; one project never has more than one")}
+              onChange={(e) => {
+                const n = Math.max(1, Math.min(10, Math.round(+e.currentTarget.value || 1)));
+                void send({ board_parallel: n });
+              }} />
+            <span class="muted-inline">{t("task-board dispatches at once")}</span>
           </div>
         </SettingRow>
       </Show>

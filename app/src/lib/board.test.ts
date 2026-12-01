@@ -1,0 +1,35 @@
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("./ipc", () => ({ daemon: vi.fn() }));
+vi.mock("./store", () => ({ store: { notify: vi.fn() } }));
+vi.mock("./i18n", () => ({ msg: (s: string) => s }));
+
+import { groupByStatus, sortGroup, type BoardTask } from "./board";
+
+function task(id: string, status: BoardTask["status"], priority: BoardTask["priority"] = "normal", created = 1): BoardTask {
+  return {
+    id, project_id: "p", project_name: "P", cwd: "/x", title: id, spec: "s", template: "plan_implement_review",
+    priority, deps: [], approve: false, approved: false, created_by: "person", status,
+    dispatches: [], created_at: created, updated_at: created,
+  };
+}
+
+describe("groupByStatus", () => {
+  it("groups in the order that matters to the person and drops empty groups", () => {
+    const list = [task("a", "done"), task("b", "inbox"), task("c", "needs_you"), task("d", "ready"), task("e", "done")];
+    const groups = groupByStatus(list);
+    expect(groups.map(([s]) => s)).toEqual(["inbox", "needs_you", "ready", "done"]);
+    expect(groups[0][1].map((t) => t.id)).toEqual(["b"]);
+    expect(groups[3][1].map((t) => t.id)).toEqual(["a", "e"]);
+  });
+  it("is empty for an empty board", () => {
+    expect(groupByStatus([])).toEqual([]);
+  });
+});
+
+describe("sortGroup", () => {
+  it("orders high priority first, then age", () => {
+    const list = [task("old-normal", "ready", "normal", 1), task("high", "ready", "high", 5), task("new-normal", "ready", "normal", 2), task("low", "ready", "low", 0)];
+    expect(sortGroup(list).map((t) => t.id)).toEqual(["high", "old-normal", "new-normal", "low"]);
+  });
+});

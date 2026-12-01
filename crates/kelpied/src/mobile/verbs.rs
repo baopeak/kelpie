@@ -61,6 +61,12 @@ pub enum Verb {
     ChatResume,
     /// What this phone may start: the projects and installed agents of the app's launch catalogue (launch).
     NewOptions,
+    /// The task board's tasks (never their folders or specs, only what the list needs).
+    Tasks,
+    /// File a task on the board, as the person's (it starts ready unless held).
+    TaskAdd,
+    /// Approve an inbox task.
+    TaskApprove,
     /// Start an agent in a project, with the desktop's settings for it.
     NewSession,
     /// What this phone needs to subscribe to alerts: the key the computer signs with.
@@ -150,6 +156,9 @@ impl Verb {
             "chat_stop" => Verb::ChatStop,
             "chat_resume" => Verb::ChatResume,
             "new_options" => Verb::NewOptions,
+            "tasks" => Verb::Tasks,
+            "task_add" => Verb::TaskAdd,
+            "task_approve" => Verb::TaskApprove,
             "new_session" => Verb::NewSession,
             "push_info" => Verb::PushInfo,
             "push_sub" => Verb::PushSub,
@@ -192,8 +201,8 @@ impl Verb {
 
     pub fn needs(self) -> Permission {
         match self {
-            Verb::List | Verb::Hb | Verb::Ack | Verb::Sub | Verb::Unsub | Verb::ChatSub | Verb::PushInfo | Verb::PushSub | Verb::PushUnsub | Verb::PushPrefs | Verb::PushTest | Verb::LockChallenge | Verb::LockEnrol | Verb::LockUnlock | Verb::LockNow | Verb::LockTouch | Verb::PrGet => Permission::Read,
-            Verb::Input | Verb::Key | Verb::Answer | Verb::ChatAnswer | Verb::ChatSend | Verb::ChatCancel | Verb::ChatStop | Verb::ChatResume | Verb::NewOptions | Verb::NewSession | Verb::Boost => Permission::Write,
+            Verb::List | Verb::Hb | Verb::Ack | Verb::Sub | Verb::Unsub | Verb::ChatSub | Verb::PushInfo | Verb::PushSub | Verb::PushUnsub | Verb::PushPrefs | Verb::PushTest | Verb::LockChallenge | Verb::LockEnrol | Verb::LockUnlock | Verb::LockNow | Verb::LockTouch | Verb::PrGet | Verb::Tasks => Permission::Read,
+            Verb::Input | Verb::Key | Verb::Answer | Verb::ChatAnswer | Verb::ChatSend | Verb::ChatCancel | Verb::ChatStop | Verb::ChatResume | Verb::NewOptions | Verb::NewSession | Verb::TaskAdd | Verb::TaskApprove | Verb::Boost => Permission::Write,
             Verb::Panes | Verb::TkStart | Verb::TkInput | Verb::TkText | Verb::TkAck | Verb::TkStop | Verb::TkRebind => Permission::Control,
             Verb::Screens | Verb::ScStart | Verb::ScStop | Verb::ScAck | Verb::ScInput | Verb::ScText | Verb::ScKey | Verb::ScRebind | Verb::ScResume | Verb::ScSharpen | Verb::ScRtcOffer | Verb::ScRtcIce | Verb::ScVia | Verb::ScRtcServers => Permission::Control,
             Verb::PrChallenge | Verb::PrMerge => Permission::Control,

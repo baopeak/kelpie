@@ -193,14 +193,6 @@ impl Roster {
         }
     }
 
-    pub fn seats_mut(&mut self, role: Role) -> &mut Vec<Seat> {
-        match role {
-            Role::Plan => &mut self.plan,
-            Role::Implement => &mut self.implement,
-            Role::Review => &mut self.review,
-            Role::Research => &mut self.research,
-        }
-    }
 
     pub fn is_empty(&self) -> bool {
         ROLES.iter().all(|r| self.seats(*r).is_empty())

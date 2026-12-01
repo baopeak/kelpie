@@ -24,6 +24,7 @@ mod auth;
 mod automations;
 mod awake;
 mod bench;
+mod board;
 mod browser_agent;
 mod browser_guide;
 mod chat;
@@ -136,6 +137,7 @@ fn main() -> Result<()> {
         Some("run") => runtime()?.block_on(cli::run(&args[1..])),
         Some("review") => runtime()?.block_on(cli::review(&args[1..])),
         Some("sub") => runtime()?.block_on(cli::sub(&args[1..])),
+        Some("task") => runtime()?.block_on(cli::task(&args[1..])),
         Some("browser") => runtime()?.block_on(cli::browser(&args[1..])),
         Some("mcp") => mcp::serve(),
         // ssh runs its SSH_ASKPASS program with the prompt as the only argument.
