@@ -59,8 +59,8 @@ export const setLinkOpener = (fn: (uri: string) => void) => (openLink = fn);
 /** Follows a link from a terminal's menu, the way a Ctrl/Cmd+click would. */
 export const openTerminalLink = (uri: string) => openLink(uri);
 /** Opens a Ctrl/Cmd-clicked file path in the session's project (the app resolves it against the session's folder). */
-let openFileLink: (sessionId: string, ref: FileRef) => void = () => {};
-export const setFileLinkOpener = (fn: (sessionId: string, ref: FileRef) => void) => (openFileLink = fn);
+let openFileLink: (sessionId: string, ref: FileRef, e?: MouseEvent) => void = () => {};
+export const setFileLinkOpener = (fn: (sessionId: string, ref: FileRef, e?: MouseEvent) => void) => (openFileLink = fn);
 /** Other sessions that receive what is typed into a session (a tab with broadcast input on). */
 let inputFanout: (sessionId: string) => number[] = () => [];
 export const setInputFanout = (fn: (sessionId: string) => number[]) => (inputFanout = fn);
@@ -150,7 +150,7 @@ export class TermView {
       leave: () => this.hoverLink({ url: null }),
     }));
     this.term.registerLinkProvider(fileLinkProvider(this.term, {
-      activate: (e, ref) => modified(e) && openFileLink(this.sessionId, ref),
+      activate: (e, ref) => modified(e) && openFileLink(this.sessionId, ref, e),
       hover: (ref) => this.hoverLink({ file: ref }),
     }));
     this.term.onData((d) => this.input(d));

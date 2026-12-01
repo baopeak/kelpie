@@ -133,12 +133,12 @@ const onMarkdownClick = (project?: Project, onOpenFile?: () => void) => (e: Mous
   }
   const a = target.closest("a");
   if (a) {
-    if (!selecting()) openChatLink(a.dataset.href ?? a.getAttribute("href") ?? "", project, onOpenFile);
+    if (!selecting()) openChatLink(a.dataset.href ?? a.getAttribute("href") ?? "", project, onOpenFile, e);
     return;
   }
   const code = target.closest<HTMLElement>("[data-file-ref]");
   const ref = code && project && !selecting() ? fileRefInCode(code.dataset.fileRef ?? "") : null;
-  if (ref) void openChatFile(project!, ref, onOpenFile);
+  if (ref) void openChatFile(project!, ref, onOpenFile, undefined, e);
 };
 
 /** A right click on a link or a named file: open it, or copy the address or the file's paths. Elsewhere (or over a selection) the
@@ -150,12 +150,12 @@ const onMarkdownMenu = (project?: Project, onOpenFile?: () => void) => (e: Mouse
   if (a) {
     const link = parseChatLink(a.dataset.href ?? a.getAttribute("href") ?? "");
     if (link.kind === "web") openContextMenu(e, linkMenuItems(link.url, () => openChatLink(link.url)));
-    else if (link.kind === "file" && project) openContextMenu(e, fileRefMenuItems(project, link, onOpenFile));
+    else if (link.kind === "file" && project) openContextMenu(e, fileRefMenuItems(project, link, onOpenFile, undefined, e));
     return;
   }
   const code = target.closest<HTMLElement>("[data-file-ref]");
   const ref = code && project ? fileRefInCode(code.dataset.fileRef ?? "") : null;
-  if (ref) openContextMenu(e, fileRefMenuItems(project!, ref, onOpenFile));
+  if (ref) openContextMenu(e, fileRefMenuItems(project!, ref, onOpenFile, undefined, e));
 };
 
 /** `onOpenFile`: a link in it is about to open a file, for a dialog that shows it to get out of the way. */

@@ -59,7 +59,7 @@ export function pathMenuItems(project: Pick<Project, "path">, rel: string): Menu
 /** The menu of a file named in a reply or a terminal line: open it, copy its paths, reveal it. The menu opens at once; the file is looked
  *  for in the project (a one byte read, then by its name) only when an item that needs it is picked, so a slow host never holds the menu
  *  back. `cwd`: the folder the text was written in, tried first. */
-export function fileRefMenuItems(project: Project, ref: FileRef, onOpen?: () => void, cwd?: string): MenuItem[] {
+export function fileRefMenuItems(project: Project, ref: FileRef, onOpen?: () => void, cwd?: string, e?: MouseEvent): MenuItem[] {
   const where = async (): Promise<Place | null> => {
     const found = await resolveChatFile(project, ref, cwd);
     if ("rel" in found) return { root: project.path, rel: found.rel };
@@ -67,10 +67,11 @@ export function fileRefMenuItems(project: Project, ref: FileRef, onOpen?: () => 
       const { root, name } = outsideParts(found.abs);
       return { root, rel: name, outside: true };
     }
+    if ("choices" in found) return { root: project.path, rel: found.choices[0] };
     store.notify(found.error);
     return null;
   };
-  return [{ label: t("Open"), run: () => void openChatFile(project, ref, onOpen, cwd) }, null, ...pathItems(project, where, basename(ref.path))];
+  return [{ label: t("Open"), run: () => void openChatFile(project, ref, onOpen, cwd, e) }, null, ...pathItems(project, where, basename(ref.path))];
 }
 
 /** The project a terminal session's file links resolve in, with the folder its relative paths start from; none for a session with no

@@ -16,6 +16,7 @@ vi.mock("../lib/store", () => ({ store: { notify, openFile, state, sessions } })
 vi.mock("../lib/ipc", () => ({ readFile, quickOpen, revealEntry }));
 vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
+vi.mock("./context-menu", () => ({ openContextMenu: vi.fn() }));
 
 import { absolutePath, fileRefMenuItems, pathMenuItems, sessionFiles } from "./path-menu";
 import { isMac } from "../lib/platform";

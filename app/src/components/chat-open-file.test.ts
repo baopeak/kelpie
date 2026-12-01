@@ -12,7 +12,9 @@ const { notify, openFile, readFile, quickOpen, openUrl, openPath, revealItemInDi
   revealItemInDir: vi.fn(),
 }));
 vi.mock("../lib/store", () => ({ store: { notify, openFile } }));
+const { openContextMenu } = vi.hoisted(() => ({ openContextMenu: vi.fn() }));
 vi.mock("../lib/ipc", () => ({ readFile, quickOpen }));
+vi.mock("./context-menu", () => ({ openContextMenu }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl, openPath, revealItemInDir }));
 // The project is on a Windows drive: paths read as Windows reads them, whatever runs the tests.
 vi.mock("../lib/platform", async (actual) => ({ ...(await actual<typeof import("../lib/platform")>()), isWindows: true }));
@@ -113,12 +115,43 @@ describe("openChatFile", () => {
     expect(openFile).toHaveBeenCalledWith("p1", "src/foo.ts", { line: undefined });
   });
 
-  it("says how many files share a name instead of guessing", async () => {
+  it("narrows several of a name to the one whose path ends with what was named", async () => {
     readFile.mockRejectedValue(new Error("not found"));
-    quickOpen.mockResolvedValue([hit("a/x.ts"), hit("b/x.ts")]);
-    await openChatFile(project, { path: "x.ts" });
-    expect(notify).toHaveBeenCalledWith("2 files named x.ts");
+    quickOpen.mockResolvedValue([hit("content/items/261125-claude-ship/package/youtube-shorts.vi.md"), hit("content/items/261127-gpu-explainer/package/youtube-shorts.vi.md")]);
+    // Both end with package/youtube-shorts.vi.md: the choice is the person's, listed at the click.
+    const e = { preventDefault: () => {}, stopPropagation: () => {}, clientX: 10, clientY: 20 } as MouseEvent;
+    await openChatFile(project, { path: "package\\youtube-shorts.vi.md" }, undefined, undefined, e);
     expect(openFile).not.toHaveBeenCalled();
+    const items = openContextMenu.mock.calls[0]?.[1];
+    expect(items?.map((i: { label: string }) => i.label)).toEqual([
+      "content/items/261125-claude-ship/package/youtube-shorts.vi.md",
+      "content/items/261127-gpu-explainer/package/youtube-shorts.vi.md",
+    ]);
+    // Picking one opens it in the viewer, at the line.
+    openFile.mockClear();
+    items[1].run();
+    expect(openFile).toHaveBeenCalledWith("p1", "content/items/261127-gpu-explainer/package/youtube-shorts.vi.md", { line: undefined });
+  });
+
+  it("opens the one file whose path ends with the named suffix, no questions asked", async () => {
+    readFile.mockRejectedValue(new Error("not found"));
+    quickOpen.mockResolvedValue([hit("deep/a/package/x.md"), hit("deep/b/x.md")]);
+    await openChatFile(project, { path: "package\\x.md" });
+    expect(openFile).toHaveBeenCalledWith("p1", "deep/a/package/x.md", { line: undefined });
+    expect(openContextMenu).not.toHaveBeenCalled();
+  });
+
+  it("orders the choices suffix matches first, then shorter paths, and caps them at ten", async () => {
+    readFile.mockRejectedValue(new Error("not found"));
+    const found = await resolveChatFile(project, { path: "x.ts" });
+    expect(found).toEqual({ error: "File not found: x.ts" });
+    quickOpen.mockResolvedValue([hit("zz/deep/x.ts"), hit("a/x.ts"), hit("m/notme/y.ts")]);
+    const again = await resolveChatFile(project, { path: "x.ts" });
+    expect(again).toEqual({ choices: ["a/x.ts", "zz/deep/x.ts"] });
+    quickOpen.mockResolvedValue(Array.from({ length: 15 }, (_, i) => hit(`d${String(i).padStart(2, "0")}/x.ts`)));
+    const many = await resolveChatFile(project, { path: "x.ts" });
+    expect((again as { choices: string[] }).choices.length).toBe(2);
+    expect((many as { choices: string[] }).choices).toHaveLength(10);
   });
 
   it("says a file was not found, also when the search fails", async () => {
