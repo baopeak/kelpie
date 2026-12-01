@@ -1818,3 +1818,13 @@ button.sub-crumb:hover { color: var(--text); }
 /* The Activity bell: a button that looks like the status bar item it sits in. */
 .bell-btn { all: unset; display: inline-flex; align-items: center; }
 .bell-btn:focus-visible { outline: 1px solid currentColor; outline-offset: 2px; }
+
+/* The media player in the file pane. */
+.media-view { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; gap: 10px; padding: 18px; box-sizing: border-box; }
+.media-view video { max-width: 100%; max-height: calc(100% - 40px); background: #000; border-radius: 6px; outline: none; }
+.media-audio-card { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 28px 34px; border: 1px solid var(--border); border-radius: 10px; color: var(--dim); }
+.media-audio-name { color: var(--fg); font-size: 14px; word-break: break-all; }
+.media-audio-card audio { width: 320px; max-width: 70vw; }
+.media-info { color: var(--dim); font-size: 12px; }
+.media-note { color: var(--dim); font-size: 13px; text-align: center; max-width: 420px; }
+.media-open-default { margin-top: 8px; }

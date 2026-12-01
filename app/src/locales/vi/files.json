@@ -125,5 +125,8 @@
   "Zoom in (Ctrl+wheel)": "Phóng to (Ctrl+cuộn chuột)",
   "Zoom out (⌘+wheel)": "Thu nhỏ (⌘+cuộn chuột)",
   "Zoom in (⌘+wheel)": "Phóng to (⌘+cuộn chuột)",
-  "Back to 100%": "Về 100%"
+  "Back to 100%": "Về 100%",
+  "Playing media from an SSH host is not supported yet.": "Chưa hỗ trợ phát media từ máy SSH.",
+  "This system can't play this file's format ({mime}).": "Hệ thống này không phát được định dạng của file này ({mime}).",
+  "Open with default app": "Mở bằng ứng dụng mặc định"
 }

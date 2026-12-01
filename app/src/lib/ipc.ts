@@ -107,6 +107,13 @@ export const isDir = (path: string) => invoke<boolean>("fs_is_dir", { path });
 export const listDir = (root: string, path: string) => invoke<DirEntry[]>("fs_list_dir", { root, path });
 export const readFile = (root: string, path: string, maxBytes?: number, asBase64 = false) =>
   invoke<FileContent>("fs_read_file", { root, path, maxBytes, asBase64 });
+/** Mints a byte-stream token for a project-relative file (video/audio/pdf in the viewer), bound to this webview. */
+export const fileStreamOpen = (root: string, rel: string) =>
+  invoke<{ token: string; size: number; mime: string }>("file_stream_open", { root, rel });
+/** Drops the token: the viewer closing or switching files. Unknown tokens are fine. */
+export const fileStreamClose = (token: string) => invoke<unknown>("file_stream_close", { token });
+/** Opens a project-relative file with the OS default app (the same path guard as the reader). */
+export const fileOpenDefault = (root: string, rel: string) => invoke<unknown>("file_open_default", { root, rel });
 /** `expectedCksum` (POSIX `cksum` of what was read) is checked on a host, where times are whole seconds. `confine`: on a host,
  *  the file after links must be inside the project (the editor's save does not ask for it). */
 export const writeFile = (root: string, path: string, content: string, expectedMtime?: number, force = false, expectedCksum?: string, confine?: boolean) =>
