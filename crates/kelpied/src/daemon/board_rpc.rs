@@ -491,7 +491,7 @@ impl Daemon {
             run_tasks.push(json!({
                 "id": "implement",
                 "title": task.title,
-                "prompt": spec,
+                "prompt": format!("{spec}\n\nCommit your work on this task's branch (git add and git commit) before you report done; the review reads the branch, not your working copy."),
                 "kind": seat.agent,
                 "args": seat_args(&seat),
                 "env": seat_env(&seat),
@@ -518,7 +518,7 @@ impl Daemon {
             run_tasks.push(json!({
                 "id": "implement",
                 "title": format!("Implement: {}", task.title),
-                "prompt": format!("Implement this task following the plan you are given.\n\n{spec}"),
+                "prompt": format!("Implement this task following the plan you are given.\n\n{spec}\n\nCommit your work on this task's branch (git add and git commit) before you report done; the review reads the branch, not your working copy."),
                 "kind": implement.agent,
                 "args": seat_args(&implement),
                 "env": seat_env(&implement),
@@ -531,7 +531,7 @@ impl Daemon {
             run_tasks.push(json!({
                 "id": "review",
                 "title": format!("Review: {}", task.title),
-                "prompt": format!("Review the implementation on its branch against the task and the plan. Run the checks. Report done if it is correct, failed with concrete findings if not.\n\n{spec}"),
+                "prompt": format!("Review the implementation on its branch against the task and the plan. Run the checks. Report done if it is correct, failed with concrete findings if not. If the work is not committed on the branch, report failed and say so.\n\n{spec}"),
                 "kind": review.agent,
                 "args": seat_args(&review),
                 "env": seat_env(&review),

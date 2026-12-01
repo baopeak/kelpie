@@ -998,6 +998,56 @@ impl Daemon {
     }
 
     /// Creates the task's worktree (when asked) and starts its agent with the task prompt.
+/// Antigravity asks to trust every new folder — the worktrees the board's implementers run in included — and even its
+/// skip-permissions flag does not answer that one. When the person already starts it skipping permissions, the run pre-trusts
+/// exactly its own worktree for exactly its session (`--settings` is never saved), merged into a `--settings` the launch
+/// already carries. Anything else — another agent (claude and codex key trust on the repository's main root, which the
+/// person has typically trusted), no worktree, or a launch that still asks permissions — is left as it is.
+fn agy_trust_settings(mut args: Vec<String>, task: &crate::runs::Task, cwd: &str) -> Vec<String> {
+    if task.kind != "agy" || !task.worktree {
+        return args;
+    }
+    let Some(preset) = crate::agents::preset_for("agy") else { return args };
+    if !crate::subs::args_skip_permissions("agy", preset.yolo, &args) {
+        return args;
+    }
+    let mut settings = String::new();
+    let mut at = None;
+    for (i, arg) in args.iter().enumerate() {
+        if arg == "--settings" {
+            at = Some((i, args.get(i + 1).cloned()));
+        } else if let Some(v) = arg.strip_prefix("--settings=") {
+            at = Some((i, Some(v.to_string())));
+        }
+    }
+    if let Some((i, Some(v))) = at {
+        let inline = v.trim_start();
+        if inline.starts_with('{') {
+            settings = inline.to_string();
+        } else if let Ok(read) = std::fs::read_to_string(&v) {
+            settings = read.trim().to_string();
+        }
+        let takes_value = !args[i].contains('=');
+        args.remove(i);
+        if takes_value && args.len() > i {
+            args.remove(i);
+        }
+    }
+    let mut merged: serde_json::Map<String, Value> = serde_json::from_str::<Value>(&settings).ok().and_then(|v| v.as_object().cloned()).unwrap_or_default();
+    let trusted = merged.entry("trustedWorkspaces".to_string()).or_insert_with(|| json!([]));
+    if !trusted.is_array() {
+        *trusted = json!([]);
+    }
+    let path = cwd.replace('\\', "/");
+    let arr = trusted.as_array_mut().expect("an array");
+    if !arr.iter().any(|p| p.as_str() == Some(path.as_str())) {
+        arr.push(json!(path));
+    }
+    args.push("--settings".to_string());
+    args.push(Value::Object(merged).to_string());
+    args
+}
+
     fn start_task(&self, run_id: &str, task_id: &str) {
         let Some((run, task)) = self.runs.lock().get(run_id).and_then(|r| r.tasks.iter().find(|t| t.id == task_id).cloned().map(|t| (r.clone(), t))) else { return };
         // A run a program in a session made: its tasks are that session's sub-sessions, within the limits. The place held
@@ -1050,6 +1100,7 @@ impl Daemon {
                 None => wt.as_ref().map_or_else(|| run.cwd.clone(), |w| w.path.clone()),
             };
             let prompt = runs::task_prompt(&run, &task, &self.exe, self.subs.policy.read().heartbeat_minutes);
+            let task_args = Self::agy_trust_settings(task_args, &task, &cwd);
             let info = self.create_inner(
                 json!({
                     "id": sid,
@@ -3103,6 +3154,49 @@ fn create_worktree(cwd: &str, leaf: &str, materialize: Option<&runs::Materialize
 
 #[cfg(test)]
 mod tests {
+    fn agy_task(worktree: bool) -> crate::runs::Task {
+        serde_json::from_value(json!({"id": "implement", "title": "t", "prompt": "p", "kind": "agy", "worktree": worktree})).unwrap()
+    }
+
+    #[test]
+    fn antigravitys_worktree_is_trusted_for_its_session_when_the_launch_skips_permissions() {
+        let args = vec!["--dangerously-skip-permissions".to_string()];
+        let out = Daemon::agy_trust_settings(args, &agy_task(true), "D:/proj-worktrees/x-implement");
+        let at = out.iter().position(|a| a == "--settings").expect("a --settings");
+        let settings: Value = serde_json::from_str(&out[at + 1]).unwrap();
+        assert_eq!(settings["trustedWorkspaces"], json!(["D:/proj-worktrees/x-implement"]));
+    }
+
+    #[test]
+    fn the_trust_merges_into_a_settings_the_launch_already_carries() {
+        let args = vec![
+            "--dangerously-skip-permissions".to_string(),
+            "--settings".to_string(),
+            "{\"model\": \"gemini-4-hydrogen-low\"}".to_string(),
+        ];
+        let out = Daemon::agy_trust_settings(args, &agy_task(true), "D:/wt/x");
+        assert_eq!(out.iter().filter(|a| *a == "--settings").count(), 1, "one --settings, merged: {out:?}");
+        let at = out.iter().position(|a| a == "--settings").unwrap();
+        let settings: Value = serde_json::from_str(&out[at + 1]).unwrap();
+        assert_eq!(settings["model"], json!("gemini-4-hydrogen-low"), "what was there stays");
+        assert_eq!(settings["trustedWorkspaces"], json!(["D:/wt/x"]));
+    }
+
+    #[test]
+    fn nothing_is_trusted_when_the_launch_still_asks_or_the_agent_is_another_or_there_is_no_worktree() {
+        // Without the skip flag the person answers prompts anyway — and the trust question must not be pre-answered for them.
+        let plain = Daemon::agy_trust_settings(vec![], &agy_task(true), "D:/wt/x");
+        assert!(!plain.iter().any(|a| a == "--settings"), "{plain:?}");
+        // Claude and codex key trust on the repository's main root, which the worktree never needs.
+        let mut claude = agy_task(true);
+        claude.kind = "claude".into();
+        let cl = Daemon::agy_trust_settings(vec!["--dangerously-skip-permissions".to_string()], &claude, "D:/wt/x");
+        assert!(!cl.iter().any(|a| a == "--settings"));
+        // No worktree, nothing to trust.
+        let nowt = Daemon::agy_trust_settings(vec!["--dangerously-skip-permissions".to_string()], &agy_task(false), "D:/proj");
+        assert!(!nowt.iter().any(|a| a == "--settings"));
+    }
+
     use super::*;
 
     /// A panic after the prompt, or in it, is still an answer to the caller, and the next prompt may come up.

@@ -1007,7 +1007,9 @@ not heard from the window since it started dispatches nothing, and the task says
 even the permission flags never skip: the first run of an agent in a new worktree may ask to trust
 the folder. When the agent waits at any prompt for a minute, the task comes to you as *needs you*
 with the prompt's line — answering it yourself once is enough for Claude Code and Codex, whose
-trust then counts for the repository's worktrees too.
+trust then counts for the repository's worktrees too. Antigravity asks again for every new folder, so when its
+launch already skips permissions the run itself trusts exactly its own worktree for exactly its session
+(the session-only setting, never written to disk) — its first dispatch should not wait for you at all.
 
 **Racing two agents.** File with the *single* template and tick *race two agents*: two implementers —
 the first two seats the roster can fill, never the same agent twice — work the same brief, each in its
