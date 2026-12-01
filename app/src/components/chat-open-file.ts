@@ -67,7 +67,7 @@ export async function openChatFile(project: Project, ref: FileRef, onOpen?: () =
   const found = await resolveChatFile(project, ref, cwd);
   if ("error" in found) return store.notify(found.error);
   if ("choices" in found) {
-    if (!e) return store.notify(t("File not found: {path}", { path: ref.path }));
+    if (!e) return store.notify(t("{n} files named {name}", { n: found.choices.length, name: basename(ref.path.replace(/\\/g, "/")) }));
     return openContextMenu(e, found.choices.map((rel) => ({
       label: rel,
       run: () => {
