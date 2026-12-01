@@ -313,6 +313,9 @@ struct CreateParams {
     /// Its programs may act only on this session through `kelpied` (see `auth`).
     #[serde(default)]
     restricted: bool,
+    /// The dispatch this session works under (the daemon's own: a run task's attempt, a sub-session's spawn).
+    #[serde(default)]
+    dispatch_id: Option<String>,
     /// The session this one replaces (a conversation moved between terminal and chat view): it takes over that session's place
     /// among the sub-sessions. Only the user's connections can set it (a program in a session cannot, see `parse_create`).
     #[serde(default)]
@@ -991,9 +994,12 @@ impl Daemon {
             _ => Ok(None),
         };
         // The session id is the task's before its process starts: an agent that reports at once
-        // must find its task.
+        // must find its task. Every start is a new attempt: a fresh dispatch id, the old one remembered.
         let sid = uuid::Uuid::new_v4().to_string();
+        let mut dispatch = String::new();
         if let Ok((t, _)) = self.runs.lock().task_mut(run_id, task_id) {
+            crate::runs::redispatch(t);
+            dispatch = t.dispatch_id.clone().unwrap_or_default();
             t.session_id = Some(sid.clone());
         }
         let started = prepared.and_then(|wt| {
@@ -1002,7 +1008,7 @@ impl Daemon {
                 Some(h) => h.path.clone(),
                 None => wt.as_ref().map_or_else(|| run.cwd.clone(), |w| w.path.clone()),
             };
-            let prompt = runs::task_prompt(&run, &task, &self.exe);
+            let prompt = runs::task_prompt(&run, &task, &self.exe, self.subs.policy.read().heartbeat_minutes);
             let info = self.create_inner(
                 json!({
                     "id": sid,
@@ -1014,6 +1020,7 @@ impl Daemon {
                     "env": task.env,
                     "remote": task.host.as_ref().map(runs::TaskHost::remote),
                     "prompt": prompt,
+                    "dispatch_id": dispatch,
                 }),
                 lineage,
             )?;
@@ -1184,28 +1191,111 @@ impl Daemon {
             }
             "run.report" => {
                 let sid = params.get("session_id").and_then(Value::as_str).unwrap_or_default().to_string();
-                let failed = params.get("status").and_then(Value::as_str) == Some("failed");
+                let status = params.get("status").and_then(Value::as_str).unwrap_or_default();
+                let dispatch = params.get("dispatch_id").and_then(Value::as_str).map(str::to_string);
                 let summary = params.get("summary").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
                 let mut runs = self.runs.lock();
-                let (r, i) = runs.by_session(&sid).ok_or_else(|| anyhow!("this session is not running a task of any run"))?;
-                let t = &mut r.tasks[i];
-                t.status = if failed { TaskStatus::Failed } else { TaskStatus::Done };
-                t.reported = true;
-                if failed {
-                    t.error = summary.clone().or_else(|| Some("reported as failed".into()));
+                match runs.by_session(&sid) {
+                    Some((r, i)) => {
+                        let t = &mut r.tasks[i];
+                        // A report of an earlier attempt changes nothing: it is noted on the task and the answer says why.
+                        if let Some(d) = &dispatch {
+                            if t.dispatch_id.as_deref() != Some(d.as_str()) {
+                                let current = t.dispatch_id.clone().unwrap_or_default();
+                                let note: String = format!("attempt {d}: {status} — {}", summary.as_deref().unwrap_or("")).chars().take(300).collect();
+                                t.late_reports.push(note);
+                                while t.late_reports.len() > 5 {
+                                    t.late_reports.remove(0);
+                                }
+                                let rid = r.id.clone();
+                                drop(runs);
+                                self.runs_changed(&[rid]);
+                                return Ok(json!({"ignored": true, "reason": format!("this report is from an earlier attempt of the task ({d}); the current one is {current}")}));
+                            }
+                        }
+                        match status {
+                            // Progress and the question it waits on do not end the task.
+                            "progress" => {
+                                t.progress = summary.map(|s| s.chars().take(300).collect());
+                                let out = json!({"run": r.id, "task": t.id});
+                                let rid = r.id.clone();
+                                drop(runs);
+                                self.runs_changed(&[rid]);
+                                return Ok(out);
+                            }
+                            "needs_user" => {
+                                t.needs_user = summary.map(|s| s.chars().take(300).collect());
+                                let out = json!({"run": r.id, "task": t.id});
+                                let rid = r.id.clone();
+                                drop(runs);
+                                self.runs_changed(&[rid]);
+                                return Ok(out);
+                            }
+                            _ => {
+                                let failed = status == "failed";
+                                t.status = if failed { TaskStatus::Failed } else { TaskStatus::Done };
+                                t.reported = true;
+                                t.needs_user = None;
+                                if failed {
+                                    t.error = summary.clone().or_else(|| Some("reported as failed".into()));
+                                }
+                                t.summary = summary;
+                                t.finished_at = now_millis();
+                                let mut out = json!({"run": r.id, "task": t.id});
+                                let rid = r.id.clone();
+                                let run_project = r.project_id.clone();
+                                drop(runs);
+                                self.runs_changed(&[rid]);
+                                // Checks the report says it owes are recorded once it stands: one that is refused is told, and loses nothing.
+                                if let Some(owes) = self.report_owes(&sid, params, run_project) {
+                                    out["owes"] = owes;
+                                }
+                                return Ok(out);
+                            }
+                        }
+                    }
+                    None => {
+                        if let Some(d) = &dispatch {
+                            // The attempt this report belongs to: finished (reported already) or replaced by a retry.
+                            let mut found: Option<(usize, usize, bool)> = None;
+                            'outer: for (ri, r) in runs.list.iter().enumerate() {
+                                for (ti, t) in r.tasks.iter().enumerate() {
+                                    if t.dispatch_id.as_deref() == Some(d.as_str()) {
+                                        found = Some((ri, ti, true));
+                                        break 'outer;
+                                    }
+                                    if t.past_dispatches.iter().any(|p| p == d) || t.late_reports.iter().any(|l| l.contains(d.as_str())) {
+                                        found = Some((ri, ti, false));
+                                        break 'outer;
+                                    }
+                                }
+                            }
+                            if let Some((ri, ti, current)) = found {
+                                if current {
+                                    let t = &runs.list[ri].tasks[ti];
+                                    let status = match t.status {
+                                        TaskStatus::Done => "done",
+                                        TaskStatus::Failed => "failed",
+                                        _ => "finished",
+                                    };
+                                        bail!("this attempt already reported {status}");
+                                }
+                                let rid = runs.list[ri].id.clone();
+                                let t = &mut runs.list[ri].tasks[ti];
+                                let note: String = format!("attempt {d}: {status} — {}", summary.as_deref().unwrap_or("")).chars().take(300).collect();
+                                t.late_reports.push(note);
+                                while t.late_reports.len() > 5 {
+                                    t.late_reports.remove(0);
+                                }
+                                let current = t.dispatch_id.clone().unwrap_or_default();
+                                drop(runs);
+                                self.runs_changed(&[rid]);
+                                return Ok(json!({"ignored": true, "reason": format!("this report is from an earlier attempt of the task ({d}); the current one is {current}")}));
+                            }
+                        }
+                        bail!("this session is not running a task of any run");
+                    }
                 }
-                t.summary = summary;
-                t.finished_at = now_millis();
-                let mut out = json!({"run": r.id, "task": t.id});
-                let rid = r.id.clone();
-                let run_project = r.project_id.clone();
-                drop(runs);
-                self.runs_changed(&[rid]);
-                // Checks the report says it owes are recorded once it stands: one that is refused is told, and loses nothing.
-                if let Some(owes) = self.report_owes(&sid, params, run_project) {
-                    out["owes"] = owes;
-                }
-                return Ok(out);
             }
             other => bail!("unknown method {other}"),
         };
@@ -1439,6 +1529,7 @@ impl Daemon {
             depth: place.1,
             report: place.2,
             switching: false,
+            dispatch_id: p.dispatch_id,
         };
         if self.by_id(&spec.id).is_some() {
             bail!("session id {} already exists", spec.id);
@@ -2846,6 +2937,7 @@ fn load_policy(data_dir: &std::path::Path) -> Policy {
         agents_control_others: get("agents_control_others").and_then(Value::as_bool).unwrap_or(true),
         auto_continue: get("auto_continue").and_then(Value::as_bool).unwrap_or(true),
         sub: crate::subs::SubPolicy {
+            heartbeat_minutes: get("sub_heartbeat").and_then(Value::as_u64).unwrap_or(10) as u32,
             mode: get("sub_sessions").and_then(Value::as_str).and_then(crate::subs::Mode::parse).unwrap_or_default(),
             max: get("sub_max").and_then(Value::as_u64).map_or(0, |n| n.min(u64::from(crate::subs::MAX_SUB_CAP)) as u32),
         },
@@ -2874,6 +2966,7 @@ fn save_policy(data_dir: &std::path::Path, policy: &Policy) {
     file["auto_continue"] = json!(policy.auto_continue);
     file["sub_sessions"] = json!(policy.sub.mode.as_str());
     file["sub_max"] = json!(policy.sub.max);
+    file["sub_heartbeat"] = json!(policy.sub.heartbeat_minutes);
     policy.browser.write_into(&mut file);
     policy.window.write_into(&mut file);
     if let Err(e) = crate::persist::save_state(&path, file.to_string().as_bytes()) {
@@ -2982,6 +3075,119 @@ mod tests {
         assert!(second["error"]["message"].is_string(), "{second}");
         assert!(rx.try_recv().is_err(), "one answer each");
         assert!(d.presence.begin().is_ok(), "the screen is free");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ---------- dispatch ids ----------
+
+    fn dispatched_run(d: &Daemon, sid: &str, dispatch: &str) {
+        let mut run = runs::build_run(
+            runs::NewRun {
+                name: "n".into(),
+                objective: String::new(),
+                cwd: std::env::temp_dir().to_string_lossy().into_owned(),
+                project_id: None,
+                tasks: vec![runs::NewTask {
+                    id: Some("t1".into()),
+                    title: "t".into(),
+                    prompt: "do".into(),
+                    kind: None,
+                    args: vec![],
+                    env: Default::default(),
+                    deps: vec![],
+                    approve: false,
+                    worktree: false,
+                    host: None,
+                    reviews: None,
+                }],
+                idle_done_secs: None,
+                materialize: None,
+            },
+            "r1".into(),
+            now_millis(),
+        )
+        .unwrap();
+        run.tasks[0].status = TaskStatus::Running;
+        run.tasks[0].session_id = Some(sid.into());
+        run.tasks[0].dispatch_id = Some(dispatch.into());
+        run.tasks[0].attempts = 1;
+        d.runs.lock().list.push(run);
+    }
+
+    #[test]
+    fn a_late_report_is_ignored_and_noted_and_the_current_attempts_is_taken() {
+        let (d, dir) = test_daemon("dispatch-late");
+        dispatched_run(&d, "s1", "d-current01");
+        // An earlier attempt's report: nothing changes but a note on the task.
+        let out = d.run_rpc("run.report", &json!({"session_id": "s1", "status": "done", "summary": "old work", "dispatch_id": "d-old99999"})).unwrap();
+        assert_eq!(out["ignored"], true);
+        assert!(out["reason"].as_str().unwrap().contains("earlier attempt"), "{out}");
+        assert!(out["reason"].as_str().unwrap().contains("d-current01"), "{out}");
+        {
+            let runs = d.runs.lock();
+            let t = &runs.list[0].tasks[0];
+            assert_eq!(t.status, TaskStatus::Running, "the task is untouched");
+            assert_eq!(t.late_reports.len(), 1);
+            assert!(t.late_reports[0].contains("d-old99999") && t.late_reports[0].contains("done"), "{}", t.late_reports[0]);
+        }
+        // Without a dispatch id everything is as before.
+        let out = d.run_rpc("run.report", &json!({"session_id": "s1", "status": "done", "summary": "real"})).unwrap();
+        assert!(out.get("ignored").is_none(), "{out}");
+        assert_eq!(d.runs.lock().list[0].tasks[0].status, TaskStatus::Done);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_current_dispatch_reports_done_and_a_second_one_errors() {
+        let (d, dir) = test_daemon("dispatch-once");
+        dispatched_run(&d, "s1", "d-current01");
+        d.run_rpc("run.report", &json!({"session_id": "s1", "status": "done", "summary": "x", "dispatch_id": "d-current01"})).unwrap();
+        // A second report of the same attempt: the task is finished, the error says so.
+        let err = d.run_rpc("run.report", &json!({"session_id": "s1", "status": "done", "summary": "x", "dispatch_id": "d-current01"})).unwrap_err().to_string();
+        assert!(err.contains("already reported done"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_report_of_a_replaced_attempt_is_ignored_even_without_a_live_session_match() {
+        let (d, dir) = test_daemon("dispatch-past");
+        dispatched_run(&d, "s1", "d-current01");
+        // Simulate a retry: the old dispatch moved to past_dispatches, the session id changed.
+        {
+            let mut runs = d.runs.lock();
+            let t = &mut runs.list[0].tasks[0];
+            t.past_dispatches.push("d-replaced".into());
+            t.session_id = Some("s2".into());
+        }
+        // The old attempt's session is gone from the tasks: no unfinished match, but the dispatch is known.
+        let out = d.run_rpc("run.report", &json!({"session_id": "sGONE", "status": "failed", "summary": "late", "dispatch_id": "d-replaced"})).unwrap();
+        assert_eq!(out["ignored"], true, "{out}");
+        assert_eq!(d.runs.lock().list[0].tasks[0].late_reports.len(), 1);
+        // An unknown session without a dispatch still errors as before.
+        let err = d.run_rpc("run.report", &json!({"session_id": "nobody", "status": "done", "summary": "x"})).unwrap_err().to_string();
+        assert!(err.contains("not running a task"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn progress_and_needs_user_notes_do_not_end_the_task() {
+        let (d, dir) = test_daemon("dispatch-progress");
+        dispatched_run(&d, "s1", "d-current01");
+        d.run_rpc("run.report", &json!({"session_id": "s1", "status": "progress", "summary": "halfway", "dispatch_id": "d-current01"})).unwrap();
+        d.run_rpc("run.report", &json!({"session_id": "s1", "status": "needs_user", "summary": "which file?", "dispatch_id": "d-current01"})).unwrap();
+        {
+            let runs = d.runs.lock();
+            let t = &runs.list[0].tasks[0];
+            assert_eq!(t.status, TaskStatus::Running, "still running");
+            assert_eq!(t.progress.as_deref(), Some("halfway"));
+            assert_eq!(t.needs_user.as_deref(), Some("which file?"));
+        }
+        // Finishing clears the question.
+        d.run_rpc("run.report", &json!({"session_id": "s1", "status": "done", "summary": "x", "dispatch_id": "d-current01"})).unwrap();
+        let runs = d.runs.lock();
+        let t = &runs.list[0].tasks[0];
+        assert_eq!(t.status, TaskStatus::Done);
+        assert!(t.needs_user.is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

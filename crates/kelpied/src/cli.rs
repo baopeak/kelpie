@@ -34,6 +34,17 @@ fn take_flag(args: &mut Vec<String>, name: &str) -> bool {
     args.len() != before
 }
 
+/// `--name <value>` out of the arguments, when present.
+fn take_value(args: &mut Vec<String>, name: &str) -> Option<String> {
+    let i = args.iter().position(|a| a == name)?;
+    if i + 1 >= args.len() {
+        return None;
+    }
+    let v = args.remove(i + 1);
+    args.remove(i);
+    Some(v)
+}
+
 fn str_of<'a>(v: &'a Value, key: &str) -> &'a str {
     v.get(key).and_then(Value::as_str).unwrap_or("")
 }
@@ -245,7 +256,7 @@ pub async fn review(args: &[String]) -> Result<()> {
 ///   kelpied run show <run> [--json]
 ///   kelpied run approve|retry|done|skip <run> <task>
 ///   kelpied run cancel|delete <run>
-///   kelpied run report done|failed [summary…]  from inside a task's agent session
+///   kelpied run report done|failed|progress|needs_user [--dispatch <id>] [summary…]  from inside a task's agent session
 ///   kelpied run wait <run> [--timeout-ms N]      until the run has finished
 pub async fn run(args: &[String]) -> Result<()> {
     let mut args = args.to_vec();
@@ -325,11 +336,22 @@ pub async fn run(args: &[String]) -> Result<()> {
             c.call(&format!("run.{sub}"), json!({"id": arg(0, "a run id")?})).await?;
         }
         "report" => {
-            let status = arg(0, "done or failed")?;
-            anyhow::ensure!(status == "done" || status == "failed", "usage: kelpied run report done|failed [summary…]");
+            let status = arg(0, "done, failed, progress or needs_user")?;
+            anyhow::ensure!(matches!(status.as_str(), "done" | "failed" | "progress" | "needs_user"), "usage: kelpied run report done|failed|progress|needs_user [summary…]");
+            let dispatch_flag = take_value(&mut args, "--dispatch");
             let session = std::env::var("KELPIE_SESSION_ID").map_err(|_| anyhow!("run this from inside the task's agent session (KELPIE_SESSION_ID is not set)"))?;
             let summary = args[1..].join(" ");
-            let r = c.call("run.report", json!({"session_id": session, "status": status, "summary": summary})).await?;
+            // The attempt this session works under, when it is known: a report of an attempt replaced by a retry changes nothing.
+            let dispatch = dispatch_flag.or_else(|| std::env::var("KELPIE_DISPATCH_ID").ok()).filter(|d| !d.is_empty());
+            let mut params = json!({"session_id": session, "status": status, "summary": summary});
+            if let Some(d) = dispatch {
+                params["dispatch_id"] = json!(d);
+            }
+            let r = c.call("run.report", params).await?;
+            if r["ignored"].as_bool() == Some(true) {
+                println!("ignored: {}", r["reason"].as_str().unwrap_or("an earlier attempt"));
+                return Ok(());
+            }
             println!("reported {status} for task {} of run {}", str_of(&r, "task"), &str_of(&r, "run")[..8.min(str_of(&r, "run").len())]);
         }
         "wait" => {
@@ -482,7 +504,7 @@ fn parse_sub(args: &[String]) -> Result<(&'static str, Value, bool)> {
             ("kelpie_message", params)
         }
         "report" => {
-            let (lead, summary, mut opts) = text_command(&mut args, 1, &["--owes"], &["--json"])?;
+            let (lead, summary, mut opts) = text_command(&mut args, 1, &["--owes", "--dispatch"], &["--json"])?;
             json_out |= opts.remove("json").is_some();
             if lead.is_empty() || summary.is_empty() {
                 return Err(usage("report [--owes kind:what:closes_by]… <progress|done|failed|blocked|needs_user> <summary…>"));
@@ -490,6 +512,9 @@ fn parse_sub(args: &[String]) -> Result<(&'static str, Value, bool)> {
             let mut params = json!({"status": lead[0], "summary": summary});
             if let Some(owes) = opts.remove("owes") {
                 params["owes"] = json!(owes.as_array().into_iter().flatten().filter_map(Value::as_str).map(parse_owes).collect::<Result<Vec<_>>>()?);
+            }
+            if let Some(d) = opts.remove("dispatch").and_then(|v| v.as_str().map(str::to_string)).or_else(|| std::env::var("KELPIE_DISPATCH_ID").ok()).filter(|d| !d.is_empty()) {
+                params["dispatch_id"] = json!(d);
             }
             ("kelpie_report", params)
         }
@@ -751,6 +776,16 @@ mod tests {
 
     fn words(args: &[&str]) -> Result<(&'static str, Value, bool)> {
         parse_sub(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn a_report_carries_the_dispatch_flag_or_the_sessions_own() {
+        assert_eq!(parse("report --dispatch d-abc1234567 done shipped it").unwrap().1, json!({"status": "done", "summary": "shipped it", "dispatch_id": "d-abc1234567"}), "the explicit flag");
+        // The environment of a session spawned under a dispatch, as the brief says.
+        std::env::set_var("KELPIE_DISPATCH_ID", "d-env0000001");
+        assert_eq!(parse("report done shipped it").unwrap().1["dispatch_id"], "d-env0000001");
+        std::env::remove_var("KELPIE_DISPATCH_ID");
+        assert!(parse("report done shipped it").unwrap().1.get("dispatch_id").is_none(), "nothing without either");
     }
 
     #[test]

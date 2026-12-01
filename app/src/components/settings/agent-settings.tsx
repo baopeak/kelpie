@@ -124,7 +124,7 @@ function SubSessionSettings() {
   createEffect(() => {
     if (store.connected() && supported()) void policyGet().then((r) => setSubPolicy(toSubPolicy(r)), () => {});
   });
-  const send = async (patch: { sub_sessions?: "off" | "ask" | "allow"; sub_max?: number }) => {
+  const send = async (patch: { sub_sessions?: "off" | "ask" | "allow"; sub_max?: number; sub_heartbeat?: number }) => {
     if (busy()) return;
     setBusy(true);
     try {
@@ -162,6 +162,17 @@ function SubSessionSettings() {
                   else void send({ sub_max: n });
                 }} />
             </Show>
+          </div>
+        </SettingRow>
+        <SettingRow id="sub-sessions-heartbeat">
+          <div class="inline-fields" style={{ "align-items": "center" }}>
+            <input class="text-input" type="number" min="0" max="1440" style={{ width: "80px" }} value={subPolicy()?.sub_heartbeat ?? 10}
+              title={t("How often a sub-session or run-task agent reports progress on long work, in minutes (0 = never)")}
+              onChange={(e) => {
+                const n = Math.max(0, Math.min(1440, Math.round(+e.currentTarget.value || 0)));
+                void send({ sub_heartbeat: n });
+              }} />
+            <span class="muted-inline">{t("minutes between progress reports (0 = none)")}</span>
           </div>
         </SettingRow>
       </Show>

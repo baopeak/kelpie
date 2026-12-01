@@ -949,6 +949,16 @@ when its agent reports (`kelpied run report done "summary"` / `failed "why"`, wh
 the prompt), exits, or worked and then stayed idle for 5 minutes. Failed tasks can be retried,
 skipped or marked done; the status bar shows active runs and tasks waiting for approval.
 
+Every start of a task is an **attempt** with a dispatch id of its own, in the session's
+`KELPIE_DISPATCH_ID`; the report commands pass it along themselves. A report that arrives from an
+earlier attempt — a retry started while the old agent was still finishing — changes nothing and is
+shown on the task as a late report, and a second report of the same attempt is an error. On long work
+the agent reports progress (`run report progress "note"`, shown on the task without ending it) at most
+as often as the *Progress reports* setting in Settings → Agents says (10 minutes, 0 = never), and when
+it is blocked on a question for you it runs `run report needs_user "<question>"` instead of waiting at
+a prompt you cannot see. The same contract holds for sub-sessions, through `kelpie_report` /
+`sub report`.
+
 ```
 kelpied run create run.json          # {"name", "objective", "cwd"?, "tasks": [{"id", "title", "prompt",
 kelpied run list                     #   "kind", "args"?, "env"?, "deps": [...], "approve", "worktree", "host"?}]}
