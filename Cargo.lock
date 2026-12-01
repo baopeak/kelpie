@@ -2992,6 +2992,7 @@ dependencies = [
  "tracing",
  "trash",
  "ureq 3.4.2",
+ "uuid",
  "webkit2gtk",
  "webview2-com",
  "windows",
