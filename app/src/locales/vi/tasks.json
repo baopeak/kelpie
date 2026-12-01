@@ -24,5 +24,8 @@
   "task-board dispatches at once": "lượt điều phối bảng tác vụ cùng lúc",
   "The most task-board dispatches running at the same time across all projects; one project never has more than one. A dispatch is one run of a board task.": "Nhiều nhất bao nhiêu lượt điều phối bảng tác vụ chạy cùng lúc trên mọi dự án; một dự án không bao giờ có quá một. Một lượt điều phối là một run của tác vụ trên bảng.",
   "Asking your computer for the board…": "Đang hỏi máy của bạn về bảng tác vụ…",
-  "Filing…": "Đang gửi…"
+  "Filing…": "Đang gửi…",
+  "race two agents": "cho hai agent đua nhau",
+  "Two implement agents work the same spec, each in its own worktree; you pick the better result": "Hai agent implement cùng làm một spec, mỗi agent một worktree riêng; bạn chọn kết quả tốt hơn",
+  "Use {branch}": "Dùng {branch}"
 }

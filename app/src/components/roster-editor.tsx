@@ -6,7 +6,7 @@ import { t } from "../lib/i18n";
 import { store } from "../lib/store";
 import { kindInfo, launchableAgents } from "../lib/agents";
 import { ROSTER_ROLES, type Roster, type RosterInfo, type Seat } from "../lib/priorities";
-import { EFFORTS, moveSeat, normalizeRoster, rosterError } from "../lib/roster";
+import { costText, EFFORTS, moveSeat, normalizeRoster, rosterError } from "../lib/roster";
 
 function seatText(seat: Seat): string {
   const parts = [seat.model, seat.effort, seat.strong ? t("strong") : null].filter(Boolean);
@@ -108,6 +108,8 @@ export function RosterEditor(props: {
                 <span class="muted-inline">{t("pick: {seat}", { seat: seatText(pick()!.seat!) })}</span>
               </Show>
               <For each={pick()?.skipped ?? []}>{(sk) => <span class="muted-inline roster-skip">{sk.reason}</span>}</For>
+              <For each={props.info?.costs?.[role] ?? []}>{(c) => <span class="muted-inline roster-skip">{costText(c)}</span>}</For>
+              <For each={props.info?.hints?.[role] ?? []}>{(h) => <span class="muted-inline roster-skip">{h}</span>}</For>
             </div>
           );
         }}</For>

@@ -497,7 +497,7 @@ mod tests {
         assert!(allowed(&s, true, "task.add"));
         assert!(allowed(&s, true, "task.list"));
         // Approving, editing, retrying and cancelling are the person's alone.
-        for m in ["task.approve", "task.update", "task.retry", "task.cancel"] {
+        for m in ["task.approve", "task.update", "task.retry", "task.cancel", "task.pick"] {
             assert!(!allowed(&s, true, m), "scripting session: {m}");
             assert!(!allowed(&s, false, m), "own-only session: {m}");
             assert!(!allowed(&Role::Claimed("s".into()), true, m), "claimed: {m}");

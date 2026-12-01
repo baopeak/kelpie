@@ -1318,7 +1318,7 @@ fn a_session_that_replaces_another_takes_its_place_among_the_sub_sessions() {
     let run = crate::runs::build_run(
         crate::runs::NewRun {
             name: "R".into(), objective: "o".into(), cwd: ".".into(), project_id: None, idle_done_secs: Some(60), materialize: None,
-            tasks: vec![crate::runs::NewTask { id: Some("a".into()), title: "a".into(), prompt: "do a".into(), kind: None, args: vec![], env: Default::default(), deps: vec![], approve: false, worktree: false, host: None, reviews: None }],
+            tasks: vec![crate::runs::NewTask { id: Some("a".into()), title: "a".into(), prompt: "do a".into(), kind: None, args: vec![], env: Default::default(), deps: vec![], approve: false, worktree: false, host: None, reviews: None, role: None, model: None }],
         },
         "r1".into(),
         0,
@@ -1784,7 +1784,7 @@ fn a_review_that_reports_failure_sends_its_findings_back_and_its_old_sessions_cl
     add(&d, 2, "review-s", "claude", None);
     let task = |id: &str, deps: &[&str], reviews: Option<&str>| crate::runs::NewTask {
         id: Some(id.into()), title: id.into(), prompt: format!("do {id}"), kind: None, args: vec![], env: Default::default(),
-        deps: deps.iter().map(|s| s.to_string()).collect(), approve: false, worktree: false, host: None, reviews: reviews.map(str::to_string),
+        deps: deps.iter().map(|s| s.to_string()).collect(), approve: false, worktree: false, host: None, reviews: reviews.map(str::to_string), role: None, model: None,
     };
     let new = crate::runs::NewRun { name: "R".into(), objective: "o".into(), cwd: dir.to_string_lossy().into_owned(), project_id: None, tasks: vec![task("impl", &[], None), task("review", &["impl"], Some("impl"))], idle_done_secs: None, materialize: None };
     let mut run = crate::runs::build_run(new, "run1".into(), 0).unwrap();
@@ -1869,5 +1869,64 @@ fn a_spawned_child_works_under_a_dispatch_of_its_own() {
     // It survives the spec's serialization, the way the role does not have to.
     let round: crate::session::SessionSpec = serde_json::from_str(&serde_json::to_string(&spec).unwrap()).unwrap();
     assert_eq!(round.dispatch_id, spec.dispatch_id);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_board_built_run_tasks_end_records_its_role_model_project_and_review_rounds() {
+    let (d, dir) = daemon("run-task-outcome");
+    let (session, _) = add(&d, 1, "s1", "claude", None);
+    // The run the board's template builds: an implement task with a review sent back once.
+    let task = |id: &str, deps: &[&str], reviews: Option<&str>, role: Option<&str>, model: Option<&str>| crate::runs::NewTask {
+        id: Some(id.into()), title: id.into(), prompt: "p".into(), kind: Some("claude".into()), args: vec![], env: Default::default(),
+        deps: deps.iter().map(|s| s.to_string()).collect(), approve: false, worktree: false, host: None, reviews: reviews.map(str::to_string),
+        role: role.map(str::to_string), model: model.map(str::to_string),
+    };
+    let new = crate::runs::NewRun {
+        name: "R".into(), objective: "o".into(), cwd: "C:/tmp/proj".into(), project_id: Some("web".into()),
+        tasks: vec![task("implement", &[], None, Some("implement"), Some("opus")), task("review", &["implement"], Some("implement"), Some("review"), None)],
+        idle_done_secs: None, materialize: None,
+    };
+    let mut run = crate::runs::build_run(new, "run1".into(), 0).unwrap();
+    run.project_id = Some("web".into());
+    run.tasks[0].status = crate::runs::TaskStatus::Done;
+    run.tasks[0].session_id = Some("s1".into());
+    run.tasks[1].revised = true;
+    d.runs.lock().list.push(run.clone());
+    d.record_run_task_outcome(&session.spec.lock().clone(), "done", &run, &run.tasks[0].clone());
+    let costs = d.subs.stats.costs(None);
+    assert_eq!(costs.len(), 1);
+    let c = &costs[0];
+    assert_eq!(c.role.as_deref(), Some("implement"));
+    assert_eq!(c.model.as_deref(), Some("opus"));
+    assert_eq!(c.median_review_rounds, Some(1.0), "the review sent it back once");
+    let project_costs = d.subs.stats.costs(Some("web"));
+    assert_eq!(project_costs.len(), 1, "the run's project_id is the outcome's project");
+    assert!(d.subs.stats.costs(Some("other")).is_empty());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn the_roster_answer_carries_each_seats_costs_and_a_hint() {
+    let (d, dir) = daemon("roster-costs");
+    // Evidence: the builtin implement pick (codex) is expensive here, claude does the same role cheaper without failing more.
+    for i in 0..12 {
+        d.subs.stats.record(
+            &format!("c{i}"), "codex", "done", true, Some(5.0),
+            crate::sub_stats::Spent { role: Some("implement".into()), model: None, tokens: Some(1000), usd: Some(1.10), project: Some("web".into()), review_rounds: None },
+        );
+        d.subs.stats.record(
+            &format!("p{i}"), "claude", "done", true, Some(5.0),
+            crate::sub_stats::Spent { role: Some("implement".into()), model: None, tokens: Some(1000), usd: Some(0.30), project: Some("web".into()), review_rounds: None },
+        );
+    }
+    // The installed list is given, not the machine's: the builtin implement pick is codex, and claude is the
+    // cheaper seat the hint names.
+    let answer = d.roster_json_with("web", &["claude", "codex"]);
+    let costs = answer["costs"]["implement"].as_array().expect("costs per role");
+    assert!(costs.iter().any(|c| c["agent"] == "claude"), "{costs:?}");
+    assert!(costs.iter().any(|c| c["agent"] == "codex"), "{costs:?}");
+    let hints = answer["hints"]["implement"].as_array().expect("a hint");
+    assert!(hints[0].as_str().unwrap().to_lowercase().contains("claude"), "{}", hints[0]);
     let _ = std::fs::remove_dir_all(dir);
 }

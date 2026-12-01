@@ -1000,6 +1000,23 @@ it as any other run. A failed or waiting task can be retried; cancelling a task 
 An agent never waits at a prompt in these runs: it reports progress and questions through the
 worker contract (see Orchestration runs).
 
+**Racing two agents.** File with the *single* template and tick *race two agents*: two implementers —
+the first two seats the roster can fill, never the same agent twice — work the same brief, each in its
+own worktree. Both count toward the dispatch limits. When both are done the task waits for you with
+the two branches; you pick the result you want (**Use <branch>** on the row, or
+`kelpied task pick <id> <run>`), the other run is cancelled when it is still going — its worktree and
+branch stay on disk either way. One survivor of a failure wins outright; two failures fail the task.
+When only one seat is available the task runs alone and says so.
+
+**What a seat costs.** Kelpie records every finished sub-session and run task with its roster role,
+model, tokens, cost and project, and keeps the medians per seat: what a done task of each role cost,
+how often the seat finishes at all, how long it takes, how often a review sent an implementer back.
+The roster editor shows a line per seat, and when another seat does the same role clearly cheaper —
+a fifth less per done task, without finishing less often — over enough finished tasks (*Cost hints*
+setting in Settings → Agents, 10 by default) the roster, `kelpie_agents` and this page's seats say
+so; a seat too new in the project is measured on the whole computer and the hint says that. A seat
+whose agent is not priced (a subscription) is compared in tokens.
+
 ### Sub-sessions
 
 An agent can open other agent sessions to share a job. Unlike the subagents some agents run

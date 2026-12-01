@@ -4,7 +4,7 @@ vi.mock("./ipc", () => ({ daemon: vi.fn() }));
 vi.mock("./store", () => ({ store: { notify: vi.fn() } }));
 vi.mock("./i18n", () => ({ msg: (s: string) => s }));
 
-import { groupByStatus, sortGroup, type BoardTask } from "./board";
+import { groupByStatus, raceChoices, sortGroup, type BoardTask } from "./board";
 
 function task(id: string, status: BoardTask["status"], priority: BoardTask["priority"] = "normal", created = 1): BoardTask {
   return {
@@ -31,5 +31,19 @@ describe("sortGroup", () => {
   it("orders high priority first, then age", () => {
     const list = [task("old-normal", "ready", "normal", 1), task("high", "ready", "high", 5), task("new-normal", "ready", "normal", 2), task("low", "ready", "low", 0)];
     expect(sortGroup(list).map((t) => t.id)).toEqual(["high", "old-normal", "new-normal", "low"]);
+  });
+});
+
+describe("raceChoices", () => {
+  it("labels the race runs by the branches and agents the note names", () => {
+    const t = { ...task("r", "needs_you"), run_id: "run-first", race_runs: ["run-second"], note: "pick the result: kelpie/a (claude) or kelpie/b (codex)" };
+    expect(raceChoices(t)).toEqual([
+      { run: "run-first", label: "kelpie/a (claude)" },
+      { run: "run-second", label: "kelpie/b (codex)" },
+    ]);
+  });
+  it("falls back to the run id when the note names nothing", () => {
+    const t = { ...task("r", "needs_you"), run_id: "run-first-xyz", race_runs: [], note: "something else" };
+    expect(raceChoices(t)).toEqual([{ run: "run-first-xyz", label: "run-firs" }]);
   });
 });

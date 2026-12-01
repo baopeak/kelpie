@@ -245,8 +245,8 @@ describe("requests waiting for the user", () => {
 
 describe("policy and small helpers", () => {
   it("reads the policy keys and ignores a reply without them (an older daemon)", () => {
-    expect(toSubPolicy({ agents_control_others: true, sub_sessions: "ask", sub_max: 0, sub_auto_max: 2 })).toEqual({ sub_sessions: "ask", sub_max: 0, sub_auto_max: 2, sub_heartbeat: 10, board_parallel: 3 });
-    expect(toSubPolicy({ sub_sessions: "allow", sub_max: 3.4, sub_auto_max: 4, sub_heartbeat: 5, board_parallel: 7 })).toEqual({ sub_sessions: "allow", sub_max: 3, sub_auto_max: 4, sub_heartbeat: 5, board_parallel: 7 });
+    expect(toSubPolicy({ agents_control_others: true, sub_sessions: "ask", sub_max: 0, sub_auto_max: 2 })).toEqual({ sub_sessions: "ask", sub_max: 0, sub_auto_max: 2, sub_heartbeat: 10, board_parallel: 3, hint_min_tasks: 10 });
+    expect(toSubPolicy({ sub_sessions: "allow", sub_max: 3.4, sub_auto_max: 4, sub_heartbeat: 5, board_parallel: 7 })).toEqual({ sub_sessions: "allow", sub_max: 3, sub_auto_max: 4, sub_heartbeat: 5, board_parallel: 7, hint_min_tasks: 10 });
     for (const bad of [null, {}, { agents_control_others: true }, { sub_sessions: "yes" }, { sub_sessions: 1 }]) expect(toSubPolicy(bad)).toBeNull();
   });
 

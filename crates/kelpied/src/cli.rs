@@ -577,6 +577,7 @@ fn parse_task_add(args: &[String]) -> Result<Value> {
     let template = take_opt(&mut args, "--template");
     let priority = take_opt(&mut args, "--priority");
     let hold = take_flag(&mut args, "--hold");
+    let race = take_flag(&mut args, "--race");
     let title = args.first().cloned().ok_or_else(|| anyhow!("usage: kelpied task add --project <id|path> [--template single|plan_implement_review] [--priority low|normal|high] [--hold] \"<title>\" \"<spec>\""))?;
     let spec = args.get(1).cloned().ok_or_else(|| anyhow!("task add takes the spec as its second argument"))?;
     let mut params = json!({"project": project, "title": title, "spec": spec});
@@ -588,6 +589,9 @@ fn parse_task_add(args: &[String]) -> Result<Value> {
     }
     if hold {
         params["approve"] = json!(true);
+    }
+    if race {
+        params["race"] = json!(true);
     }
     Ok(params)
 }
@@ -630,12 +634,18 @@ pub async fn task(args: &[String]) -> Result<()> {
                 );
             }
         }
+        "pick" => {
+            let id = args.first().cloned().ok_or_else(|| anyhow!("missing a task id"))?;
+            let run = args.get(1).cloned().ok_or_else(|| anyhow!("usage: kelpied task pick <id> <run>"))?;
+            c.call("task.pick", json!({"id": id, "run_id": run})).await?;
+            println!("{id}: done");
+        }
         "approve" | "retry" | "cancel" => {
             let id = args.first().cloned().ok_or_else(|| anyhow!("missing a task id"))?;
             c.call(&format!("task.{sub}"), json!({"id": id})).await?;
             println!("{id}: {}", match sub.as_str() { "approve" => "approved", "retry" => "retried", _ => "cancelled" });
         }
-        _ => bail!("usage: kelpied task add|list|approve|retry|cancel …"),
+        _ => bail!("usage: kelpied task add|list|approve|retry|cancel|pick …"),
     }
     Ok(())
 }

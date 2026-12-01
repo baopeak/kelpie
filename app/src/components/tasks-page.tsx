@@ -5,7 +5,7 @@ import { For, Show, createSignal, onCleanup, onMount } from "solid-js";
 import { store } from "../lib/store";
 import { t } from "../lib/i18n";
 import { onEvent } from "../lib/ipc";
-import { addTask, boardTasks, BOARD_STATUS_LABEL, groupByStatus, loadTasks, sortGroup, taskApprove, taskCancel, taskRetry, taskUpdate, type BoardTask } from "../lib/board";
+import { addTask, boardTasks, BOARD_STATUS_LABEL, groupByStatus, loadTasks, raceChoices, sortGroup, taskApprove, taskCancel, taskPick, taskRetry, taskUpdate, type BoardTask } from "../lib/board";
 import { openRuns } from "./runs-page";
 import { Icon } from "./icons";
 import { confirmDialog } from "../lib/confirm-dialog";
@@ -57,6 +57,15 @@ function Row(props: { task: BoardTask }) {
           <Show when={tk().run_id}>
             <button class="btn" onClick={() => openRuns(false, tk().run_id!)}>{t("Open run")}</button>
           </Show>
+          <Show when={tk().race && tk().status === "needs_you" && tk().note?.startsWith("pick the result")}>
+            <For each={raceChoices(tk())}>
+              {(c) => (
+                <button class="btn primary" title={c.run} onClick={() => void taskPick(tk().id, c.run).then(() => loadTasks())}>
+                  {t("Use {branch}", { branch: c.label })}
+                </button>
+              )}
+            </For>
+          </Show>
           <Show when={editable()}>
             <button class="btn" onClick={() => { setTitle(tk().title); setSpec(tk().spec); setEditing(true); }}>{t("Edit")}</button>
           </Show>
@@ -86,12 +95,13 @@ function AddForm() {
   const [template, setTemplate] = createSignal("plan_implement_review");
   const [priority, setPriority] = createSignal("normal");
   const [hold, setHold] = createSignal(false);
+  const [race, setRace] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const submit = async () => {
     if (busy()) return;
     setBusy(true);
     try {
-      await addTask({ project: project(), title: title(), spec: spec(), template: template(), priority: priority(), approve: hold() });
+      await addTask({ project: project(), title: title(), spec: spec(), template: template(), priority: priority(), approve: hold(), race: race() && template() === "single" });
       setTitle("");
       setSpec("");
       void loadTasks();
@@ -118,6 +128,9 @@ function AddForm() {
           <option value="low">{t("low priority")}</option>
         </select>
         <label class="muted-inline"><input type="checkbox" checked={hold()} onChange={(e) => setHold(e.currentTarget.checked)} /> {t("wait for my approval")}</label>
+        <Show when={template() === "single"}>
+          <label class="muted-inline" title={t("Two implement agents work the same spec, each in its own worktree; you pick the better result")}><input type="checkbox" checked={race()} onChange={(e) => setRace(e.currentTarget.checked)} /> {t("race two agents")}</label>
+        </Show>
       </div>
       <input class="text-input" placeholder={t("Title")} value={title()} onInput={(e) => setTitle(e.currentTarget.value)} />
       <textarea class="text-input" rows={5} placeholder={t("The full brief the implementing agent works from")} value={spec()} onInput={(e) => setSpec(e.currentTarget.value)} />

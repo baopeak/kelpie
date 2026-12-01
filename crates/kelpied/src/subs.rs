@@ -100,11 +100,13 @@ pub struct SubPolicy {
     pub heartbeat_minutes: u32,
     /// Task-board dispatches running at once across all projects (1..10); one project never has more than one at a time.
     pub board_parallel: u32,
+    /// Finished outcomes of one seat before its cost is evidence enough for a roster hint (1..100).
+    pub hint_min_tasks: u32,
 }
 
 impl Default for SubPolicy {
     fn default() -> Self {
-        Self { mode: Mode::default(), max: 0, heartbeat_minutes: 10, board_parallel: 3 }
+        Self { mode: Mode::default(), max: 0, heartbeat_minutes: 10, board_parallel: 3, hint_min_tasks: 10 }
     }
 }
 
@@ -1511,7 +1513,7 @@ mod tests {
             assert_eq!(m.as_str(), text);
         }
         assert_eq!(Mode::parse("yes"), None);
-        assert_eq!(SubPolicy::default(), SubPolicy { mode: Mode::Ask, max: 0, heartbeat_minutes: 10, board_parallel: 3 });
+        assert_eq!(SubPolicy::default(), SubPolicy { mode: Mode::Ask, max: 0, heartbeat_minutes: 10, board_parallel: 3, hint_min_tasks: 10 });
     }
 
     #[test]

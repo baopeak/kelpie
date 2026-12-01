@@ -193,6 +193,7 @@ impl Daemon {
             "sub_max": sub.max,
             "sub_heartbeat": sub.heartbeat_minutes,
             "board_parallel": sub.board_parallel,
+            "hint_min_tasks": sub.hint_min_tasks,
             // What 0 means on this computer, for the settings page to show.
             "sub_auto_max": subs::machine_cap(),
             "browser_agents": browser.mode.as_str(),
@@ -222,7 +223,10 @@ impl Daemon {
         let board_parallel = given("board_parallel")
             .map(|v| v.as_u64().filter(|n| (1..=10).contains(n)).ok_or_else(|| anyhow!("board_parallel must be a whole number from 1 to 10")))
             .transpose()?;
-        if mode.is_none() && max.is_none() && heartbeat.is_none() && board_parallel.is_none() {
+        let hint_min_tasks = given("hint_min_tasks")
+            .map(|v| v.as_u64().filter(|n| (1..=100).contains(n)).ok_or_else(|| anyhow!("hint_min_tasks must be a whole number from 1 to 100")))
+            .transpose()?;
+        if mode.is_none() && max.is_none() && heartbeat.is_none() && board_parallel.is_none() && hint_min_tasks.is_none() {
             return Ok(None);
         }
         let now = *self.subs.policy.read();
@@ -231,6 +235,7 @@ impl Daemon {
             max: max.map_or(now.max, |n| n as u32),
             heartbeat_minutes: heartbeat.map_or(now.heartbeat_minutes, |n| n as u32),
             board_parallel: board_parallel.map_or(now.board_parallel, |n| n as u32),
+            hint_min_tasks: hint_min_tasks.map_or(now.hint_min_tasks, |n| n as u32),
         }))
     }
 
@@ -413,7 +418,12 @@ impl Daemon {
     /// The effective roster of `project` per role with where each list comes from, what the pick would be now and why
     /// the other seats were passed over (`policy.roster` for the app, `sub.roster` for a program's own project).
     pub(crate) fn roster_json(&self, project: &str) -> Value {
-        let installed = agents::installed_presets();
+        self.roster_json_with(project, &agents::installed_presets())
+    }
+
+    /// `roster_json` with the installed-agent list given, so tests do not depend on what the machine has.
+    pub(crate) fn roster_json_with(&self, project: &str, installed: &[&str]) -> Value {
+        let installed = installed.to_vec();
         let (per_role, roster_only) = {
             let policy = self.priorities.lock();
             let per_role: Vec<(crate::resource_policy::Role, Vec<crate::resource_policy::Seat>, &str)> =
@@ -423,13 +433,27 @@ impl Daemon {
         let mut roster = serde_json::Map::new();
         let mut sources = serde_json::Map::new();
         let mut picks = serde_json::Map::new();
+        let mut costs = serde_json::Map::new();
+        let mut hints = serde_json::Map::new();
+        let project_costs = self.subs.stats.costs(Some(project));
+        let machine_costs = self.subs.stats.costs(None);
+        let min_tasks = self.subs.policy.read().hint_min_tasks as usize;
+        let label = |agent: &str| agents::preset_for(agent).map_or(agent.to_string(), |p| p.label.to_string());
         for (role, seats, source) in &per_role {
             roster.insert(role.name().into(), json!(seats));
             sources.insert(role.name().into(), json!(source));
             let pick = self.roster_pick(*role, seats, source, project, &installed);
+            // What the seats of this role have cost in this project, and a hint when another seat does it cheaper
+            // without doing it worse (the machine-wide figures speak for a pick with too few of its own here).
+            costs.insert(role.name().into(), json!(project_costs.iter().filter(|c| c.role.as_deref() == Some(role.name())).collect::<Vec<_>>()));
+            if let Some(seat) = &pick.seat {
+                if let Some(hint) = crate::sub_stats::cost_hint(role.name(), &(seat.agent.clone(), seat.model.clone()), &project_costs, &machine_costs, min_tasks, &label) {
+                    hints.insert(role.name().into(), json!([hint]));
+                }
+            }
             picks.insert(role.name().into(), json!({"seat": pick.seat, "skipped": pick.skipped}));
         }
-        json!({"roster": roster, "sources": sources, "roster_only": roster_only, "picks": picks})
+        json!({"roster": roster, "sources": sources, "roster_only": roster_only, "picks": picks, "costs": costs, "hints": hints})
     }
 
     /// `session.create` from a program in a session, as a plan. Only an installed agent can be opened this way, and only with what
@@ -855,9 +879,33 @@ impl Daemon {
             let minutes = self.subs.births.lock().get(&spec.id).map(|born| born.elapsed().as_secs_f64() / 60.0);
             let (role, model) = self.subs.seats.lock().get(&spec.id).cloned().unwrap_or_default();
             let t = self.usage.session_totals(&spec.id);
-            let spent = crate::sub_stats::Spent { model, role, tokens: Some(t.tokens_in + t.tokens_out).filter(|n| *n > 0), usd: Some(t.cost).filter(|c| *c > 0.0) };
+            let project = spec.project_id.clone().or(Some(spec.cwd.clone()));
+            let spent = crate::sub_stats::Spent { model, role, tokens: Some(t.tokens_in + t.tokens_out).filter(|n| *n > 0), usd: Some(t.cost).filter(|c| *c > 0.0), project, review_rounds: None };
             self.subs.stats.record(&spec.id, &spec.kind, status, judged, minutes, spent);
         }
+    }
+
+    /// A run task's end, with what the task itself knows: its roster role and model (a board template sets them), the
+    /// run's project, and for an implement task how often a review sent it back. Unlike a bare sub-session, a run
+    /// task's session counts without a parent: the run is the work's own verdict, whoever started it.
+    pub(super) fn record_run_task_outcome(&self, spec: &SessionSpec, status: &str, run: &runs::Run, task: &runs::Task) {
+        let minutes = self.subs.births.lock().get(&spec.id).map(|born| born.elapsed().as_secs_f64() / 60.0);
+        let (seat_role, seat_model) = self.subs.seats.lock().get(&spec.id).cloned().unwrap_or_default();
+        let t = self.usage.session_totals(&spec.id);
+        let review_rounds = if task.role.as_deref() == Some("implement") {
+            run.tasks.iter().find(|r| r.reviews.as_deref() == Some(task.id.as_str())).map(|r| r.revised as u32)
+        } else {
+            None
+        };
+        let spent = crate::sub_stats::Spent {
+            model: task.model.clone().or(seat_model).or(spec.model.clone()),
+            role: task.role.clone().or(seat_role),
+            tokens: Some(t.tokens_in + t.tokens_out).filter(|n| *n > 0),
+            usd: Some(t.cost).filter(|c| *c > 0.0),
+            project: run.project_id.clone().or(Some(run.cwd.clone())),
+            review_rounds,
+        };
+        self.subs.stats.record(&spec.id, &spec.kind, status, true, minutes, spent);
     }
 
     /// A sub-session is being closed. Its agent having exited or the user closing it says nothing about the work, so it has no
@@ -870,14 +918,18 @@ impl Daemon {
 
     /// A run task ended: done or failed is a verdict on the sub-session it ran in.
     pub(super) fn record_task_outcome(&self, run_id: &str, task_id: &str, session: &str) {
-        let status = self.runs.lock().get(run_id).and_then(|r| r.tasks.iter().find(|t| t.id == task_id).map(|t| t.status));
-        let status = match status {
-            Some(TaskStatus::Done) => "done",
-            Some(TaskStatus::Failed) => "failed",
+        let found = self.runs.lock().get(run_id).and_then(|r| {
+            let task = r.tasks.iter().find(|t| t.id == task_id)?;
+            Some((r.clone(), task.clone()))
+        });
+        let Some((run, task)) = found else { return };
+        let status = match task.status {
+            TaskStatus::Done => "done",
+            TaskStatus::Failed => "failed",
             _ => return,
         };
         if let Some(entry) = self.by_id(session) {
-            self.record_sub_outcome(&entry.spec(), status, true);
+            self.record_run_task_outcome(&entry.spec(), status, &run, &task);
         }
     }
 

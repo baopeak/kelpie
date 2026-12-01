@@ -1,6 +1,6 @@
 // Pure helpers of the roster editors (the Priorities page's per-project one and Settings' machine-wide one):
 // moving seats, normalizing what is saved, and validation. Tested in roster.test.ts.
-import type { Roster, RosterRole, Seat } from "./priorities";
+import type { Roster, RosterRole, Seat, SeatCost } from "./priorities";
 import { ROSTER_ROLES } from "./priorities";
 
 /** A seat with the empty bits dropped (empty model/effort, strong false), as the file keeps it. */
@@ -58,3 +58,11 @@ export function emptyRoster(agent: string): Roster {
 }
 
 export type { RosterRole };
+
+/** One line of what a seat cost per finished task: money when the agent is priced, tokens otherwise. */
+export function costText(c: SeatCost): string {
+  const per = c.median_usd_per_done != null ? `$${c.median_usd_per_done.toFixed(2)}` : c.median_tokens_per_done != null ? `${Math.round(c.median_tokens_per_done / 100) / 10}k tokens` : "?";
+  const share = c.done_share != null ? Math.round(c.done_share * 100) : 0;
+  const label = c.model ? `${c.agent} ${c.model}` : c.agent;
+  return `${label}: ${per} per done over ${c.finished} (done ${share}%)`;
+}
