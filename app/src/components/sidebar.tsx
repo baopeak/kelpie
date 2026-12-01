@@ -37,6 +37,25 @@ import { closeFinishedSubSessions, finishedOf } from "../lib/sub-session-actions
 import { PRIORITY_API, boostLeft, priorities, projectTier } from "../lib/priorities";
 import { boostSession, endBoost, openPriorities } from "../lib/priority-actions";
 
+// The project row being dragged for reordering, and the sibling it would land before/after (sidebar-local: the
+// drag never leaves the project list). Escape anywhere cancels it.
+const [dragProject, setDragProject] = createSignal<string | null>(null);
+const [dropMark, setDropMark] = createSignal<{ id: string; place: "before" | "after" } | null>(null);
+if (typeof window !== "undefined") {
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && dragProject()) {
+      setDragProject(null);
+      setDropMark(null);
+    }
+  });
+}
+
+/** The parent the store's ordering uses: a worktree whose repository is gone counts as top level. */
+function dragParentOf(id: string): string | null {
+  const p = store.state.projects.find((x) => x.id === id);
+  return p?.parentId && store.state.projects.some((x) => x.id === p.parentId) ? p.parentId : null;
+}
+
 export const STATUS_WORDS = { idle: msg("idle"), working: msg("working"), waiting: msg("waiting"), exited: msg("exited") } as const;
 
 export { sessionState, reportedState, type SessionState } from "../lib/session-state";
@@ -512,7 +531,37 @@ function ProjectRow(props: { project: Project }) {
         onContextMenu={(e) => openContextMenu(e, projectMenu(props.project))}
         title={rowTitle()}
         data-project={props.project.id}
+        draggable={renaming() !== `p:${props.project.id}`}
+        onDragStart={(e) => {
+          if (!e.dataTransfer) return;
+          e.dataTransfer.setData("text/plain", props.project.id);
+          e.dataTransfer.effectAllowed = "move";
+          setDragProject(props.project.id);
+        }}
+        onDragEnd={() => { setDragProject(null); setDropMark(null); }}
+        onDragOver={(e) => {
+          const moved = dragProject();
+          // Siblings only: a drop on another level does nothing, so it is not even offered.
+          if (!moved || moved === props.project.id || dragParentOf(moved) !== dragParentOf(props.project.id)) return;
+          e.preventDefault();
+          e.stopPropagation();
+          if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+          const r = e.currentTarget.getBoundingClientRect();
+          setDropMark({ id: props.project.id, place: e.clientY < r.top + r.height / 2 ? "before" : "after" });
+        }}
+        onDrop={(e) => {
+          const moved = dragProject();
+          if (!moved) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const mark = dropMark();
+          if (mark && mark.id === props.project.id) store.reorderProject(moved, props.project.id, mark.place);
+          setDragProject(null);
+          setDropMark(null);
+        }}
       >
+        <Show when={dropMark()?.id === props.project.id && dropMark()?.place === "before"}><span class="drop-line before" /></Show>
+        <Show when={dropMark()?.id === props.project.id && dropMark()?.place === "after"}><span class="drop-line after" /></Show>
         <Show when={!collapsedSidebar() && (sessions().length || children().length)}>
           <button class="chev" title={folded() ? t("Show sessions") : t("Hide sessions")} onClick={(e) => { e.stopPropagation(); store.setCollapsed(props.project.id, !folded()); }}>
             <Icon name={folded() ? "chevronRight" : "chevronDown"} size={11} />
