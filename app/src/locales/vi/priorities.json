@@ -114,5 +114,18 @@
   "Stop": "Dừng",
   "Memory free now; click for priorities and resources": "Bộ nhớ còn trống; nhấp để xem ưu tiên và tài nguyên",
   "Commands the gate holds until there is room": "Các lệnh đang được giữ lại cho đến khi máy có chỗ",
-  "{n} held": "{n} đang giữ"
+  "{n} held": "{n} đang giữ",
+  "strong": "mạnh",
+  "effort": "mức suy nghĩ",
+  "A strong seat can be trusted with exploration and pushback; a weak one gets a detailed, self-contained brief.": "Ghế mạnh có thể được giao khám phá và tin cậy khi phản bác; ghế yếu cần một brief chi tiết, tự đủ.",
+  "Up": "Lên",
+  "Down": "Xuống",
+  "Roster…": "Đội hình…",
+  "Roster: {seat} implements": "Đội hình: {seat} thực hiện",
+  "Roster set": "Đã đặt đội hình",
+  "Which agents do this work, in the order they are tried: a sub-session opened for a role takes the first seat that is installed, not usage-limited and healthy.": "Agent nào làm việc này, theo thứ tự được thử: phiên phụ mở theo vai trò nhận ghế đầu tiên đã cài đặt, không bị giới hạn và còn khỏe.",
+  "+ seat": "+ ghế",
+  "pick: {seat}": "chọn: {seat}",
+  "Refuse agents that are not on the roster when a role is named.": "Từ chối agent không có trong đội hình khi vai trò được chỉ định.",
+  "Only these agents": "Chỉ những agent này"
 }

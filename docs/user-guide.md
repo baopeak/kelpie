@@ -343,9 +343,18 @@ and per 5-hour window. The window starts at the first use after a quiet one, as 
   clock automations are skipped with the reason.
 - A spent budget also refuses the project's new sub-sessions. A session that is working is never stopped.
 
-**Lead and sidekick** (after Devin's Fusion): give a project a pair on the Priorities page ("Pair…"), a lead agent and
-model that plans and reviews, and a cheaper sidekick that implements.
-- An agent that opens a sub-session with the role "implement" gets the sidekick; "plan" and "review" get the lead.
+**The roster: which agents do the work** (on the Priorities page, "Roster…" on a project; the machine-wide default in
+Settings → Agents). Each role — plan, implement, review and research — is an ordered list of seats, and a seat is an
+agent, an optional model, an optional effort (Codex and Antigravity have one) and whether it is **strong**.
+- An agent that opens a sub-session for a role gets the first seat that is installed, not usage-limited and has not
+  failed its last three tasks of that role; `kelpie_agents` says which seat that is and why the seats before it were
+  skipped. Naming the agent yourself still works, unless *Only these agents* is on and it is not on the roster.
+- A review is preferably read by another vendor than the implementation, unless the project's own review list says
+  otherwise.
+- A **strong** implement pick tells the lead a shorter brief is fine and pushback is worth weighing; a weak one needs a
+  detailed, self-contained brief.
+- The older **lead/sidekick pair** still works: a project that has only a pair plans, reviews and researches with the
+  lead and implements with the sidekick, and setting a roster keeps the pair filled in for an older app.
 - The New run page has a **Plan → Implement → Review** template. A failed review sends its findings back to the sidekick
   once; after that, it is yours to decide.
 - Kelpie records what each seat cost per task done, and `kelpie_agents` shows it.

@@ -838,3 +838,57 @@ async fn a_window_tool_asks_the_daemon_and_marks_what_a_window_shows_as_data() {
     assert_eq!(r["result"]["isError"], true);
     assert_eq!(r["result"]["content"][0]["text"], NOT_FROM_KELPIE);
 }
+
+#[test]
+fn the_roster_texts_strong_and_weak_workers_read_differently() {
+    let roster = json!({
+        "roster": {"implement": [{"agent": "codex", "strong": true}, {"agent": "agy"}]},
+        "picks": {
+            "implement": {"seat": {"agent": "codex", "strong": true}, "skipped": [{"seat": {"agent": "agy"}, "reason": "Antigravity is limited until 15:40"}]},
+            "review": {"seat": null, "skipped": []}
+        }
+    });
+    let text = roster_text(&roster);
+    assert!(text.contains("the pick is codex (strong)"), "{text}");
+    assert!(text.contains("Antigravity is limited until 15:40"), "{text}");
+    assert!(text.contains("strong: a shorter brief is fine"), "{text}");
+    assert!(text.contains("review: no seat is available"), "{text}");
+    let weak = json!({
+        "roster": {"implement": [{"agent": "agy"}]},
+        "picks": {"implement": {"seat": {"agent": "agy"}, "skipped": []}}
+    });
+    let text = roster_text(&weak);
+    assert!(text.contains("weak: give a detailed, self-contained brief"), "{text}");
+}
+
+#[tokio::test]
+async fn an_older_daemon_falls_back_to_the_pair() {
+    // sub.roster unanswered (an older daemon knows it not): the pair sentence is the most the text says.
+    let fake = Fake::new("s")
+        .reply("agent.presets", json!([]))
+        .refuse("sub.roster", "unknown method sub.roster")
+        .reply("sub.pair", json!({"pair": {"lead": {"agent": "claude"}, "sidekick": {"agent": "codex"}}}));
+    let mut b = fake.clone();
+    let out = run_tool(&mut b, "kelpie_agents", &json!({})).await;
+    assert!(!out.is_error, "{}", out.text);
+    assert!(out.text.contains("lead/sidekick pair"), "{}", out.text);
+    assert!(!out.text.contains("project's roster"), "{}", out.text);
+}
+
+#[tokio::test]
+async fn a_rostered_projects_text_names_the_pick_and_the_skips() {
+    let fake = Fake::new("s").reply("agent.presets", json!([])).reply(
+        "sub.roster",
+        json!({
+            "roster": {"implement": [{"agent": "codex", "strong": true}]},
+            "sources": {"implement": "builtin"},
+            "roster_only": false,
+            "picks": {"implement": {"seat": {"agent": "codex", "strong": true}, "skipped": []}}
+        }),
+    );
+    let mut b = fake.clone();
+    let out = run_tool(&mut b, "kelpie_agents", &json!({})).await;
+    assert!(out.text.contains("the pick is codex (strong)"), "{}", out.text);
+    assert!(out.text.contains("strong: a shorter brief is fine"), "{}", out.text);
+    assert!(out.data["roster"].is_object());
+}

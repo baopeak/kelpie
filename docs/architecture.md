@@ -2606,9 +2606,25 @@ counts as the user's consent. Rules live in `crates/kelpied/src/subs.rs` (pure, 
   - All three are the user's only. The window's view is the Priorities page (`components/orchestrator-view.tsx`), fed by
     `resources.changed` and `gate.holds`, with a status-bar meter.
 - **Lead/sidekick pairs and tier models** (`resource_policy::{Pair, Role}`, `daemon/sub_rpc.rs`, API 54):
-  - **Pair:** a project's `pair {lead: {agent, model?}, sidekick: {agent, model?}}`. `sub.spawn {role}` (`implement`:
-    sidekick; `plan`, `review`: lead) takes the seat's agent when none is named, and its model when the agent is the seat's.
-    `sub.pair` tells a session its project's pair, and `kelpie_agents` says it with the guide's advice.
+  - **Roster** (`resource_policy::{Roster, Seat, Role}`, API 56): a project's `roster` is an ordered list of seats per
+    role (`plan`, `implement`, `review`, `research`), a seat `{agent, model?, effort?, strong?}`. `sub.spawn {role}`
+    without an agent takes the first seat that is installed, not usage-limited and healthy (outcomes: its last three
+    judged tasks of the role did not all fail, though health never empties the last candidate); the reasons seats were
+    skipped are part of the error when none is left. `sub.roster` tells a session its project's effective roster with the
+    pick per role, `policy.roster {project}` the app's, and `kelpie_agents` says it with the guide's advice. A seat's
+    `effort` becomes the agent's effort args at spawn (`subs::effort_args`: Codex `model_reasoning_effort`, Antigravity
+    `--effort`; other agents have none). The effective seats per role fall through, in order: the project's roster, its
+    pair (below), the machine-wide `default_roster`, the built-in default filtered by what is installed — an empty list
+    falls through for that role alone. `roster_only` refuses agents not on the effective list when a role is named.
+    **Limits:** `agent_limits.rs` is the daemon's memory of which agent is usage-limited until when, set by the terminal
+    limit hook and the chat's `LimitLine::Stopped` (the reset time it carries, or now + 60 min when unknown), local
+    sessions only, never persisted. **Review rule:** when the review list did not come from the project's own roster, the
+    first available seat of another vendor than the implement pick is preferred; an explicit list keeps its order.
+    Budgets are not a pick filter: the existing enforcement at spawn stands. Setting a roster also fills `pair` from its
+    first plan and implement seats, so an older app still shows it; the old pair API is unchanged.
+  - **Pair:** a project's `pair {lead: {agent, model?}, sidekick: {agent, model?}}`. Without a roster, `sub.spawn {role}`
+    (`implement`: sidekick; `plan`, `review`, `research`: lead) takes the seat's agent when none is named, and its model
+    when the agent is the seat's. `sub.pair` keeps answering a session its project's pair, for an older MCP.
   - **Tier models:** `models {tier: {agent: model}}`: the model a sub-session or run task of that tier (its opener's, never
     above) starts with when it names none. Applied only at the start.
   - **Review loop:** a run task with `reviews: <task>` (it must depend on it) that fails for the first time sends its

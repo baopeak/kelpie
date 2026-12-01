@@ -261,6 +261,8 @@ pub struct Daemon {
     transcripts: Mutex<HashMap<String, String>>,
     /// The person's ranking of projects and sessions, boosts and reservations (`policy.resources.*`, `resource-policy.json`).
     priorities: Mutex<crate::resource_policy::Policy>,
+    /// Which agents are at their usage limit until when (memory only; the roster's pick skips them).
+    agent_limits: Mutex<crate::agent_limits::AgentLimits>,
     /// Heavy commands the command gate let through and that have not ended, by `session/call` (`gate.acquire`).
     gate: Mutex<HashMap<String, gate_rpc::Granted>>,
     /// Browsing hosts and this computer, and the transfer queue (`sftp.*`, `local.*`, `xfer.*`).
@@ -430,6 +432,7 @@ impl Daemon {
                 usage: Arc::new(crate::usage_ledger::UsageLedger::open(Some(data_dir.join("usage-ledger.json")))),
                 transcripts: Mutex::new(HashMap::new()),
                 priorities: Mutex::new(crate::resource_policy::Policy::open(Some(data_dir.join("resource-policy.json")))),
+                agent_limits: Mutex::new(crate::agent_limits::AgentLimits::default()),
                 gate: Mutex::new(HashMap::new()),
                 files,
                 providers: crate::provider::Providers::default(),
@@ -732,9 +735,20 @@ impl Daemon {
     /// A chat whose turn ended on the usage limit (read from its lines; a terminal's comes from its hook).
     fn chat_limit(&self, chat: &ChatSession) {
         if let Some(limit) = chat.take_limit() {
-            let sid = chat.spec.lock().id.clone();
+            let (sid, kind, remote) = {
+                let spec = chat.spec.lock();
+                (spec.id.clone(), spec.kind.clone(), spec.remote.is_some())
+            };
+            if !remote {
+                self.agent_limits.lock().set(&kind, limit.reset_at, now_millis());
+            }
             self.auto_continue(&sid, limit.run, limit.conversation, limit.turn, limit.reset_at);
         }
+    }
+
+    /// Until when `agent` is usage-limited (a session of it reported the limit), for the roster's pick.
+    pub(crate) fn agent_limited_until(&self, agent: &str) -> Option<u64> {
+        self.agent_limits.lock().limited_until(agent, now_millis())
     }
 
     /// The session's timer goes (it was closed or is starting again): the app is told why.
@@ -1685,6 +1699,9 @@ impl Daemon {
                     };
                     // Another computer's agent prints that computer's clock, which this one cannot read.
                     let reset_at = if remote { None } else { crate::limit_reset::reset_at_ms(&text.join("\n")) };
+                    if !remote {
+                        self.agent_limits.lock().set(agent, reset_at, now_millis());
+                    }
                     self.auto_continue(session_id, session.generation(), conversation, session.turn_seq(), reset_at);
                 }
             }
@@ -2606,7 +2623,7 @@ impl Daemon {
             m if m.starts_with("resources.") => self.resource_rpc(m, &params)?,
             m if m.starts_with("usage.") => self.usage_rpc(m, &params)?,
             "gate.holds" | "gate.run_now" => self.gate_user_rpc(method, &params)?,
-            m if m.starts_with("policy.resources.") || m == "session.priority.set" => self.priority_rpc(m, &params)?,
+            m if m.starts_with("policy.resources.") || m == "policy.roster" || m == "session.priority.set" => self.priority_rpc(m, &params)?,
             // Undo, its preview and drop wait for the repository's snapshots and run git: they
             // answer from their own thread so this client's other requests are not held up.
             m @ ("checkpoint.undo_plan" | "checkpoint.undo" | "checkpoint.drop") => {

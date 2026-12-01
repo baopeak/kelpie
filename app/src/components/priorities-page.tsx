@@ -5,9 +5,10 @@
 import { For, Show, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { store, sessionLabel } from "../lib/store";
 import { t } from "../lib/i18n";
-import { boostLeft, orderTier, priorities, projectsByTier, setProjectPolicy, setTierModel, setTierSwitch, reorder, TIERS, type Reserve, type Tier, type TierSwitch } from "../lib/priorities";
+import { boostLeft, orderTier, priorities, projectsByTier, setProjectPolicy, setTierModel, setTierSwitch, reorder, loadRoster, TIERS, type Reserve, type RosterInfo, type Tier, type TierSwitch } from "../lib/priorities";
 import { USAGE_API, refreshUsage, usage } from "../lib/usage-ledger";
 import { BudgetEditor, PairEditor, TierModels } from "./spend-editors";
+import { RosterEditor } from "./roster-editor";
 import { HoldsList, MachineStrip, QueueList, SessionResources } from "./orchestrator-view";
 import { applied, boostSession, endBoost, priorityFocus, setSessionReserve, setSessionTier } from "../lib/priority-actions";
 import { Icon } from "./icons";
@@ -90,6 +91,11 @@ function ProjectCard(props: { p: Project; tier: Tier; ids: string[]; now: number
   const sessions = createMemo(() => Object.values(store.sessions).filter((s) => s.project_id === props.p.id && (s.alive || (store.state.hibernated ?? []).includes(s.id))));
   const policy = () => priorities()?.policy.projects[props.p.id];
   const save = (change: Parameters<typeof setProjectPolicy>[1]) => applied(setProjectPolicy(props.p.id, change));
+  const [rosterInfo, setRosterInfo] = createSignal<RosterInfo | null>(null);
+  createMemo(() => {
+    priorities();
+    if (store.daemonApi() >= 56) void loadRoster(props.p.id).then(setRosterInfo).catch(() => setRosterInfo(null));
+  });
   return (
     <div
       class={`prio-project${priorityFocus() === props.p.id ? " focused" : ""}${props.dragging() === props.p.id ? " dragging" : ""}`}
@@ -125,7 +131,9 @@ function ProjectCard(props: { p: Project; tier: Tier; ids: string[]; now: number
       <Show when={store.daemonApi() >= USAGE_API}>
         <div class="prio-spend">
           <BudgetEditor value={policy()?.budget} used={usage()?.projects[props.p.id]} onSave={(b) => save({ budget: b })} />
-          <PairEditor value={policy()?.pair} onSave={(p) => save({ pair: p })} />
+          <Show when={store.daemonApi() >= 56} fallback={<PairEditor value={policy()?.pair} onSave={(p) => save({ pair: p })} />}>
+            <RosterEditor value={policy()?.roster} rosterOnly={policy()?.roster_only} info={rosterInfo()} onSave={(r, only) => save({ roster: r, roster_only: only })} />
+          </Show>
         </div>
       </Show>
       <For each={sessions()}>{(s) => <SessionLine s={s} now={props.now} />}</For>

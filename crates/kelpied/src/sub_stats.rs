@@ -168,6 +168,13 @@ impl SubStats {
         aggregate(&self.outcomes.lock())
     }
 
+    /// Whether the last 3 judged outcomes of `(role, agent)` — newest first — are all `failed` (the roster's health skip).
+    pub fn failed3(&self, role: &str, agent: &str) -> bool {
+        let all = self.outcomes.lock();
+        let judged: Vec<&Outcome> = all.iter().rev().filter(|o| o.judged && o.agent == agent && o.role.as_deref() == Some(role)).take(3).collect();
+        judged.len() == 3 && judged.iter().all(|o| o.status == "failed")
+    }
+
     pub fn by_seat(&self) -> Vec<SeatStats> {
         by_seat(&self.outcomes.lock())
     }

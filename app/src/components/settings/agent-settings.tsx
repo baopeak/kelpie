@@ -1,6 +1,8 @@
 // Agents: permissions, which agent CLIs launchers show, per-agent arguments / permission mode /
 // environment, the agent for AI actions, hibernation and keep-awake.
 import { For, Show, createEffect, createSignal } from "solid-js";
+import { priorities, setDefaultRoster } from "../../lib/priorities";
+import { RosterEditor } from "../roster-editor";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { sessionLabel, store } from "../../lib/store";
 import { browserAudit, browserPolicySet, policyGet, subPolicySet, windowPolicySet } from "../../lib/ipc";
@@ -105,6 +107,17 @@ function AgentList() {
 
 /** The daemon's sub-session policy (it keeps it in policy.json, so it holds with the window closed). Every change is sent, then
  *  shown as the daemon answers. On a daemon below the API gate there is nothing to set: the note offers the restart. */
+function DefaultRosterSettings() {
+  const roster = () => priorities()?.policy.default_roster ?? undefined;
+  return (
+    <Show when={store.daemonApi() >= 56}>
+      <SettingRow id="default-roster">
+        <RosterEditor value={roster()} onSave={(r) => setDefaultRoster(r).then(() => true).catch(() => false)} />
+      </SettingRow>
+    </Show>
+  );
+}
+
 function SubSessionSettings() {
   const supported = () => store.daemonApi() >= SUB_SESSIONS_API;
   const [busy, setBusy] = createSignal(false);
@@ -314,6 +327,7 @@ export function AgentSettings() {
         <AgentList />
       </SettingRow>
       <SubSessionSettings />
+      <DefaultRosterSettings />
       <BrowserAgentSettings />
       <WindowAgentSettings />
       <SettingRow id="ai-agent">
