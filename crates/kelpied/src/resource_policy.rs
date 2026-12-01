@@ -106,6 +106,11 @@ pub struct ProjectPolicy {
     pub budget: Option<Budget>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pair: Option<Pair>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roster: Option<Roster>,
+    /// Only the roster's agents may be spawned for its roles (else a named installed agent is always allowed).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub roster_only: bool,
 }
 
 /// What a project's agents may spend: per local day and per 5-hour window (the agents' own usage windows), as an estimate at
@@ -143,13 +148,96 @@ impl Budget {
     }
 }
 
-/// One seat of a lead/sidekick pair: the agent and, when set, its model.
+/// One seat of a lead/sidekick pair or a roster: the agent and, when set, its model and effort. `strong` marks a seat
+/// that can be trusted with exploration and pushback (a frontier model); a weak one gets a detailed, self-contained brief.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Seat {
     pub agent: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub strong: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+/// The roles in the order they are listed everywhere.
+pub const ROLES: [Role; 4] = [Role::Plan, Role::Implement, Role::Review, Role::Research];
+
+/// A project's or the machine-wide agents per role, in the order they are tried: the first seat that can takes the task.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Roster {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plan: Vec<Seat>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub implement: Vec<Seat>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub review: Vec<Seat>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub research: Vec<Seat>,
+}
+
+impl Roster {
+    pub fn seats(&self, role: Role) -> &[Seat] {
+        match role {
+            Role::Plan => &self.plan,
+            Role::Implement => &self.implement,
+            Role::Review => &self.review,
+            Role::Research => &self.research,
+        }
+    }
+
+    pub fn seats_mut(&mut self, role: Role) -> &mut Vec<Seat> {
+        match role {
+            Role::Plan => &mut self.plan,
+            Role::Implement => &mut self.implement,
+            Role::Review => &mut self.review,
+            Role::Research => &mut self.research,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        ROLES.iter().all(|r| self.seats(*r).is_empty())
+    }
+
+    /// What a roster may hold: ids of agents and at most 8 seats a role, effort only where the agent has the setting.
+    pub fn check(&self) -> Result<(), String> {
+        for role in ROLES {
+            let seats = self.seats(role);
+            if seats.len() > 8 {
+                return Err(format!("at most 8 seats for {}; order them by preference", role.name()));
+            }
+            for seat in seats {
+                if seat.agent.is_empty() || seat.agent.len() > 64 {
+                    return Err("a seat's agent is an agent id, e.g. claude".into());
+                }
+                if let Some(effort) = &seat.effort {
+                    crate::subs::effort_args(&seat.agent, effort)?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The built-in roster, before the computer's installed agents filter it at pick time: Claude Code on Opus leads (the
+/// owner's subscriptions: Claude or Codex first, the others fall back).
+pub fn builtin_roster() -> Roster {
+    let opus = || Seat { agent: "claude".into(), model: Some("opus".into()), effort: None, strong: true };
+    let codex = || Seat { agent: "codex".into(), model: None, effort: None, strong: true };
+    let plain = |agent: &str| Seat { agent: agent.into(), model: None, effort: None, strong: false };
+    Roster {
+        plan: vec![opus(), codex()],
+        implement: vec![codex(), plain("claude"), plain("agy"), plain("devin")],
+        review: vec![opus(), codex()],
+        research: vec![codex(), opus(), plain("agy")],
+    }
 }
 
 /// A lead that plans and reviews, and a cheaper sidekick that implements (after Devin's Fusion): a sub-session opened with
@@ -168,6 +256,7 @@ pub enum Role {
     Plan,
     Implement,
     Review,
+    Research,
 }
 
 impl Role {
@@ -176,6 +265,7 @@ impl Role {
             "plan" => Some(Role::Plan),
             "implement" => Some(Role::Implement),
             "review" => Some(Role::Review),
+            "research" => Some(Role::Research),
             _ => None,
         }
     }
@@ -185,6 +275,7 @@ impl Role {
             Role::Plan => "plan",
             Role::Implement => "implement",
             Role::Review => "review",
+            Role::Research => "research",
         }
     }
 }
@@ -193,7 +284,7 @@ impl Pair {
     pub fn seat(&self, role: Role) -> &Seat {
         match role {
             Role::Implement => &self.sidekick,
-            Role::Plan | Role::Review => &self.lead,
+            Role::Plan | Role::Review | Role::Research => &self.lead,
         }
     }
 }
@@ -290,6 +381,9 @@ pub struct File {
     /// `{claude: "haiku"}`). Applied only when a session starts: a model changed mid-conversation re-reads it all.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub models: BTreeMap<Tier, BTreeMap<String, String>>,
+    /// The machine-wide roster for a project that sets none (still below the project's pair).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_roster: Option<Roster>,
 }
 
 /// What a session needs for its effective priority.
@@ -530,6 +624,30 @@ impl Policy {
         Ok(())
     }
 
+    /// Sets or clears a project's roster and its roster_only (`None`: as it is; `Some(None)`: cleared). When a roster is
+    /// set, the pair is written with it (lead: the first plan seat, sidekick: the first implement seat) so an older app
+    /// still shows something; clearing the roster leaves the pair as it was.
+    pub fn set_project_roster(&mut self, id: &str, roster: Option<Option<Roster>>, roster_only: Option<bool>) -> Result<(), String> {
+        if !self.file.projects.contains_key(id) && self.file.sessions.len() + self.file.projects.len() >= MAX_ENTRIES {
+            return Err("too many sessions and projects have a priority of their own".into());
+        }
+        let p = self.file.projects.entry(id.to_string()).or_default();
+        if let Some(roster) = roster {
+            if let Some(r) = &roster {
+                r.check()?;
+                let (plan, implement) = (r.seats(Role::Plan).first(), r.seats(Role::Implement).first());
+                if let (Some(lead), Some(sidekick)) = (plan, implement) {
+                    p.pair = Some(Pair { lead: Seat { agent: lead.agent.clone(), model: lead.model.clone(), effort: None, strong: false }, sidekick: Seat { agent: sidekick.agent.clone(), model: sidekick.model.clone(), effort: None, strong: false } });
+                }
+            }
+            p.roster = roster.filter(|r| !r.is_empty());
+        }
+        if let Some(only) = roster_only {
+            p.roster_only = only;
+        }
+        Ok(())
+    }
+
     /// The model a new session of `agent` in a tier starts with when it names none.
     pub fn tier_model(&self, tier: Tier, agent: &str) -> Option<String> {
         self.file.models.get(&tier).and_then(|m| m.get(agent)).cloned()
@@ -603,6 +721,100 @@ impl Policy {
 
     pub fn json(&self) -> Value {
         json!(self.file)
+    }
+}
+
+/// Where a role's seats come from: the project's own roster, its pair (the older shape), the machine-wide default or
+/// the built-in one. The pick and the app show it, because the review rule reorders only a list the project did not
+/// set explicitly.
+pub type Source = &'static str;
+
+/// The seats a role of `project` falls back to, in order: the project's roster, then its pair (plan, review and research
+/// are the lead, implement the sidekick), then the machine-wide default roster, then the built-in one. An empty list in a
+/// higher source falls through to the next for that role.
+pub fn role_seats(file: &File, project: &str, role: Role) -> (Vec<Seat>, Source) {
+    let p = file.projects.get(project);
+    if let Some(roster) = p.and_then(|p| p.roster.as_ref()) {
+        if !roster.seats(role).is_empty() {
+            return (roster.seats(role).to_vec(), "project");
+        }
+    }
+    if let Some(pair) = p.and_then(|p| p.pair.as_ref()) {
+        let seat = pair.seat(role);
+        if !seat.agent.is_empty() {
+            return (vec![seat.clone()], "pair");
+        }
+    }
+    if let Some(roster) = file.default_roster.as_ref() {
+        if !roster.seats(role).is_empty() {
+            return (roster.seats(role).to_vec(), "default");
+        }
+    }
+    let builtin = builtin_roster();
+    (builtin.seats(role).to_vec(), "builtin")
+}
+
+/// A seat that was passed over, with why (the agent's label, not its id: the person reads these).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Skipped {
+    pub seat: Seat,
+    pub reason: String,
+}
+
+/// What [`pick`] answers: the seat that takes the task (none when every seat is skipped) and why the others were not asked.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pick {
+    pub seat: Option<Seat>,
+    pub skipped: Vec<Skipped>,
+}
+
+/// The first seat of `seats` (a role's effective list, in order) that can take the task. A seat is skipped when its agent
+/// is not installed, is usage-limited until `limited(agent)`, or its last 3 judged outcomes for this role are failures —
+/// but health never skips the last remaining installed, unlimited candidate, so the list never empties itself. With
+/// `prefer_not` (the implement pick's agent, for a review the project did not fix), the first available seat of a
+/// different agent wins; otherwise simply the first available. `failed3(role, agent)` says the health of each.
+pub fn pick(
+    role: Role,
+    seats: &[Seat],
+    installed: &dyn Fn(&str) -> bool,
+    label: &dyn Fn(&str) -> String,
+    limited: &dyn Fn(&str) -> Option<u64>,
+    failed3: &dyn Fn(Role, &str) -> bool,
+    prefer_not: Option<&str>,
+) -> Pick {
+    // The last seat that is installed and unlimited is immune to the health skip.
+    let mut last_standing: Option<usize> = None;
+    for (i, seat) in seats.iter().enumerate() {
+        if installed(&seat.agent) && limited(&seat.agent).is_none() {
+            last_standing = Some(i);
+        }
+    }
+    let mut available: Vec<(usize, &Seat)> = Vec::new();
+    let mut skipped: Vec<(usize, Skipped)> = Vec::new();
+    for (i, seat) in seats.iter().enumerate() {
+        let name = label(&seat.agent);
+        let reason = if !installed(&seat.agent) {
+            Some(format!("{name} is not installed"))
+        } else if let Some(until) = limited(&seat.agent) {
+            Some(format!("{name} is limited until {}", crate::limit_reset::clock_hhmm(until)))
+        } else if Some(i) != last_standing && failed3(role, &seat.agent) {
+            Some(format!("{name} failed its last 3 {} tasks", role.name()))
+        } else {
+            None
+        };
+        match reason {
+            Some(reason) => skipped.push((i, Skipped { seat: seat.clone(), reason })),
+            None => available.push((i, seat)),
+        }
+    }
+    let chosen = match prefer_not {
+        Some(avoid) => available.iter().find(|(_, s)| s.agent != avoid).or_else(|| available.first()),
+        None => available.first(),
+    };
+    let chosen_i = chosen.map(|(i, _)| *i);
+    Pick {
+        seat: chosen.map(|(_, s)| (*s).clone()),
+        skipped: skipped.into_iter().filter(|(i, _)| Some(*i) != chosen_i).map(|(_, sk)| sk).collect(),
     }
 }
 
@@ -730,6 +942,155 @@ mod tests {
         // A session's reservation is what holds for it; without one, its project's.
         p.set_session("s", None, None, None, Some(None), 0).unwrap();
         assert_eq!(p.effective(&who("s", "web"), 0, None).reserve.unwrap().ram_mb, 2048);
+    }
+
+    fn seat(agent: &str) -> Seat {
+        Seat { agent: agent.into(), ..Seat::default() }
+    }
+
+    #[test]
+    fn a_policy_with_only_a_pair_reads_as_it_always_did() {
+        let file: File = serde_json::from_str(r#"{"projects":{"web":{"pair":{"lead":{"agent":"claude","model":"opus"},"sidekick":{"agent":"codex"}}}}}"#).unwrap();
+        let p = &file.projects["web"];
+        assert!(p.roster.is_none() && !p.roster_only);
+        assert!(file.default_roster.is_none());
+        // The pair still answers every role, research being the lead's.
+        assert_eq!(role_seats(&file, "web", Role::Research).0[0].agent, "claude");
+        assert_eq!(role_seats(&file, "web", Role::Implement).0[0].agent, "codex");
+        assert_eq!(role_seats(&file, "web", Role::Implement).1, "pair");
+    }
+
+    #[test]
+    fn a_roster_round_trips_and_mirrors_its_first_seats_into_the_pair() {
+        let mut p = Policy::open(None);
+        let mut roster = Roster::default();
+        roster.plan = vec![Seat { agent: "claude".into(), model: Some("opus".into()), ..Seat::default() }];
+        roster.implement = vec![seat("codex"), seat("agy")];
+        roster.research = vec![seat("codex")];
+        p.set_project_roster("web", Some(Some(roster.clone())), Some(true)).unwrap();
+        let pp = &p.file.projects["web"];
+        assert_eq!(pp.pair.as_ref().unwrap().lead.agent, "claude");
+        assert_eq!(pp.pair.as_ref().unwrap().lead.model.as_deref(), Some("opus"));
+        assert_eq!(pp.pair.as_ref().unwrap().sidekick.agent, "codex");
+        assert!(pp.roster_only);
+        // Round-trip through JSON: roster, mirrored pair and roster_only survive.
+        let text = serde_json::to_string(&p.file).unwrap();
+        let back: File = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.projects["web"].roster.as_ref().unwrap().implement.len(), 2);
+        assert!(back.projects["web"].roster_only);
+        // Clearing the roster leaves the pair as it was.
+        p.set_project_roster("web", Some(None), None).unwrap();
+        assert!(p.file.projects["web"].roster.is_none());
+        assert!(p.file.projects["web"].pair.is_some());
+    }
+
+    #[test]
+    fn a_roster_is_validated() {
+        let mut p = Policy::open(None);
+        let mut roster = Roster::default();
+        roster.plan = vec![Seat { agent: "claude".into(), effort: Some("high".into()), ..Seat::default() }];
+        let err = p.set_project_roster("web", Some(Some(roster)), None).unwrap_err();
+        assert!(err.contains("claude has no effort setting"), "{err}");
+        let mut roster = Roster::default();
+        roster.plan = (0..9).map(|_| seat("codex")).collect();
+        assert!(p.set_project_roster("web", Some(Some(roster)), None).unwrap_err().contains("at most 8"));
+    }
+
+    #[test]
+    fn a_roles_seats_fall_through_the_sources() {
+        let mut file = File::default();
+        let mut project = ProjectPolicy::default();
+        let mut roster = Roster::default();
+        // Only implement set in the project's roster: the other roles fall to the pair, then the default, then builtin.
+        roster.implement = vec![seat("agy")];
+        project.roster = Some(roster);
+        project.pair = Some(Pair { lead: seat("claude"), sidekick: seat("gemini") });
+        file.projects.insert("web".into(), project);
+        let mut default = Roster::default();
+        default.research = vec![seat("devin")];
+        file.default_roster = Some(default);
+        assert_eq!((role_seats(&file, "web", Role::Implement).0[0].agent.as_str(), role_seats(&file, "web", Role::Implement).1), ("agy", "project"));
+        assert_eq!((role_seats(&file, "web", Role::Plan).0[0].agent.as_str(), role_seats(&file, "web", Role::Plan).1), ("claude", "pair"));
+        assert_eq!((role_seats(&file, "web", Role::Research).0[0].agent.as_str(), role_seats(&file, "web", Role::Research).1), ("claude", "pair"));
+        assert_eq!((role_seats(&file, "elsewhere", Role::Research).0[0].agent.as_str(), role_seats(&file, "elsewhere", Role::Research).1), ("devin", "default"));
+        // With nothing set at all the builtin answer is the owner's: Opus plans, codex implements.
+        assert_eq!(role_seats(&file, "elsewhere", Role::Plan).1, "builtin");
+        let (plan, _) = role_seats(&file, "elsewhere", Role::Plan);
+        assert_eq!((plan[0].agent.as_str(), plan[0].model.as_deref(), plan[0].strong), ("claude", Some("opus"), true));
+        let (implement, _) = role_seats(&file, "elsewhere", Role::Implement);
+        assert_eq!(implement.iter().map(|s| s.agent.as_str()).collect::<Vec<_>>(), ["codex", "claude", "agy", "devin"]);
+    }
+
+    fn installed<'a>(list: &'a [&'a str]) -> impl Fn(&str) -> bool + 'a {
+        move |a| list.contains(&a)
+    }
+    fn labels(a: &str) -> String {
+        match a {
+            "claude" => "Claude Code".into(),
+            "codex" => "Codex".into(),
+            "agy" => "Antigravity".into(),
+            other => other.into(),
+        }
+    }
+    fn no_limits(_: &str) -> Option<u64> {
+        None
+    }
+    fn healthy(_: Role, _: &str) -> bool {
+        false
+    }
+
+    #[test]
+    fn the_pick_skips_with_reasons_and_never_empties_the_list() {
+        let seats = vec![seat("claude"), seat("codex"), seat("agy")];
+        // Not installed.
+        let p = pick(Role::Implement, &seats, &installed(&["codex", "agy"]), &labels, &no_limits, &healthy, None);
+        assert_eq!(p.seat.as_ref().unwrap().agent, "codex");
+        assert_eq!(p.skipped[0].reason, "Claude Code is not installed");
+        // Limited, with the clock in the reason: the first seat is limited, the pick moves past it.
+        let limited = |a: &str| (a == "claude").then_some(1_000_000_000_000u64);
+        let p = pick(Role::Implement, &seats, &installed(&["claude", "codex", "agy"]), &labels, &limited, &healthy, None);
+        assert_eq!(p.seat.as_ref().unwrap().agent, "codex");
+        assert!(p.skipped.iter().any(|s| s.reason.starts_with("Claude Code is limited until ")), "{:?}", p.skipped);
+        // Three failures: skipped, unless it is the last installed, unlimited candidate.
+        let failed = |_: Role, a: &str| a == "claude" || a == "codex";
+        let p = pick(Role::Implement, &seats[..2], &installed(&["claude", "codex"]), &labels, &no_limits, &failed, None);
+        assert_eq!(p.seat.as_ref().unwrap().agent, "codex", "the last candidate stands even unhealthy");
+        assert_eq!(p.skipped.len(), 1);
+        assert!(p.skipped[0].reason.contains("failed its last 3 implement tasks"));
+        // With a healthy one after them, both unhealthy ones skip in order.
+        let p = pick(Role::Implement, &seats, &installed(&["claude", "codex", "agy"]), &labels, &no_limits, &failed, None);
+        assert_eq!(p.seat.as_ref().unwrap().agent, "agy");
+        assert_eq!(p.skipped.len(), 2);
+    }
+
+    #[test]
+    fn a_review_prefers_another_agent_than_the_implement_pick() {
+        let seats = vec![seat("claude"), seat("codex")];
+        let p = pick(Role::Review, &seats, &installed(&["claude", "codex"]), &labels, &no_limits, &healthy, None);
+        assert_eq!(p.seat.as_ref().unwrap().agent, "claude");
+        let p = pick(Role::Review, &seats, &installed(&["claude", "codex"]), &labels, &no_limits, &healthy, Some("claude"));
+        assert_eq!(p.seat.as_ref().unwrap().agent, "codex");
+        // No different agent available: the first it is.
+        let one = vec![seat("claude")];
+        let p = pick(Role::Review, &one, &installed(&["claude"]), &labels, &no_limits, &healthy, Some("claude"));
+        assert_eq!(p.seat.as_ref().unwrap().agent, "claude");
+    }
+
+    #[test]
+    fn the_builtin_roster_is_filtered_at_pick_time_not_before() {
+        let (_, source) = role_seats(&File::default(), "nowhere", Role::Plan);
+        assert_eq!(source, "builtin");
+        let (seats, _) = role_seats(&File::default(), "nowhere", Role::Plan);
+        assert_eq!(seats.len(), 2, "the list keeps both seats");
+        let p = pick(Role::Plan, &seats, &installed(&["codex"]), &labels, &no_limits, &healthy, None);
+        assert_eq!(p.seat.as_ref().unwrap().agent, "codex");
+        assert_eq!(p.skipped[0].reason, "Claude Code is not installed");
+    }
+
+    #[test]
+    fn a_role_parses_research() {
+        assert_eq!(Role::parse("research"), Some(Role::Research));
+        assert_eq!(Role::Research.name(), "research");
     }
 
     #[test]

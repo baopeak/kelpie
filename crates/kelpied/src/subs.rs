@@ -185,6 +185,23 @@ pub fn model_args(kind: &str, model: &str) -> Result<Vec<String>, String> {
     }
 }
 
+/// How an agent's effort is given to it, for a roster seat or an explicit `effort`. Only Codex and Antigravity have the
+/// setting; anything else is an error so a seat never silently drops it.
+pub fn effort_args(kind: &str, effort: &str) -> Result<Vec<String>, String> {
+    let effort = effort.trim();
+    match kind {
+        "codex" => match effort {
+            "minimal" | "low" | "medium" | "high" | "xhigh" => Ok(vec!["-c".into(), format!("model_reasoning_effort={effort}")]),
+            _ => Err("codex's effort is minimal, low, medium, high or xhigh".into()),
+        },
+        "agy" => match effort {
+            "low" | "medium" | "high" | "xhigh" | "max" => Ok(vec!["--effort".into(), effort.into()]),
+            _ => Err("agy's effort is low, medium, high, xhigh or max".into()),
+        },
+        other => Err(format!("{other} has no effort setting")),
+    }
+}
+
 /// Whether `args` hold the agent's skip-every-permission-prompt flags, in order.
 pub fn args_have_yolo(yolo: &[&str], args: &[String]) -> bool {
     !yolo.is_empty() && args.windows(yolo.len()).any(|w| w.iter().zip(yolo).all(|(a, b)| a == b))

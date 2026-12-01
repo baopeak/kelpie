@@ -345,8 +345,9 @@ pub fn tool_list() -> Vec<Value> {
             "kelpie_spawn",
             "Open a sub-session: a new agent session in this project's Kelpie, started with your task. It works on its own and its report comes back to you as a new message once you are idle, so after spawning end your turn unless you have other work. The user may be asked to allow it. The child never gets more permission than you have. Refused with the reason when a limit is reached.",
             json!({
-                "agent": {"type": "string", "description": "An id from kelpie_agents, e.g. claude, codex, gemini. May be left out with `role` when the project has a lead/sidekick pair (kelpie_agents says so)."},
-                "role": {"type": "string", "enum": ["plan", "implement", "review"], "description": "Its part in the project's lead/sidekick pair: implement opens the cheaper sidekick, plan and review the lead. Without `agent` or `model`, the pair's are used."},
+                "agent": {"type": "string", "description": "An id from kelpie_agents, e.g. claude, codex, gemini. May be left out with `role`: the role's roster pick is used (kelpie_agents says what it is and why seats were skipped)."},
+                "role": {"type": "string", "enum": ["plan", "implement", "review", "research"], "description": "Its part in the project's roster. Without `agent` or `model`, the picked seat's are used."},
+                "effort": {"type": "string", "description": "The agent's effort (codex: minimal, low, medium, high, xhigh; agy: low, medium, high, xhigh, max). Default: the seat's."},
                 "task": {"type": "string", "description": "A self-contained task: the goal, what done means with the evidence to give (tests run, files changed), and the paths it may write. The child sees none of your conversation."},
                 "name": {"type": "string", "description": "A short name for the session's row. Default: the first line of the task."},
                 "cwd": {"type": "string", "description": "Project folder; default is yours. Relative paths are relative to yours."},
@@ -566,8 +567,9 @@ fn str_of<'a>(v: &'a Value, key: &str) -> &'a str {
 
 async fn agents<B: Backend>(b: &mut B) -> Result<ToolOut, String> {
     let presets = ask(b, "agent.presets", json!({})).await?;
-    // An older daemon has no pairs: nothing to say then.
-    let pair = ask(b, "sub.pair", json!({})).await.ok().map(|r| r["pair"].clone()).filter(|p| p.is_object());
+    // The roster of the caller's project; an older daemon has none, and the pair is the most it can say.
+    let roster = ask(b, "sub.roster", json!({})).await.ok().filter(|r| r["roster"].is_object());
+    let pair = if roster.is_none() { ask(b, "sub.pair", json!({})).await.ok().map(|r| r["pair"].clone()).filter(|p| p.is_object()) } else { None };
     let rows: Vec<Value> = presets
         .as_array()
         .into_iter()
@@ -586,7 +588,9 @@ async fn agents<B: Backend>(b: &mut B) -> Result<ToolOut, String> {
         })
         .collect();
     let mut text = agents_text(&rows);
-    if let Some(pair) = &pair {
+    if let Some(roster) = &roster {
+        text.push_str(&roster_text(roster));
+    } else if let Some(pair) = &pair {
         let seat = |s: &Value| match s["model"].as_str() {
             Some(m) => format!("{} ({m})", str_of(s, "agent")),
             None => str_of(s, "agent").to_string(),
@@ -597,7 +601,65 @@ async fn agents<B: Backend>(b: &mut B) -> Result<ToolOut, String> {
             seat(&pair["sidekick"])
         ));
     }
-    Ok(ToolOut::ok(text, json!({"agents": rows, "pair": pair})))
+    Ok(ToolOut::ok(text, json!({"agents": rows, "roster": roster, "pair": pair})))
+}
+
+/// What a seat is, one line: `claude (opus, strong)`.
+fn seat_line(seat: &Value) -> String {
+    let mut out = str_of(seat, "agent").to_string();
+    let mut extras: Vec<String> = Vec::new();
+    if let Some(m) = seat["model"].as_str() {
+        extras.push(m.to_string());
+    }
+    if let Some(e) = seat["effort"].as_str() {
+        extras.push(e.to_string());
+    }
+    if seat["strong"].as_bool() == Some(true) {
+        extras.push("strong".to_string());
+    }
+    if !extras.is_empty() {
+        out.push_str(&format!(" ({})", extras.join(", ")));
+    }
+    out
+}
+
+/// The roster part of `kelpie_agents`' answer: the pick per role, why the other seats were passed over, and how strong
+/// the implement pick is — a strong worker may be given exploration and its pushback weighed; a weak one needs a
+/// detailed, self-contained brief.
+pub fn roster_text(roster: &Value) -> String {
+    let mut lines = vec!["\nThe project's roster (spawn with a `role` and no `agent` to use the pick):".to_string()];
+    let mut implement_strong = false;
+    let mut have_implement = false;
+    for role in ["plan", "implement", "review", "research"] {
+        let Some(pick) = roster["picks"].get(role) else { continue };
+        let seats = roster["roster"][role].as_array().cloned().unwrap_or_default();
+        let mut line = format!("- {role}: ");
+        match &pick["seat"] {
+            seat if seat.is_object() => {
+                line.push_str(&format!("the pick is {}", seat_line(seat)));
+                if role == "implement" {
+                    have_implement = true;
+                    implement_strong = seat["strong"].as_bool() == Some(true);
+                }
+            }
+            _ => line.push_str("no seat is available"),
+        }
+        let skipped: Vec<String> = pick["skipped"].as_array().into_iter().flatten().map(|s| format!("{} — {}", seat_line(&s["seat"]), str_of(s, "reason"))).collect();
+        if !skipped.is_empty() {
+            line.push_str(&format!("; skipped: {}", skipped.join("; ")));
+        } else if seats.len() > 1 {
+            line.push_str(&format!("; then {}", seats[1..].iter().map(seat_line).collect::<Vec<_>>().join(", ")));
+        }
+        lines.push(line);
+    }
+    if have_implement {
+        lines.push(if implement_strong {
+            "The implement pick is strong: a shorter brief is fine; you may hand it exploration and weigh its pushback.".into()
+        } else {
+            "The implement pick is weak: give a detailed, self-contained brief (files, steps, checks); do not hand it exploration that shapes your plan.".into()
+        });
+    }
+    lines.join("\n")
 }
 
 fn agents_text(rows: &[Value]) -> String {
@@ -622,7 +684,7 @@ fn agents_text(rows: &[Value]) -> String {
 
 async fn spawn<B: Backend>(b: &mut B, args: &Value) -> Result<ToolOut, String> {
     let mut params = json!({"task": req_str(args, "task")?});
-    for key in ["agent", "role", "name", "cwd", "model"] {
+    for key in ["agent", "role", "name", "cwd", "model", "effort"] {
         if let Some(v) = opt_str(args, key)? {
             params[key] = json!(v);
         }

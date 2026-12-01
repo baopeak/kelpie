@@ -150,7 +150,13 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// `~/.gemini/config/hooks.json` (the named entry `kelpie-gate`), and `gate.acquire` may carry the conversation's
 /// `conversation_id`, `transcript_path` and `model`, which the daemon records for the session. An older daemon has no
 /// `agy` preset and records nothing from the gate.
-pub const API_LEVEL: u32 = 55;
+/// 56: the per-project agent roster with fallback: `Seat` gains `effort` and `strong`, roles gain `research`,
+/// `policy.resources.set` takes `projects.<id>.roster {plan?, implement?, review?, research?}|null` (setting it mirrors the
+/// first plan/implement seats into `pair` for older clients) and `roster_only`, plus a machine-wide `default_roster`;
+/// `policy.roster {project}` (the user's) and `sub.roster` (a program's own project) answer the effective roster, its
+/// sources and the pick per role with why seats were skipped; `sub.spawn` with `role` and no `agent` uses the pick and
+/// may carry `effort` (codex, agy). An older daemon keeps the pair only.
+pub const API_LEVEL: u32 = 56;
 /// Raised by a release that fixes a security problem in the daemon. Updates keep the previous
 /// daemon running with its sessions; an app whose level is higher keeps asking the user to switch
 /// (it never stops sessions by itself). Daemons that predate it report none: level 1.

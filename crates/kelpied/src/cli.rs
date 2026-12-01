@@ -456,8 +456,8 @@ fn parse_sub(args: &[String]) -> Result<(&'static str, Value, bool)> {
     let number = |v: Option<String>, flag: &str| v.map(|n| n.parse::<u64>().map_err(|_| anyhow!("{flag} takes a whole number"))).transpose();
     let parsed = match sub.as_str() {
         "spawn" => {
-            let text = "spawn [--name N] [--cwd DIR] [--worktree] [--model M] [--role plan|implement|review] <agent|-> \"<task>\"";
-            let (lead, task, mut opts) = text_command(&mut args, 1, &["--name", "--cwd", "--model", "--role"], &["--worktree", "--json"])?;
+            let text = "spawn [--name N] [--cwd DIR] [--worktree] [--model M] [--effort E] [--role plan|implement|review|research] <agent|-> \"<task>\"";
+            let (lead, task, mut opts) = text_command(&mut args, 1, &["--name", "--cwd", "--model", "--role", "--effort"], &["--worktree", "--json"])?;
             json_out |= opts.remove("json").is_some();
             if lead.is_empty() || task.is_empty() {
                 return Err(usage(text));

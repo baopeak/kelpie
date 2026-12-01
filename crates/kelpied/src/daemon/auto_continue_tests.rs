@@ -47,6 +47,24 @@ fn a_terminal_stopped_by_the_limit_gets_a_timer_at_the_time_its_message_names() 
 }
 
 #[test]
+fn a_limit_either_path_reports_marks_the_agent_limited_for_the_roster() {
+    let (d, dir) = daemon("limits-registry");
+    assert_eq!(d.agent_limited_until("claude"), None);
+    limited_terminal(&d, "t1");
+    // The terminal's hook named a reset two hours on: the registry holds about that.
+    let until = d.agent_limited_until("claude").expect("the hook's limit is registered");
+    let reset = limit_text().1;
+    assert!((until as i64 - reset as i64).abs() < 120_000, "{until} vs {reset}");
+    let _ = std::fs::remove_dir_all(dir);
+    // And a chat's limit line registers it too (a daemon of its own, so the terminal's entry does not cover it).
+    let (d2, dir2) = daemon("limits-registry-chat");
+    let (chat, _stdin) = limited_chat(&d2, limit_text().1);
+    d2.chat_limit(&chat);
+    assert!(d2.agent_limited_until("claude").is_some(), "the chat's limit is registered");
+    let _ = std::fs::remove_dir_all(dir2);
+}
+
+#[test]
 fn with_the_setting_off_nothing_is_set_and_the_choice_survives_a_restart() {
     let (d, dir) = daemon("auto-continue-off");
     assert_eq!(call(&d, "daemon.policy", json!({})).unwrap()["auto_continue"], true, "on by default");

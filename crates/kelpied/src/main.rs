@@ -17,6 +17,7 @@
 //!   kelpied mcp                              the same as an MCP server on stdio (Kelpie injects it into Claude and Codex)
 
 mod admission;
+mod agent_limits;
 mod agents;
 mod askpass;
 mod auth;

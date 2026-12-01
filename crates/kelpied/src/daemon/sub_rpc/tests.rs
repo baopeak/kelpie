@@ -1651,7 +1651,8 @@ fn a_role_opens_the_pairs_seat_and_a_tier_gives_its_model_when_none_is_named() {
     let (d, dir) = daemon("sub-pair");
     let (lead, _) = add(&d, 1, "lead", "claude", None);
     lead.spec.lock().project_id = Some("proj".into());
-    let pair = Pair { lead: Seat { agent: "claude".into(), model: Some("opus".into()) }, sidekick: Seat { agent: "codex".into(), model: Some("gpt-mini".into()) } };
+    let seat = |agent: &str, model: &str| Seat { agent: agent.into(), model: Some(model.into()), ..Seat::default() };
+    let pair = Pair { lead: seat("claude", "opus"), sidekick: seat("codex", "gpt-mini") };
     d.priorities.lock().set_project_spend("proj", None, Some(Some(pair))).unwrap();
     let spec = lead.spec.lock().clone();
     let known = ["claude", "codex"];
@@ -1663,17 +1664,98 @@ fn a_role_opens_the_pairs_seat_and_a_tier_gives_its_model_when_none_is_named() {
     // A model named wins; another agent than the seat's takes none of the seat's.
     assert_eq!(plan(json!({"role": "implement", "agent": "codex", "model": "big", "task": "t"})).unwrap().model.as_deref(), Some("big"));
     assert_eq!(plan(json!({"role": "implement", "agent": "claude", "task": "t"})).unwrap().model, None);
-    assert!(plan(json!({"role": "boss", "task": "t"})).err().unwrap().to_string().contains("plan, implement or review"));
+    assert!(plan(json!({"role": "boss", "task": "t"})).err().unwrap().to_string().contains("plan, implement, review or research"));
     // The tier's model, for a background project.
     d.priorities.lock().set_project("proj", Some(Tier::Background), None, None).unwrap();
     d.priorities.lock().file.models.insert(Tier::Background, [("claude".to_string(), "haiku".to_string())].into());
     assert_eq!(plan(json!({"agent": "claude", "task": "t"})).unwrap().model.as_deref(), Some("haiku"));
     assert_eq!(plan(json!({"agent": "codex", "task": "t"})).unwrap().model, None, "none set for codex");
-    // Without a pair, a role needs an agent.
+    // Without a pair the built-in roster answers: codex implements (both are installed here).
     d.priorities.lock().set_project_spend("proj", None, Some(None)).unwrap();
-    assert!(plan(json!({"role": "implement", "task": "t"})).err().unwrap().to_string().contains("no lead/sidekick pair"));
+    let fallback = plan(json!({"role": "implement", "task": "t"})).unwrap();
+    assert_eq!(fallback.agent, "codex");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn a_role_without_an_agent_uses_the_roster_pick() {
+    use crate::resource_policy::{Role, Roster, Seat};
+    let (d, dir) = daemon("sub-roster-pick");
+    let (lead, _) = add(&d, 1, "lead", "claude", None);
+    lead.spec.lock().project_id = Some("proj".into());
+    let spec = lead.spec.lock().clone();
+    let known = ["claude", "codex", "agy"];
+    let plan = |p: Value| d.parse_spawn(&p, &spec, &known, &known);
+    // The project's own roster: agy implements (a seat the builtin does not lead with).
+    let mut roster = Roster::default();
+    roster.plan = vec![Seat { agent: "claude".into(), model: Some("opus".into()), ..Seat::default() }];
+    roster.implement = vec![Seat { agent: "agy".into(), effort: Some("low".into()), ..Seat::default() }, Seat { agent: "codex".into(), ..Seat::default() }];
+    d.priorities.lock().set_project_roster("proj", Some(Some(roster)), None).unwrap();
+    let picked = plan(json!({"role": "implement", "task": "t"})).unwrap();
+    assert_eq!(picked.agent, "agy");
+    assert_eq!(picked.model_args, vec!["--effort".to_string(), "low".into()], "the seat's effort follows the pick");
+    // The first implement seat limited: the pick falls to the next.
+    d.agent_limits.lock().set("agy", None, now_millis());
+    let picked = plan(json!({"role": "implement", "task": "t"})).unwrap();
+    assert_eq!(picked.agent, "codex");
+    // All of them limited: no seat is available, and the reasons say why.
+    d.agent_limits.lock().set("codex", None, now_millis());
+    let err = plan(json!({"role": "implement", "task": "t"})).err().unwrap().to_string();
+    assert!(err.contains("no implement seat is available:"), "{err}");
+    assert!(err.contains("is limited until"), "{err}");
+    // A review prefers another agent than the implement pick's when the list is not the project's own.
+    d.priorities.lock().set_project_roster("proj", Some(None), None).unwrap();
+    let review = plan(json!({"role": "review", "task": "t"})).unwrap();
+    assert_eq!(review.agent, "claude", "implement is limited to codex here, and the builtin review list leads with claude anyway");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn roster_only_refuses_an_agent_off_the_roster_and_research_is_a_role() {
+    use crate::resource_policy::{Roster, Seat};
+    let (d, dir) = daemon("sub-roster-only");
+    let (lead, _) = add(&d, 1, "lead", "claude", None);
+    lead.spec.lock().project_id = Some("proj".into());
+    let spec = lead.spec.lock().clone();
+    let known = ["claude", "codex", "agy", "gemini"];
+    let plan = |p: Value| d.parse_spawn(&p, &spec, &known, &known);
+    let mut roster = Roster::default();
+    roster.implement = vec![Seat { agent: "codex".into(), ..Seat::default() }];
+    d.priorities.lock().set_project_roster("proj", Some(Some(roster)), Some(true)).unwrap();
+    // A named agent on the roster is fine; one off it is refused, only while roster_only holds.
+    assert_eq!(plan(json!({"role": "implement", "agent": "codex", "task": "t"})).unwrap().agent, "codex");
+    let err = plan(json!({"role": "implement", "agent": "gemini", "task": "t"})).err().unwrap().to_string();
+    assert!(err.contains("gemini is not on this project's implement roster"), "{err}");
+    assert!(plan(json!({"agent": "gemini", "task": "t"})).is_ok(), "without a role the roster does not bind");
+    d.priorities.lock().set_project_roster("proj", None, Some(false)).unwrap();
+    assert!(plan(json!({"role": "implement", "agent": "gemini", "task": "t"})).is_ok());
+    // Research is a role of its own.
+    assert_eq!(plan(json!({"role": "research", "task": "t"})).unwrap().role, Some(crate::resource_policy::Role::Research));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn effort_args_are_codexs_and_agys_only() {
+    assert_eq!(subs::effort_args("codex", "high").unwrap(), vec!["-c".to_string(), "model_reasoning_effort=high".to_string()]);
+    assert_eq!(subs::effort_args("agy", "max").unwrap(), vec!["--effort".to_string(), "max".to_string()]);
+    assert!(subs::effort_args("claude", "high").unwrap_err().contains("claude has no effort setting"));
+    assert!(subs::effort_args("codex", "max").is_err());
+    // An explicit effort wins over the seat's.
+    let (d, dir) = daemon("sub-effort");
+    let (lead, _) = add(&d, 1, "lead", "claude", None);
+    lead.spec.lock().project_id = Some("proj".into());
+    let spec = lead.spec.lock().clone();
+    let known = ["codex"];
+    let plan = |p: Value| d.parse_spawn(&p, &spec, &known, &known);
+    let mut roster = crate::resource_policy::Roster::default();
+    roster.implement = vec![crate::resource_policy::Seat { agent: "codex".into(), effort: Some("low".into()), ..Default::default() }];
+    d.priorities.lock().set_project_roster("proj", Some(Some(roster)), None).unwrap();
+    let picked = plan(json!({"role": "implement", "effort": "xhigh", "task": "t"})).unwrap();
+    assert!(picked.model_args.iter().any(|a| a == "model_reasoning_effort=xhigh"), "{:?}", picked.model_args);
+    // A seat's effort on an agent that has none is a save-time error, so spawn never sees one.
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 
 #[test]
 fn a_project_whose_budget_is_spent_opens_no_sub_session() {
