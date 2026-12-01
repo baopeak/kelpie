@@ -2504,13 +2504,15 @@ counts as the user's consent. Rules live in `crates/kelpied/src/subs.rs` (pure, 
     - **Command:** `commandWindows` is the PowerShell form, since Codex runs a hook through PowerShell on Windows.
     - **No `cmd` symbols:** the values hold none of `& | < > ^`, because a Codex that is a batch file is started through `cmd /c`.
     - **Checked with real Codex:** 0.169, `hooks/list`, started through `codex.CMD`.
-  - **Gemini and Devin (`gate_hooks.rs`):** read hooks only from their own files.
+  - **Gemini, Devin and Antigravity (`gate_hooks.rs`):** read hooks only from their own files.
     - **Where:** Gemini's `settings.json` in `$GEMINI_CLI_HOME/.gemini` or `~/.gemini`, `BeforeTool`/`AfterTool` on
       `run_shell_command`, timeout in ms. Devin's `%APPDATA%\devin\config.json` (Windows) or `~/.config/devin/config.json`,
-      `PreToolUse`/`PostToolUse` on `^exec$`.
+      `PreToolUse`/`PostToolUse` on `^exec$`. Antigravity's `~/.gemini/config/hooks.json`, `PreToolUse`/`PostToolUse` on
+      `^run_command$`, timeout in seconds.
     - **Writing:** Kelpie's group is recognised by its command and updated where it is. It is never moved, a group that is all
       Kelpie's is the only thing taken out, and a `.kelpie-backup` copy is kept. A file that is not plain JSON is left alone
-      (logged), and its keys come back sorted.
+      (logged), and its keys come back sorted. Antigravity's file is a map of named entries instead: Kelpie owns exactly the
+      entry `kelpie-gate`, replaced wholesale on each write and taken out whole, and every other entry is the person's.
     - **Who writes:** only the real daemon: not a debug build or a `KELPIE_DATA_DIR` daemon, unless `KELPIE_GATE_HOOK_FILES=1`.
     - **Removal:** the entries go with `KELPIE_COMMAND_GATE=0` and on uninstall (`kelpied gate-hooks off`, from the NSIS hook).
   - **The command line:** every entry runs the installed `kelpied` (`gate_hooks::stable_exe`, the folder a runtime slot's
@@ -2518,10 +2520,23 @@ counts as the user's consent. Rules live in `crates/kelpied/src/subs.rs` (pure, 
     does nothing outside a Kelpie session. On Windows Gemini's entry uses a bare path, or `. "path"` when it has spaces, since Gemini and
     Codex run hooks with PowerShell `-Command`; Devin's path uses forward slashes, bare or single-quoted, because Devin runs
     hooks through Git Bash. Elsewhere the path is single-quoted. A test runs each form in PowerShell, `cmd`, Git Bash and `sh`.
-  - **Only held:** these agents' commands are only held, never changed (`gate.acquire {rewrite: false}`). Codex needs `allow` to
+  - **Only held:** these agents' commands are only held, never changed (`gate.acquire {rewrite: false}`) — except
+    Antigravity, whose `overwrite` changes the call's arguments without approving them (measured against the live CLI), so it
+    is rewritten like Claude: its answer is `{"decision": "allow"}` (required, and never `auto_approve`) with the changed
+    command in `overwrite.CommandLine` and a hold's note in `reason`. Codex needs `allow` to
     change one, and that is a decision Kelpie never makes. Codex also reads the note.
   - **Release:** `gate.release {call?}` (the after-tool hook) frees the command's share. Gemini and Devin name no call, so
-    theirs frees the session's grants.
+    theirs frees the session's grants. Antigravity names it (`toolCall.id`), as Claude does.
+  - **Antigravity's payload** is camelCase (`toolCall {id, name, args {CommandLine}}`, `conversationId`, `transcriptPath`,
+    `modelName`, `hookEventName`); on Windows `cmd` runs the hook (measured: the hook's parent is `cmd.exe`), so its command
+    line is a bare path or a double-quoted one. The pre-tool question carries the conversation id, transcript and model with
+    it, and the daemon records them for the session — the first report wins, because a subagent's hooks
+    (`invoke_subagent`, `/swarm`) fire inside the parent's session with the subagent's own conversation id and must not take
+    its resume target or ledger over (measured: the subagent's `conversationId` names a brain folder of its own). The ledger
+    then reads `brain/<id>/.system_generated/logs/transcript.jsonl`
+    under `~/.gemini/antigravity-cli`: every `PLANNER_RESPONSE` line's tokens, with no price guessed for the subscription-only
+    models. Outside a Kelpie session the hooks still answer `{"decision": "allow"}` / `{}` and exit, because Antigravity
+    requires a decision even from a hook that has nothing to say.
   - **Chat sessions (`Daemon::hold_chat_approval`):** an answer that approves a heavy shell command waits for the gate on a
     thread of its own, then is written.
     - **Where from:** the window's input (`ChatSession::approved_command`) and a phone's `chat_answer`. The phone is answered

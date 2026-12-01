@@ -52,6 +52,7 @@ pub fn usage_agent(kind: &str) -> Option<UsageAgent> {
     match kind {
         "claude" => Some(UsageAgent::Claude),
         "codex" => Some(UsageAgent::Codex),
+        "agy" => Some(UsageAgent::Agy),
         _ => None,
     }
 }
@@ -77,6 +78,15 @@ pub fn find_transcript(agent: UsageAgent, root: &Path, id: &str, cwd: &str, hook
         UsageAgent::Codex => {
             let suffix = format!("-{id}.jsonl");
             kelpie_proto::usage::find_rollout_by_date(root, id, &suffix).or_else(|| kelpie_proto::usage::find_rollout(&root.join("sessions"), &suffix, 0))
+        }
+        UsageAgent::Agy => {
+            // `brain/<id>/.system_generated/logs/transcript.jsonl` under `~/.gemini/antigravity-cli` (the hook's own
+            // `transcriptPath` names transcript_full.jsonl there and is taken first, as Claude's is).
+            let hooked = hook_path
+                .filter(|p| !p.split(['/', '\\']).any(|part| part == ".."))
+                .map(PathBuf::from)
+                .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n == "transcript.jsonl" || n == "transcript_full.jsonl") && p.starts_with(root.join("brain")) && p.is_file());
+            hooked.or_else(|| Some(root.join("brain").join(id).join(".system_generated").join("logs").join("transcript.jsonl")).filter(|p| p.is_file()))
         }
         UsageAgent::Omp => None,
     }
@@ -221,6 +231,7 @@ impl UsageLedger {
             UsageAgent::Claude => "claude",
             UsageAgent::Codex => "codex",
             UsageAgent::Omp => "omp",
+            UsageAgent::Agy => "agy",
         };
         let mut changed = false;
         loop {

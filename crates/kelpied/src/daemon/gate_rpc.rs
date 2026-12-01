@@ -105,6 +105,36 @@ impl Daemon {
         let session = params.get("session_id").and_then(Value::as_str).filter(|s| !s.is_empty()).ok_or_else(|| anyhow!("gate.acquire is for a program in a session"))?.to_string();
         let call = params.get("call").and_then(Value::as_str).filter(|c| !c.is_empty() && c.len() <= 128).unwrap_or_default().to_string();
         let command = params.get("command").and_then(Value::as_str).unwrap_or_default().to_string();
+        // Antigravity's hook is the one regular report its sessions make: the conversation id, the transcript and the
+        // model come with the question, whatever the command and whether the gate is on or off. The first report wins:
+        // a subagent's (invoke_subagent, /swarm) hooks fire inside the parent's session with the subagent's own
+        // conversation id, and it must not take the session's resume target or ledger over (measured 1.5.x: the hook's
+        // `conversationId` is the subagent's own, a brain folder of its own).
+        if let Some(entry) = self.by_id(&session) {
+            let spec_lock = match &entry {
+                Entry::Term(s) => &s.spec,
+                Entry::Chat(c) => &c.spec,
+            };
+            let mut dirty = false;
+            if let Some(conv) = params.get("conversation_id").and_then(Value::as_str).filter(|c| !c.is_empty() && c.len() <= 200 && c.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')) {
+                let mut spec = spec_lock.lock();
+                if spec.agent_session_id.is_none() {
+                    spec.agent_session_id = Some(conv.to_string());
+                    dirty = true;
+                }
+            }
+            if let Some(model) = params.get("model").and_then(Value::as_str).filter(|m| !m.is_empty() && m.len() <= 100) {
+                let mut spec = spec_lock.lock();
+                if spec.model.is_none() {
+                    spec.model = Some(model.to_string());
+                    dirty = true;
+                }
+            }
+            if dirty {
+                self.meta_dirty.store(true, Ordering::Relaxed);
+            }
+            self.usage_hook(&session, params);
+        }
         let run = || Ok(json!({"decision": "run"}));
         if !gate_enabled() || command.is_empty() || call.is_empty() {
             return run();
@@ -348,6 +378,26 @@ mod tests {
         assert_eq!(auto["decision"], "run", "auto mode: never a changed command");
         d.gate_release("s", None);
         assert!(d.gate.lock().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_first_conversation_id_and_model_win_against_a_subagents() {
+        let (d, dir) = daemon();
+        let here = || false;
+        let ids = || {
+            let entry = d.by_id("s").unwrap();
+            let spec = match &entry {
+                Entry::Term(s) => s.spec.lock(),
+                Entry::Chat(c) => c.spec.lock(),
+            };
+            (spec.agent_session_id.clone(), spec.model.clone())
+        };
+        d.gate_acquire(&json!({"session_id": "s", "call": "c1", "command": "git status", "conversation_id": "parent-conv", "model": "gemini-4-hydrogen-low"}), &here).unwrap();
+        assert_eq!(ids(), (Some("parent-conv".to_string()), Some("gemini-4-hydrogen-low".to_string())));
+        // A subagent's hooks report its own conversation id and model: neither takes the session's over.
+        d.gate_acquire(&json!({"session_id": "s", "call": "c2", "command": "git status", "conversation_id": "subagent-conv", "model": "a-subagents-model"}), &here).unwrap();
+        assert_eq!(ids(), (Some("parent-conv".to_string()), Some("gemini-4-hydrogen-low".to_string())));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

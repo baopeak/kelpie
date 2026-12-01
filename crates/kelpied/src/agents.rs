@@ -83,6 +83,7 @@ pub const PRESETS: &[Preset] = &[
     Preset { launch: &["chat", "--tui"], yolo: &["--trust-all-tools"], ..preset("kiro", "Kiro", "kiro-cli") },
     Preset { yolo: &["--allow", "*"], ..preset("continue", "Continue", "cn") },
     Preset { yolo: &["--permission-mode", "bypass"], prompt: PromptMode::Argv, ..preset("devin", "Devin", "devin") },
+    Preset { yolo: &["--dangerously-skip-permissions"], resume_latest: &["-c"], prompt: PromptMode::Flag("-i"), acp: &["acp"], ..preset("agy", "Antigravity", "agy") },
     preset("auggie", "Auggie", "auggie"),
     Preset { yolo: &["--dangerously-skip-permissions"], prompt: PromptMode::Argv, ..preset("codebuddy", "CodeBuddy", "codebuddy") },
     Preset { yolo: &["--agent", "auto-approve"], ..preset("vibe", "Mistral Vibe", "vibe") },

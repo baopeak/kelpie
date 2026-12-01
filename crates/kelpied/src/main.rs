@@ -347,13 +347,15 @@ pub(crate) fn log_filter(mut filter: tracing_subscriber::EnvFilter) -> tracing_s
 
 /// The shell tool each agent's pre-tool hook names, and whether the gate may change its command. Only Claude applies a changed
 /// command without an approval from the hook; the others (Codex needs `allow` with a change, and Gemini and Devin do not say)
-/// are only held, so nothing is ever approved for the person.
+/// are only held, so nothing is ever approved for the person. Antigravity's `overwrite` changes the arguments without an
+/// approval (measured against the live CLI), so it is rewritten like Claude.
 fn gate_cli(cli: &str) -> Option<(&'static [&'static str], bool)> {
     match cli {
         "claude" => Some((&["Bash"], true)),
         "codex" => Some((&["Bash"], false)),
         "gemini" => Some((&["run_shell_command"], false)),
         "devin" => Some((&["exec"], false)),
+        "agy" => Some((&["run_command"], true)),
         _ => None,
     }
 }
@@ -364,6 +366,12 @@ fn gate_cli(cli: &str) -> Option<(&'static [&'static str], bool)> {
 /// `updatedInput`) keeps every other field the agent sent. Any failure here prints nothing, and the command runs as written.
 fn gate_hook(session_id: &str, cli: &str) {
     use std::io::Read;
+    if cli == "agy" {
+        // Antigravity requires a `decision` on stdout, whatever happens here: allow, never an approval, so the person's
+        // permission rules and prompts apply as always.
+        println!("{}", gate_hook_agy(session_id));
+        return;
+    }
     let Some((tools, rewrites)) = gate_cli(cli) else { return };
     let mut buf = String::new();
     let _ = std::io::stdin().take(1 << 20).read_to_string(&mut buf);
@@ -399,6 +407,53 @@ fn gate_hook(session_id: &str, cli: &str) {
     }
 }
 
+/// Antigravity's pre-tool hook (`kelpied hook agy-gate`): the same question to the command gate as Claude's, with the
+/// payload camelCase (`toolCall.args.CommandLine`) and the answer Antigravity reads: `decision` (required, always `allow`
+/// here — never an approval), the changed command in `overwrite.CommandLine` and a hold's note in `reason`. The call is
+/// named (`toolCall.id`), so its end frees exactly it. The conversation id, transcript and model go with the question:
+/// the gate is the one regular report an Antigravity session makes.
+fn gate_hook_agy(session_id: &str) -> serde_json::Value {
+    use std::io::Read;
+    let allow = serde_json::json!({"decision": "allow"});
+    let mut buf = String::new();
+    let _ = std::io::stdin().take(1 << 20).read_to_string(&mut buf);
+    let payload = serde_json::from_str::<serde_json::Value>(&buf).unwrap_or_default();
+    let command = payload.pointer("/toolCall/args/CommandLine").and_then(|v| v.as_str()).unwrap_or("");
+    if payload.pointer("/toolCall/name").and_then(|v| v.as_str()) != Some("run_command") {
+        return allow;
+    }
+    let call = payload.pointer("/toolCall/id").and_then(|v| v.as_str()).filter(|c| !c.is_empty()).map(str::to_string).unwrap_or_else(|| format!("agy-{}", std::process::id()));
+    let params = serde_json::json!({
+        "session_id": session_id, "call": call, "command": command, "rewrite": true,
+        "conversation_id": payload.get("conversationId"), "transcript_path": payload.get("transcriptPath"), "model": payload.get("modelName"),
+    });
+    let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else { return allow };
+    let answer = rt.block_on(async {
+        let ask = async {
+            let mut c = client::Client::connect().await?;
+            c.call("gate.acquire", params).await
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(110), ask).await.ok().and_then(Result::ok)
+    });
+    let Some(answer) = answer else { return allow };
+    agy_gate_output(&answer)
+}
+
+/// What Antigravity is told for the gate's answer `answer`: always `allow` (never an approval), the changed command in
+/// `overwrite.CommandLine` and a hold's note in `reason`.
+fn agy_gate_output(answer: &serde_json::Value) -> serde_json::Value {
+    let mut out = serde_json::json!({"decision": "allow"});
+    if answer.get("decision").and_then(|d| d.as_str()) == Some("rewrite") {
+        if let Some(cmd) = answer.get("command").and_then(|c| c.as_str()) {
+            out["overwrite"] = serde_json::json!({"CommandLine": cmd});
+        }
+    }
+    if let Some(note) = answer.get("note").and_then(|n| n.as_str()) {
+        out["reason"] = serde_json::json!(note);
+    }
+    out
+}
+
 /// An agent's after-tool hook for its shell tool (`kelpied hook <cli>-gate-end`): what its command took is free again.
 fn gate_end_hook(session_id: &str, cli: &str) {
     use std::io::Read;
@@ -409,10 +464,16 @@ fn gate_end_hook(session_id: &str, cli: &str) {
     let _ = std::io::stdin().take(1 << 20).read_to_string(&mut buf);
     let payload = serde_json::from_str::<serde_json::Value>(&buf).unwrap_or_default();
     let mut params = serde_json::json!({ "session_id": session_id });
-    if let Some(call) = payload.get("tool_use_id").and_then(|v| v.as_str()) {
+    let call_key = if cli == "agy" { serde_json::json!(payload.pointer("/toolCall/id").and_then(|v| v.as_str())) } else { serde_json::json!(payload.get("tool_use_id").and_then(|v| v.as_str())) };
+    if let Some(call) = call_key.as_str() {
         params["call"] = serde_json::json!(call);
     }
-    let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else { return };
+    let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
+        if cli == "agy" {
+            println!("{{}}");
+        }
+        return;
+    };
     rt.block_on(async {
         let send = async {
             let mut c = client::Client::connect().await?;
@@ -420,6 +481,9 @@ fn gate_end_hook(session_id: &str, cli: &str) {
         };
         let _ = tokio::time::timeout(std::time::Duration::from_secs(2), send).await;
     });
+    if cli == "agy" {
+        println!("{{}}");
+    }
 }
 
 /// What Claude is told for the gate's answer `a` to the tool call `payload` (none: nothing to say).
@@ -444,7 +508,15 @@ fn gate_hook_output(payload: &serde_json::Value, a: &serde_json::Value) -> Optio
 /// SessionStart stdout into the model context) and never fail the agent.
 fn hook(args: &[String]) {
     let agent = args.first().cloned().unwrap_or_default();
-    let Ok(session_id) = std::env::var("KELPIE_SESSION_ID") else { return };
+    let Ok(session_id) = std::env::var("KELPIE_SESSION_ID") else {
+        // Antigravity reads a required `decision` even from a hook that has nothing to say (a run outside Kelpie).
+        if agent == "agy-gate" {
+            println!("{}", serde_json::json!({"decision": "allow"}));
+        } else if agent == "agy-gate-end" {
+            println!("{{}}");
+        }
+        return;
+    };
     // The command gate's own hooks: `claude-gate`, `codex-gate`, `gemini-gate`, `devin-gate`, and their `-gate-end`.
     if let Some(cli) = agent.strip_suffix("-gate-end") {
         return gate_end_hook(&session_id, cli);
@@ -497,6 +569,16 @@ mod tests {
         assert!(out.get("permissionDecision").is_none(), "the person's permission flow applies as always");
         let waited = super::gate_hook_output(&payload, &serde_json::json!({"decision": "run", "note": "held 12 s"})).unwrap();
         assert_eq!(waited["hookSpecificOutput"], serde_json::json!({"hookEventName": "PreToolUse", "additionalContext": "held 12 s"}));
+    }
+
+    /// Antigravity's answer is always an `allow`: the rewrite changes arguments, it never approves.
+    #[test]
+    fn the_agy_gate_answer_never_approves() {
+        use serde_json::json;
+        assert_eq!(super::agy_gate_output(&json!({"decision": "run"})), json!({"decision": "allow"}));
+        let rewrite = super::agy_gate_output(&json!({"decision": "rewrite", "command": "cargo build -j 2", "note": "held 12 s"}));
+        assert_eq!(rewrite, json!({"decision": "allow", "overwrite": {"CommandLine": "cargo build -j 2"}, "reason": "held 12 s"}));
+        assert_eq!(super::agy_gate_output(&json!({"decision": "run", "note": "held 3 s"})), json!({"decision": "allow", "reason": "held 3 s"}));
     }
 
     use super::{inherits_editor_host, wait_for_exit};

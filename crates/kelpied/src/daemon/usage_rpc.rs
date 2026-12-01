@@ -9,6 +9,10 @@ use crate::usage_ledger::{cache_ttl_ms, find_transcript, usage_agent, Standing};
 /// The config home of `agent` for a session with `env`: its own `CLAUDE_CONFIG_DIR` / `CODEX_HOME`, else the daemon's,
 /// else the default under the home folder.
 fn agent_home(agent: &str, env: &std::collections::BTreeMap<String, String>) -> Option<PathBuf> {
+    // Antigravity keeps no config of its own under GEMINI_CLI_HOME: the transcripts are always in the home folder's.
+    if agent == "agy" {
+        return dirs::home_dir().map(|h| h.join(".gemini").join("antigravity-cli"));
+    }
     let (var, folder) = match agent {
         "claude" => ("CLAUDE_CONFIG_DIR", ".claude"),
         "codex" => ("CODEX_HOME", ".codex"),
