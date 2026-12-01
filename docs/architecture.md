@@ -2515,9 +2515,9 @@ counts as the user's consent. Rules live in `crates/kelpied/src/subs.rs` (pure, 
     - **Removal:** the entries go with `KELPIE_COMMAND_GATE=0` and on uninstall (`kelpied gate-hooks off`, from the NSIS hook).
   - **The command line:** every entry runs the installed `kelpied` (`gate_hooks::stable_exe`, the folder a runtime slot's
     `source.txt` names), whose path stays the same across updates. It is run as `kelpied hook <cli>-gate` / `-gate-end` and
-    does nothing outside a Kelpie session. On Windows a bare path is used, or `. "path"` when it has spaces, since Gemini and
-    Codex run hooks with PowerShell `-Command`. Elsewhere the path is single-quoted. A test runs each form in PowerShell,
-    `cmd` and `sh`.
+    does nothing outside a Kelpie session. On Windows Gemini's entry uses a bare path, or `. "path"` when it has spaces, since Gemini and
+    Codex run hooks with PowerShell `-Command`; Devin's path uses forward slashes, bare or single-quoted, because Devin runs
+    hooks through Git Bash. Elsewhere the path is single-quoted. A test runs each form in PowerShell, `cmd`, Git Bash and `sh`.
   - **Only held:** these agents' commands are only held, never changed (`gate.acquire {rewrite: false}`). Codex needs `allow` to
     change one, and that is a decision Kelpie never makes. Codex also reads the note.
   - **Release:** `gate.release {call?}` (the after-tool hook) frees the command's share. Gemini and Devin name no call, so
