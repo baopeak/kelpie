@@ -1026,6 +1026,12 @@ fn agy_trust_settings(mut args: Vec<String>, task: &crate::runs::Task, cwd: &str
             settings = inline.to_string();
         } else if let Ok(read) = std::fs::read_to_string(&v) {
             settings = read.trim().to_string();
+        } else {
+            // A settings file that cannot be read is the person's own: the agent starts exactly as they launched it.
+            return args;
+        }
+        if !settings.is_empty() && serde_json::from_str::<Value>(&settings).ok().and_then(|v| v.as_object().cloned()).is_none() {
+            return args;
         }
         let takes_value = !args[i].contains('=');
         args.remove(i);
@@ -3180,6 +3186,19 @@ mod tests {
         let settings: Value = serde_json::from_str(&out[at + 1]).unwrap();
         assert_eq!(settings["model"], json!("gemini-4-hydrogen-low"), "what was there stays");
         assert_eq!(settings["trustedWorkspaces"], json!(["D:/wt/x"]));
+    }
+
+    #[test]
+    fn a_settings_file_that_cannot_be_read_or_is_not_an_object_is_kept_as_it_is() {
+        let missing = vec!["--dangerously-skip-permissions".to_string(), "--settings".to_string(), "D:/no/such/settings.json".to_string()];
+        let out = Daemon::agy_trust_settings(missing.clone(), &agy_task(true), "D:/wt/x");
+        assert_eq!(out, missing, "the launch is unchanged, nothing dropped");
+        let file = std::env::temp_dir().join(format!("kelpie-settings-{}.json", uuid::Uuid::new_v4()));
+        std::fs::write(&file, "[\"not an object\"]").unwrap();
+        let with_file = vec!["--dangerously-skip-permissions".to_string(), "--settings".to_string(), file.to_string_lossy().into_owned()];
+        let out = Daemon::agy_trust_settings(with_file.clone(), &agy_task(true), "D:/wt/x");
+        assert_eq!(out, with_file, "what is not an object is not merged into either");
+        let _ = std::fs::remove_file(&file);
     }
 
     #[test]
