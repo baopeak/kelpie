@@ -280,8 +280,8 @@ an agent can neither raise itself nor lower another.
 
 The limit on running agents is worked out from the computer's memory (about 17 on 8 GB), and can be set lower.
 
-**Heavy commands an agent runs** on this computer pass a gate before they start: Claude Code's, Codex's, Gemini's and
-Devin's, and those you approve in a chat session. Examples
+**Heavy commands an agent runs** on this computer pass a gate before they start: Claude Code's, Codex's, Gemini's,
+Devin's and Antigravity's, and those you approve in a chat session. Examples
 are a Rust or web build, a test suite, a package install, a Docker build, video or image rendering.
 - When the computer has room, the command runs as written.
 - When it does not, Kelpie gives the command fewer parallel jobs (`cargo build` becomes `cargo build -j 2`).
@@ -289,10 +289,12 @@ are a Rust or web build, a test suite, a package install, a Docker build, video 
   - Kelpie does not change commands in Claude's auto or dontAsk mode, nor a command it cannot change for sure.
   - The share of CPU and memory follows the ranking: a boosted session's build gets more than a background one's.
 - If even one job does not fit, the command waits up to 90 seconds, then runs anyway (with one job where it can).
-- Only Claude Code's commands are given fewer jobs; the other agents' commands, and an approval in a chat, can only wait.
+- Only Claude Code's and Antigravity's commands are given fewer jobs (Antigravity's hook changes a command without
+  approving it); the other agents' commands, and an approval in a chat, can only wait.
 - Codex is given Kelpie's hook for each session it starts, and your Codex files are not changed. Codex runs it once you
   trust it in its `/hooks` view, and you do that once.
-- For Gemini and Devin, Kelpie adds its hook to the agent's own settings file, next to yours. It keeps a copy of the file as
+- For Gemini, Devin and Antigravity, Kelpie adds its hook to the agent's own settings file, next to yours (Antigravity's
+  `~/.gemini/config/hooks.json` gets exactly one named entry, `kelpie-gate`). It keeps a copy of the file as
   it was, and the hook does nothing outside Kelpie. Uninstalling Kelpie takes the hook out again.
 - Two heavy disk writers, or two GPU jobs, take turns.
 - The agent is told what changed and why. Kelpie never approves a command for you: your permission prompts and rules
@@ -585,9 +587,9 @@ or fails (see Activity and notifications).
 
 ### Agents
 
-Besides Claude Code, Codex and OMP, Kelpie knows 20 more agent CLIs (Gemini, Cursor CLI,
+Besides Claude Code, Codex and OMP, Kelpie knows 21 more agent CLIs (Gemini, Cursor CLI,
 OpenCode, GitHub Copilot, Grok, Qwen Code, Droid, Aider, Amp, Goose, Kimi, Crush, Cline, Kiro,
-Continue, Devin, Auggie, CodeBuddy, Mistral Vibe, Pi). Installed ones appear in the launchers;
+Continue, Devin, Antigravity, Auggie, CodeBuddy, Mistral Vibe, Pi). Installed ones appear in the launchers;
 Settings → Agents shows them all, hides ones you do not want and edits their arguments and
 environment. **Permissions: Yolo** starts agents with their skip-permission flags (agents
 with their own permission mode set keep it). The new-session dialog takes an optional **first

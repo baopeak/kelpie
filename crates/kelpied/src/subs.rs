@@ -180,7 +180,7 @@ pub fn model_args(kind: &str, model: &str) -> Result<Vec<String>, String> {
         return Err("the model must be a plain model name".into());
     }
     match kind {
-        "claude" | "codex" | "gemini" | "cursor" | "copilot" | "opencode" | "omp" | "qwen" | "aider" => Ok(vec!["--model".into(), model.into()]),
+        "claude" | "codex" | "gemini" | "cursor" | "copilot" | "opencode" | "omp" | "qwen" | "aider" | "agy" => Ok(vec!["--model".into(), model.into()]),
         other => Err(format!("Kelpie does not know how to choose a model for {other}; leave `model` out")),
     }
 }

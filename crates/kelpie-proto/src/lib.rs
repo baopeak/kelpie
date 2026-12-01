@@ -146,7 +146,11 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// `projects.<id>.budget {day_usd?, day_tokens?, window_usd?, window_tokens?}|null`, `projects.<id>.pair {lead, sidekick}|null` and `models
 /// {tier: {agent: model|null}}`; `sub.spawn {role?: plan|implement|review}` may leave `agent` out for the pair's seat, `sub.pair` names the
 /// caller's project's pair, `sub.message {now?}` answers `held`, and a run task may have `reviews`. The user's only, but `sub.*`.
-pub const API_LEVEL: u32 = 54;
+/// 55: Antigravity (`agy`) is a first-class agent: an `agy` preset in `agent.presets`, the command gate's hooks in
+/// `~/.gemini/config/hooks.json` (the named entry `kelpie-gate`), and `gate.acquire` may carry the conversation's
+/// `conversation_id`, `transcript_path` and `model`, which the daemon records for the session. An older daemon has no
+/// `agy` preset and records nothing from the gate.
+pub const API_LEVEL: u32 = 55;
 /// Raised by a release that fixes a security problem in the daemon. Updates keep the previous
 /// daemon running with its sessions; an app whose level is higher keeps asking the user to switch
 /// (it never stops sessions by itself). Daemons that predate it report none: level 1.

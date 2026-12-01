@@ -22,6 +22,7 @@ export interface AgentPreset {
  *  daemon: an updated app may run against an older daemon. */
 export const ACP_ARGS: Record<string, string[]> = {
   omp: ["acp"],
+  agy: ["acp"],
   gemini: ["--acp"],
   opencode: ["acp"],
   copilot: ["--acp"],
@@ -63,6 +64,7 @@ const BUILTIN: Record<string, { glyph: string; color: string; label: string }> =
   omp: { glyph: "π", color: "#c592ff", label: "OMP" },
   custom: { glyph: "$", color: "#8bd58b", label: msg("Command") },
   gemini: { glyph: "✦", color: "#8ab4f8", label: "Gemini" },
+  agy: { glyph: "◈", color: "#fbbc04", label: "Antigravity" },
   cursor: { glyph: "▲", color: "#d0d4dc", label: "Cursor CLI" },
   opencode: { glyph: "◇", color: "#f2c96d", label: "OpenCode" },
   copilot: { glyph: "◉", color: "#a8b3ff", label: "GitHub Copilot" },

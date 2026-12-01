@@ -20,6 +20,7 @@ pub enum UsageAgent {
     Claude,
     Codex,
     Omp,
+    Agy,
 }
 
 /// RFC 3339 / ISO-8601 UTC timestamp → ms (enough of the format the transcripts use).
@@ -334,17 +335,48 @@ fn codex_turn_model(line: &str) -> Option<String> {
     l.payload?.model
 }
 
+// ---------- Antigravity ----------
+
+#[derive(Deserialize)]
+struct AgyLine {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    created_at: Option<String>,
+    model: Option<String>,
+    input_tokens: Option<u64>,
+    cache_read_tokens: Option<u64>,
+    output_tokens: Option<u64>,
+}
+
+/// Antigravity's `brain/<id>/.system_generated/logs/transcript.jsonl`: every model invocation is a
+/// `PLANNER_RESPONSE` with the tokens it used, not cumulative.
+fn parse_agy(line: &str) -> Result<Option<Sample>, serde_json::Error> {
+    let l: AgyLine = serde_json::from_str(line)?;
+    if l.kind.as_deref() != Some("PLANNER_RESPONSE") {
+        return Ok(None);
+    }
+    let (input, read, output) = (l.input_tokens.unwrap_or(0), l.cache_read_tokens.unwrap_or(0), l.output_tokens.unwrap_or(0));
+    if input + read + output == 0 {
+        return Ok(None);
+    }
+    let tokens_in = input + read;
+    // No price is known for the subscription-only Hydrogen models: the tokens count, the cost does not.
+    let context = Some((tokens_in + output, None));
+    Ok(Some(Sample { id: None, ts_ms: l.created_at.as_deref().and_then(parse_iso_ms), model: l.model, tokens_in, tokens_out: output, cumulative: false, cost: None, out_rate: None, context }))
+}
+
 /// `Ok(None)`: not a usage record. `Err`: it looks like one but does not parse.
 pub fn sample(agent: UsageAgent, line: &str) -> Result<Option<Sample>, serde_json::Error> {
     match agent {
         UsageAgent::Claude if line.contains("\"usage\"") && line.contains("\"assistant\"") => parse_claude(line),
         UsageAgent::Omp if line.contains("\"usage\"") && line.contains("\"assistant\"") => parse_omp(line),
         UsageAgent::Codex if line.contains("\"token_count\"") => parse_codex(line),
+        UsageAgent::Agy if line.contains("\"PLANNER_RESPONSE\"") => parse_agy(line),
         _ => Ok(None),
     }
 }
 
-static PARSE_FAILURES: [AtomicU32; 3] = [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)];
+static PARSE_FAILURES: [AtomicU32; 4] = [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)];
 
 /// Counts a usage-looking line that did not parse; logs the first and every hundredth.
 fn note_parse_failure(agent: UsageAgent) {
@@ -352,6 +384,7 @@ fn note_parse_failure(agent: UsageAgent) {
         UsageAgent::Claude => 0,
         UsageAgent::Codex => 1,
         UsageAgent::Omp => 2,
+        UsageAgent::Agy => 3,
     };
     let n = PARSE_FAILURES[i].fetch_add(1, Ordering::Relaxed) + 1;
     if n == 1 || n.is_multiple_of(100) {
@@ -745,6 +778,27 @@ mod tests {
         assert_eq!(u.cwd.as_deref(), Some("C:\\w"));
         let last = last_in(UsageAgent::Omp, lines(&[OMP_HEADER, OMP_A]).as_bytes()).unwrap();
         assert_eq!((last.context_used, last.context_window), (28004, None));
+    }
+
+    // Redacted from a real Antigravity CLI transcript: no prompt text, no paths.
+    const AGY_USER: &str = r#"{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-01T12:25:31Z","content":"<USER_REQUEST>
+redacted
+</USER_REQUEST>"}"#;
+    const AGY_PLAN_1: &str = r#"{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-01T12:25:31Z","model":"gemini-4-hydrogen-low","input_tokens":15487,"cache_read_tokens":0,"output_tokens":67,"tool_calls":[{"name":"run_command","args":{"CommandLine":"echo hi"}}]}"#;
+    const AGY_TOOL: &str = r#"{"step_index":2,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-12-01T12:25:34Z","content":"Command exited with code 0."}"#;
+    const AGY_PLAN_2: &str = r#"{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-01T12:25:41Z","model":"gemini-4-hydrogen-low","input_tokens":2243,"cache_read_tokens":13438,"output_tokens":103,"content":"done"}"#;
+
+    #[test]
+    fn agy_planner_responses_count_tokens_without_a_price() {
+        let u = feed_all(UsageAgent::Agy, &[AGY_USER, AGY_PLAN_1, AGY_TOOL, AGY_PLAN_2]);
+        let t = u.totals();
+        assert_eq!((t.tokens_in, t.tokens_out), (15487 + 2243 + 13438, 67 + 103));
+        assert_eq!(t.cost, 0.0, "no price is guessed for the subscription-only models");
+        assert_eq!(t.unpriced, 15487 + 2243 + 13438 + 170);
+        assert_eq!(u.last_model.as_deref(), Some("gemini-4-hydrogen-low"));
+        let last = last_in(UsageAgent::Agy, lines(&[AGY_USER, AGY_PLAN_1, AGY_TOOL, AGY_PLAN_2]).as_bytes()).unwrap();
+        assert_eq!((last.context_used, last.context_window), (2243 + 13438 + 103, None));
+        assert_eq!(last.model.as_deref(), Some("gemini-4-hydrogen-low"));
     }
 
     #[test]
