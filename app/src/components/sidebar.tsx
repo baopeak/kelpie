@@ -531,9 +531,9 @@ function ProjectRow(props: { project: Project }) {
         onContextMenu={(e) => openContextMenu(e, projectMenu(props.project))}
         title={rowTitle()}
         data-project={props.project.id}
-        draggable={renaming() !== `p:${props.project.id}`}
+        draggable={renaming() !== `p:${props.project.id}` && store.state.settings.projectSort !== "recent"}
         onDragStart={(e) => {
-          if (!e.dataTransfer) return;
+          if (!e.dataTransfer || store.state.settings.projectSort === "recent") return;
           e.dataTransfer.setData("text/plain", props.project.id);
           e.dataTransfer.effectAllowed = "move";
           setDragProject(props.project.id);
