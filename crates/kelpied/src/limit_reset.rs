@@ -30,6 +30,14 @@ fn month(name: &str) -> Option<u32> {
     (lower.len() == 3 || full == lower || (lower == "sept")).then_some(i as u32 + 1)
 }
 
+/// A wall-clock time as "15:40" in local time, for skip reasons ("limited until 15:40").
+pub fn clock_hhmm(ms: u64) -> String {
+    match Local.timestamp_millis_opt(ms as i64).single() {
+        Some(t) => t.format("%H:%M").to_string(),
+        None => "??:??".into(),
+    }
+}
+
 /// The reset time `text` names, as wall-clock ms, read in local time.
 pub fn reset_at_ms(text: &str) -> Option<u64> {
     reset_at(text, Local::now()).map(|t| t.timestamp_millis()).and_then(|ms| u64::try_from(ms).ok())

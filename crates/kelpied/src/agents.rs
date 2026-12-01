@@ -171,6 +171,36 @@ pub fn installed_presets() -> Vec<&'static str> {
     }
 }
 
+static INSTALLED_CACHE: std::sync::Mutex<Option<(std::time::Instant, Vec<&'static str>)>> = std::sync::Mutex::new(None);
+const INSTALLED_TTL: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The installed list, cached for a minute: the scan probes every preset on the PATH (a login shell on unix), far
+/// too expensive for a per-second tick. A caller that needs the truth this second uses `installed_presets`.
+pub fn installed_presets_cached() -> Vec<&'static str> {
+    let mut cache = INSTALLED_CACHE.lock().unwrap();
+    if let Some((at, found)) = &*cache {
+        if at.elapsed() < INSTALLED_TTL {
+            return found.clone();
+        }
+    }
+    #[cfg(test)]
+    INSTALLED_SCANS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let found = installed_presets();
+    *cache = Some((std::time::Instant::now(), found.clone()));
+    found
+}
+
+/// Empties or backdates the cache (tests of the refresh).
+#[cfg(test)]
+pub fn installed_cache_plant(at: Option<std::time::Instant>) {
+    let mut cache = INSTALLED_CACHE.lock().unwrap();
+    *cache = at.map(|when| (when, installed_presets()));
+}
+
+/// How many real scans the cache has run (the board's idle tick must never reach one).
+#[cfg(test)]
+pub static INSTALLED_SCANS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// Default interactive shell for plain terminal sessions.
 #[cfg(windows)]
 pub fn default_shell() -> Vec<String> {
@@ -853,6 +883,25 @@ pub fn which(program: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_installed_cache_serves_a_minute_and_refreshes_after() {
+        use std::sync::atomic::Ordering;
+        installed_cache_plant(None);
+        let before = INSTALLED_SCANS.load(Ordering::SeqCst);
+        let first = installed_presets_cached();
+        let after_cold = INSTALLED_SCANS.load(Ordering::SeqCst);
+        assert_eq!(after_cold, before + 1, "a cold cache scans once");
+        let warm = INSTALLED_SCANS.load(Ordering::SeqCst);
+        let second = installed_presets_cached();
+        assert_eq!(INSTALLED_SCANS.load(Ordering::SeqCst), warm, "a warm cache never scans again");
+        assert_eq!(first, second);
+        // Aged past the minute: the next read scans again.
+        installed_cache_plant(Some(std::time::Instant::now() - INSTALLED_TTL - std::time::Duration::from_secs(1)));
+        let stale = INSTALLED_SCANS.load(Ordering::SeqCst);
+        let _ = installed_presets_cached();
+        assert_eq!(INSTALLED_SCANS.load(Ordering::SeqCst), stale + 1, "a stale cache refreshes");
+    }
 
     #[cfg(unix)]
     #[test]

@@ -32,7 +32,7 @@ export const screenPermissions = () => invoke<MacPermissions | null>("screen_per
 export const screenOpenPermission = (what: MacPermissionId) => invoke<void>("screen_open_permission", { what });
 
 export const policyGet = () => daemon<unknown>("daemon.policy");
-export const subPolicySet = (patch: { sub_sessions?: "off" | "ask" | "allow"; sub_max?: number }) => daemon<unknown>("daemon.set_policy", patch);
+export const subPolicySet = (patch: { sub_sessions?: "off" | "ask" | "allow"; sub_max?: number; sub_heartbeat?: number; board_parallel?: number }) => daemon<unknown>("daemon.set_policy", patch);
 export const browserPolicySet = (patch: { browser_agents?: "off" | "read" | "act"; browser_eval?: boolean; browser_sites?: string[] }) => daemon<unknown>("daemon.set_policy", patch);
 /** The window-tools part of the policy: `window_agents` off|on, `window_visible` (agents may use the person's own desktop). */
 export const windowPolicySet = (patch: { window_agents?: "off" | "on"; window_visible?: boolean }) => daemon<unknown>("daemon.set_policy", patch);

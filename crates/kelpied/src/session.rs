@@ -84,6 +84,10 @@ pub struct SessionSpec {
     /// session takes its place. Transient (cleared when the daemon starts); while it holds, the stop is not reported as an exit.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub switching: bool,
+    /// The dispatch this session works under (a run task's attempt, a sub-session's spawn): `KELPIE_DISPATCH_ID` of its
+    /// environment, and what its reports are matched by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dispatch_id: Option<String>,
 }
 
 fn is_zero(n: &u8) -> bool {
@@ -464,7 +468,7 @@ pub const ACTIVITY_REBROADCAST_MS: u64 = 30_000;
 /// Variables Kelpie sets for the session itself: a session's own `env` cannot replace them (a stray entry would silently break
 /// the sub-session tools or point them at another session).
 pub fn is_injected_env(key: &str) -> bool {
-    matches!(key, "KELPIE_SESSION_ID" | "KELPIE_SESSION_TOKEN" | "KELPIE_SESSION_ENDPOINT" | "KELPIE_CLI")
+    matches!(key, "KELPIE_SESSION_ID" | "KELPIE_SESSION_TOKEN" | "KELPIE_SESSION_ENDPOINT" | "KELPIE_CLI" | "KELPIE_DISPATCH_ID")
 }
 
 pub fn now_millis() -> u64 {
@@ -540,6 +544,9 @@ impl Session {
         cmd.env("KELPIE_SESSION_ID", &spec.id);
         cmd.env(kelpie_proto::SESSION_TOKEN_ENV, crate::auth::session_token(&spec.id));
         cmd.env(kelpie_proto::SESSION_ENDPOINT_ENV, kelpie_proto::endpoint_key(&kelpie_proto::endpoint()));
+        if let Some(dispatch) = &spec.dispatch_id {
+            cmd.env("KELPIE_DISPATCH_ID", dispatch);
+        }
         for (k, v) in &launch.env {
             cmd.env(k, v);
         }
@@ -2303,4 +2310,12 @@ mod tests {
         assert_eq!(rx.next_within(50), Some(b"y".to_vec()));
         assert_eq!(rx.next_within(600), None, "the delayed Enter found another prompt and stayed away");
     }
+
+    #[test]
+    fn the_dispatch_id_env_is_kelpies_own() {
+        assert!(is_injected_env("KELPIE_DISPATCH_ID"));
+        assert!(is_injected_env("KELPIE_SESSION_ID"));
+        assert!(!is_injected_env("PATH"));
+    }
+
 }

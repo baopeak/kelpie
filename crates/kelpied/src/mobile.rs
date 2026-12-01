@@ -1521,6 +1521,17 @@ impl Mobile {
         self.projects.lock().get(id).cloned()
     }
 
+    /// The launch catalogue's project `key` names, as (id, name, path): by id for anyone, by name or folder path too
+    /// (the task board's filing). None until the app has sent the catalogue since this daemon started.
+    pub fn find_project(&self, key: &str) -> Option<(String, String, String)> {
+        let launch = self.launch.lock();
+        let cat = launch.as_ref().ok()?;
+        cat.projects
+            .iter()
+            .find(|p| p.id == key || p.name == key || p.path == key)
+            .map(|p| (p.id.clone(), p.name.clone(), p.path.clone()))
+    }
+
     /// The phone web app's address while phone access is on: the Tailscale origin when there is one, which opens away from home too.
     pub fn running_url(&self) -> Option<String> {
         let running = self.running.lock();
@@ -1535,6 +1546,15 @@ impl Mobile {
     pub fn set_projects(&self, params: &Value) {
         let map = params.get("projects").and_then(Value::as_object).map(|m| m.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect()).unwrap_or_default();
         *self.projects.lock() = map;
+    }
+
+    /// The launch catalogue's entry for an agent `kind`: its arguments and environment as the person starts it from
+    /// the window. None while no catalogue was sent since this daemon started (or the last was refused), or the kind
+    /// is not in it — the board's dispatches then wait for the window to open once.
+    pub fn catalogue_agent(&self, kind: &str) -> Option<(Vec<String>, std::collections::BTreeMap<String, String>)> {
+        let launch = self.launch.lock();
+        let cat = launch.as_ref().ok()?;
+        cat.agents.iter().find(|a| a.kind == kind).map(|a| (a.args.clone(), a.env.clone()))
     }
 
     /// `mobile.set_launch`: the whole launch catalogue in place of the last (`launch`). Kept in memory only, and never logged: profile
@@ -2661,7 +2681,7 @@ impl Conn {
         let window = match Verb::parse(name) {
             Some(v @ (Verb::Input | Verb::Key)) if v.needs() <= granted => Some(INPUT_DEDUPE),
             // A merge keeps its own turn and reply (`Conn::pr_verb`): it is answered after this returns.
-            Some(v @ (Verb::Answer | Verb::ChatAnswer | Verb::NewSession)) if v.needs() <= granted => Some(ANSWER_DEDUPE),
+            Some(v @ (Verb::Answer | Verb::ChatAnswer | Verb::NewSession | Verb::TaskAdd | Verb::TaskApprove)) if v.needs() <= granted => Some(ANSWER_DEDUPE),
             _ => None,
         };
         let cid = window.and(req.get("cid").and_then(Value::as_str).filter(|c| !c.is_empty() && c.len() <= 64));
@@ -3167,6 +3187,43 @@ impl Conn {
                 return options.map(Some).map_err(|(code, message)| refuse(code, message));
             }
             Verb::NewSession => return self.new_session(req).await.map(Some),
+            Verb::Tasks => {
+                // What the phone's list needs of each task, and nothing else: never the folder or the spec.
+                let tasks = self.daemon.task_rpc("task.list", &json!({})).map_err(|e| refuse("board", format!("{e:#}")))?;
+                let rows: Vec<Value> = tasks
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|t| {
+                        json!({
+                            "id": t["id"], "project_id": t["project_id"], "project_name": t["project_name"],
+                            "title": t["title"], "status": t["status"], "priority": t["priority"],
+                            "note": t["note"], "dispatches": t["dispatches"].as_array().map_or(0, Vec::len),
+                            "summary": t["result"]["summary"], "branch": t["result"]["branch"],
+                        })
+                    })
+                    .collect();
+                return Ok(Some(json!({"type": "tasks", "tasks": rows})));
+            }
+            Verb::TaskAdd => {
+                req["cid"].as_str().filter(|c| !c.is_empty() && c.len() <= 64).ok_or_else(|| refuse("bad_request", "missing cid"))?;
+                let project = req["project"].as_str().filter(|p| !p.is_empty() && p.len() <= 256).ok_or_else(|| refuse("bad_request", "missing project"))?;
+                let title = req["title"].as_str().filter(|t| !t.trim().is_empty() && t.len() <= 200).ok_or_else(|| refuse("bad_request", "missing title"))?;
+                let spec = req["spec"].as_str().filter(|s| !s.trim().is_empty() && s.len() <= 8000).ok_or_else(|| refuse("bad_request", "missing spec"))?;
+                // A phone's task is the person's own: ready at once, as filing it in the window is.
+                let filed = self
+                    .daemon
+                    .task_rpc("task.add", &json!({"project": project, "title": title, "spec": spec}))
+                    .map_err(|e| refuse("bad_request", format!("{e:#}").lines().next().unwrap_or("refused").to_string()))?;
+                self.daemon.mobile.audit(&self.device, "task_add", &format!("{}: {}", filed["id"].as_str().unwrap_or_default(), crate::mobile::audit::text_summary(title)));
+                return Ok(Some(json!({"type": "ack", "result": "ok", "id": filed["id"]})));
+            }
+            Verb::TaskApprove => {
+                let id = req["task"].as_str().filter(|t| !t.is_empty() && t.len() <= 32).ok_or_else(|| refuse("bad_request", "missing task"))?;
+                self.daemon.task_rpc("task.approve", &json!({"id": id})).map_err(|e| refuse("bad_request", format!("{e:#}").lines().next().unwrap_or("refused").to_string()))?;
+                self.daemon.mobile.audit(&self.device, "task_approve", id);
+                return Ok(Some(json!({"type": "ack", "result": "ok"})));
+            }
             Verb::Boost => {
                 let (id, _) = self.entry(req)?;
                 let boost = req["boost"].as_str().filter(|b| matches!(*b, "30m" | "1h" | "2h" | "turn" | "off")).ok_or_else(|| refuse("bad_request", "boost is 30m, 1h, 2h, turn or off"))?;
@@ -4133,6 +4190,7 @@ mod tests {
     mod pr;
     mod relay;
     mod takeover;
+    mod tasks;
 
     #[test]
     fn comparisons_and_hex() {

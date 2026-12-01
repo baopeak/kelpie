@@ -100,6 +100,20 @@ export interface NewOptions {
   why?: string;
 }
 
+/** What the phone's task list needs of one board task (`tasks`); never the folder or the spec. */
+export interface PhoneTaskRow {
+  id: string;
+  project_id: string;
+  project_name: string;
+  title: string;
+  status: string;
+  priority: string;
+  note?: string | null;
+  dispatches: number;
+  summary?: string | null;
+  branch?: string | null;
+}
+
 /** Where the computer listens, newest `seq` wins. */
 export interface AddrsMsg {
   /** Every way to reach the computer, the Tailscale origin first (`list` holds the direct addresses alone). */
@@ -217,7 +231,7 @@ export type Outcome =
   /** `qid`, `state` and `ahead` come with a `chat_send`: what the message was called, and where it stands. `vapid` with a `push_info`: the key alerts are signed with.
    *  `prefs` with a `push_prefs`: the choices the computer keeps. `ready`, `projects`, `agents` and `why` with a `new_options`; `id` with a `new_session` (the session
    *  started), `dup` when that start was asked for before. */
-  | { t: "ack"; entered?: boolean; result?: string; qid?: string; state?: string; ahead?: number; vapid?: string; prefs?: AlertPrefs | null; lock?: LockInfo; resume?: string; tk?: string; title?: string; host?: string; panes?: PaneRow[]; sc?: string; kind?: string; w?: number; h?: number; encoder?: string; t0?: number; targets?: TargetRow[]; paths?: PathInfo[]; relay?: RelayInfo | null; via?: string; ready?: boolean; projects?: NewOptions["projects"]; agents?: NewOptions["agents"]; why?: string; id?: string; dup?: boolean; sdp?: string; nonce?: string; ice_servers?: RTCIceServer[]; turn?: string | null; pr?: PullStatus; expiry?: number; command?: string; repo?: string; number?: number; head?: string; method?: string; os?: string }
+  | { t: "ack"; entered?: boolean; result?: string; qid?: string; state?: string; ahead?: number; vapid?: string; prefs?: AlertPrefs | null; lock?: LockInfo; resume?: string; tk?: string; title?: string; host?: string; panes?: PaneRow[]; sc?: string; kind?: string; w?: number; h?: number; encoder?: string; t0?: number; targets?: TargetRow[]; paths?: PathInfo[]; relay?: RelayInfo | null; via?: string; ready?: boolean; projects?: NewOptions["projects"]; agents?: NewOptions["agents"]; why?: string; id?: string; dup?: boolean; sdp?: string; nonce?: string; ice_servers?: RTCIceServer[]; turn?: string | null; pr?: PullStatus; expiry?: number; command?: string; repo?: string; number?: number; head?: string; method?: string; os?: string; tasks?: PhoneTaskRow[] }
   | ({ t: "error" } & ReplyError)
   /** Not connected: nothing was sent (and nothing is kept to send later). */
   | { t: "offline" }
@@ -744,6 +758,21 @@ export class Link {
   /** What this phone may start: the projects and installed agents of the computer's launch catalogue. */
   newOptions() {
     return this.request({ type: "new_options" });
+  }
+
+  /** The task board's tasks, as much of them as the phone's list needs (never the folders or the specs). */
+  tasks() {
+    return this.request({ type: "tasks" }, { write: false });
+  }
+
+  /** Files a task on the board, as the person's own. Sent once more after a dropped connection with the same `cid`. */
+  taskAdd(project: string, title: string, spec: string, cid: string) {
+    return this.request({ type: "task_add", project, title, spec, cid }, { retry: true });
+  }
+
+  /** Approves an inbox task (an agent's filing). */
+  taskApprove(task: string) {
+    return this.request({ type: "task_approve", task }, { retry: true });
   }
 
   /** Starts an agent in a project with the computer's settings for it. Sent once more after a dropped connection, with the same `cid`: the
@@ -1439,7 +1468,7 @@ export class Link {
       const { code, reason, message, result, answered_by, at, busy } = m;
       p.resolve({ t: "error", code, reason, message, result, answered_by, at, busy });
     } else {
-      p.resolve({ t: "ack", entered: m.entered, result: m.result, qid: m.qid, state: m.state, ahead: m.ahead, vapid: m.vapid, prefs: m.prefs, lock: m.lock, resume: m.resume, tk: m.tk, title: m.title, host: m.host, panes: m.panes, sc: m.sc, kind: m.kind, w: m.w, h: m.h, encoder: m.encoder, t0: m.t0, targets: m.targets, paths: m.paths, relay: m.relay, via: m.via, ready: m.ready, projects: m.projects, agents: m.agents, why: m.why, id: m.id, dup: m.dup, sdp: m.sdp, nonce: m.nonce, ice_servers: m.ice_servers, turn: m.turn, pr: m.pr, expiry: m.expiry, command: m.command, repo: m.repo, number: m.number, head: m.head, method: m.method, os: m.os });
+      p.resolve({ t: "ack", entered: m.entered, result: m.result, qid: m.qid, state: m.state, ahead: m.ahead, vapid: m.vapid, prefs: m.prefs, lock: m.lock, resume: m.resume, tk: m.tk, title: m.title, host: m.host, panes: m.panes, sc: m.sc, kind: m.kind, w: m.w, h: m.h, encoder: m.encoder, t0: m.t0, targets: m.targets, paths: m.paths, relay: m.relay, via: m.via, ready: m.ready, projects: m.projects, agents: m.agents, why: m.why, id: m.id, dup: m.dup, sdp: m.sdp, nonce: m.nonce, ice_servers: m.ice_servers, turn: m.turn, pr: m.pr, expiry: m.expiry, command: m.command, repo: m.repo, number: m.number, head: m.head, method: m.method, os: m.os, tasks: m.tasks });
     }
     this.h.changed();
     return true;

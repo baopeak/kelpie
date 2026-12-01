@@ -164,11 +164,11 @@ fn is_set(v: &Value) -> bool {
 /// What the child is started with (`session.create`'s parameters) and its depth. The arguments are the daemon's, never the
 /// program's: the model it chose and, when the caller runs without asking (`parent_skips`), the child agent's own flags for
 /// that, so a child has no more permission than the session that opened it.
-fn child_params(plan: &SpawnPlan, caller: &SessionSpec, parent_skips: bool, parent_label: &str, cwd: &str, name: Option<&str>) -> (Value, u8) {
+fn child_params(plan: &SpawnPlan, caller: &SessionSpec, parent_skips: bool, parent_label: &str, cwd: &str, name: Option<&str>, heartbeat_minutes: u32) -> (Value, u8) {
     let yolo = agents::preset_for(&plan.agent).map_or(&[][..], |p| p.yolo);
     let args = subs::child_args(yolo, parent_skips, plan.model_args.clone());
     let prompt = match plan.shape {
-        Shape::Sub => Some(subs::child_brief(parent_label, &plan.task)),
+        Shape::Sub => Some(subs::child_brief(parent_label, &plan.task, heartbeat_minutes)),
         Shape::Create => (!plan.task.is_empty()).then(|| plan.task.clone()),
     };
     let mut params = json!({"kind": plan.agent, "cwd": cwd, "project_id": caller.project_id, "name": name, "args": args, "prompt": prompt});
@@ -191,6 +191,9 @@ impl Daemon {
             "auto_continue": self.auto_continue.load(std::sync::atomic::Ordering::Relaxed),
             "sub_sessions": sub.mode.as_str(),
             "sub_max": sub.max,
+            "sub_heartbeat": sub.heartbeat_minutes,
+            "board_parallel": sub.board_parallel,
+            "hint_min_tasks": sub.hint_min_tasks,
             // What 0 means on this computer, for the settings page to show.
             "sub_auto_max": subs::machine_cap(),
             "browser_agents": browser.mode.as_str(),
@@ -214,11 +217,26 @@ impl Daemon {
         let max = given("sub_max")
             .map(|v| v.as_u64().filter(|n| *n <= u64::from(subs::MAX_SUB_CAP)).ok_or_else(|| anyhow!("sub_max must be a whole number from 0 (automatic) to {}", subs::MAX_SUB_CAP)))
             .transpose()?;
-        if mode.is_none() && max.is_none() {
+        let heartbeat = given("sub_heartbeat")
+            .map(|v| v.as_u64().filter(|n| *n <= 1440).ok_or_else(|| anyhow!("sub_heartbeat must be a whole number of minutes from 0 (none) to 1440")))
+            .transpose()?;
+        let board_parallel = given("board_parallel")
+            .map(|v| v.as_u64().filter(|n| (1..=10).contains(n)).ok_or_else(|| anyhow!("board_parallel must be a whole number from 1 to 10")))
+            .transpose()?;
+        let hint_min_tasks = given("hint_min_tasks")
+            .map(|v| v.as_u64().filter(|n| (1..=100).contains(n)).ok_or_else(|| anyhow!("hint_min_tasks must be a whole number from 1 to 100")))
+            .transpose()?;
+        if mode.is_none() && max.is_none() && heartbeat.is_none() && board_parallel.is_none() && hint_min_tasks.is_none() {
             return Ok(None);
         }
         let now = *self.subs.policy.read();
-        Ok(Some(SubPolicy { mode: mode.unwrap_or(now.mode), max: max.map_or(now.max, |n| n as u32) }))
+        Ok(Some(SubPolicy {
+            mode: mode.unwrap_or(now.mode),
+            max: max.map_or(now.max, |n| n as u32),
+            heartbeat_minutes: heartbeat.map_or(now.heartbeat_minutes, |n| n as u32),
+            board_parallel: board_parallel.map_or(now.board_parallel, |n| n as u32),
+            hint_min_tasks: hint_min_tasks.map_or(now.hint_min_tasks, |n| n as u32),
+        }))
     }
 
     // ---------- naming ----------
@@ -286,27 +304,63 @@ impl Daemon {
     fn parse_spawn(&self, params: &Value, caller: &SessionSpec, known: &[&str], installed: &[&str]) -> Result<SpawnPlan> {
         anyhow::ensure!(caller.remote.is_none(), "a session on another machine cannot open sub-sessions");
         let text = |key: &str| params.get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
-        let role = text("role").map(|r| crate::resource_policy::Role::parse(r).ok_or_else(|| anyhow!("`role` is plan, implement or review"))).transpose()?;
-        let (seat, tier) = self.spawn_defaults(caller, role);
-        // The pair's seat for the role, when the caller names no agent (or names the seat's own).
-        let agent = match (text("agent"), &seat) {
-            (Some(a), _) => a.to_string(),
-            (None, Some(seat)) => seat.agent.clone(),
-            (None, None) if role.is_some() => bail!("this project has no lead/sidekick pair: name the `agent`"),
-            (None, None) => bail!("missing param `agent`"),
+        let role = text("role").map(|r| crate::resource_policy::Role::parse(r).ok_or_else(|| anyhow!("`role` is plan, implement, review or research"))).transpose()?;
+        let tier = self.effective_priority(&caller.id).map_or(crate::resource_policy::Tier::Normal, |e| e.tier);
+        let project = caller.project_id.clone().unwrap_or_else(|| caller.cwd.clone());
+        let (seats, source, roster_only) = match role {
+            Some(r) => {
+                let policy = self.priorities.lock();
+                let (seats, source) = crate::resource_policy::role_seats(&policy.file, &project, r);
+                let only = policy.file.projects.get(&project).is_some_and(|p| p.roster_only);
+                (seats, source, only)
+            }
+            None => (Vec::new(), "builtin", false),
+        };
+        // The roster's pick for the role, when the caller names no agent; a named agent is always allowed, unless the
+        // project keeps to its roster and the agent is not on it.
+        let mut picked: Option<crate::resource_policy::Seat> = None;
+        let agent = match text("agent") {
+            Some(a) => {
+                if let Some(r) = role {
+                    if roster_only && !seats.iter().any(|s| s.agent == a) {
+                        bail!("{a} is not on this project's {} roster", r.name());
+                    }
+                }
+                a.to_string()
+            }
+            None if role.is_some() => {
+                let r = role.expect("role is some");
+                let pick = self.roster_pick(r, &seats, source, &project, installed);
+                match pick.seat {
+                    Some(seat) => {
+                        let agent = seat.agent.clone();
+                        picked = Some(seat);
+                        agent
+                    }
+                    None => bail!("no {} seat is available: {}", r.name(), pick.skipped.iter().map(|s| s.reason.clone()).collect::<Vec<_>>().join("; ")),
+                }
+            }
+            None => bail!("missing param `agent`"),
         };
         let task = crate::session::typed_text(text("task").ok_or_else(|| anyhow!("missing param `task`: say what the sub-session is to do"))?);
         anyhow::ensure!(task.chars().count() <= subs::MAX_TASK, "the task is too long (at most {} characters); put the details in a file and name it in the task", subs::MAX_TASK);
         subs::check_agent(&agent, known, installed).map_err(|e| anyhow!(e))?;
+        // The seat the agent was picked with, or the role's own for it when it was named.
+        let seat = picked.or_else(|| seats.iter().find(|s| s.agent == agent).cloned());
         // The model asked for, else the seat's (for its own agent), else what the person set for the tier: only at the start.
         let model = text("model")
             .map(str::to_string)
             .or_else(|| seat.as_ref().filter(|s| s.agent == agent).and_then(|s| s.model.clone()))
             .or_else(|| self.priorities.lock().tier_model(tier, &agent));
-        let model_args = match &model {
+        let mut model_args = match &model {
             Some(model) => subs::model_args(&agent, model).map_err(|e| anyhow!(e))?,
             None => Vec::new(),
         };
+        // Effort after the model: the explicit one, else the seat's.
+        let effort = text("effort").map(str::to_string).or_else(|| seat.as_ref().filter(|s| s.agent == agent).and_then(|s| s.effort.clone()));
+        if let Some(effort) = effort {
+            model_args.extend(subs::effort_args(&agent, &effort).map_err(|e| anyhow!(e))?);
+        }
         let cwd = existing_folder(&caller.cwd, text("cwd").unwrap_or(&caller.cwd))?;
         let name = text("name").map(|n| subs::cut(&crate::session::typed_text(n).replace('\n', " "), 80));
         Ok(SpawnPlan {
@@ -323,13 +377,25 @@ impl Daemon {
         })
     }
 
-    /// For a sub-session `caller` opens with `role`: the seat of its project's pair for that role, and the tier it will run
-    /// at (its opener's, which a child never goes above).
-    fn spawn_defaults(&self, caller: &SessionSpec, role: Option<crate::resource_policy::Role>) -> (Option<crate::resource_policy::Seat>, crate::resource_policy::Tier) {
-        let tier = self.effective_priority(&caller.id).map_or(crate::resource_policy::Tier::Normal, |e| e.tier);
-        let project = caller.project_id.clone().unwrap_or_else(|| caller.cwd.clone());
-        let seat = role.and_then(|r| self.priorities.lock().file.projects.get(&project).and_then(|p| p.pair.as_ref()).map(|pair| pair.seat(r).clone()));
-        (seat, tier)
+    /// The roster's pick for `role` of `project` (seats and their source already read): installed agents only, skipping
+    /// the limited and the unhealthy, and — for a review the project did not fix — preferring another agent than the
+    /// implement pick's.
+    pub(crate) fn roster_pick(&self, role: crate::resource_policy::Role, seats: &[crate::resource_policy::Seat], source: &str, project: &str, installed: &[&str]) -> crate::resource_policy::Pick {
+        let prefer_not = if role == crate::resource_policy::Role::Review && source != "project" {
+            let (impl_seats, impl_source) = crate::resource_policy::role_seats(&self.priorities.lock().file, project, crate::resource_policy::Role::Implement);
+            self.pick_plain(crate::resource_policy::Role::Implement, &impl_seats, impl_source, installed, None).seat.map(|s| s.agent)
+        } else {
+            None
+        };
+        self.pick_plain(role, seats, source, installed, prefer_not.as_deref())
+    }
+
+    pub(crate) fn pick_plain(&self, role: crate::resource_policy::Role, seats: &[crate::resource_policy::Seat], _source: &str, installed: &[&str], prefer_not: Option<&str>) -> crate::resource_policy::Pick {
+        let is_installed = |agent: &str| installed.contains(&agent);
+        let label = |agent: &str| agents::all_presets().into_iter().find(|p| p.id == agent).map(|p| p.label.to_string()).unwrap_or_else(|| agent.to_string());
+        let limited = |agent: &str| self.agent_limited_until(agent);
+        let failed3 = |role: crate::resource_policy::Role, agent: &str| self.subs.stats.failed3(role.name(), agent);
+        crate::resource_policy::pick(role, seats, &is_installed, &label, &limited, &failed3, prefer_not)
     }
 
     /// `sub.pair`: the lead/sidekick pair of the caller's project, if it has one.
@@ -339,6 +405,55 @@ impl Daemon {
         let project = spec.project_id.clone().unwrap_or_else(|| spec.cwd.clone());
         let pair = self.priorities.lock().file.projects.get(&project).and_then(|p| p.pair.clone());
         Ok(json!({"pair": pair}))
+    }
+
+    /// `sub.roster`: the effective roster of the caller's project, its sources and what each role would pick now.
+    fn sub_roster(&self, params: &Value) -> Result<Value> {
+        let caller = caller_of("sub.roster", params)?;
+        let spec = self.by_id(&caller).ok_or_else(|| anyhow!("the calling session no longer exists"))?.spec();
+        let project = spec.project_id.clone().unwrap_or_else(|| spec.cwd.clone());
+        Ok(self.roster_json(&project))
+    }
+
+    /// The effective roster of `project` per role with where each list comes from, what the pick would be now and why
+    /// the other seats were passed over (`policy.roster` for the app, `sub.roster` for a program's own project).
+    pub(crate) fn roster_json(&self, project: &str) -> Value {
+        self.roster_json_with(project, &agents::installed_presets())
+    }
+
+    /// `roster_json` with the installed-agent list given, so tests do not depend on what the machine has.
+    pub(crate) fn roster_json_with(&self, project: &str, installed: &[&str]) -> Value {
+        let installed = installed.to_vec();
+        let (per_role, roster_only) = {
+            let policy = self.priorities.lock();
+            let per_role: Vec<(crate::resource_policy::Role, Vec<crate::resource_policy::Seat>, &str)> =
+                crate::resource_policy::ROLES.iter().map(|r| (*r, crate::resource_policy::role_seats(&policy.file, project, *r))).map(|(r, (seats, source))| (r, seats, source)).collect();
+            (per_role, policy.file.projects.get(project).is_some_and(|p| p.roster_only))
+        };
+        let mut roster = serde_json::Map::new();
+        let mut sources = serde_json::Map::new();
+        let mut picks = serde_json::Map::new();
+        let mut costs = serde_json::Map::new();
+        let mut hints = serde_json::Map::new();
+        let project_costs = self.subs.stats.costs(Some(project));
+        let machine_costs = self.subs.stats.costs(None);
+        let min_tasks = self.subs.policy.read().hint_min_tasks as usize;
+        let label = |agent: &str| agents::preset_for(agent).map_or(agent.to_string(), |p| p.label.to_string());
+        for (role, seats, source) in &per_role {
+            roster.insert(role.name().into(), json!(seats));
+            sources.insert(role.name().into(), json!(source));
+            let pick = self.roster_pick(*role, seats, source, project, &installed);
+            // What the seats of this role have cost in this project, and a hint when another seat does it cheaper
+            // without doing it worse (the machine-wide figures speak for a pick with too few of its own here).
+            costs.insert(role.name().into(), json!(project_costs.iter().filter(|c| c.role.as_deref() == Some(role.name())).collect::<Vec<_>>()));
+            if let Some(seat) = &pick.seat {
+                if let Some(hint) = crate::sub_stats::cost_hint(role.name(), &(seat.agent.clone(), seat.model.clone()), &project_costs, &machine_costs, min_tasks, &label) {
+                    hints.insert(role.name().into(), json!([hint]));
+                }
+            }
+            picks.insert(role.name().into(), json!({"seat": pick.seat, "skipped": pick.skipped}));
+        }
+        json!({"roster": roster, "sources": sources, "roster_only": roster_only, "picks": picks, "costs": costs, "hints": hints})
     }
 
     /// `session.create` from a program in a session, as a plan. Only an installed agent can be opened this way, and only with what
@@ -491,7 +606,9 @@ impl Daemon {
             None
         };
         let cwd = worktree.as_ref().map_or_else(|| plan.cwd.clone(), |w| w.path.clone());
-        let (params, depth) = child_params(&plan, &caller_spec, bypasses_permissions(&caller), &self.session_tag(&caller.info()), &cwd, name.as_deref());
+        let heartbeat = self.subs.policy.read().heartbeat_minutes;
+        let (mut params, depth) = child_params(&plan, &caller_spec, bypasses_permissions(&caller), &self.session_tag(&caller.info()), &cwd, name.as_deref(), heartbeat);
+        params["dispatch_id"] = json!(crate::runs::new_dispatch_id());
         let info = match self.create_inner(params, Some((caller_id.to_string(), depth))) {
             Ok(info) => info,
             Err(e) => {
@@ -528,6 +645,7 @@ impl Daemon {
             "sub.inbox" => self.sub_inbox(params),
             "sub.close" => self.sub_close(params),
             "sub.pair" => self.sub_pair(params),
+            "sub.roster" => self.sub_roster(params),
             // The person's: what waits for a session idle past its cache goes now.
             "sub.deliver_now" => {
                 let to = param(params, "to")?.as_str().unwrap_or_default().to_string();
@@ -613,11 +731,30 @@ impl Daemon {
         let summary = subs::clean_text(params.get("summary").and_then(Value::as_str).unwrap_or_default(), subs::MAX_MAIL_TEXT);
         let entry = self.by_id(&sid).ok_or_else(|| anyhow!("the calling session no longer exists"))?;
         let info = entry.info();
+        // A report naming another dispatch than the session's own is an earlier attempt's: the parent still hears of it,
+        // prefixed, but neither the row nor the outcomes move.
+        let stale = params
+            .get("dispatch_id")
+            .and_then(Value::as_str)
+            .filter(|d| !d.is_empty() && info.spec.dispatch_id.as_deref().is_some_and(|mine| mine != *d))
+            .map(str::to_string);
         // The parent's mail first: a report refused for going too fast changes nothing, not even the row.
         let parent_info = info.spec.parent.as_deref().and_then(|p| self.by_id(p)).map(|p| p.info());
         if let Some(parent_info) = &parent_info {
-            let mail = NewMail { from_id: sid.clone(), from_label: self.session_tag(&info), kind: MailKind::Report, status: Some(status.to_string()), text: summary.clone() };
-            self.subs.mail.lock().add(&parent_info.spec.id, mail, Instant::now(), now_millis(), true).map_err(|e| anyhow!(e))?;
+            let text = match &stale {
+                Some(d) => format!("(earlier attempt {d}) {summary}"),
+                None => summary.clone(),
+            };
+            let mail = NewMail { from_id: sid.clone(), from_label: self.session_tag(&info), kind: MailKind::Report, status: Some(status.to_string()), text };
+            let mut boxes = self.subs.mail.lock();
+            let added = boxes.add(&parent_info.spec.id, mail, Instant::now(), now_millis(), true).map_err(|e| anyhow!(e))?;
+            // A progress note is never worth waking a parent idle past its prompt cache.
+            if added == crate::subs::Added::Queued && status == "progress" {
+                boxes.let_wait(&parent_info.spec.id);
+            }
+        }
+        if stale.is_some() {
+            return Ok(json!({"delivered_to": parent_info.map(|p| self.session_tag(&p)), "earlier_attempt": true}));
         }
         // First: a turn that began since the last look clears an old question from the row, and must not clear this report.
         self.sync_turn(&entry, Instant::now());
@@ -742,9 +879,36 @@ impl Daemon {
             let minutes = self.subs.births.lock().get(&spec.id).map(|born| born.elapsed().as_secs_f64() / 60.0);
             let (role, model) = self.subs.seats.lock().get(&spec.id).cloned().unwrap_or_default();
             let t = self.usage.session_totals(&spec.id);
-            let spent = crate::sub_stats::Spent { model, role, tokens: Some(t.tokens_in + t.tokens_out).filter(|n| *n > 0), usd: Some(t.cost).filter(|c| *c > 0.0) };
+            let project = spec.project_id.clone().or(Some(spec.cwd.clone()));
+            let spent = crate::sub_stats::Spent { model, role, tokens: Some(t.tokens_in + t.tokens_out).filter(|n| *n > 0), usd: Some(t.cost).filter(|c| *c > 0.0), project, review_rounds: None };
             self.subs.stats.record(&spec.id, &spec.kind, status, judged, minutes, spent);
         }
+    }
+
+    /// A run task's end, with what the task itself knows: its roster role and model (a board template sets them), the
+    /// run's project, and for an implement task how often a review sent it back. Unlike a bare sub-session, a run
+    /// task's session counts without a parent: the run is the work's own verdict, whoever started it.
+    pub(super) fn record_run_task_outcome(&self, spec: &SessionSpec, status: &str, run: &runs::Run, task: &runs::Task) {
+        // The report that ends the task comes before the turn's end: read what the transcript has first, or the
+        // seat's cost line misses the turn the report closes.
+        self.usage_read_now(spec);
+        let minutes = self.subs.births.lock().get(&spec.id).map(|born| born.elapsed().as_secs_f64() / 60.0);
+        let (seat_role, seat_model) = self.subs.seats.lock().get(&spec.id).cloned().unwrap_or_default();
+        let t = self.usage.session_totals(&spec.id);
+        let review_rounds = if task.role.as_deref() == Some("implement") {
+            run.tasks.iter().find(|r| r.reviews.as_deref() == Some(task.id.as_str())).map(|r| r.revised as u32)
+        } else {
+            None
+        };
+        let spent = crate::sub_stats::Spent {
+            model: task.model.clone().or(seat_model).or(spec.model.clone()),
+            role: task.role.clone().or(seat_role),
+            tokens: Some(t.tokens_in + t.tokens_out).filter(|n| *n > 0),
+            usd: Some(t.cost).filter(|c| *c > 0.0),
+            project: run.project_id.clone().or(Some(run.cwd.clone())),
+            review_rounds,
+        };
+        self.subs.stats.record(&spec.id, &spec.kind, status, true, minutes, spent);
     }
 
     /// A sub-session is being closed. Its agent having exited or the user closing it says nothing about the work, so it has no
@@ -757,14 +921,18 @@ impl Daemon {
 
     /// A run task ended: done or failed is a verdict on the sub-session it ran in.
     pub(super) fn record_task_outcome(&self, run_id: &str, task_id: &str, session: &str) {
-        let status = self.runs.lock().get(run_id).and_then(|r| r.tasks.iter().find(|t| t.id == task_id).map(|t| t.status));
-        let status = match status {
-            Some(TaskStatus::Done) => "done",
-            Some(TaskStatus::Failed) => "failed",
+        let found = self.runs.lock().get(run_id).and_then(|r| {
+            let task = r.tasks.iter().find(|t| t.id == task_id)?;
+            Some((r.clone(), task.clone()))
+        });
+        let Some((run, task)) = found else { return };
+        let status = match task.status {
+            TaskStatus::Done => "done",
+            TaskStatus::Failed => "failed",
             _ => return,
         };
         if let Some(entry) = self.by_id(session) {
-            self.record_sub_outcome(&entry.spec(), status, true);
+            self.record_run_task_outcome(&entry.spec(), status, &run, &task);
         }
     }
 

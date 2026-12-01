@@ -459,7 +459,7 @@ Các liên kết dẫn tới [hướng dẫn tiếng Anh](docs/user-guide.md), n
 - Bạn có thể tìm và tiếp tục [các cuộc hội thoại cũ](docs/user-guide.md#past-conversations) của Claude Code, Codex và OMP trong terminal hoặc chat view.
 
 **Agent**
-- Kelpie nhận diện [23 CLI agent](docs/user-guide.md#agents), trong đó có Claude Code, Codex, OMP, Gemini, Cursor, OpenCode và GitHub Copilot, và có thể thêm agent từ registry Agent Client Protocol.
+- Kelpie nhận diện [24 CLI agent](docs/user-guide.md#agents), trong đó có Claude Code, Codex, OMP, Gemini, Cursor, OpenCode, Antigravity và GitHub Copilot, và có thể thêm agent từ registry Agent Client Protocol.
 - [Chat view](docs/user-guide.md#everyday-use) tiếp tục cùng cuộc hội thoại với thẻ công cụ, phê duyệt, bản đồ agent, câu trả lời đã lưu và hình ảnh.
 - Bạn có thể dùng song song [nhiều tài khoản](docs/user-guide.md#several-claude-code--codex-accounts) Claude Code hoặc Codex, và một phiên có thể chuyển sang tài khoản khác khi chạm giới hạn sử dụng.
 - [Sub-session](docs/user-guide.md#sub-sessions) cho phép một agent mở phiên agent khác khi được bạn đồng ý và trong giới hạn bạn đặt, và báo cáo của agent có thể liệt kê những bước kiểm tra mà nó còn nợ bạn.
@@ -478,6 +478,8 @@ Các liên kết dẫn tới [hướng dẫn tiếng Anh](docs/user-guide.md), n
 
 **Kế hoạch và tự động hoá**
 - [Run](docs/user-guide.md#orchestration-runs) khởi động các nhiệm vụ của agent theo đúng thứ tự phụ thuộc.
+- [Bảng tác vụ](docs/user-guide.md#task-board) nhận việc cho mọi project — việc bạn ghi, hay việc agent ghi và chờ bạn duyệt — rồi điều phối thành các run do roster của project thực hiện: lên kế hoạch, implement trong worktree, review chéo vendor, hoặc hai agent đua cùng một brief để bạn chọn kết quả tốt hơn.
+- [Roster](docs/user-guide.md#sub-sessions) xếp một agent cho mỗi vai trò của từng project, và Kelpie ghi lại chi phí mỗi tác vụ hoàn thành của từng seat, gợi ý khi một seat khác làm cùng việc rẻ hơn mà không kém hơn.
 - [Tab Plan](docs/user-guide.md#specs-and-tasks-the-plan-tab) đọc, tích và giao cho agent các checklist trong repository của bạn.
 - [Automation](docs/user-guide.md#automations) khởi động agent hoặc lệnh đã duyệt theo lịch, hoặc khi một tệp, commit, bước kiểm tra hay worktree thay đổi.
 - [Issue tracker](docs/user-guide.md#issue-trackers-and-gitlab) kết nối Linear, Jira và GitLab với phiên và worktree mới.

@@ -12,7 +12,7 @@ import { ChatSender, type PendingSend, type SendResult as ChatSendResult } from 
 import { NOTICE_SHOWN_MS, NoticeBoard, refusalText, type Notice } from "./notice";
 import { clearCache, loadList, loadScreen, saveList, saveScreen } from "./cache";
 import { canAct, dataAge, deriveConn, type ConnState } from "./conn-state";
-import { browserEnv, Link, linkCodec, type AlertPrefs, type ChatMsg, type ChatQueueMsg, type ChatRequestInfo, type ChatResolved, type DeviceInfo, type Hello, type Outcome, type SessionRow, type SessionsMsg } from "./link";
+import { browserEnv, Link, linkCodec, type AlertPrefs, type ChatMsg, type ChatQueueMsg, type ChatRequestInfo, type ChatResolved, type DeviceInfo, type Hello, type Outcome, type PhoneTaskRow, type SessionRow, type SessionsMsg } from "./link";
 import { browserCredentials, LockModel, type LockInfo, type Proof } from "./lock";
 import { pair, type HostedPairing, type PairSocket } from "./pair";
 import { currentPairing, forgetPairing, loadPairing, relayUrl, savePairing, seemsPaired } from "./pairing-store";
@@ -732,6 +732,42 @@ export async function sendKey(id: string, key: string): Promise<SendResult> {
 /** What this phone may start now (the "+" sheet). */
 export async function loadNewOptions(): Promise<OptionsResult> {
   return optionsOutcome(await link.newOptions());
+}
+
+export type PhoneTask = PhoneTaskRow;
+
+/** The phone's task-board sheet, open or not. */
+export const [tasksOpen, setTasksOpen] = createSignal(false);
+
+export type TasksResult = { ok: true; tasks: PhoneTask[] } | { ok: false; message: string };
+
+/** The computer's task board, as much of it as the phone shows. */
+export async function loadBoardTasks(): Promise<TasksResult> {
+  const o = await link.tasks();
+  if (o.t === "ack" || (o.t !== "error" && o.t !== "offline" && o.t !== "unknown" && Array.isArray((o as { tasks?: unknown }).tasks))) {
+    const rows = (o as { tasks?: PhoneTask[] }).tasks;
+    if (Array.isArray(rows)) return { ok: true, tasks: rows };
+  }
+  if (o.t === "error") return { ok: false, message: refusalText(o) };
+  if (o.t === "offline") return { ok: false, message: t("You are offline. Try again when the connection is back.") };
+  return { ok: false, message: t("No answer from your computer. Try again.") };
+}
+
+/** Files a task on the board as the person's own; the same `cid` twice is one filing. */
+export async function fileBoardTask(project: string, title: string, spec: string): Promise<{ ok: boolean; message?: string }> {
+  const o = await sendStart(() => link.taskAdd(project, title.trim(), spec.trim(), newCid()), (ms) => new Promise((done) => setTimeout(done, ms)));
+  if (o.t === "ack") return { ok: true };
+  if (o.t === "error") return { ok: false, message: refusalText(o) };
+  if (o.t === "offline") return { ok: false, message: t("You are offline. Try again when the connection is back.") };
+  return { ok: false, message: t("No answer from your computer. Try again.") };
+}
+
+/** Approves an inbox task (an agent's filing). */
+export async function approveBoardTask(id: string): Promise<{ ok: boolean; message?: string }> {
+  const o = await link.taskApprove(id);
+  if (o.t === "ack") return { ok: true };
+  if (o.t === "error") return { ok: false, message: refusalText(o) };
+  return { ok: false, message: t("No answer from your computer. Try again.") };
 }
 
 /** Starts `kind` in project `projectId` with the computer's settings for it and an optional first prompt, and opens the new session. Nothing is

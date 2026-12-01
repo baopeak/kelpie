@@ -346,9 +346,18 @@ and per 5-hour window. The window starts at the first use after a quiet one, as 
   clock automations are skipped with the reason.
 - A spent budget also refuses the project's new sub-sessions. A session that is working is never stopped.
 
-**Lead and sidekick** (after Devin's Fusion): give a project a pair on the Priorities page ("Pair…"), a lead agent and
-model that plans and reviews, and a cheaper sidekick that implements.
-- An agent that opens a sub-session with the role "implement" gets the sidekick; "plan" and "review" get the lead.
+**The roster: which agents do the work** (on the Priorities page, "Roster…" on a project; the machine-wide default in
+Settings → Agents). Each role — plan, implement, review and research — is an ordered list of seats, and a seat is an
+agent, an optional model, an optional effort (Codex and Antigravity have one) and whether it is **strong**.
+- An agent that opens a sub-session for a role gets the first seat that is installed, not usage-limited and has not
+  failed its last three tasks of that role; `kelpie_agents` says which seat that is and why the seats before it were
+  skipped. Naming the agent yourself still works, unless *Only these agents* is on and it is not on the roster.
+- A review is preferably read by another vendor than the implementation, unless the project's own review list says
+  otherwise.
+- A **strong** implement pick tells the lead a shorter brief is fine and pushback is worth weighing; a weak one needs a
+  detailed, self-contained brief.
+- The older **lead/sidekick pair** still works: a project that has only a pair plans, reviews and researches with the
+  lead and implements with the sidekick, and setting a roster keeps the pair filled in for an older app.
 - The New run page has a **Plan → Implement → Review** template. A failed review sends its findings back to the sidekick
   once; after that, it is yours to decide.
 - Kelpie records what each seat cost per task done, and `kelpie_agents` shows it.
@@ -947,6 +956,16 @@ when its agent reports (`kelpied run report done "summary"` / `failed "why"`, wh
 the prompt), exits, or worked and then stayed idle for 5 minutes. Failed tasks can be retried,
 skipped or marked done; the status bar shows active runs and tasks waiting for approval.
 
+Every start of a task is an **attempt** with a dispatch id of its own, in the session's
+`KELPIE_DISPATCH_ID`; the report commands pass it along themselves. A report that arrives from an
+earlier attempt — a retry started while the old agent was still finishing — changes nothing and is
+shown on the task as a late report, and a second report of the same attempt is an error. On long work
+the agent reports progress (`run report progress "note"`, shown on the task without ending it) at most
+as often as the *Progress reports* setting in Settings → Agents says (10 minutes, 0 = never), and when
+it is blocked on a question for you it runs `run report needs_user "<question>"` instead of waiting at
+a prompt you cannot see. The same contract holds for sub-sessions, through `kelpie_report` /
+`sub report`.
+
 ```
 kelpied run create run.json          # {"name", "objective", "cwd"?, "tasks": [{"id", "title", "prompt",
 kelpied run list                     #   "kind", "args"?, "env"?, "deps": [...], "approve", "worktree", "host"?}]}
@@ -958,6 +977,63 @@ kelpied review list [--json]
 
 The same prompt to several agents, with a compare view to pick the best, is *Try with several agents…*
 (see Review and Finish).
+
+### Task board
+
+The **Tasks** page (`Ctrl+Shift+T` / `⌘⇧T`) is a board of work for any of your projects, across
+them all. File a task here — a title and the brief the implementing agent will work from — or
+from the command line (`kelpied task add --project <id|folder> "<title>" "<spec>"`), from the
+phone, or let an agent file one with its `kelpie_task` tool when it judges the work is too big
+for one session or belongs to another project. What you file is ready at once (unless you tick
+*wait for my approval*); what an **agent** files waits in the inbox for your click — approving,
+editing, retrying and cancelling are always yours alone, and a session can file at most ten
+tasks an hour.
+
+The daemon dispatches a ready task as a **run** when its turn comes: projects in your priority
+order, then high priority first, then the oldest. One project runs one board task at a time;
+the machine at most the *Task board dispatches at once* setting (Settings → Agents, 3 by
+default); a project whose usage budget is spent waits, with the note on the row. A task can
+depend on others (`deps`): it waits until they are done, and one whose dependency fails or is
+cancelled comes back to you with the reason. With the default template the run is *plan →
+implement in a worktree → review*, each step taken by the project roster's pick for its role
+(and the review never by the implementer's own agent when the roster leaves the choice); the
+*single* template is one implementer in a worktree. When no seat of a role can take the task —
+not installed, limited, or failing — the task waits for you with the reasons on its row.
+
+The run's ending lands back on the board: done with the review's summary and the implementation's
+branch, failed with what the run said, or *needs you* when a task of the run asks you something.
+**Finish stays yours**: nothing merges the branch — open the run from the row, review it and finish
+it as any other run. A failed or waiting task can be retried; cancelling a task cancels its run too.
+Agents in these runs report progress and questions through the worker contract (see Orchestration
+runs), and only a report or the session's own exit ends a task — an agent that goes quiet is never
+read as done, and one whose session exits without ever reporting has failed, whatever the exit code.
+
+The board starts each agent exactly as you start it from the window — the same arguments and
+environment the launch catalogue holds, the roster seat's model after them — so a daemon that has
+not heard from the window since it started dispatches nothing, and the task says so. One prompt
+even the permission flags never skip: the first run of an agent in a new worktree may ask to trust
+the folder. When the agent waits at any prompt for a minute, the task comes to you as *needs you*
+with the prompt's line — answering it yourself once is enough for Claude Code and Codex, whose
+trust then counts for the repository's worktrees too. Antigravity asks again for every new folder, so when its
+launch already skips permissions the run itself trusts exactly its own worktree for exactly its session
+(the session-only setting, never written to disk) — its first dispatch should not wait for you at all.
+
+**Racing two agents.** File with the *single* template and tick *race two agents*: two implementers —
+the first two seats the roster can fill, never the same agent twice — work the same brief, each in its
+own worktree. Both count toward the dispatch limits. When both are done the task waits for you with
+the two branches; you pick the result you want (**Use <branch>** on the row, or
+`kelpied task pick <id> <run>`), the other run is cancelled when it is still going — its worktree and
+branch stay on disk either way. One survivor of a failure wins outright; two failures fail the task.
+When only one seat is available the task runs alone and says so.
+
+**What a seat costs.** Kelpie records every finished sub-session and run task with its roster role,
+model, tokens, cost and project, and keeps the medians per seat: what a done task of each role cost,
+how often the seat finishes at all, how long it takes, how often a review sent an implementer back.
+The roster editor shows a line per seat, and when another seat does the same role clearly cheaper —
+a fifth less per done task, without finishing less often — over enough finished tasks (*Cost hints*
+setting in Settings → Agents, 10 by default) the roster, `kelpie_agents` and this page's seats say
+so; a seat too new in the project is measured on the whole computer and the hint says that. A seat
+whose agent is not priced (a subscription) is compared in tokens.
 
 ### Sub-sessions
 

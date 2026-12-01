@@ -206,6 +206,7 @@ export const commands: Command[] = [
   { id: "usage.cost", label: msg("Usage & Cost…"), run: () => store.setOverlay("cost") },
   { id: "priorities", label: msg("Priorities…"), when: () => store.daemonApi() >= PRIORITY_API, run: () => store.setOverlay("priorities") },
   { id: "runs", label: msg("Toggle Runs (Orchestration)"), win: "mod+shift+r", mac: "mod+shift+r", run: () => store.setOverlay(store.overlay() === "runs" ? null : "runs") },
+  { id: "tasks", label: msg("Toggle Tasks board"), win: "mod+shift+t", mac: "mod+shift+t", run: () => store.setOverlay(store.overlay() === "tasks" ? null : "tasks") },
   { id: "runs.new", label: msg("New Run…"), run: () => openRuns(true) },
   { id: "hosts", label: msg("SSH Hosts…"), win: "mod+alt+h", mac: "mod+alt+h", run: () => (store.overlay() === "hosts" ? store.setOverlay(null) : openHosts()) },
   { id: "hosts.keys", label: msg("SSH Keys…"), run: () => openHosts("keys") },

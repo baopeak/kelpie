@@ -30,6 +30,7 @@ use crate::session::{json_out, now_millis, Answer, AnswerError, By, ClientTx, Se
 use crate::status::{hook_event_failed, hook_event_limited, hook_event_status, turn_event};
 
 mod admission_gate;
+mod board_rpc;
 mod automation;
 mod gate_rpc;
 mod browser_rpc;
@@ -228,6 +229,13 @@ pub struct Daemon {
     /// What the automations that events set off need to remember (see `daemon/automation.rs`).
     auto_rt: automation::Runtime,
     runs: Mutex<Runs>,
+    /// The cross-project task board (`board.rs`), stepped in the same tick as the runs.
+    /// Lock order: `board` is always the outermost — `board` may be held while `runs`, `priorities` or the usage
+    /// ledger are taken (the dispatcher's gates read them), never the other way round; nothing that holds `runs`,
+    /// `priorities` or the ledger may take `board`.
+    board: Mutex<crate::board::Board>,
+    /// `task.add` per session in the last hour (the agent rate limit), in memory only.
+    task_adds: Mutex<std::collections::HashMap<String, Vec<u64>>>,
     pub mobile: crate::mobile::Mobile,
     /// The OS verification of the person (one prompt at a time).
     pub presence: crate::user_presence::Presence,
@@ -261,6 +269,8 @@ pub struct Daemon {
     transcripts: Mutex<HashMap<String, String>>,
     /// The person's ranking of projects and sessions, boosts and reservations (`policy.resources.*`, `resource-policy.json`).
     priorities: Mutex<crate::resource_policy::Policy>,
+    /// Which agents are at their usage limit until when (memory only; the roster's pick skips them).
+    agent_limits: Mutex<crate::agent_limits::AgentLimits>,
     /// Heavy commands the command gate let through and that have not ended, by `session/call` (`gate.acquire`).
     gate: Mutex<HashMap<String, gate_rpc::Granted>>,
     /// Browsing hosts and this computer, and the transfer queue (`sftp.*`, `local.*`, `xfer.*`).
@@ -311,6 +321,9 @@ struct CreateParams {
     /// Its programs may act only on this session through `kelpied` (see `auth`).
     #[serde(default)]
     restricted: bool,
+    /// The dispatch this session works under (the daemon's own: a run task's attempt, a sub-session's spawn).
+    #[serde(default)]
+    dispatch_id: Option<String>,
     /// The session this one replaces (a conversation moved between terminal and chat view): it takes over that session's place
     /// among the sub-sessions. Only the user's connections can set it (a program in a session cannot, see `parse_create`).
     #[serde(default)]
@@ -413,6 +426,8 @@ impl Daemon {
                 automations: Mutex::new(Automations::load(&data_dir)),
                 auto_rt: automation::Runtime::new(),
                 runs: Mutex::new(Runs::load(&data_dir)),
+                board: Mutex::new(crate::board::Board::load(&data_dir)),
+                task_adds: Mutex::new(std::collections::HashMap::new()),
                 mobile: crate::mobile::Mobile::load_with(&data_dir, secrets.clone(), destinations.clone()),
                 presence: crate::user_presence::Presence::default(),
                 awake: Awake::new(),
@@ -430,6 +445,7 @@ impl Daemon {
                 usage: Arc::new(crate::usage_ledger::UsageLedger::open(Some(data_dir.join("usage-ledger.json")))),
                 transcripts: Mutex::new(HashMap::new()),
                 priorities: Mutex::new(crate::resource_policy::Policy::open(Some(data_dir.join("resource-policy.json")))),
+                agent_limits: Mutex::new(crate::agent_limits::AgentLimits::default()),
                 gate: Mutex::new(HashMap::new()),
                 files,
                 providers: crate::provider::Providers::default(),
@@ -732,9 +748,20 @@ impl Daemon {
     /// A chat whose turn ended on the usage limit (read from its lines; a terminal's comes from its hook).
     fn chat_limit(&self, chat: &ChatSession) {
         if let Some(limit) = chat.take_limit() {
-            let sid = chat.spec.lock().id.clone();
+            let (sid, kind, remote) = {
+                let spec = chat.spec.lock();
+                (spec.id.clone(), spec.kind.clone(), spec.remote.is_some())
+            };
+            if !remote {
+                self.agent_limits.lock().set(&kind, limit.reset_at, now_millis());
+            }
             self.auto_continue(&sid, limit.run, limit.conversation, limit.turn, limit.reset_at);
         }
+    }
+
+    /// Until when `agent` is usage-limited (a session of it reported the limit), for the roster's pick.
+    pub(crate) fn agent_limited_until(&self, agent: &str) -> Option<u64> {
+        self.agent_limits.lock().limited_until(agent, now_millis())
     }
 
     /// The session's timer goes (it was closed or is starting again): the app is told why.
@@ -887,7 +914,7 @@ impl Daemon {
         let view = |sid: &str| {
             self.by_id(sid).map(|e| {
                 let i = e.info();
-                SessionView { alive: i.alive, working: i.status == Status::Working, idle: i.status == Status::Idle, exit_code: i.exit_code, last_activity: i.last_activity, interrupted: i.interrupted }
+                SessionView { alive: i.alive, working: i.status == Status::Working, idle: i.status == Status::Idle, exit_code: i.exit_code, last_activity: i.last_activity, interrupted: i.interrupted, waiting: i.status == Status::Waiting }
             })
         };
         // The admission queue's answer for every ready task, worked out before the run list is locked for the step.
@@ -895,6 +922,37 @@ impl Daemon {
         // A task that became ready inside this step (its dependency just finished) was not asked about: it waits for the next.
         let gate = |ready: runs::Ready<'_>, _: &HashSet<String>| admission.get(&format!("{}/{}", ready.run, ready.task)).cloned().unwrap_or(runs::Gate::Later);
         let (actions, changed) = self.runs.lock().step_gated(now_millis(), view, gate);
+        // A board run task whose agent has waited at a prompt for a minute asks the person: the step only knows that
+        // it waits; what it asks is the screen's last line, read here where the sessions are (once per task — the
+        // step's bare marker is the tell that the line has not been put yet).
+        let waiting_bare: Vec<(String, String, String)> = {
+            let runs = self.runs.lock();
+            runs.list
+                .iter()
+                .filter(|r| r.status == runs::RunStatus::Running && r.report_required)
+                .flat_map(|r| {
+                    r.tasks
+                        .iter()
+                        .filter(|t| t.needs_user.as_deref() == Some(runs::PROMPT_WAITING))
+                        .filter_map(|t| t.session_id.clone().map(|sid| (r.id.clone(), t.id.clone(), sid)))
+                        .collect::<Vec<_>>()
+                })
+                .collect()
+        };
+        for (rid, tid, sid) in waiting_bare {
+            let line = self.by_id(&sid).and_then(|e| match e {
+                Entry::Term(s) => Some(s.screen_text()),
+                Entry::Chat(_) => None,
+            });
+            let line = line.and_then(|text| text.lines().rev().find(|l| !l.trim().is_empty()).map(|l| l.trim().chars().take(200).collect::<String>()));
+            let Some(line) = line else { continue };
+            let mut runs = self.runs.lock();
+            if let Some(t) = runs.get_mut(&rid).and_then(|r| r.tasks.iter_mut().find(|t| t.id == tid)) {
+                if t.needs_user.as_deref() == Some(runs::PROMPT_WAITING) {
+                    t.needs_user = Some(format!("{}: {}", runs::PROMPT_WAITING, line));
+                }
+            }
+        }
         self.runs_changed(&changed);
         for a in actions {
             // Said to the session that made the run, once; quick enough for the ticker.
@@ -940,6 +998,62 @@ impl Daemon {
     }
 
     /// Creates the task's worktree (when asked) and starts its agent with the task prompt.
+/// Antigravity asks to trust every new folder — the worktrees the board's implementers run in included — and even its
+/// skip-permissions flag does not answer that one. When the person already starts it skipping permissions, the run pre-trusts
+/// exactly its own worktree for exactly its session (`--settings` is never saved), merged into a `--settings` the launch
+/// already carries. Anything else — another agent (claude and codex key trust on the repository's main root, which the
+/// person has typically trusted), no worktree, or a launch that still asks permissions — is left as it is.
+fn agy_trust_settings(mut args: Vec<String>, task: &crate::runs::Task, cwd: &str) -> Vec<String> {
+    if task.kind != "agy" || !task.worktree {
+        return args;
+    }
+    let Some(preset) = crate::agents::preset_for("agy") else { return args };
+    if !crate::subs::args_skip_permissions("agy", preset.yolo, &args) {
+        return args;
+    }
+    let mut settings = String::new();
+    let mut at = None;
+    for (i, arg) in args.iter().enumerate() {
+        if arg == "--settings" {
+            at = Some((i, args.get(i + 1).cloned()));
+        } else if let Some(v) = arg.strip_prefix("--settings=") {
+            at = Some((i, Some(v.to_string())));
+        }
+    }
+    if let Some((i, Some(v))) = at {
+        let inline = v.trim_start();
+        if inline.starts_with('{') {
+            settings = inline.to_string();
+        } else if let Ok(read) = std::fs::read_to_string(&v) {
+            settings = read.trim().to_string();
+        } else {
+            // A settings file that cannot be read is the person's own: the agent starts exactly as they launched it.
+            return args;
+        }
+        if !settings.is_empty() && serde_json::from_str::<Value>(&settings).ok().and_then(|v| v.as_object().cloned()).is_none() {
+            return args;
+        }
+        let takes_value = !args[i].contains('=');
+        args.remove(i);
+        if takes_value && args.len() > i {
+            args.remove(i);
+        }
+    }
+    let mut merged: serde_json::Map<String, Value> = serde_json::from_str::<Value>(&settings).ok().and_then(|v| v.as_object().cloned()).unwrap_or_default();
+    let trusted = merged.entry("trustedWorkspaces".to_string()).or_insert_with(|| json!([]));
+    if !trusted.is_array() {
+        *trusted = json!([]);
+    }
+    let path = cwd.replace('\\', "/");
+    let arr = trusted.as_array_mut().expect("an array");
+    if !arr.iter().any(|p| p.as_str() == Some(path.as_str())) {
+        arr.push(json!(path));
+    }
+    args.push("--settings".to_string());
+    args.push(Value::Object(merged).to_string());
+    args
+}
+
     fn start_task(&self, run_id: &str, task_id: &str) {
         let Some((run, task)) = self.runs.lock().get(run_id).and_then(|r| r.tasks.iter().find(|t| t.id == task_id).cloned().map(|t| (r.clone(), t))) else { return };
         // A run a program in a session made: its tasks are that session's sub-sessions, within the limits. The place held
@@ -977,9 +1091,12 @@ impl Daemon {
             _ => Ok(None),
         };
         // The session id is the task's before its process starts: an agent that reports at once
-        // must find its task.
+        // must find its task. Every start is a new attempt: a fresh dispatch id, the old one remembered.
         let sid = uuid::Uuid::new_v4().to_string();
+        let mut dispatch = String::new();
         if let Ok((t, _)) = self.runs.lock().task_mut(run_id, task_id) {
+            crate::runs::redispatch(t);
+            dispatch = t.dispatch_id.clone().unwrap_or_default();
             t.session_id = Some(sid.clone());
         }
         let started = prepared.and_then(|wt| {
@@ -988,7 +1105,8 @@ impl Daemon {
                 Some(h) => h.path.clone(),
                 None => wt.as_ref().map_or_else(|| run.cwd.clone(), |w| w.path.clone()),
             };
-            let prompt = runs::task_prompt(&run, &task, &self.exe);
+            let prompt = runs::task_prompt(&run, &task, &self.exe, self.subs.policy.read().heartbeat_minutes);
+            let task_args = Self::agy_trust_settings(task_args, &task, &cwd);
             let info = self.create_inner(
                 json!({
                     "id": sid,
@@ -1000,6 +1118,7 @@ impl Daemon {
                     "env": task.env,
                     "remote": task.host.as_ref().map(runs::TaskHost::remote),
                     "prompt": prompt,
+                    "dispatch_id": dispatch,
                 }),
                 lineage,
             )?;
@@ -1039,7 +1158,7 @@ impl Daemon {
         let view = |sid: &str| {
             self.by_id(sid).map(|e| {
                 let i = e.info();
-                SessionView { alive: i.alive, working: i.status == Status::Working, idle: i.status == Status::Idle, exit_code: i.exit_code, last_activity: i.last_activity, interrupted: i.interrupted }
+                SessionView { alive: i.alive, working: i.status == Status::Working, idle: i.status == Status::Idle, exit_code: i.exit_code, last_activity: i.last_activity, interrupted: i.interrupted, waiting: i.status == Status::Waiting }
             })
         };
         let (sessions, changed) = self.runs.lock().settle_interrupted_hosts(now_millis(), view);
@@ -1170,28 +1289,115 @@ impl Daemon {
             }
             "run.report" => {
                 let sid = params.get("session_id").and_then(Value::as_str).unwrap_or_default().to_string();
-                let failed = params.get("status").and_then(Value::as_str) == Some("failed");
+                let status = params.get("status").and_then(Value::as_str).unwrap_or_default();
+                let dispatch = params.get("dispatch_id").and_then(Value::as_str).map(str::to_string);
                 let summary = params.get("summary").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
                 let mut runs = self.runs.lock();
-                let (r, i) = runs.by_session(&sid).ok_or_else(|| anyhow!("this session is not running a task of any run"))?;
-                let t = &mut r.tasks[i];
-                t.status = if failed { TaskStatus::Failed } else { TaskStatus::Done };
-                t.reported = true;
-                if failed {
-                    t.error = summary.clone().or_else(|| Some("reported as failed".into()));
+                match runs.by_session(&sid) {
+                    Some((r, i)) => {
+                        let t = &mut r.tasks[i];
+                        // A report of an earlier attempt changes nothing: it is noted on the task and the answer says why.
+                        if let Some(d) = &dispatch {
+                            if t.dispatch_id.as_deref() != Some(d.as_str()) {
+                                let current = t.dispatch_id.clone().unwrap_or_default();
+                                let note: String = format!("attempt {d}: {status} — {}", summary.as_deref().unwrap_or("")).chars().take(300).collect();
+                                t.late_reports.push(note);
+                                while t.late_reports.len() > 5 {
+                                    t.late_reports.remove(0);
+                                }
+                                let rid = r.id.clone();
+                                drop(runs);
+                                self.runs_changed(&[rid]);
+                                return Ok(json!({"ignored": true, "reason": format!("this report is from an earlier attempt of the task ({d}); the current one is {current}")}));
+                            }
+                        }
+                        match status {
+                            // Progress and the question it waits on do not end the task.
+                            "progress" => {
+                                t.progress = summary.map(|s| s.chars().take(300).collect());
+                                let out = json!({"run": r.id, "task": t.id});
+                                let rid = r.id.clone();
+                                drop(runs);
+                                self.runs_changed(&[rid]);
+                                return Ok(out);
+                            }
+                            "needs_user" => {
+                                t.needs_user = summary.map(|s| s.chars().take(300).collect());
+                                let out = json!({"run": r.id, "task": t.id});
+                                let rid = r.id.clone();
+                                drop(runs);
+                                self.runs_changed(&[rid]);
+                                return Ok(out);
+                            }
+                            _ => {
+                                let failed = status == "failed";
+                                t.status = if failed { TaskStatus::Failed } else { TaskStatus::Done };
+                                t.reported = true;
+                                t.needs_user = None;
+                                if failed {
+                                    t.error = summary.clone().or_else(|| Some("reported as failed".into()));
+                                }
+                                t.summary = summary;
+                                t.finished_at = now_millis();
+                                let mut out = json!({"run": r.id, "task": t.id});
+                                let rid = r.id.clone();
+                                let tid = t.id.clone();
+                                let run_project = r.project_id.clone();
+                                drop(runs);
+                                self.runs_changed(std::slice::from_ref(&rid));
+                                // The report is the work's verdict: the seat's cost record. A session that only exits
+                                // never reaches this (its end is recorded where the exit ends the task instead).
+                                self.record_task_outcome(&rid, &tid, &sid);
+                                // Checks the report says it owes are recorded once it stands: one that is refused is told, and loses nothing.
+                                if let Some(owes) = self.report_owes(&sid, params, run_project) {
+                                    out["owes"] = owes;
+                                }
+                                return Ok(out);
+                            }
+                        }
+                    }
+                    None => {
+                        if let Some(d) = &dispatch {
+                            // The attempt this report belongs to: finished (reported already) or replaced by a retry.
+                            let mut found: Option<(usize, usize, bool)> = None;
+                            'outer: for (ri, r) in runs.list.iter().enumerate() {
+                                for (ti, t) in r.tasks.iter().enumerate() {
+                                    if t.dispatch_id.as_deref() == Some(d.as_str()) {
+                                        found = Some((ri, ti, true));
+                                        break 'outer;
+                                    }
+                                    if t.past_dispatches.iter().any(|p| p == d) || t.late_reports.iter().any(|l| l.contains(d.as_str())) {
+                                        found = Some((ri, ti, false));
+                                        break 'outer;
+                                    }
+                                }
+                            }
+                            if let Some((ri, ti, current)) = found {
+                                if current {
+                                    let t = &runs.list[ri].tasks[ti];
+                                    let status = match t.status {
+                                        TaskStatus::Done => "done",
+                                        TaskStatus::Failed => "failed",
+                                        _ => "finished",
+                                    };
+                                        bail!("this attempt already reported {status}");
+                                }
+                                let rid = runs.list[ri].id.clone();
+                                let t = &mut runs.list[ri].tasks[ti];
+                                let note: String = format!("attempt {d}: {status} — {}", summary.as_deref().unwrap_or("")).chars().take(300).collect();
+                                t.late_reports.push(note);
+                                while t.late_reports.len() > 5 {
+                                    t.late_reports.remove(0);
+                                }
+                                let current = t.dispatch_id.clone().unwrap_or_default();
+                                drop(runs);
+                                self.runs_changed(&[rid]);
+                                return Ok(json!({"ignored": true, "reason": format!("this report is from an earlier attempt of the task ({d}); the current one is {current}")}));
+                            }
+                        }
+                        bail!("this session is not running a task of any run");
+                    }
                 }
-                t.summary = summary;
-                t.finished_at = now_millis();
-                let mut out = json!({"run": r.id, "task": t.id});
-                let rid = r.id.clone();
-                let run_project = r.project_id.clone();
-                drop(runs);
-                self.runs_changed(&[rid]);
-                // Checks the report says it owes are recorded once it stands: one that is refused is told, and loses nothing.
-                if let Some(owes) = self.report_owes(&sid, params, run_project) {
-                    out["owes"] = owes;
-                }
-                return Ok(out);
             }
             other => bail!("unknown method {other}"),
         };
@@ -1425,6 +1631,7 @@ impl Daemon {
             depth: place.1,
             report: place.2,
             switching: false,
+            dispatch_id: p.dispatch_id,
         };
         if self.by_id(&spec.id).is_some() {
             bail!("session id {} already exists", spec.id);
@@ -1685,6 +1892,9 @@ impl Daemon {
                     };
                     // Another computer's agent prints that computer's clock, which this one cannot read.
                     let reset_at = if remote { None } else { crate::limit_reset::reset_at_ms(&text.join("\n")) };
+                    if !remote {
+                        self.agent_limits.lock().set(agent, reset_at, now_millis());
+                    }
                     self.auto_continue(session_id, session.generation(), conversation, session.turn_seq(), reset_at);
                 }
             }
@@ -1919,6 +2129,7 @@ impl Daemon {
             if now.duration_since(last_run_tick) >= Duration::from_secs(1) {
                 last_run_tick = now;
                 self.run_tick();
+                self.board_tick();
                 self.priority_sweep();
                 self.mobile.lock_sweep();
             }
@@ -2599,6 +2810,7 @@ impl Daemon {
                 }
                 out
             }
+            m if m.starts_with("task.") => self.task_rpc(m, &params)?,
             m if m.starts_with("note.") => self.note_rpc(m, &params)?,
             m if m.starts_with("owed.") => self.owed_rpc(m, &params)?,
             m if m.starts_with("pr.") => return self.pr_rpc(tx, id, m, params),
@@ -2606,7 +2818,7 @@ impl Daemon {
             m if m.starts_with("resources.") => self.resource_rpc(m, &params)?,
             m if m.starts_with("usage.") => self.usage_rpc(m, &params)?,
             "gate.holds" | "gate.run_now" => self.gate_user_rpc(method, &params)?,
-            m if m.starts_with("policy.resources.") || m == "session.priority.set" => self.priority_rpc(m, &params)?,
+            m if m.starts_with("policy.resources.") || m == "policy.roster" || m == "session.priority.set" => self.priority_rpc(m, &params)?,
             // Undo, its preview and drop wait for the repository's snapshots and run git: they
             // answer from their own thread so this client's other requests are not held up.
             m @ ("checkpoint.undo_plan" | "checkpoint.undo" | "checkpoint.drop") => {
@@ -2829,8 +3041,11 @@ fn load_policy(data_dir: &std::path::Path) -> Policy {
         agents_control_others: get("agents_control_others").and_then(Value::as_bool).unwrap_or(true),
         auto_continue: get("auto_continue").and_then(Value::as_bool).unwrap_or(true),
         sub: crate::subs::SubPolicy {
+            heartbeat_minutes: get("sub_heartbeat").and_then(Value::as_u64).unwrap_or(10) as u32,
             mode: get("sub_sessions").and_then(Value::as_str).and_then(crate::subs::Mode::parse).unwrap_or_default(),
             max: get("sub_max").and_then(Value::as_u64).map_or(0, |n| n.min(u64::from(crate::subs::MAX_SUB_CAP)) as u32),
+            board_parallel: get("board_parallel").and_then(Value::as_u64).map_or(3, |n| n.clamp(1, 10) as u32),
+            hint_min_tasks: get("hint_min_tasks").and_then(Value::as_u64).map_or(10, |n| n.clamp(1, 100) as u32),
         },
         browser: crate::browser_agent::Policy::from_file(file.as_ref()),
         window: crate::window_agent::Policy::from_file(file.as_ref()),
@@ -2857,6 +3072,9 @@ fn save_policy(data_dir: &std::path::Path, policy: &Policy) {
     file["auto_continue"] = json!(policy.auto_continue);
     file["sub_sessions"] = json!(policy.sub.mode.as_str());
     file["sub_max"] = json!(policy.sub.max);
+    file["sub_heartbeat"] = json!(policy.sub.heartbeat_minutes);
+    file["board_parallel"] = json!(policy.sub.board_parallel);
+    file["hint_min_tasks"] = json!(policy.sub.hint_min_tasks);
     policy.browser.write_into(&mut file);
     policy.window.write_into(&mut file);
     if let Err(e) = crate::persist::save_state(&path, file.to_string().as_bytes()) {
@@ -2942,6 +3160,62 @@ fn create_worktree(cwd: &str, leaf: &str, materialize: Option<&runs::Materialize
 
 #[cfg(test)]
 mod tests {
+    fn agy_task(worktree: bool) -> crate::runs::Task {
+        serde_json::from_value(json!({"id": "implement", "title": "t", "prompt": "p", "kind": "agy", "worktree": worktree})).unwrap()
+    }
+
+    #[test]
+    fn antigravitys_worktree_is_trusted_for_its_session_when_the_launch_skips_permissions() {
+        let args = vec!["--dangerously-skip-permissions".to_string()];
+        let out = Daemon::agy_trust_settings(args, &agy_task(true), "D:/proj-worktrees/x-implement");
+        let at = out.iter().position(|a| a == "--settings").expect("a --settings");
+        let settings: Value = serde_json::from_str(&out[at + 1]).unwrap();
+        assert_eq!(settings["trustedWorkspaces"], json!(["D:/proj-worktrees/x-implement"]));
+    }
+
+    #[test]
+    fn the_trust_merges_into_a_settings_the_launch_already_carries() {
+        let args = vec![
+            "--dangerously-skip-permissions".to_string(),
+            "--settings".to_string(),
+            "{\"model\": \"gemini-4-hydrogen-low\"}".to_string(),
+        ];
+        let out = Daemon::agy_trust_settings(args, &agy_task(true), "D:/wt/x");
+        assert_eq!(out.iter().filter(|a| *a == "--settings").count(), 1, "one --settings, merged: {out:?}");
+        let at = out.iter().position(|a| a == "--settings").unwrap();
+        let settings: Value = serde_json::from_str(&out[at + 1]).unwrap();
+        assert_eq!(settings["model"], json!("gemini-4-hydrogen-low"), "what was there stays");
+        assert_eq!(settings["trustedWorkspaces"], json!(["D:/wt/x"]));
+    }
+
+    #[test]
+    fn a_settings_file_that_cannot_be_read_or_is_not_an_object_is_kept_as_it_is() {
+        let missing = vec!["--dangerously-skip-permissions".to_string(), "--settings".to_string(), "D:/no/such/settings.json".to_string()];
+        let out = Daemon::agy_trust_settings(missing.clone(), &agy_task(true), "D:/wt/x");
+        assert_eq!(out, missing, "the launch is unchanged, nothing dropped");
+        let file = std::env::temp_dir().join(format!("kelpie-settings-{}.json", uuid::Uuid::new_v4()));
+        std::fs::write(&file, "[\"not an object\"]").unwrap();
+        let with_file = vec!["--dangerously-skip-permissions".to_string(), "--settings".to_string(), file.to_string_lossy().into_owned()];
+        let out = Daemon::agy_trust_settings(with_file.clone(), &agy_task(true), "D:/wt/x");
+        assert_eq!(out, with_file, "what is not an object is not merged into either");
+        let _ = std::fs::remove_file(&file);
+    }
+
+    #[test]
+    fn nothing_is_trusted_when_the_launch_still_asks_or_the_agent_is_another_or_there_is_no_worktree() {
+        // Without the skip flag the person answers prompts anyway — and the trust question must not be pre-answered for them.
+        let plain = Daemon::agy_trust_settings(vec![], &agy_task(true), "D:/wt/x");
+        assert!(!plain.iter().any(|a| a == "--settings"), "{plain:?}");
+        // Claude and codex key trust on the repository's main root, which the worktree never needs.
+        let mut claude = agy_task(true);
+        claude.kind = "claude".into();
+        let cl = Daemon::agy_trust_settings(vec!["--dangerously-skip-permissions".to_string()], &claude, "D:/wt/x");
+        assert!(!cl.iter().any(|a| a == "--settings"));
+        // No worktree, nothing to trust.
+        let nowt = Daemon::agy_trust_settings(vec!["--dangerously-skip-permissions".to_string()], &agy_task(false), "D:/proj");
+        assert!(!nowt.iter().any(|a| a == "--settings"));
+    }
+
     use super::*;
 
     /// A panic after the prompt, or in it, is still an answer to the caller, and the next prompt may come up.
@@ -2965,6 +3239,121 @@ mod tests {
         assert!(second["error"]["message"].is_string(), "{second}");
         assert!(rx.try_recv().is_err(), "one answer each");
         assert!(d.presence.begin().is_ok(), "the screen is free");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ---------- dispatch ids ----------
+
+    fn dispatched_run(d: &Daemon, sid: &str, dispatch: &str) {
+        let mut run = runs::build_run(
+            runs::NewRun {
+                name: "n".into(),
+                objective: String::new(),
+                cwd: std::env::temp_dir().to_string_lossy().into_owned(),
+                project_id: None,
+                tasks: vec![runs::NewTask {
+                    id: Some("t1".into()),
+                    title: "t".into(),
+                    prompt: "do".into(),
+                    kind: None,
+                    args: vec![],
+                    env: Default::default(),
+                    deps: vec![],
+                    approve: false,
+                    worktree: false,
+                    host: None,
+                    reviews: None,
+                    role: None,
+                    model: None,
+                }],
+                idle_done_secs: None,
+                materialize: None,
+             report_required: None, },
+            "r1".into(),
+            now_millis(),
+        )
+        .unwrap();
+        run.tasks[0].status = TaskStatus::Running;
+        run.tasks[0].session_id = Some(sid.into());
+        run.tasks[0].dispatch_id = Some(dispatch.into());
+        run.tasks[0].attempts = 1;
+        d.runs.lock().list.push(run);
+    }
+
+    #[test]
+    fn a_late_report_is_ignored_and_noted_and_the_current_attempts_is_taken() {
+        let (d, dir) = test_daemon("dispatch-late");
+        dispatched_run(&d, "s1", "d-current01");
+        // An earlier attempt's report: nothing changes but a note on the task.
+        let out = d.run_rpc("run.report", &json!({"session_id": "s1", "status": "done", "summary": "old work", "dispatch_id": "d-old99999"})).unwrap();
+        assert_eq!(out["ignored"], true);
+        assert!(out["reason"].as_str().unwrap().contains("earlier attempt"), "{out}");
+        assert!(out["reason"].as_str().unwrap().contains("d-current01"), "{out}");
+        {
+            let runs = d.runs.lock();
+            let t = &runs.list[0].tasks[0];
+            assert_eq!(t.status, TaskStatus::Running, "the task is untouched");
+            assert_eq!(t.late_reports.len(), 1);
+            assert!(t.late_reports[0].contains("d-old99999") && t.late_reports[0].contains("done"), "{}", t.late_reports[0]);
+        }
+        // Without a dispatch id everything is as before.
+        let out = d.run_rpc("run.report", &json!({"session_id": "s1", "status": "done", "summary": "real"})).unwrap();
+        assert!(out.get("ignored").is_none(), "{out}");
+        assert_eq!(d.runs.lock().list[0].tasks[0].status, TaskStatus::Done);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_current_dispatch_reports_done_and_a_second_one_errors() {
+        let (d, dir) = test_daemon("dispatch-once");
+        dispatched_run(&d, "s1", "d-current01");
+        d.run_rpc("run.report", &json!({"session_id": "s1", "status": "done", "summary": "x", "dispatch_id": "d-current01"})).unwrap();
+        // A second report of the same attempt: the task is finished, the error says so.
+        let err = d.run_rpc("run.report", &json!({"session_id": "s1", "status": "done", "summary": "x", "dispatch_id": "d-current01"})).unwrap_err().to_string();
+        assert!(err.contains("already reported done"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_report_of_a_replaced_attempt_is_ignored_even_without_a_live_session_match() {
+        let (d, dir) = test_daemon("dispatch-past");
+        dispatched_run(&d, "s1", "d-current01");
+        // Simulate a retry: the old dispatch moved to past_dispatches, the session id changed.
+        {
+            let mut runs = d.runs.lock();
+            let t = &mut runs.list[0].tasks[0];
+            t.past_dispatches.push("d-replaced".into());
+            t.session_id = Some("s2".into());
+        }
+        // The old attempt's session is gone from the tasks: no unfinished match, but the dispatch is known.
+        let out = d.run_rpc("run.report", &json!({"session_id": "sGONE", "status": "failed", "summary": "late", "dispatch_id": "d-replaced"})).unwrap();
+        assert_eq!(out["ignored"], true, "{out}");
+        assert_eq!(d.runs.lock().list[0].tasks[0].late_reports.len(), 1);
+        // An unknown session without a dispatch still errors as before.
+        let err = d.run_rpc("run.report", &json!({"session_id": "nobody", "status": "done", "summary": "x"})).unwrap_err().to_string();
+        assert!(err.contains("not running a task"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn progress_and_needs_user_notes_do_not_end_the_task() {
+        let (d, dir) = test_daemon("dispatch-progress");
+        dispatched_run(&d, "s1", "d-current01");
+        d.run_rpc("run.report", &json!({"session_id": "s1", "status": "progress", "summary": "halfway", "dispatch_id": "d-current01"})).unwrap();
+        d.run_rpc("run.report", &json!({"session_id": "s1", "status": "needs_user", "summary": "which file?", "dispatch_id": "d-current01"})).unwrap();
+        {
+            let runs = d.runs.lock();
+            let t = &runs.list[0].tasks[0];
+            assert_eq!(t.status, TaskStatus::Running, "still running");
+            assert_eq!(t.progress.as_deref(), Some("halfway"));
+            assert_eq!(t.needs_user.as_deref(), Some("which file?"));
+        }
+        // Finishing clears the question.
+        d.run_rpc("run.report", &json!({"session_id": "s1", "status": "done", "summary": "x", "dispatch_id": "d-current01"})).unwrap();
+        let runs = d.runs.lock();
+        let t = &runs.list[0].tasks[0];
+        assert_eq!(t.status, TaskStatus::Done);
+        assert!(t.needs_user.is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -3224,8 +3613,8 @@ mod tests {
     }
 
     fn worktree_run(repo: &std::path::Path, ids: &[&str], materialize: Option<runs::Materialize>) -> runs::Run {
-        let task = |id: &str| runs::NewTask { id: Some(id.into()), title: id.into(), prompt: "p".into(), kind: None, args: vec![], env: BTreeMap::new(), deps: vec![], approve: false, worktree: true, host: None, reviews: None };
-        let new = NewRun { name: "Try".into(), objective: String::new(), cwd: repo.to_string_lossy().into_owned(), project_id: None, tasks: ids.iter().map(|i| task(i)).collect(), idle_done_secs: None, materialize };
+        let task = |id: &str| runs::NewTask { id: Some(id.into()), title: id.into(), prompt: "p".into(), kind: None, args: vec![], env: BTreeMap::new(), deps: vec![], approve: false, worktree: true, host: None, reviews: None, role: None, model: None };
+        let new = NewRun { name: "Try".into(), objective: String::new(), cwd: repo.to_string_lossy().into_owned(), project_id: None, tasks: ids.iter().map(|i| task(i)).collect(), idle_done_secs: None, materialize, report_required: None, };
         runs::build_run(new, "abcdef012345".into(), 0).unwrap()
     }
 
@@ -3424,8 +3813,8 @@ mod tests {
         session.mark_interrupted(5);
         daemon.sessions.write().insert(7, Entry::Term(session));
         let host = runs::TaskHost { dest: "devbox".into(), port: None, config: None, path: "/srv/app".into() };
-        let task = |id: &str| runs::NewTask { id: Some(id.into()), title: id.into(), prompt: "p".into(), kind: None, args: vec![], env: BTreeMap::new(), deps: vec![], approve: false, worktree: false, host: Some(host.clone()), reviews: None };
-        let new = NewRun { name: "Hosted".into(), objective: String::new(), cwd: "/srv/app".into(), project_id: None, tasks: vec![task("a")], idle_done_secs: None, materialize: None };
+        let task = |id: &str| runs::NewTask { id: Some(id.into()), title: id.into(), prompt: "p".into(), kind: None, args: vec![], env: BTreeMap::new(), deps: vec![], approve: false, worktree: false, host: Some(host.clone()), reviews: None, role: None, model: None };
+        let new = NewRun { name: "Hosted".into(), objective: String::new(), cwd: "/srv/app".into(), project_id: None, tasks: vec![task("a")], idle_done_secs: None, materialize: None, report_required: None, };
         {
             let mut runs = daemon.runs.lock();
             runs.list.push(runs::build_run(new, "r1".into(), 0).unwrap());
