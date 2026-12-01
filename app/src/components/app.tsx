@@ -197,9 +197,9 @@ export function App() {
     // Dev-server links from terminals open next to the terminal.
     setLinkOpener((uri) => (store.state.settings.localhostInBrowser !== false && isLocalUrl(uri) && store.activeProject() ? openBrowser(uri, "right") : void openUrl(uri)));
     // A file path Ctrl/Cmd-clicked in a terminal: found from the session's folder, opened in its project's viewer.
-    setFileLinkOpener((sessionId, ref) => {
+    setFileLinkOpener((sessionId, ref, e) => {
       const files = sessionFiles(sessionId);
-      if (files) void openChatFile(files.project, ref, undefined, files.cwd);
+      if (files) void openChatFile(files.project, ref, undefined, files.cwd, e);
     });
     // Files dropped from Explorer/Finder onto a terminal paste their (quoted) paths.
     void getCurrentWebview().onDragDropEvent((event) => {

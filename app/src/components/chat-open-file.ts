@@ -2,6 +2,7 @@
 // project, or read-only by its absolute path for a local file outside it, and nothing is ever handed to the OS to launch.
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { type FileRef, parseChatLink, projectRelative } from "../chat/chat-links";
+import { openContextMenu } from "./context-menu";
 import { basename } from "../chat/tool-view";
 import * as ipc from "../lib/ipc";
 import { drivePath, isOutsideFile, normalized, outsideParts } from "../lib/outside-file";
@@ -19,7 +20,7 @@ const underFolder = (cwd: string, rel: string) => normalized(`${cwd}/${rel}`);
  *  read-only); or why it cannot be named. A one byte read checks it exists (a large or binary file reads fine); failing that, a file of
  *  the project may be somewhere else in it under the same name. `cwd`: the folder the text was written in (a terminal's), tried before
  *  the project's own for a relative path. */
-export async function resolveChatFile(project: Project, ref: FileRef, cwd?: string): Promise<{ rel: string } | { abs: string } | { error: string }> {
+export async function resolveChatFile(project: Project, ref: FileRef, cwd?: string): Promise<{ rel: string } | { abs: string } | { choices: string[] } | { error: string }> {
   // A Git Bash path (`/d/w/a.ts`, as agents running in it print) names a drive on this computer.
   const path = isRemote(project) ? ref.path : drivePath(ref.path);
   const fromCwd = cwd && !isRooted(path) ? projectRelative(project, underFolder(cwd, path)) : null;
@@ -31,9 +32,21 @@ export async function resolveChatFile(project: Project, ref: FileRef, cwd?: stri
   }
   const name = basename(tries[0]);
   const hits = await ipc.quickOpen(project.path, name, 50).catch(() => []);
-  const exact = hits.filter((h) => !h.is_dir && basename(h.path) === name).map((h) => projectRelative(project, h.path)).filter((p) => p !== null);
+  const exact = hits.filter((h) => !h.is_dir && basename(h.path) === name).map((h) => projectRelative(project, h.path)).filter((p): p is string => p !== null);
+  if (!exact.length) return { error: t("File not found: {path}", { path: ref.path }) };
+  // The name was often written relative to a subfolder the agent worked in (`package\x.md` for `content/items/…/package/x.md`):
+  // the hit whose path ends with what was named, by whole segments, is the one meant.
+  const named = (isRooted(path) ? name : path).replace(/\\/g, "/").replace(/^(\.\/)+/, "");
+  const suffix = exact.filter((p) => p === named || p.endsWith(`/${named}`));
+  if (suffix.length === 1) return { rel: suffix[0] };
   if (exact.length === 1) return { rel: exact[0] };
-  return { error: exact.length ? t("{n} files named {name}", { n: exact.length, name }) : t("File not found: {path}", { path: ref.path }) };
+  const rest = exact.filter((p) => !suffix.includes(p));
+  const choices = [...suffix, ...rest].sort((a, b) => {
+    const ai = suffix.includes(a) ? 0 : 1;
+    const bi = suffix.includes(b) ? 0 : 1;
+    return ai - bi || a.length - b.length || a.localeCompare(b);
+  });
+  return { choices: choices.slice(0, 10) };
 }
 
 /** `path` outside the project: its absolute path when it is a local file that exists, read by its folder and name. A network share, a
@@ -49,17 +62,27 @@ async function outside(project: Project, path: string, shown: string, cwd?: stri
 }
 
 /** Opens `ref` in the viewer, or says why not. `onOpen`: it is about to open, so a dialog over the viewer can get out of the way and
- *  leave the keyboard to it. */
-export async function openChatFile(project: Project, ref: FileRef, onOpen?: () => void, cwd?: string) {
+ *  leave the keyboard to it. Several files of the name: the person picks at the spot clicked (`e`). */
+export async function openChatFile(project: Project, ref: FileRef, onOpen?: () => void, cwd?: string, e?: MouseEvent) {
   const found = await resolveChatFile(project, ref, cwd);
   if ("error" in found) return store.notify(found.error);
+  if ("choices" in found) {
+    if (!e) return store.notify(t("File not found: {path}", { path: ref.path }));
+    return openContextMenu(e, found.choices.map((rel) => ({
+      label: rel,
+      run: () => {
+        onOpen?.();
+        void store.openFile(project.id, rel, { line: ref.line });
+      },
+    })));
+  }
   onOpen?.();
   return store.openFile(project.id, "abs" in found ? found.abs : found.rel, { line: ref.line });
 }
 
 /** Follows a link from the transcript. Without a project, file links do nothing. */
-export function openChatLink(href: string, project?: Project, onOpenFile?: () => void) {
+export function openChatLink(href: string, project?: Project, onOpenFile?: () => void, e?: MouseEvent) {
   const link = parseChatLink(href);
   if (link.kind === "web") void openUrl(link.url);
-  else if (link.kind === "file" && project) void openChatFile(project, link, onOpenFile);
+  else if (link.kind === "file" && project) void openChatFile(project, link, onOpenFile, undefined, e);
 }
