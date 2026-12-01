@@ -307,7 +307,12 @@ impl Daemon {
     /// Ready tasks in order, within the gates: dependencies done, one dispatch per project, at most `board_parallel`
     /// across the machine, the project's budget not spent. The first that passes becomes a run of its template.
     fn board_dispatch(self: &Arc<Self>, now: u64) {
-        let installed = crate::agents::installed_presets();
+        // Nothing to dispatch without a ready task — the common case of every idle tick — and the installed scan is
+        // expensive (a PATH probe per agent, a login shell on unix), so it never runs for an empty board.
+        if !self.board.lock().tasks.iter().any(|t| t.status == BoardStatus::Ready) {
+            return;
+        }
+        let installed = crate::agents::installed_presets_cached();
         for _ in 0..8 {
             match self.board_dispatch_one(now, &installed) {
                 Ok(true) => continue,
@@ -1328,4 +1333,20 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+
+    #[test]
+    fn an_idle_board_never_scans_the_installed_agents() {
+        use std::sync::atomic::Ordering;
+        let (d, _dir) = daemon_with_board("idle-no-scan");
+        let before = crate::agents::INSTALLED_SCANS.load(Ordering::SeqCst);
+        d.board_dispatch(1);
+        // An inbox task is not ready either: still no scan.
+        let mut t = blank("inbox only", "p1");
+        t.status = BoardStatus::Inbox;
+        t.id = "k-991".into();
+        d.board.lock().tasks.push(t);
+        d.board_dispatch(2);
+        assert_eq!(crate::agents::INSTALLED_SCANS.load(Ordering::SeqCst), before, "no ready task, never a scan");
+    }
 }
+
