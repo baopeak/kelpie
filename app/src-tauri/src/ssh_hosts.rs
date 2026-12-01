@@ -860,23 +860,57 @@ pub async fn ssh_host_keys(alias: String) -> CmdResult<HostKeys> {
         .await
         .map_err(|_| format!("{hostname} did not answer"))?
         .map_err(not_found("ssh-keyscan"))?;
-    let keys: Vec<ScannedKey> = String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .filter(|l| !l.starts_with('#'))
-        .filter_map(|l| {
-            let (_, key) = l.split_once(char::is_whitespace)?;
-            let (kind, fingerprint, _) = public_key_info(key)?;
-            Some(ScannedKey { kind, fingerprint, line: l.trim().to_string() })
-        })
-        .collect();
+    let mut keys = scanned_keys(&String::from_utf8_lossy(&out.stdout));
+    let scan_err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    if keys.is_empty() && scan_err.contains("unsupported KEX method") {
+        // Windows' ssh-keyscan (OpenSSH 9.5) offers sntrup761x25519, the server picks it, and the scan
+        // then rejects it; ssh itself handles it, so ask ssh for the key it is shown.
+        let user = get("user").filter(|u| !u.is_empty() && !u.starts_with('-') && !bad(u)).unwrap_or_else(|| "root".into());
+        keys = scanned_keys(&probe_host_key(&hostname, port, &user).await);
+    }
     if keys.is_empty() {
-        return Err(format!("no host keys from {hostname}:{port}: {}", String::from_utf8_lossy(&out.stderr).trim()));
+        return Err(format!("no host keys from {hostname}:{port}: {scan_err}"));
     }
     let name = if port == 22 { hostname.clone() } else { format!("[{hostname}]:{port}") };
     let found = tool("ssh-keygen").arg("-F").arg(&name).arg("-f").arg(known_hosts_file()).output().await.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
     let known_fps: Vec<String> = found.lines().filter(|l| !l.starts_with('#')).filter_map(|l| l.split_once(char::is_whitespace).and_then(|(_, k)| public_key_info(k)).map(|i| i.1)).collect();
     let matches = keys.iter().any(|k| known_fps.contains(&k.fingerprint));
     Ok(HostKeys { name, known: !known_fps.is_empty(), matches, keys })
+}
+
+/// The keys in known_hosts-format lines (`ssh-keyscan` output or a known_hosts file).
+fn scanned_keys(text: &str) -> Vec<ScannedKey> {
+    let mut keys: Vec<ScannedKey> = Vec::new();
+    for l in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        let Some((_, key)) = l.split_once(char::is_whitespace) else { continue };
+        let Some((kind, fingerprint, _)) = public_key_info(key) else { continue };
+        if !keys.iter().any(|k| k.fingerprint == fingerprint) {
+            keys.push(ScannedKey { kind, fingerprint, line: l.to_string() });
+        }
+    }
+    keys
+}
+
+/// The host key ssh records on first contact, as a known_hosts line (empty when ssh got none). One
+/// connection, as `user` (the host's own login name, so a server log or fail2ban sees one ordinary
+/// unfinished login rather than probes of an unknown user), into a throwaway known_hosts, with no
+/// user config and only the `none` authentication method, so no key or password is offered.
+async fn probe_host_key(hostname: &str, port: u16, user: &str) -> String {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let file = std::env::temp_dir().join(format!("kelpie-hostkey-{}-{}", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    let known = format!("UserKnownHostsFile=\"{}\"", file.display());
+    let global = format!("GlobalKnownHostsFile=\"{}\"", file.display());
+    let mut cmd = tool("ssh");
+    cmd.args(["-F", if cfg!(windows) { "NUL" } else { "/dev/null" }, "-T", "-p", &port.to_string(), "-l", user])
+        .args(["-o", &known, "-o", &global])
+        .args(["-o", "StrictHostKeyChecking=accept-new", "-o", "CheckHostIP=no", "-o", "HashKnownHosts=no", "-o", "UpdateHostKeys=no"])
+        .args(["-o", "BatchMode=yes", "-o", "PreferredAuthentications=none", "-o", "ConnectTimeout=10", "-o", "LogLevel=ERROR"])
+        .arg(hostname)
+        .arg("exit");
+    let _ = tokio::time::timeout(Duration::from_secs(20), cmd.output()).await;
+    let text = std::fs::read_to_string(&file).unwrap_or_default();
+    let _ = std::fs::remove_file(&file);
+    text
 }
 
 /// Appends scanned host keys to known_hosts.
@@ -1144,6 +1178,18 @@ mod tests {
         assert!(known[1].hashed);
         assert_eq!(known[2].marker, "@revoked");
         assert_eq!(known[0].fingerprint, fp);
+    }
+
+    #[test]
+    fn scanned_keys_read_keyscan_and_known_hosts_lines() {
+        let key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
+        // ssh-keyscan output, then the same key as ssh records it into the probe's known_hosts.
+        let text = format!("# box:2222 SSH-2.0-OpenSSH_9.6p1\n[box]:2222 {key}\n\n[box]:2222 {key}\r\nnot a key line\n");
+        let keys = scanned_keys(&text);
+        assert_eq!(keys.len(), 1);
+        assert_eq!(keys[0].kind, "ssh-ed25519");
+        assert_eq!(keys[0].line, format!("[box]:2222 {key}"));
+        assert!(scanned_keys("# only a banner\nchoose_kex: unsupported KEX method\n").is_empty());
     }
 
     #[test]
