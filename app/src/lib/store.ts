@@ -992,6 +992,22 @@ function createAppStore() {
     });
   }
 
+  /** Drag-and-drop ordering: `id` lands right before or after `target` among its siblings — the same parent rule
+   *  as moveProject, so a drop on a row of another level (or on itself) changes nothing. */
+  function reorderProject(id: string, targetId: string, place: "before" | "after") {
+    if (id === targetId) return;
+    update((s) => {
+      const me = s.projects.find((p) => p.id === id);
+      const target = s.projects.find((p) => p.id === targetId);
+      if (!me || !target) return;
+      const parentOf = (p: Project) => (p.parentId && s.projects.some((x) => x.id === p.parentId) ? p.parentId : null);
+      if (parentOf(me) !== parentOf(target)) return;
+      s.projects = s.projects.filter((p) => p.id !== id);
+      const at = s.projects.indexOf(target);
+      s.projects.splice(place === "before" ? at : at + 1, 0, me);
+    });
+  }
+
   function switchProject(id: string) {
     if (state.activeProject === id) return;
     const t0 = performance.now();
@@ -2095,7 +2111,7 @@ function createAppStore() {
 
   return {
     state, sessions, connected, sessionsKnown, overlay, setOverlay, loaded, toast, notify, lastSwitchMs,
-    init, activeProject, workspace, activeTab, addProject, removeProject, restoreProjects, renameProject, moveProject, switchProject,
+    init, activeProject, workspace, activeTab, addProject, removeProject, restoreProjects, renameProject, moveProject, reorderProject, switchProject,
     addTab, selectTab, cycleTab, focusPane, placePane, newSession, startSession, revealSession, goToSession, focusSessionInput, focusedSession, sessionSince, inheritPlace, forgetPlace, endTakeover, takeovers, openFile, acceptFlags, closePane,
     arrangeTab, tileCandidates, canTile, canSpread, tileTab, spreadTab, launchGrid, saveLayout, deleteLayout, renameLayout, applyLayout, equalizeTab, dropPane, setBroadcast, renameTab,
     splitPicker, moveTab, movePaneToTab, mergeTab,
