@@ -78,7 +78,10 @@ their name and shortcut when you hover them.
    last activity. Badges show
    sessions that need you (amber), are working (blue) or finished unread (green). The chevron
    folds a project (a folded repository shows how many worktrees it has); the toolbar filters
-   (all / running / needs you) and sorts (manual / recent). A repository's worktrees sit under it,
+   (all / running / needs you) and sorts (manual / recent). In the manual order, drag a project row
+   onto another one to put it before or after that project (a line shows where it lands; Escape
+   cancels); worktrees move among the worktrees of their repository, and *Move up* / *Move down* in
+   the row's menu do the same one step at a time. A repository's worktrees sit under it,
    one line each, with `*`, ↑ (not pushed) and ↓ (behind) only when they apply; the branch is in
    the tooltip when it differs from the name. With more than four worktrees the sidebar lists the
    open one, those with running sessions or sessions that need you and those with uncommitted or

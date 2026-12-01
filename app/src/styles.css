@@ -233,6 +233,10 @@ input, textarea, select { font: inherit; color: var(--text); }
   color: var(--text-dim);
 }
 .project:hover { background: var(--bg-hover); color: var(--text); }
+/* Where a dragged project row would land: a bright line at the row's top or bottom edge. */
+.project .drop-line { position: absolute; left: 4px; right: 4px; height: 2px; border-radius: 1px; background: var(--accent); pointer-events: none; z-index: 2; }
+.project .drop-line.before { top: -1px; }
+.project .drop-line.after { bottom: -1px; }
 /* The open project is washed with its own hue from the left, tying the row to its swatch. */
 .project.active { background: linear-gradient(90deg, color-mix(in srgb, var(--kc, var(--accent)) 14%, var(--bg-active)), var(--bg-active) 70%); color: var(--text); }
 /* Agent glyphs and project swatches share one tile: a gently top-lit gradient of their own hue,
