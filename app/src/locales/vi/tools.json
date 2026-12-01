@@ -487,5 +487,9 @@
   "test switched off": "test bị tắt",
   "it is not open": "pull request không còn mở",
   "GitHub has not said yet": "GitHub chưa trả lời",
-  "{name} passed only on run {n}": "{name} chỉ đạt ở lần chạy thứ {n}"
+  "{name} passed only on run {n}": "{name} chỉ đạt ở lần chạy thứ {n}",
+  "Every retry is a new attempt; a report of an earlier one changes nothing": "Mỗi lần thử lại là một attempt mới; báo cáo của attempt trước không thay đổi gì",
+  "attempt {n}": "lần thử {n}",
+  "Needs you: {question}": "Cần bạn: {question}",
+  "A report of an earlier attempt; it changed nothing": "Báo cáo của một attempt trước; nó không thay đổi gì"
 }

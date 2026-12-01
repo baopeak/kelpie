@@ -811,13 +811,13 @@ fn a_session_create_child_is_linked_and_gets_only_the_model_the_caller_chose() {
     let plan = |params: Value| d.parse_create(&params, &spec, &known, &known).unwrap();
     let careful = plan(json!({"kind": "claude", "cwd": folder, "args": ["--model", "x"], "prompt": "  do it ", "name": "n", "cols": 90, "rows": 30, "restricted": true, "project_id": "other"}));
     assert_eq!(careful.model.as_deref(), Some("x"));
-    let (params, depth) = child_params(&careful, &spec, false, "session p", &folder, Some("n"));
+    let (params, depth) = child_params(&careful, &spec, false, "session p", &folder, Some("n"), 10);
     assert_eq!(depth, 2, "one below the caller");
     assert_eq!(params["args"], json!(["--model", "x"]), "the prompts stay on");
     assert_eq!((params["project_id"].clone(), params["prompt"].clone(), params["cols"].clone(), params["restricted"].clone()), (json!("proj"), json!("do it"), json!(90), json!(true)));
     let codex = plan(json!({"kind": "codex", "cwd": folder}));
-    assert_eq!(child_params(&codex, &spec, false, "p", &folder, None).0["args"], json!([]));
-    assert_eq!(child_params(&codex, &spec, false, "p", &folder, None).0["prompt"], Value::Null, "no prompt, none sent");
+    assert_eq!(child_params(&codex, &spec, false, "p", &folder, None, 10).0["args"], json!([]));
+    assert_eq!(child_params(&codex, &spec, false, "p", &folder, None, 10).0["prompt"], Value::Null, "no prompt, none sent");
     // Nothing but a model, whatever the agent and whoever asks.
     for (kind, args) in [
         ("omp", json!(["--auto-approve"])),
@@ -841,16 +841,16 @@ fn a_session_create_child_is_linked_and_gets_only_the_model_the_caller_chose() {
         s.spec.lock().args = bold.args.clone();
         s
     })));
-    let (params, _) = child_params(&careful, &bold, true, "p", &folder, Some("n"));
+    let (params, _) = child_params(&careful, &bold, true, "p", &folder, Some("n"), 10);
     assert_eq!(params["args"], json!(["--dangerously-skip-permissions", "--model", "x"]));
-    let (params, _) = child_params(&plan(json!({"kind": "omp", "cwd": folder})), &bold, true, "p", &folder, None);
+    let (params, _) = child_params(&plan(json!({"kind": "omp", "cwd": folder})), &bold, true, "p", &folder, None, 10);
     assert_eq!(params["args"], json!(["--auto-approve"]), "omp has its flag now");
     // The sub.spawn shape: the brief and the model; the agent's own flags only when the caller skips prompts.
     let sub = d.parse_spawn(&json!({"agent": "codex", "task": "fix it", "model": "m"}), &spec, &known, &known).unwrap();
-    let (params, depth) = child_params(&sub, &spec, false, "session p", &folder, Some("fix it"));
+    let (params, depth) = child_params(&sub, &spec, false, "session p", &folder, Some("fix it"), 10);
     assert_eq!((depth, params["args"].clone()), (2, json!(["--model", "m"])));
     assert!(params["prompt"].as_str().unwrap().contains("Task:\nfix it"));
-    let (params, _) = child_params(&sub, &bold, true, "session p", &folder, Some("fix it"));
+    let (params, _) = child_params(&sub, &bold, true, "session p", &folder, Some("fix it"), 10);
     assert_eq!(params["args"], json!(["--dangerously-bypass-approvals-and-sandbox", "--model", "m"]));
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -1119,7 +1119,7 @@ fn a_child_inherits_only_from_a_parent_in_full_bypass() {
     let child_args = |parent: &Arc<Session>, agent: &str| {
         let spec = parent.spec.lock().clone();
         let plan = d.parse_spawn(&json!({"agent": agent, "task": "t"}), &spec, &known, &known).unwrap();
-        child_params(&plan, &spec, bypasses_permissions(&Entry::Term(parent.clone())), "p", &folder, None).0["args"].clone()
+        child_params(&plan, &spec, bypasses_permissions(&Entry::Term(parent.clone())), "p", &folder, None, 10).0["args"].clone()
     };
     // Partial or sandboxed ways of not asking: the child asks.
     for (kind, args) in [
@@ -1186,7 +1186,7 @@ fn only_busy_children_count_and_a_run_of_three_tasks_finishes_under_a_cap_of_two
     d.runs.lock().list.insert(0, run);
     assert_eq!(d.live_sub_counts("p", &Default::default()), (2, 2), "counted as running, the two places are taken");
     assert_eq!(d.live_sub_counts("p", &d.finished_task_sessions()), (0, 0), "a finished task's agent holds no place");
-    let (actions, _) = d.runs.lock().step_gated(1, |_| None, |ready, finished| d.run_gate(ready.creator.unwrap(), finished));
+    let (actions, _) = d.runs.lock().step_gated(1, |_| None, |_ready, finished| d.run_gate("p", finished));
     assert_eq!(actions, vec![Action::Start { run: "r1".into(), task: "c".into() }], "the third task starts");
     // The agent that reported itself done holds no place either.
     d.runs.lock().list[0].tasks[2].status = TaskStatus::Pending;
@@ -1216,7 +1216,7 @@ fn a_task_that_waits_for_room_says_why_once_and_tells_its_session_once() {
     let mut run = runs::build_run(new_run(&folder, json!([{"id": "c", "title": "the third", "prompt": "p", "kind": "codex"}])), "r1".into(), 0).unwrap();
     run.creator = Some("p".into());
     d.runs.lock().list.insert(0, run);
-    let step = |now: u64| d.runs.lock().step_gated(now, |_| None, |ready, finished| d.run_gate(ready.creator.unwrap(), finished)).0;
+    let step = |now: u64| d.runs.lock().step_gated(now, |_| None, |_ready, finished| d.run_gate("p", finished)).0;
     let actions = step(1);
     let [Action::Waiting { run, task, reason }] = actions.as_slice() else { panic!("{actions:?}") };
     assert_eq!(reason, "waiting for a free sub-session slot (2 of 2 busy)");
@@ -1318,8 +1318,8 @@ fn a_session_that_replaces_another_takes_its_place_among_the_sub_sessions() {
     let run = crate::runs::build_run(
         crate::runs::NewRun {
             name: "R".into(), objective: "o".into(), cwd: ".".into(), project_id: None, idle_done_secs: Some(60), materialize: None,
-            tasks: vec![crate::runs::NewTask { id: Some("a".into()), title: "a".into(), prompt: "do a".into(), kind: None, args: vec![], env: Default::default(), deps: vec![], approve: false, worktree: false, host: None, reviews: None }],
-        },
+            tasks: vec![crate::runs::NewTask { id: Some("a".into()), title: "a".into(), prompt: "do a".into(), kind: None, args: vec![], env: Default::default(), deps: vec![], approve: false, worktree: false, host: None, reviews: None, role: None, model: None }],
+         report_required: None, },
         "r1".into(),
         0,
     );
@@ -1651,7 +1651,8 @@ fn a_role_opens_the_pairs_seat_and_a_tier_gives_its_model_when_none_is_named() {
     let (d, dir) = daemon("sub-pair");
     let (lead, _) = add(&d, 1, "lead", "claude", None);
     lead.spec.lock().project_id = Some("proj".into());
-    let pair = Pair { lead: Seat { agent: "claude".into(), model: Some("opus".into()) }, sidekick: Seat { agent: "codex".into(), model: Some("gpt-mini".into()) } };
+    let seat = |agent: &str, model: &str| Seat { agent: agent.into(), model: Some(model.into()), ..Seat::default() };
+    let pair = Pair { lead: seat("claude", "opus"), sidekick: seat("codex", "gpt-mini") };
     d.priorities.lock().set_project_spend("proj", None, Some(Some(pair))).unwrap();
     let spec = lead.spec.lock().clone();
     let known = ["claude", "codex"];
@@ -1663,17 +1664,98 @@ fn a_role_opens_the_pairs_seat_and_a_tier_gives_its_model_when_none_is_named() {
     // A model named wins; another agent than the seat's takes none of the seat's.
     assert_eq!(plan(json!({"role": "implement", "agent": "codex", "model": "big", "task": "t"})).unwrap().model.as_deref(), Some("big"));
     assert_eq!(plan(json!({"role": "implement", "agent": "claude", "task": "t"})).unwrap().model, None);
-    assert!(plan(json!({"role": "boss", "task": "t"})).err().unwrap().to_string().contains("plan, implement or review"));
+    assert!(plan(json!({"role": "boss", "task": "t"})).err().unwrap().to_string().contains("plan, implement, review or research"));
     // The tier's model, for a background project.
     d.priorities.lock().set_project("proj", Some(Tier::Background), None, None).unwrap();
     d.priorities.lock().file.models.insert(Tier::Background, [("claude".to_string(), "haiku".to_string())].into());
     assert_eq!(plan(json!({"agent": "claude", "task": "t"})).unwrap().model.as_deref(), Some("haiku"));
     assert_eq!(plan(json!({"agent": "codex", "task": "t"})).unwrap().model, None, "none set for codex");
-    // Without a pair, a role needs an agent.
+    // Without a pair the built-in roster answers: codex implements (both are installed here).
     d.priorities.lock().set_project_spend("proj", None, Some(None)).unwrap();
-    assert!(plan(json!({"role": "implement", "task": "t"})).err().unwrap().to_string().contains("no lead/sidekick pair"));
+    let fallback = plan(json!({"role": "implement", "task": "t"})).unwrap();
+    assert_eq!(fallback.agent, "codex");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn a_role_without_an_agent_uses_the_roster_pick() {
+    use crate::resource_policy::{Roster, Seat};
+    let (d, dir) = daemon("sub-roster-pick");
+    let (lead, _) = add(&d, 1, "lead", "claude", None);
+    lead.spec.lock().project_id = Some("proj".into());
+    let spec = lead.spec.lock().clone();
+    let known = ["claude", "codex", "agy"];
+    let plan = |p: Value| d.parse_spawn(&p, &spec, &known, &known);
+    // The project's own roster: agy implements (a seat the builtin does not lead with).
+    let mut roster = Roster::default();
+    roster.plan = vec![Seat { agent: "claude".into(), model: Some("opus".into()), ..Seat::default() }];
+    roster.implement = vec![Seat { agent: "agy".into(), effort: Some("low".into()), ..Seat::default() }, Seat { agent: "codex".into(), ..Seat::default() }];
+    d.priorities.lock().set_project_roster("proj", Some(Some(roster)), None).unwrap();
+    let picked = plan(json!({"role": "implement", "task": "t"})).unwrap();
+    assert_eq!(picked.agent, "agy");
+    assert_eq!(picked.model_args, vec!["--effort".to_string(), "low".into()], "the seat's effort follows the pick");
+    // The first implement seat limited: the pick falls to the next.
+    d.agent_limits.lock().set("agy", None, now_millis());
+    let picked = plan(json!({"role": "implement", "task": "t"})).unwrap();
+    assert_eq!(picked.agent, "codex");
+    // All of them limited: no seat is available, and the reasons say why.
+    d.agent_limits.lock().set("codex", None, now_millis());
+    let err = plan(json!({"role": "implement", "task": "t"})).err().unwrap().to_string();
+    assert!(err.contains("no implement seat is available:"), "{err}");
+    assert!(err.contains("is limited until"), "{err}");
+    // A review prefers another agent than the implement pick's when the list is not the project's own.
+    d.priorities.lock().set_project_roster("proj", Some(None), None).unwrap();
+    let review = plan(json!({"role": "review", "task": "t"})).unwrap();
+    assert_eq!(review.agent, "claude", "implement is limited to codex here, and the builtin review list leads with claude anyway");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn roster_only_refuses_an_agent_off_the_roster_and_research_is_a_role() {
+    use crate::resource_policy::{Roster, Seat};
+    let (d, dir) = daemon("sub-roster-only");
+    let (lead, _) = add(&d, 1, "lead", "claude", None);
+    lead.spec.lock().project_id = Some("proj".into());
+    let spec = lead.spec.lock().clone();
+    let known = ["claude", "codex", "agy", "gemini"];
+    let plan = |p: Value| d.parse_spawn(&p, &spec, &known, &known);
+    let mut roster = Roster::default();
+    roster.implement = vec![Seat { agent: "codex".into(), ..Seat::default() }];
+    d.priorities.lock().set_project_roster("proj", Some(Some(roster)), Some(true)).unwrap();
+    // A named agent on the roster is fine; one off it is refused, only while roster_only holds.
+    assert_eq!(plan(json!({"role": "implement", "agent": "codex", "task": "t"})).unwrap().agent, "codex");
+    let err = plan(json!({"role": "implement", "agent": "gemini", "task": "t"})).err().unwrap().to_string();
+    assert!(err.contains("gemini is not on this project's implement roster"), "{err}");
+    assert!(plan(json!({"agent": "gemini", "task": "t"})).is_ok(), "without a role the roster does not bind");
+    d.priorities.lock().set_project_roster("proj", None, Some(false)).unwrap();
+    assert!(plan(json!({"role": "implement", "agent": "gemini", "task": "t"})).is_ok());
+    // Research is a role of its own.
+    assert_eq!(plan(json!({"role": "research", "task": "t"})).unwrap().role, Some(crate::resource_policy::Role::Research));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn effort_args_are_codexs_and_agys_only() {
+    assert_eq!(subs::effort_args("codex", "high").unwrap(), vec!["-c".to_string(), "model_reasoning_effort=high".to_string()]);
+    assert_eq!(subs::effort_args("agy", "max").unwrap(), vec!["--effort".to_string(), "max".to_string()]);
+    assert!(subs::effort_args("claude", "high").unwrap_err().contains("claude has no effort setting"));
+    assert!(subs::effort_args("codex", "max").is_err());
+    // An explicit effort wins over the seat's.
+    let (d, dir) = daemon("sub-effort");
+    let (lead, _) = add(&d, 1, "lead", "claude", None);
+    lead.spec.lock().project_id = Some("proj".into());
+    let spec = lead.spec.lock().clone();
+    let known = ["codex"];
+    let plan = |p: Value| d.parse_spawn(&p, &spec, &known, &known);
+    let mut roster = crate::resource_policy::Roster::default();
+    roster.implement = vec![crate::resource_policy::Seat { agent: "codex".into(), effort: Some("low".into()), ..Default::default() }];
+    d.priorities.lock().set_project_roster("proj", Some(Some(roster)), None).unwrap();
+    let picked = plan(json!({"role": "implement", "effort": "xhigh", "task": "t"})).unwrap();
+    assert!(picked.model_args.iter().any(|a| a == "model_reasoning_effort=xhigh"), "{:?}", picked.model_args);
+    // A seat's effort on an agent that has none is a save-time error, so spawn never sees one.
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 
 #[test]
 fn a_project_whose_budget_is_spent_opens_no_sub_session() {
@@ -1702,9 +1784,9 @@ fn a_review_that_reports_failure_sends_its_findings_back_and_its_old_sessions_cl
     add(&d, 2, "review-s", "claude", None);
     let task = |id: &str, deps: &[&str], reviews: Option<&str>| crate::runs::NewTask {
         id: Some(id.into()), title: id.into(), prompt: format!("do {id}"), kind: None, args: vec![], env: Default::default(),
-        deps: deps.iter().map(|s| s.to_string()).collect(), approve: false, worktree: false, host: None, reviews: reviews.map(str::to_string),
+        deps: deps.iter().map(|s| s.to_string()).collect(), approve: false, worktree: false, host: None, reviews: reviews.map(str::to_string), role: None, model: None,
     };
-    let new = crate::runs::NewRun { name: "R".into(), objective: "o".into(), cwd: dir.to_string_lossy().into_owned(), project_id: None, tasks: vec![task("impl", &[], None), task("review", &["impl"], Some("impl"))], idle_done_secs: None, materialize: None };
+    let new = crate::runs::NewRun { name: "R".into(), objective: "o".into(), cwd: dir.to_string_lossy().into_owned(), project_id: None, tasks: vec![task("impl", &[], None), task("review", &["impl"], Some("impl"))], idle_done_secs: None, materialize: None, report_required: None, };
     let mut run = crate::runs::build_run(new, "run1".into(), 0).unwrap();
     run.tasks[0].status = TaskStatus::Done;
     run.tasks[0].session_id = Some("impl-s".into());
@@ -1724,5 +1806,127 @@ fn a_review_that_reports_failure_sends_its_findings_back_and_its_old_sessions_cl
         d.close_by_id(id);
     }
     assert!(d.by_id("impl-s").is_none() && d.by_id("review-s").is_none());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+
+#[test]
+fn a_report_of_another_dispatch_is_mailed_prefixed_and_changes_nothing() {
+    let (d, dir) = daemon("sub-stale-dispatch");
+    add(&d, 1, "p", "claude", None);
+    let (child, _) = add(&d, 2, "c", "codex", Some(("p", 1)));
+    child.spec.lock().dispatch_id = Some("d-current01".into());
+    let out = d.sub_rpc("sub.report", &json!({"session_id": "c", "status": "done", "summary": "old result", "dispatch_id": "d-stale999"})).unwrap();
+    assert_eq!(out["earlier_attempt"], true, "{out}");
+    // Mailed to the parent, prefixed; the row and the outcomes are untouched.
+    let peek = d.sub_rpc("sub.inbox", &json!({"session_id": "p"})).unwrap();
+    assert_eq!(peek["mails"][0]["text"].as_str().unwrap(), "(earlier attempt d-stale999) old result");
+    assert!(child.spec.lock().report.is_none(), "no row for an earlier attempt");
+    assert!(d.subs.stats.by_agent().iter().all(|a| a.count == 0), "no outcome");
+    // The session's own dispatch reports as before, without the prefix.
+    d.sub_rpc("sub.report", &json!({"session_id": "c", "status": "done", "summary": "real", "dispatch_id": "d-current01"})).unwrap();
+    let peek = d.sub_rpc("sub.inbox", &json!({"session_id": "p"})).unwrap();
+    let texts: Vec<&str> = peek["mails"].as_array().unwrap().iter().filter_map(|m| m["text"].as_str()).collect();
+    assert!(texts.contains(&"real"), "{texts:?}");
+    assert!(child.spec.lock().report.is_some());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_second_done_of_the_same_dispatch_records_one_outcome() {
+    let (d, dir) = daemon("sub-outcome-once");
+    add(&d, 1, "p", "claude", None);
+    let (child, _) = add(&d, 2, "c", "codex", Some(("p", 1)));
+    child.spec.lock().dispatch_id = Some("d-current01".into());
+    for _ in 0..2 {
+        d.sub_rpc("sub.report", &json!({"session_id": "c", "status": "done", "summary": "x", "dispatch_id": "d-current01"})).unwrap();
+    }
+    let outcomes: usize = d.subs.stats.by_agent().iter().map(|a| a.count).sum();
+    assert_eq!(outcomes, 1, "one outcome per dispatch");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_progress_report_is_mail_that_may_wait() {
+    let (d, dir) = daemon("sub-progress-wait");
+    add(&d, 1, "p", "claude", None);
+    add(&d, 2, "c", "codex", Some(("p", 1)));
+    d.sub_rpc("sub.report", &json!({"session_id": "c", "status": "progress", "summary": "halfway"})).unwrap();
+    assert!(d.subs.mail.lock().all_may_wait("p"), "progress mail waits for the parent to work again rather than wake it cache-cold");
+    // Other reports still go at once.
+    d.sub_rpc("sub.report", &json!({"session_id": "c", "status": "blocked", "summary": "stuck"})).unwrap();
+    assert!(!d.subs.mail.lock().all_may_wait("p"), "a blocked report is not held back");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_spawned_child_works_under_a_dispatch_of_its_own() {
+    let (d, dir) = daemon("sub-spawn-dispatch");
+    add(&d, 1, "p", "claude", None);
+    // What spawn_child hands create_inner: a dispatch id the session keeps and breathes.
+    let spec = crate::session::SessionSpec { dispatch_id: Some(crate::runs::new_dispatch_id()), ..Default::default() };
+    assert!(spec.dispatch_id.as_deref().is_some_and(|x| x.starts_with("d-")));
+    // It survives the spec's serialization, the way the role does not have to.
+    let round: crate::session::SessionSpec = serde_json::from_str(&serde_json::to_string(&spec).unwrap()).unwrap();
+    assert_eq!(round.dispatch_id, spec.dispatch_id);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_board_built_run_tasks_end_records_its_role_model_project_and_review_rounds() {
+    let (d, dir) = daemon("run-task-outcome");
+    let (session, _) = add(&d, 1, "s1", "claude", None);
+    // The run the board's template builds: an implement task with a review sent back once.
+    let task = |id: &str, deps: &[&str], reviews: Option<&str>, role: Option<&str>, model: Option<&str>| crate::runs::NewTask {
+        id: Some(id.into()), title: id.into(), prompt: "p".into(), kind: Some("claude".into()), args: vec![], env: Default::default(),
+        deps: deps.iter().map(|s| s.to_string()).collect(), approve: false, worktree: false, host: None, reviews: reviews.map(str::to_string),
+        role: role.map(str::to_string), model: model.map(str::to_string),
+    };
+    let new = crate::runs::NewRun {
+        name: "R".into(), objective: "o".into(), cwd: "C:/tmp/proj".into(), project_id: Some("web".into()),
+        tasks: vec![task("implement", &[], None, Some("implement"), Some("opus")), task("review", &["implement"], Some("implement"), Some("review"), None)],
+        idle_done_secs: None, materialize: None,
+     report_required: None, };
+    let mut run = crate::runs::build_run(new, "run1".into(), 0).unwrap();
+    run.project_id = Some("web".into());
+    run.tasks[0].status = crate::runs::TaskStatus::Done;
+    run.tasks[0].session_id = Some("s1".into());
+    run.tasks[1].revised = true;
+    d.runs.lock().list.push(run.clone());
+    d.record_run_task_outcome(&session.spec.lock().clone(), "done", &run, &run.tasks[0].clone());
+    let costs = d.subs.stats.costs(None);
+    assert_eq!(costs.len(), 1);
+    let c = &costs[0];
+    assert_eq!(c.role.as_deref(), Some("implement"));
+    assert_eq!(c.model.as_deref(), Some("opus"));
+    assert_eq!(c.median_review_rounds, Some(1.0), "the review sent it back once");
+    let project_costs = d.subs.stats.costs(Some("web"));
+    assert_eq!(project_costs.len(), 1, "the run's project_id is the outcome's project");
+    assert!(d.subs.stats.costs(Some("other")).is_empty());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn the_roster_answer_carries_each_seats_costs_and_a_hint() {
+    let (d, dir) = daemon("roster-costs");
+    // Evidence: the builtin implement pick (codex) is expensive here, claude does the same role cheaper without failing more.
+    for i in 0..12 {
+        d.subs.stats.record(
+            &format!("c{i}"), "codex", "done", true, Some(5.0),
+            crate::sub_stats::Spent { role: Some("implement".into()), model: None, tokens: Some(1000), usd: Some(1.10), project: Some("web".into()), review_rounds: None },
+        );
+        d.subs.stats.record(
+            &format!("p{i}"), "claude", "done", true, Some(5.0),
+            crate::sub_stats::Spent { role: Some("implement".into()), model: None, tokens: Some(1000), usd: Some(0.30), project: Some("web".into()), review_rounds: None },
+        );
+    }
+    // The installed list is given, not the machine's: the builtin implement pick is codex, and claude is the
+    // cheaper seat the hint names.
+    let answer = d.roster_json_with("web", &["claude", "codex"]);
+    let costs = answer["costs"]["implement"].as_array().expect("costs per role");
+    assert!(costs.iter().any(|c| c["agent"] == "claude"), "{costs:?}");
+    assert!(costs.iter().any(|c| c["agent"] == "codex"), "{costs:?}");
+    let hints = answer["hints"]["implement"].as_array().expect("a hint");
+    assert!(hints[0].as_str().unwrap().to_lowercase().contains("claude"), "{}", hints[0]);
     let _ = std::fs::remove_dir_all(dir);
 }

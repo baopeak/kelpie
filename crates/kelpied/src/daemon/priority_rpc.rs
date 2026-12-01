@@ -41,6 +41,24 @@ fn parse_pair(v: &Value) -> Result<Option<crate::resource_policy::Pair>> {
     Ok(Some(p))
 }
 
+/// A roster's seats, checked (agent ids, at most 8 a role, effort only where the agent has the setting).
+fn parse_roster(v: &Value) -> Result<Option<crate::resource_policy::Roster>> {
+    if v.is_null() {
+        return Ok(None);
+    }
+    let r: crate::resource_policy::Roster = serde_json::from_value(v.clone()).map_err(|e| anyhow!("a roster is {{plan?, implement?, review?, research?}}, each a list of {{agent, model?, effort?, strong?}}: {e}"))?;
+    r.check().map_err(|e| anyhow!(e))?;
+    for role in crate::resource_policy::ROLES {
+        for seat in r.seats(role) {
+            anyhow::ensure!(seat.agent.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'), "a seat's agent is an agent id, e.g. claude");
+            if let Some(m) = &seat.model {
+                crate::subs::model_args(&seat.agent, m).map_err(|e| anyhow!(e))?;
+            }
+        }
+    }
+    Ok(Some(r))
+}
+
 fn parse_tier(v: &Value) -> Result<Tier> {
     v.as_str().and_then(Tier::parse).ok_or_else(|| anyhow!("a tier is critical, normal or background"))
 }
@@ -178,6 +196,11 @@ impl Daemon {
     pub(crate) fn priority_rpc(&self, method: &str, params: &Value) -> Result<Value> {
         match method {
             "policy.resources.get" => return Ok(self.priorities_json()),
+            "policy.roster" => {
+                let project = param(params, "project")?.as_str().unwrap_or_default().to_string();
+                anyhow::ensure!(!project.is_empty(), "missing param `project`");
+                return Ok(self.roster_json(&project));
+            }
             "policy.resources.set" => {
                 let machine = self.reservation_machine();
                 let mut policy = self.priorities.lock();
@@ -193,6 +216,11 @@ impl Daemon {
                             let pair = p.get("pair").map(parse_pair).transpose()?;
                             if budget.is_some() || pair.is_some() {
                                 policy.set_project_spend(id, budget, pair).map_err(|e| anyhow!(e))?;
+                            }
+                            let roster = p.get("roster").map(parse_roster).transpose()?;
+                            let roster_only = p.get("roster_only").map(|v| v.as_bool().ok_or_else(|| anyhow!("roster_only is true or false"))).transpose()?;
+                            if roster.is_some() || roster_only.is_some() {
+                                policy.set_project_roster(id, roster, roster_only).map_err(|e| anyhow!(e))?;
                             }
                         }
                     }
@@ -217,6 +245,9 @@ impl Daemon {
                             }
                         }
                         policy.file.switches = serde_json::from_value::<TierSwitches>(merged).map_err(|e| anyhow!("switches: {e}"))?;
+                    }
+                    if let Some(v) = params.get("default_roster") {
+                        policy.file.default_roster = parse_roster(v)?.filter(|r| !r.is_empty());
                     }
                     if let Some(m) = params.get("models").and_then(Value::as_object) {
                         // `{background: {claude: "haiku"}}`; a null model takes that agent's default out.

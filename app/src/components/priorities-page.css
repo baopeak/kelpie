@@ -124,3 +124,15 @@
   gap: 4px 8px;
   font-size: 12px;
 }
+
+/* The roster editor: one line per role, seats in a row. */
+.roster-edit { display: flex; flex-direction: column; gap: 4px; margin: 4px 0; max-width: 100%; }
+.roster-role { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.roster-role-name { width: 74px; }
+.roster-seat { display: inline-flex; align-items: center; gap: 3px; }
+.roster-seat input.roster-model { width: 80px; height: 24px; font-size: 12px; }
+.roster-seat select { height: 24px; font-size: 12px; max-width: 110px; }
+.roster-strong { display: inline-flex; align-items: center; gap: 2px; font-size: 12px; }
+.roster-skip { font-size: 11px; }
+.roster-only { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
+.roster-error { color: var(--error, #d33); font-size: 12px; }

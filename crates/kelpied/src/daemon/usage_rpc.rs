@@ -41,6 +41,23 @@ impl Daemon {
         spec.project_id.clone().unwrap_or_else(|| spec.cwd.clone())
     }
 
+    /// What `usage_turn_ended` does, synchronously and without the broadcast: a run task's outcome is recorded the
+    /// moment its agent reports, before the turn's end would be seen, and its cost line would otherwise miss the
+    /// last — usually the whole — turn. The read is incremental (it starts where the last one stopped), so this is
+    /// cheap for everything but the first read of a long transcript.
+    pub(super) fn usage_read_now(&self, spec: &SessionSpec) {
+        let (Some(agent), Some(conv)) = (usage_agent(&spec.kind), spec.agent_session_id.clone()) else { return };
+        if spec.remote.is_some() {
+            return;
+        }
+        let Some(home) = agent_home(&spec.kind, &spec.env) else { return };
+        let hook_path = self.transcripts.lock().get(&spec.id).cloned();
+        let project = Self::usage_project(spec);
+        if let Some(file) = find_transcript(agent, &home, &conv, &spec.cwd, hook_path.as_deref()) {
+            let _ = self.usage.read(agent, &file, &spec.id, &project);
+        }
+    }
+
     /// A turn of `info`'s session ended: what its transcript added is counted, off the event loop, and the windows told.
     pub(super) fn usage_turn_ended(self: &Arc<Self>, info: &SessionInfo) {
         let spec = &info.spec;
@@ -111,6 +128,11 @@ impl Daemon {
     /// `usage.get {project?}`: per project, today's spending, its 5-hour window and its standing against its budget; per
     /// session, what it spent and whether its cache has gone cold.
     pub(super) fn usage_rpc(&self, method: &str, params: &Value) -> Result<Value> {
+        if method == "usage.seat_costs" {
+            // What each seat cost per finished task, machine-wide — or one project's when given.
+            let project = params.get("project").and_then(Value::as_str);
+            return Ok(json!({"costs": self.subs.stats.costs(project)}));
+        }
         anyhow::ensure!(method == "usage.get", "unknown method {method}");
         let now = now_millis();
         let (day_start, next_day) = local_day(now);
@@ -154,5 +176,27 @@ mod tests {
         let (start, next) = local_day(now);
         assert!(start <= now && now < next);
         assert!((82_800_000..=90_000_000).contains(&(next - start)), "about a day, a clock change or not");
+    }
+
+    #[test]
+    fn usage_seat_costs_answers_the_machine_wide_costs_and_one_projects_when_asked() {
+        let dir = std::env::temp_dir().join(format!("kelpie-usage-seats-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let d = Daemon::with_secrets(dir.clone(), std::path::PathBuf::from("kelpied"), crate::notify::Memory::new());
+        d.subs.stats.record(
+            "s1", "claude", "done", true, Some(5.0),
+            crate::sub_stats::Spent { role: Some("implement".into()), model: None, tokens: Some(1000), usd: Some(0.5), project: Some("web".into()), review_rounds: None },
+        );
+        let all = d.usage_rpc("usage.seat_costs", &json!({})).unwrap();
+        let costs = all["costs"].as_array().unwrap();
+        assert_eq!(costs.len(), 1);
+        assert_eq!(costs[0]["agent"], "claude");
+        assert_eq!(costs[0]["median_usd_per_done"], 0.5);
+        let web = d.usage_rpc("usage.seat_costs", &json!({"project": "web"})).unwrap();
+        assert_eq!(web["costs"].as_array().unwrap().len(), 1);
+        let other = d.usage_rpc("usage.seat_costs", &json!({"project": "other"})).unwrap();
+        assert!(other["costs"].as_array().unwrap().is_empty());
+        assert!(d.usage_rpc("usage.nope", &json!({})).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

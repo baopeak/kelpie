@@ -4,8 +4,9 @@ import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
 import { clock, describeConn, ago } from "./conn-text";
 import { Inbox, STATE_WORDS } from "./inbox";
 import { t } from "./i18n";
-import { ask, canBoost, canStartSessions, closeSession, toggleBoost, conn, connected, device, deviceNews, forgetDevice, link, lastLiveAt, livePathNow, lockShown, movedHost, notPairedMessage, now, openId, paintedFrom, paired, pairDevice, pairing, pairShown, plainHttpOrigin, projects, remoteScreen, remoteScreens, stateBannerShown, sessions, setPairing, setTrustOpen, takeover, takeovers, trustOpen } from "./phone-state";
+import { ask, canBoost, canStartSessions, closeSession, toggleBoost, conn, connected, device, deviceNews, forgetDevice, link, lastLiveAt, livePathNow, lockShown, movedHost, notPairedMessage, now, openId, paintedFrom, paired, pairDevice, pairing, pairShown, plainHttpOrigin, projects, remoteScreen, remoteScreens, stateBannerShown, sessions, setPairing, setTrustOpen, takeover, takeovers, trustOpen, tasksOpen, setTasksOpen } from "./phone-state";
 import { NewSessionSheet } from "./new-session";
+import { TasksSheet } from "./tasks-view";
 import { APP_VERSION, HOSTED, servedVersion, trustText, type ServedVersion } from "./hosted";
 import { PaneTakeover } from "./pane-takeover";
 import { ScreenView } from "./screen-view";
@@ -302,6 +303,7 @@ export function App() {
       </Show>
       <Show when={sheet()}><Sheet onClose={() => setSheet(false)} onSettings={openSettings} /></Show>
       <Show when={starting() && open() && canStartSessions()}><NewSessionSheet onClose={() => setStarting(false)} /></Show>
+      <Show when={tasksOpen() && open()}><TasksSheet onClose={() => setTasksOpen(false)} /></Show>
       <Show when={HOSTED && trustOpen()}><TrustSheet onClose={() => setTrustOpen(false)} /></Show>
       <RecheckSheet />
       <MergeSheet />

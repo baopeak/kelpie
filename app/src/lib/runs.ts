@@ -70,6 +70,20 @@ export interface RunTask {
   worked: boolean;
   /** What its worktree was given from the repository's ignored files (copies, links, what was left out). */
   brought?: Brought;
+  /** The attempt the running session belongs to. */
+  dispatch_id?: string;
+  /** How many times the task's session was started. */
+  attempts?: number;
+  /** Reports that arrived from earlier attempts, newest last. */
+  late_reports?: string[];
+  /** The last progress note the agent reported (the status is unchanged). */
+  progress?: string | null;
+  /** The question the agent is blocked on. */
+  needs_user?: string | null;
+  /** The roster role a board template gave it (daemon API 59). */
+  role?: string | null;
+  /** The seat's model a board template gave it (daemon API 59). */
+  model?: string | null;
 }
 
 export interface Run {

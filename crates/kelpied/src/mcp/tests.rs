@@ -305,6 +305,18 @@ async fn report_checks_the_status_and_says_who_was_told() {
 }
 
 #[tokio::test]
+async fn report_carries_the_dispatch_the_session_works_under() {
+    let fake = Fake::new("c").reply("sub.report", json!({"delivered_to": null}));
+    std::env::set_var("KELPIE_DISPATCH_ID", "d-env0000001");
+    run_tool(&mut fake.clone(), "kelpie_report", &json!({"status": "done", "summary": "x"})).await;
+    std::env::remove_var("KELPIE_DISPATCH_ID");
+    run_tool(&mut fake.clone(), "kelpie_report", &json!({"status": "done", "summary": "y"})).await;
+    let calls = fake.calls_of("sub.report");
+    assert_eq!(calls[0]["dispatch_id"], "d-env0000001", "the environment's dispatch goes with the report");
+    assert!(calls[1].get("dispatch_id").is_none(), "none without it");
+}
+
+#[tokio::test]
 async fn report_passes_the_checks_it_owes_and_says_which_were_refused() {
     let owes = json!([{"kind": "phone", "what": "open the link on a phone", "closes_by": "a photo"}, {"kind": "later", "what": "w", "closes_by": "c"}]);
     let fake = Fake::new("c").reply("sub.report", json!({"delivered_to": null, "owes": {"opened": [{"id": "o1"}], "refused": ["owes[1]: kind must be one of real_app, phone, clean_machine, soak, owner"]}}));
@@ -837,4 +849,75 @@ async fn a_window_tool_asks_the_daemon_and_marks_what_a_window_shows_as_data() {
     let r = rpc(&Conn(None), call(3, "kelpie_window_list", json!({}))).await.unwrap();
     assert_eq!(r["result"]["isError"], true);
     assert_eq!(r["result"]["content"][0]["text"], NOT_FROM_KELPIE);
+}
+
+#[test]
+fn the_roster_texts_strong_and_weak_workers_read_differently() {
+    let roster = json!({
+        "roster": {"implement": [{"agent": "codex", "strong": true}, {"agent": "agy"}]},
+        "picks": {
+            "implement": {"seat": {"agent": "codex", "strong": true}, "skipped": [{"seat": {"agent": "agy"}, "reason": "Antigravity is limited until 15:40"}]},
+            "review": {"seat": null, "skipped": []}
+        }
+    });
+    let text = roster_text(&roster);
+    assert!(text.contains("the pick is codex (strong)"), "{text}");
+    assert!(text.contains("Antigravity is limited until 15:40"), "{text}");
+    assert!(text.contains("strong: a shorter brief is fine"), "{text}");
+    assert!(text.contains("review: no seat is available"), "{text}");
+    let weak = json!({
+        "roster": {"implement": [{"agent": "agy"}]},
+        "picks": {"implement": {"seat": {"agent": "agy"}, "skipped": []}}
+    });
+    let text = roster_text(&weak);
+    assert!(text.contains("weak: give a detailed, self-contained brief"), "{text}");
+}
+
+#[tokio::test]
+async fn an_older_daemon_falls_back_to_the_pair() {
+    // sub.roster unanswered (an older daemon knows it not): the pair sentence is the most the text says.
+    let fake = Fake::new("s")
+        .reply("agent.presets", json!([]))
+        .refuse("sub.roster", "unknown method sub.roster")
+        .reply("sub.pair", json!({"pair": {"lead": {"agent": "claude"}, "sidekick": {"agent": "codex"}}}));
+    let mut b = fake.clone();
+    let out = run_tool(&mut b, "kelpie_agents", &json!({})).await;
+    assert!(!out.is_error, "{}", out.text);
+    assert!(out.text.contains("lead/sidekick pair"), "{}", out.text);
+    assert!(!out.text.contains("project's roster"), "{}", out.text);
+}
+
+#[tokio::test]
+async fn a_rostered_projects_text_names_the_pick_and_the_skips() {
+    let fake = Fake::new("s").reply("agent.presets", json!([])).reply(
+        "sub.roster",
+        json!({
+            "roster": {"implement": [{"agent": "codex", "strong": true}]},
+            "sources": {"implement": "builtin"},
+            "roster_only": false,
+            "picks": {"implement": {"seat": {"agent": "codex", "strong": true}, "skipped": []}}
+        }),
+    );
+    let mut b = fake.clone();
+    let out = run_tool(&mut b, "kelpie_agents", &json!({})).await;
+    assert!(out.text.contains("the pick is codex (strong)"), "{}", out.text);
+    assert!(out.text.contains("strong: a shorter brief is fine"), "{}", out.text);
+    assert!(out.data["roster"].is_object());
+}
+
+#[tokio::test]
+async fn kelpie_task_adds_for_the_persons_approval_and_lists() {
+    let fake = Fake::new("s1")
+        .reply("task.add", json!({"id": "k-7", "status": "inbox", "title": "the work"}))
+        .reply("task.list", json!([{"id": "k-7", "status": "inbox", "project_name": "web", "title": "the work"}]));
+    let mut b = fake.clone();
+    // add: project/title/spec are required; the answer says the person approves it.
+    let out = task(&mut b, &json!({"action": "add", "project": "web", "title": "the work", "spec": "do it", "priority": "high"})).await.unwrap();
+    assert!(out.text.contains("waits for the person's approval"), "{}", out.text);
+    assert_eq!(fake.calls_of("task.add"), vec![json!({"project": "web", "title": "the work", "spec": "do it", "priority": "high"})]);
+    // no approve/cancel through this tool at all
+    assert!(task(&mut b, &json!({"action": "approve", "project": "web", "title": "t", "spec": "s"})).await.is_err());
+    // list reads the board back
+    let out = task(&mut b, &json!({"action": "list"})).await.unwrap();
+    assert!(out.text.contains("k-7 [inbox] web — the work"), "{}", out.text);
 }

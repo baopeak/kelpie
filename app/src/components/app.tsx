@@ -25,6 +25,7 @@ import { bookmarks } from "../lib/chat-bookmarks";
 import { FloatingTerminal } from "./floating-terminal";
 import { LayoutMenuHost } from "./layout-menu";
 import { RunsPage } from "./runs-page";
+import { TasksPage } from "./tasks-page";
 import { RemoteDialog } from "./remote-dialog";
 import { RootUserDialogHost } from "./root-user-dialog";
 import { CloseDialogHost } from "./close-dialog";
@@ -242,6 +243,7 @@ export function App() {
         <Match when={store.overlay() === "newsession"}><NewSessionMenu /></Match>
         <Match when={store.overlay() === "board"}><Board /></Match>
         <Match when={store.overlay() === "runs"}><RunsPage /></Match>
+        <Match when={store.overlay() === "tasks"}><TasksPage /></Match>
         <Match when={store.overlay() === "remote"}><RemoteDialog /></Match>
         <Match when={store.overlay() === "hosts"}><HostsPage /></Match>
         <Match when={store.overlay() === "worktree"}><WorktreeDialog /></Match>
