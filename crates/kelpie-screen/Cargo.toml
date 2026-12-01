@@ -68,3 +68,6 @@ windows = { version = "0.62", optional = true, features = [
 # objc2-* framework crates would add a dozen crates for the few dozen calls made.
 objc2 = { version = "0.6", optional = true }
 block2 = { version = "0.6", optional = true }
+
+[build-dependencies]
+static_vcruntime.workspace = true

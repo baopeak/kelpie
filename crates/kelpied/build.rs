@@ -1,4 +1,4 @@
-//! Two jobs at build time.
+//! Three jobs at build time.
 //!
 //! 1. Places the sideloaded ConPTY (`third_party/conpty`) next to the built binaries on Windows
 //!    so portable-pty loads the modern `conpty.dll` + `OpenConsole.exe` instead of the slow
@@ -6,6 +6,8 @@
 //! 2. Embeds the phone client (`app/dist-phone`, built by `pnpm build:phone`) in the daemon, which serves it
 //!    to phones. Without the bundle a development build embeds a placeholder page; a release build
 //!    (`KELPIE_REQUIRE_PHONE=1`, set by `scripts/build-release.sh` and both workflows) refuses to.
+//! 3. Links the VC runtime into the daemon on Windows (MSVC), so it starts on a fresh Windows without the
+//!    Visual C++ Redistributable (`VCRUNTIME140.dll was not found`); the Universal CRT ships with Windows.
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -18,6 +20,7 @@ fn main() {
     println!("cargo:rerun-if-changed=../../third_party/conpty");
     sideload_conpty();
     embed_phone_client();
+    static_vcruntime::metabuild();
 }
 
 fn sideload_conpty() {
