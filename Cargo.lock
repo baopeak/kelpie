@@ -3052,6 +3052,7 @@ dependencies = [
  "png 0.17.16",
  "serde",
  "serde_json",
+ "static_vcruntime",
  "windows",
 ]
 
@@ -3066,6 +3067,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "sherpa-onnx",
+ "static_vcruntime",
  "tar",
  "ureq 2.12.1",
 ]
@@ -3078,6 +3080,7 @@ dependencies = [
  "png 0.17.16",
  "serde",
  "serde_json",
+ "static_vcruntime",
  "windows",
 ]
 
@@ -3121,6 +3124,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "socket2",
+ "static_vcruntime",
  "sysinfo",
  "tokio",
  "tokio-rustls",
