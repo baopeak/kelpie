@@ -316,4 +316,108 @@ mod tests {
     fn a_token_expires_after_twelve_hours_idle() {
         assert_eq!(IDLE_TTL, Duration::from_secs(12 * 3600));
     }
+
+    /// A file of `len` bytes in a temp dir with a token in the table; the token and the path it serves.
+    fn minted(len: usize, name: &str, label: &str) -> (String, PathBuf, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("kelpie-stream-handle-{}-{}", std::process::id(), name));
+        std::fs::create_dir_all(&dir).unwrap();
+        let abs = dir.join(name);
+        std::fs::write(&abs, vec![7u8; len]).unwrap();
+        let mtime = std::fs::metadata(&abs).unwrap().modified().unwrap();
+        let token = format!("test-{}-{}", std::process::id(), name.replace('.', "-"));
+        TABLE.entries.lock().unwrap().insert(
+            token.clone(),
+            Entry { abs: abs.clone(), size: len as u64, mtime, label: label.into(), touched: now_secs() },
+        );
+        (token, abs, dir)
+    }
+
+    fn get(token: &str, range: Option<&str>) -> tauri::http::Request<Vec<u8>> {
+        let mut b = tauri::http::Request::builder().method("GET").uri(format!("http://kelpie-file.localhost/{token}"));
+        if let Some(r) = range {
+            b = b.header("range", r);
+        }
+        b.body(Vec::new()).unwrap()
+    }
+
+    fn head(token: &str, range: &str) -> tauri::http::Request<Vec<u8>> {
+        tauri::http::Request::builder().method("HEAD").uri(format!("http://kelpie-file.localhost/{token}")).header("range", range).body(Vec::new()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_range_answers_206_capped_and_the_end_refuses() {
+        let (token, _abs, dir) = minted(100, "vid-range.mp4", "main");
+        let r = handle("main", get(&token, Some("bytes=10-19"))).await;
+        assert_eq!(r.status(), 206);
+        assert_eq!(r.headers().get("content-range").unwrap(), "bytes 10-19/100");
+        assert_eq!(r.body().len(), 10);
+        let r = handle("main", get(&token, Some("bytes=500-"))).await;
+        assert_eq!(r.status(), 416, "past the end");
+        assert_eq!(r.headers().get("content-range").unwrap(), "bytes */100");
+        let r = handle("main", get(&token, Some("bytes=0-"))).await;
+        assert_eq!(r.status(), 206);
+        assert_eq!(r.body().len(), 100, "smaller than the cap: the whole rest");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn without_a_range_only_capped_types_serve_whole() {
+        let (token, _abs, dir) = minted(100, "vid-cap.mp4", "main");
+        let r = handle("main", get(&token, None)).await;
+        assert_eq!(r.status(), 413, "video never serves whole");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let (token, _abs, dir) = minted(100, "doc.pdf", "main");
+        let r = handle("main", get(&token, None)).await;
+        assert_eq!(r.status(), 200, "a small pdf serves whole");
+        assert_eq!(r.body().len(), 100);
+        assert_eq!(r.headers().get("content-length").unwrap(), "100");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn head_carries_the_length_without_the_body() {
+        let (token, _abs, dir) = minted(100, "vid-head.mp4", "main");
+        let r = handle("main", head(&token, "bytes=0-9")).await;
+        assert_eq!(r.status(), 206);
+        assert_eq!(r.headers().get("content-length").unwrap(), "10");
+        assert!(r.body().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn only_the_main_webview_and_its_own_tokens_answer() {
+        let (token, _abs, dir) = minted(100, "vid-label.mp4", "main");
+        let r = handle("browser-1", get(&token, Some("bytes=0-3"))).await;
+        assert_eq!(r.status(), 403, "another webview is refused outright");
+        let r = handle("main", get("no-such-token", Some("bytes=0-3"))).await;
+        assert_eq!(r.status(), 403, "an unknown token is refused");
+        let (_, _, dir2) = (String::new(), PathBuf::new(), std::env::temp_dir().join("never"));
+        let _ = dir2;
+        // A token minted for a different label does not answer in main either.
+        let (foreign, _a, dir3) = minted(100, "foreign.mp4", "browser-1");
+        let r = handle("main", get(&foreign, Some("bytes=0-3"))).await;
+        assert_eq!(r.status(), 403, "a token is its minting webview's");
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&dir3);
+    }
+
+    #[tokio::test]
+    async fn a_changed_file_conflicts() {
+        let (token, abs, dir) = minted(100, "vid-change.mp4", "main");
+        std::fs::write(&abs, vec![9u8; 100]).unwrap();
+        // The mtime resolution of the filesystem can be coarse: write until it moves.
+        for _ in 0..50 {
+            std::fs::write(&abs, vec![9u8; 100]).unwrap();
+            let now = std::fs::metadata(&abs).unwrap().modified().unwrap();
+            let minted_at = TABLE.entries.lock().unwrap().get(&token).unwrap().mtime;
+            if now != minted_at {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let r = handle("main", get(&token, Some("bytes=0-3"))).await;
+        assert_eq!(r.status(), 409, "the file changed");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
