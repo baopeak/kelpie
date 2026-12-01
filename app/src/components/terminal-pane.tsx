@@ -122,7 +122,7 @@ export function TerminalPane(props: { sessionId: string; focused: boolean }) {
     const url = view.hoveredUrl;
     const file = view.hoveredFile;
     const files = file ? sessionFiles(props.sessionId) : null;
-    if (file && files) return openContextMenu(e, [...fileRefMenuItems(files.project, file, undefined, files.cwd), null, ...items]);
+    if (file && files) return openContextMenu(e, [...fileRefMenuItems(files.project, file, undefined, files.cwd, e), null, ...items]);
     openContextMenu(e, url ? [...linkMenuItems(url, () => openTerminalLink(url)), null, ...items] : items);
   };
 
