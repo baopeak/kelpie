@@ -1,4 +1,4 @@
-import { Match, Show, Switch, createEffect, createMemo, lazy, on, onMount } from "solid-js";
+import { ErrorBoundary, Match, Show, Switch, createEffect, createMemo, lazy, on, onMount } from "solid-js";
 import { errorText, t } from "../lib/i18n";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { store } from "../lib/store";
@@ -9,6 +9,7 @@ import { WorkspaceView } from "./workspace-view";
 import { RightPanel } from "./right-panel";
 import { StatusBar } from "./status-bar";
 import { Palette } from "./palette";
+import { OverlayFailed } from "./overlay-failed";
 import { Dashboard } from "./dashboard";
 import { mainViewCovered } from "../lib/page-cover";
 import { SettingsPage } from "./settings/settings-page";
@@ -237,6 +238,8 @@ export function App() {
         <StatusBar />
       </div>
       <ChatWaitNotice />
+      {/* A page that fails while drawn must not leave its overlay set with nothing to close it (see OverlayFailed). */}
+      <ErrorBoundary fallback={(error, reset) => <OverlayFailed error={error} close={() => { store.setOverlay(null); reset(); }} />}>
       <Switch>
         <Match when={store.overlay() === "dashboard"}><Dashboard /></Match>
         <Match when={store.overlay() === "settings"}><SettingsPage /></Match>
@@ -258,6 +261,7 @@ export function App() {
           {(o) => <Palette scope={o === "quickopen" ? "files" : o === "jump" ? "sessions" : "all"} />}
         </Match>
       </Switch>
+      </ErrorBoundary>
       <Show when={store.state.settings.floatingTerminal && store.state.floating?.open}>
         <FloatingTerminal />
       </Show>

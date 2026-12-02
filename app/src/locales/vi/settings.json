@@ -481,5 +481,7 @@
   "finished tasks before a cost hint": "tác vụ xong trước khi có gợi ý chi phí",
   "Finished tasks of one seat before its cost is evidence enough for a roster hint": "Số tác vụ hoàn thành của một seat trước khi chi phí của nó đủ tin cậy để gợi ý đổi roster",
   "Cost hints": "Gợi ý chi phí",
-  "How many finished tasks of one seat the cost figures need before Kelpie hints that another seat does the same role cheaper without doing it worse.": "Một seat cần bao nhiêu tác vụ hoàn thành thì số liệu chi phí đủ tin cậy để Kelpie gợi ý một seat khác làm cùng việc rẻ hơn mà không kém hơn."
+  "How many finished tasks of one seat the cost figures need before Kelpie hints that another seat does the same role cheaper without doing it worse.": "Một seat cần bao nhiêu tác vụ hoàn thành thì số liệu chi phí đủ tin cậy để Kelpie gợi ý một seat khác làm cùng việc rẻ hơn mà không kém hơn.",
+  "Default roster": "Đội hình mặc định",
+  "Which agents take each role (plan, implement, review, research) in a project that sets no roster of its own, in the order they are tried.": "Những agent nhận từng vai trò (lập kế hoạch, thực hiện, review, nghiên cứu) trong một project chưa đặt đội hình riêng, theo thứ tự được thử."
 }
