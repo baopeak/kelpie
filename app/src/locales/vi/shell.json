@@ -440,5 +440,6 @@
   "1 worktree": "1 worktree",
   "{n} worktrees": "{n} worktree",
   "Show fewer worktrees": "Thu gọn các worktree",
-  "{n} more worktrees": "Còn {n} worktree khác"
+  "{n} more worktrees": "Còn {n} worktree khác",
+  "This page could not be shown": "Không hiển thị được trang này"
 }
