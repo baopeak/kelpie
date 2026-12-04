@@ -252,5 +252,8 @@
   "this project's usage budget (": "hạn mức sử dụng của dự án này (",
   ") is spent until ": ") đã dùng hết, đến ",
   "; finish with the sessions you have, or ask the user to raise it on the Priorities page": "; hãy làm tiếp với các phiên đang có, hoặc nhờ người dùng nâng hạn mức ở trang Ưu tiên",
-  " tokens": " token"
+  " tokens": " token",
+  "not signed in with Google": "chưa đăng nhập bằng tài khoản Google",
+  "no Gemini CLI quota for this Google account (Code Assist Standard or Enterprise has one)": "tài khoản Google này không có hạn mức Gemini CLI (chỉ gói Code Assist Standard hoặc Enterprise có)",
+  "no Gemini CLI quota for this Google account (no Code Assist project)": "tài khoản Google này không có hạn mức Gemini CLI (không có dự án Code Assist)"
 }

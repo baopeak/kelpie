@@ -236,13 +236,26 @@ exportable: other ACP agents keep their history where Kelpie cannot read it.
 
 ### Usage and memory
 
-The status bar shows Claude and Codex plan usage (5 h and weekly windows, amber from 80 %, red
-and a notice at 100 %) and Kelpie's memory (app + WebView, daemon, sessions). Usage is read with
-the agents' own sign-in (`~/.claude/.credentials.json` or the macOS keychain, and
-`~/.codex/auth.json`); tokens stay in Kelpie's Rust core and are sent only to the vendor's usage
-endpoint, identifying as Kelpie. When a refresh fails (e.g. the endpoint's rate limit) the last
-values stay shown, dimmed, with the reason in the tooltip. Both meters can be turned off in
-Settings → Usage & Resources.
+The status bar shows one usage chip per agent: the agent's icon, a ring and the percent of its plan's
+tightest window (5-hour, weekly, or Gemini's daily per-model quota). From 80 % the chip turns amber with a
+triangle and shows when the window resets; from 95 % it turns red with an octagon, and at 100 % a notice says
+so. Hover or click a chip for its card: every window as a bar with its reset time, per-model limits where the
+provider has them (Claude's weekly model limits, Codex's extra limits), the plan, the account in use (a picker
+when you have several; right-click the chip for the account menu as before), what Kelpie measured from the
+agent's transcripts today and over the last 7 days, where the numbers come from and how fresh they are, and a
+Refresh button. Agents whose provider publishes no limit Kelpie can read (Antigravity, OMP) show what Kelpie
+measured instead, labelled as such: it is not a limit. When the bar is narrow, the chips that do not fit fold
+into a "+N" chip, coloured by the worst of what it hides.
+
+Limits are read with the agents' own sign-in (`~/.claude/.credentials.json` or the macOS keychain,
+`~/.codex/auth.json`, Gemini CLI's `~/.gemini/oauth_creds.json`); tokens stay in Kelpie's Rust core, are
+never refreshed or rewritten by Kelpie, and are sent only to the vendor's usage endpoint, identifying as
+Kelpie. Gemini CLI has a quota only with Code Assist Standard or Enterprise. When a refresh fails (e.g. the
+endpoint's rate limit) the last values stay shown, dimmed, with the reason in the card.
+
+Which agents have a chip: by default the ones with data; choose per agent with **Choose agents…** in the card
+or in Settings → Usage & Resources → Agents in the status bar. The meters and the memory meter can be turned
+off there too. Kelpie's memory (app + WebView, daemon, sessions) sits next to them.
 
 ### Priorities
 

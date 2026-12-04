@@ -600,7 +600,7 @@ textarea.text-input { height: auto; min-height: 56px; padding: 6px 9px; line-hei
 .statusbar .spacer { flex: 1; }
 .statusbar .clickable { cursor: pointer; }
 .statusbar .clickable:hover { color: var(--text); }
-.statusbar .meters { display: flex; align-items: center; gap: 12px; }
+.statusbar .meters { display: flex; align-items: center; gap: 4px; position: relative; flex: none; }
 .statusbar .item.branch { flex: 0 1 auto; min-width: 0; max-width: 220px; }
 .statusbar .inbox { white-space: normal; }
 /* Optional text items give way before the icons at the end of the bar. */
@@ -608,19 +608,56 @@ textarea.text-input { height: auto; min-height: 56px; padding: 6px 9px; line-hei
 .statusbar .item.branch .label { overflow: hidden; text-overflow: ellipsis; }
 /* Narrow windows and large interface scales: measurements give way before counts and switches. */
 @container statusbar (max-width: 1180px) { .statusbar .item.fixed, .statusbar [data-meter="memory"] { display: none; } }
-@container statusbar (max-width: 960px) { .statusbar .meters { display: none; } }
-.meter { gap: 14px; }
-.meter-win { display: inline-flex; align-items: center; gap: 4px; }
-.meter-label { color: var(--text-faint); }
-.meter-reset { color: var(--text-faint); }
+/* A small progress bar (runs, plans). */
 .meter-bar { width: 28px; height: 4px; border-radius: 2px; background: var(--border-strong); overflow: hidden; display: inline-block; }
 .meter-bar > span { display: block; height: 100%; background: var(--text-dim); }
-.meter-win.high { color: var(--waiting); }
-.meter-win.high .meter-bar > span { background: var(--waiting); }
-.meter-win.full { color: var(--danger); }
-.meter-win.full .meter-bar > span { background: var(--danger); }
-.meter-err { color: var(--text-faint); }
-.meter.stale { opacity: .6; }
+/* Quota chips: one per agent, its tightest window as a ring and a percent; amber with a triangle from 80 %, red with an
+   octagon from 95 % (the shape says it too, not the colour alone). A fixed percent width keeps the bar from jumping. */
+.quota-chip { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 6px 0 3px; border: 0; border-radius: 6px; background: transparent; color: var(--text-dim); font: inherit; font-variant-numeric: tabular-nums; cursor: pointer; flex: none; }
+.quota-chip:hover, .quota-chip:focus-visible { background: var(--bg-hover); color: var(--text); }
+.quota-chip .kind-glyph { box-shadow: none; }
+.quota-pct { min-width: 3.2ch; text-align: right; }
+.quota-reset { color: var(--text-faint); }
+.quota-ring .ring-bg { fill: none; stroke: var(--control-border); stroke-width: 2.4; }
+.quota-ring .ring { fill: none; stroke: var(--working); stroke-width: 2.4; stroke-linecap: round; transition: stroke-dasharray .3s; }
+.quota-chip.warn, .quota-row.warn .quota-row-pct { color: var(--waiting); }
+.quota-chip.warn .ring { stroke: var(--waiting); }
+.quota-chip.critical, .quota-row.critical .quota-row-pct { color: var(--danger); font-weight: 600; }
+.quota-chip.critical .ring { stroke: var(--danger); }
+.quota-chip.stale { opacity: .6; }
+.quota-mark { flex: none; }
+.quota-err, .quota-measured { color: var(--text-faint); }
+.quota-more { padding: 0 6px; color: var(--text-faint); }
+.quota-empty { padding: 0 4px; color: var(--text-faint); }
+.quota-pop { position: absolute; right: 0; bottom: 26px; width: 360px; max-height: min(560px, calc(100vh - 80px)); overflow-y: auto; z-index: 50; display: flex; flex-direction: column; border-radius: 10px; background: var(--bg-elev-2); border: 1px solid var(--border-strong); box-shadow: 0 14px 40px rgb(var(--shadow-rgb) / calc(.4 * var(--shadow-k))); color: var(--text); cursor: default; white-space: normal; font-size: 12px; }
+.quota-card { display: flex; flex-direction: column; gap: 7px; padding: 12px 14px 10px; border-bottom: 1px solid var(--border); }
+.quota-card-head { display: flex; align-items: center; gap: 8px; }
+.quota-card-head .spacer, .quota-foot .spacer { flex: 1; }
+.quota-card-name { font-weight: 600; font-size: 12.5px; }
+.quota-plan { padding: 1px 6px; border-radius: 4px; background: var(--bg-hover); color: var(--text-dim); font-size: 11px; }
+.quota-account { color: var(--text-dim); cursor: pointer; }
+.quota-account:hover { color: var(--text); text-decoration: underline; }
+.quota-account-select { max-width: 150px; height: 22px; font: inherit; font-size: 11.5px; color: var(--text); background: var(--bg); border: 1px solid var(--control-border); border-radius: 5px; }
+.quota-row { display: grid; grid-template-columns: 1fr auto; grid-template-areas: "name pct" "bar bar" "reset reset"; gap: 3px 8px; }
+.quota-row-name { grid-area: name; color: var(--text-dim); }
+.quota-row-pct { grid-area: pct; display: inline-flex; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; }
+.quota-row-reset { grid-area: reset; color: var(--text-faint); font-size: 11px; }
+.quota-bar { grid-area: bar; height: 6px; border-radius: 3px; background: var(--bg-hover); overflow: hidden; box-shadow: inset 0 0 0 1px var(--border); }
+.quota-bar > span { display: block; height: 100%; border-radius: 3px; background: var(--working); }
+.quota-row.warn .quota-bar > span { background: var(--waiting); }
+.quota-row.critical .quota-bar > span { background: var(--danger); }
+.quota-measured-line { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 8px; color: var(--text); }
+.quota-error { color: var(--waiting); font-size: 11.5px; }
+.quota-source { color: var(--text-faint); font-size: 11px; }
+.quota-choose { display: flex; flex-direction: column; padding: 8px 14px; border-bottom: 1px solid var(--border); }
+.quota-choose-head { font-weight: 600; padding: 2px 0 6px; }
+.quota-choose-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; cursor: pointer; }
+.quota-choose-name { flex: 1; }
+.quota-choose-note { color: var(--text-faint); font-size: 11px; }
+.quota-choose-row .switch { transform: scale(.85); }
+.quota-foot { display: flex; align-items: center; gap: 6px; padding: 8px 10px; }
+.quota-foot .btn.on { background: var(--bg-active); }
+.quota-foot .btn svg { vertical-align: -2px; }
 /* agent session history */
 .history { display: flex; flex-direction: column; min-height: 0; flex: 1; }
 .history-scope { display: flex; gap: 6px; align-items: center; }

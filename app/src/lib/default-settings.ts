@@ -19,6 +19,7 @@ export const defaultSettings: Settings = {
   projectFilter: "all",
   projectSort: "manual",
   usageMeters: true,
+  quotaAgents: {},
   memoryMeter: true,
   costCap: 0,
   costCapEsc: false,

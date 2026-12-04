@@ -2603,7 +2603,9 @@ counts as the user's consent. Rules live in `crates/kelpied/src/subs.rs` (pure, 
     first use after the last window ended, and lasts five hours (ccusage's blocks). Its burn rate is read over at least
     15 minutes.
   - **`usage.get {project?}`** (the user's) answers per project today, the window, the budget and the standing; per
-    session its spending and whether its cache has gone cold. `usage.changed` follows a read.
+    session its spending and whether its cache has gone cold; per agent kind (`agents`, any project) what it spent today
+    and over the last seven days, which the status bar's quota card shows as "measured by Kelpie". A daemon without
+    `agents` leaves that line out. `usage.changed` follows a read.
   - **Budgets** (`resource_policy::Budget` on a project: `day_usd`, `day_tokens`, `window_usd`, `window_tokens`):
     - `warn` at 80 %, `over` at 100 %, `pace` when the window's rate would spend its budget before the window ends;
     - over or pace: a background project's run tasks wait in the admission queue (`Capacity::budget`), unless boosted, and

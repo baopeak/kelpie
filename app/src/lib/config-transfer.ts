@@ -174,6 +174,12 @@ const RULES: Record<string, (v: unknown) => unknown> = {
   language: oneOf("system", "en", "vi"),
   terminalTheme: text(200),
   cursorStyle: oneOf("block", "underline", "bar"),
+  // Per agent kind, whether it has a quota chip: plain kind names and booleans only.
+  quotaAgents: (v) => {
+    if (!isPlain(v)) return undefined;
+    const entries = Object.entries(v);
+    return entries.length <= 100 && entries.every(([k, on]) => /^[a-z0-9][a-z0-9_-]{0,39}$/.test(k) && typeof on === "boolean") ? { ...v } : undefined;
+  },
   // The person's own themes: taken only when every one is well formed (lib/theme-io.ts).
   customThemes: (v) => {
     const list = checkThemes(v);

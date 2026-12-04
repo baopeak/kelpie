@@ -498,5 +498,9 @@
   "Asked {when}.": "Đã xin {when}.",
   "Not now": "Để sau",
   "Allow": "Cho phép",
-  "Allow only if the phone shows this same key.": "Chỉ cho phép khi điện thoại hiện đúng khóa này."
+  "Allow only if the phone shows this same key.": "Chỉ cho phép khi điện thoại hiện đúng khóa này.",
+  "Agent usage meters": "Đồng hồ mức dùng của agent",
+  "One chip per agent in the status bar: how much of its plan's tightest window is used (5-hour, weekly, daily), read with the agent's own sign-in, or what Kelpie measured when its provider says no limit. Hover or click a chip for every window, the account and where the numbers come from.": "Mỗi agent có một ô trên thanh trạng thái, cho biết khung hạn mức sát nhất của gói (5 giờ, tuần, ngày) đã dùng bao nhiêu. Số liệu được đọc bằng chính phiên đăng nhập của agent; khi nhà cung cấp không công bố hạn mức, ô hiện số Kelpie tự đo. Bạn rê chuột hoặc nhấp vào ô để xem mọi khung, tài khoản đang dùng và nguồn của số liệu.",
+  "Agents in the status bar": "Agent trên thanh trạng thái",
+  "Which agents have a usage chip. An agent you have not chosen for has one while it has data.": "Chọn những agent có ô mức dùng. Agent nào bạn chưa chọn thì sẽ có ô khi nó có dữ liệu."
 }
