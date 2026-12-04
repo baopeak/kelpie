@@ -16,9 +16,10 @@ export interface UpdateInfo {
   date?: string | null;
 }
 
-/** First check after start (the app settles first), then every 6 hours. */
+/** First check after start (the app settles first), then every hour: an offer found earlier goes
+ *  stale when a newer release comes out meanwhile. */
 export const CHECK_DELAY_MS = 30_000;
-export const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
+export const CHECK_EVERY_MS = 60 * 60 * 1000;
 /** How long the notice of a new release stays up; the status bar keeps offering it afterwards. */
 const ANNOUNCE_MS = 20_000;
 
@@ -64,13 +65,14 @@ function announce(offer: UpdateInfo | null, manual: boolean) {
   );
 }
 
-/** Asks for a newer release. A manual check also offers a skipped version and reports errors. */
-export async function checkForUpdate(manual = false): Promise<UpdateInfo | null> {
+/** Asks for a newer release. A manual check also offers a skipped version and reports errors.
+ *  `quiet`: the update dialog is open and shows the result itself, so no notice. */
+export async function checkForUpdate(manual = false, quiet = manual): Promise<UpdateInfo | null> {
   try {
     const info = await invoke<UpdateInfo | null>("update_check");
     const offer = offered(info, manual ? undefined : store.state.settings.skippedUpdate);
     setAvailable(offer);
-    announce(offer, manual);
+    announce(offer, quiet);
     return info;
   } catch (e) {
     if (manual) throw e;
@@ -78,10 +80,16 @@ export async function checkForUpdate(manual = false): Promise<UpdateInfo | null>
   }
 }
 
+/** The update dialog opened: the offer may be from a check hours ago, before a newer release. */
+export const refreshOffer = () => checkForUpdate(false, true);
+
 export async function installUpdate() {
   setWhenIdle(false);
   const stop = await listen<{ downloaded?: number; total?: number | null }>("update-progress", (e) => setProgress(e.payload));
   try {
+    // Install the newest release, not the one an earlier check found: a release that came out
+    // since then would otherwise be one more update away. Offline, the earlier find installs.
+    await invoke<UpdateInfo | null>("update_check").then((info) => info && setAvailable(info)).catch(() => {});
     await invoke("update_install");
   } finally {
     stop();

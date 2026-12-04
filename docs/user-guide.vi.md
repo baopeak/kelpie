@@ -16,7 +16,7 @@ Trong tài liệu này, phím tắt được ghi theo Windows và Linux. Trên m
 
 Kelpie không kèm sẵn agent nào, vì vậy bạn cài các CLI mình dùng (`claude`, `codex`, `omp`…) theo cách thông thường. Trên Windows, Kelpie tìm các CLI này qua `PATH`, còn trên macOS và Linux, ứng dụng tìm chúng qua login shell.
 
-**Cập nhật.** Kelpie kiểm tra bản mới trên GitHub 30 giây sau khi khởi động, sau đó cứ 6 giờ lại kiểm tra một lần. Khi có bản mới, thanh trạng thái hiện *Update x.y.z*, và hộp thoại cập nhật hiển thị ghi chú phát hành (release notes) cùng ba lựa chọn: *Install now*, *Install when idle* (cài khi không còn phiên nào đang làm việc) và *Skip this version*. Mọi bản cập nhật đều được ký số.
+**Cập nhật.** Kelpie kiểm tra bản mới trên GitHub 30 giây sau khi khởi động, sau đó cứ mỗi giờ lại kiểm tra một lần. Khi có bản mới, thanh trạng thái hiện *Update x.y.z*, và hộp thoại cập nhật hiển thị ghi chú phát hành (release notes) cùng ba lựa chọn: *Install now*, *Install when idle* (cài khi không còn phiên nào đang làm việc) và *Skip this version*. Khi mở hộp thoại và khi cài, Kelpie kiểm tra lại một lần nữa, nên một bản cài cũ sẽ lên thẳng bản mới nhất. Mọi bản cập nhật đều được ký số.
 
 **Cập nhật không làm gián đoạn agent.** Khi bạn cài bản mới, chỉ ứng dụng khởi động lại, còn mọi phiên vẫn chạy trong daemon và hiện lại đúng chỗ cũ khi Kelpie mở ra. Đây là lợi ích chính của việc tách daemon khỏi cửa sổ, vì bạn không phải chờ agent xong việc mới dám cập nhật. Ngoại lệ duy nhất là lần cập nhật đầu tiên từ một bản 0.1 đời đầu, khi daemon vẫn chạy từ thư mục cài đặt. Khi đó, các phiên dừng một lần, hộp thoại báo trước, và agent tiếp tục làm việc sau đó.
 

@@ -16,9 +16,9 @@ vi.mock("./store", () => ({
 }));
 vi.mock("./i18n", () => ({ t: (text: string, vars: Record<string, string> = {}) => text.replace(/\{(\w+)\}/g, (_, k) => vars[k]) }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
-vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
 
-const { available, checkForUpdate } = await import("./updater");
+const { available, checkForUpdate, installUpdate, refreshOffer } = await import("./updater");
 
 const release = (version: string) => ({ version, current_version: "0.1.8" });
 
@@ -70,5 +70,43 @@ describe("the notice of a new release", () => {
     await checkForUpdate(true);
     await checkForUpdate();
     expect(notify).not.toHaveBeenCalled();
+  });
+});
+
+describe("an offer found before a newer release came out", () => {
+  beforeEach(() => {
+    for (const key of Object.keys(settings)) delete settings[key];
+    notify.mockClear();
+    invoke.mockReset();
+  });
+
+  it("shows the newest release when the update dialog opens, without a notice", async () => {
+    invoke.mockResolvedValue(release("0.1.9"));
+    await checkForUpdate();
+    notify.mockClear();
+    invoke.mockResolvedValue(release("0.1.10"));
+    await refreshOffer();
+    expect(available()?.version).toBe("0.1.10");
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it("installs the newest release: it checks again before installing", async () => {
+    invoke.mockResolvedValueOnce(release("0.1.9"));
+    await checkForUpdate();
+    invoke.mockImplementation(async (cmd: string) => (cmd === "update_check" ? release("0.1.10") : undefined));
+    await installUpdate();
+    expect(invoke.mock.calls.slice(-2).map((c) => c[0])).toEqual(["update_check", "update_install"]);
+    expect(available()?.version).toBe("0.1.10");
+  });
+
+  it("still installs the earlier find when the check fails", async () => {
+    invoke.mockResolvedValueOnce(release("0.1.9"));
+    await checkForUpdate();
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "update_check") throw new Error("offline");
+    });
+    await installUpdate();
+    expect(invoke.mock.calls.at(-1)?.[0]).toBe("update_install");
+    expect(available()?.version).toBe("0.1.9");
   });
 });

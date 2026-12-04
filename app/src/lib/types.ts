@@ -276,7 +276,7 @@ export interface Settings {
   autoContinue: boolean;
   /** A short chime with desktop notifications. */
   notificationSound: boolean;
-  /** Look for a newer Kelpie on GitHub Releases (30 s after start, then every 6 hours). */
+  /** Look for a newer Kelpie on GitHub Releases (30 s after start, then every hour). */
   updateChecks: boolean;
   /** A release the user chose to skip; newer ones are offered again. */
   skippedUpdate?: string;

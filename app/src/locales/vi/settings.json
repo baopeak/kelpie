@@ -2,7 +2,7 @@
   "Agent “{name}” in chat view": "Agent “{name}” trong chat view",
   "This update has to stop running sessions once: the session daemon still runs from the install folder. Agents that can resume continue their conversation; from the next update on, sessions keep running.": "Lần cập nhật này phải dừng các phiên đang chạy một lần: daemon phiên vẫn đang chạy từ thư mục cài đặt. Agent nào hỗ trợ resume sẽ tiếp tục đúng hội thoại; từ lần cập nhật sau, các phiên sẽ chạy liên tục.",
   "Kelpie restarts to install it. Your sessions keep running meanwhile and are there when it reopens.": "Kelpie sẽ khởi động lại để cài. Trong lúc đó các phiên của bạn vẫn chạy và vẫn còn nguyên khi Kelpie mở lại.",
-  "Look for a newer Kelpie on GitHub Releases 30 s after start and every 6 hours. Installing restarts the app only: running sessions keep going.": "Tìm phiên bản Kelpie mới trên GitHub Releases 30 giây sau khi mở và mỗi 6 giờ. Khi cài chỉ ứng dụng khởi động lại; các phiên đang chạy vẫn tiếp tục.",
+  "Look for a newer Kelpie on GitHub Releases 30 s after start and every hour. Installing restarts the app only: running sessions keep going.": "Tìm phiên bản Kelpie mới trên GitHub Releases 30 giây sau khi mở và mỗi giờ một lần. Khi cài chỉ ứng dụng khởi động lại; các phiên đang chạy vẫn tiếp tục.",
   "Check for updates": "Kiểm tra bản cập nhật",
   "Kelpie is up to date": "Kelpie đang là bản mới nhất",
   "Could not check for updates: {error}": "Không kiểm tra được bản cập nhật: {error}",

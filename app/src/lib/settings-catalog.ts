@@ -147,7 +147,7 @@ export const settingsCatalog: SettingEntry[] = [
   { id: "daemon-data", section: "daemon", label: msg("Data directory and logs"), description: msg("Where sessions, snapshots and logs are stored."), keywords: "path folder log" },
   { id: "config-transfer", section: "daemon", label: msg("Export and import settings"), description: msg("Settings, quick commands, layouts, automations, SSH hosts, the plugin list and agent arguments in a JSON file, to move to another computer. Saved passwords and keys stay here, and values that look like credentials are left out or masked; check the file before you share it."), keywords: "export import backup restore migrate transfer move json config configuration settings" },
   { id: "daemon-stop", section: "daemon", label: msg("Stop daemon and all sessions"), description: msg("Ends every running session."), keywords: "kill quit kelpied shutdown" },
-  { id: "update-checks", section: "about", label: msg("Check for updates"), description: msg("Look for a newer Kelpie on GitHub Releases 30 s after start and every 6 hours. Installing restarts the app only: running sessions keep going."), keywords: "update upgrade release version auto-update new" },
+  { id: "update-checks", section: "about", label: msg("Check for updates"), description: msg("Look for a newer Kelpie on GitHub Releases 30 s after start and every hour. Installing restarts the app only: running sessions keep going."), keywords: "update upgrade release version auto-update new" },
   { id: "version", section: "about", label: msg("Version"), description: msg("Kelpie build and platform."), keywords: "about build" },
 ];
 

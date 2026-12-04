@@ -33,10 +33,11 @@ finds them on your PATH (Windows) or through your login shell (macOS, Linux: app
 the desktop do not see the PATH your shell profile sets, so each agent starts through
 `$SHELL -l`, or the account's shell when `SHELL` is not set).
 
-**Updates.** Kelpie looks for a newer release on GitHub 30 s after it starts and every 6 hours
+**Updates.** Kelpie looks for a newer release on GitHub 30 s after it starts and every hour
 (Settings → About → **Check for updates**, or **Check now**). A notice says so once per release, and
 a newer release stays as *Update x.y.z* in the status bar; its dialog shows the release notes, with **Install now**,
-**Install when idle** (as soon as no session is working) and **Skip this version**. Updates are
+**Install when idle** (as soon as no session is working) and **Skip this version**. Opening the dialog and
+installing look again, so an older install goes straight to the newest release. Updates are
 signed; Kelpie installs nothing else. Installing restarts only the app: every session keeps
 running and is there when Kelpie reopens (running an installer by hand over a running Kelpie works
 the same way). The one exception is the first update from Kelpie 0.1.x, whose session daemon
