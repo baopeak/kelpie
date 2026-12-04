@@ -62,6 +62,7 @@ mod scheduled_input;
 mod screen;
 mod server;
 mod session;
+mod speech;
 mod status;
 mod sub_guide;
 mod sub_stats;

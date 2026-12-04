@@ -479,5 +479,21 @@
   "New line ⇧⏎": "Xuống dòng ⇧⏎",
   "New line ⏎": "Xuống dòng ⏎",
   "Press Enter after the text, which sends it": "Gõ xong thì nhấn Enter để gửi luôn",
-  "Then ⏎": "Rồi ⏎"
+  "Then ⏎": "Rồi ⏎",
+  "Nothing was heard. Hold the microphone and speak, or tap it, speak, and tap it again.": "Không nghe thấy gì cả. Bạn hãy giữ nút micro rồi nói, hoặc chạm một lần, nói xong thì chạm lại.",
+  "No speech model is installed on the computer. Install one in Kelpie → Settings → Voice on the computer.": "Máy tính chưa cài mô hình nhận giọng nói nào. Bạn hãy cài một mô hình trong Kelpie → Cài đặt → Giọng nói trên máy tính.",
+  "Kelpie on the computer has no speech engine. Install Kelpie again on the computer to add it.": "Kelpie trên máy tính không có bộ nhận giọng nói. Bạn hãy cài lại Kelpie trên máy tính để có bộ này.",
+  "The computer is turning other speech into text: try again in a moment.": "Máy tính đang chuyển một đoạn giọng nói khác thành chữ, nên bạn hãy thử lại sau giây lát.",
+  "Speaking too often: wait a moment, then try again.": "Bạn gửi giọng nói dồn dập quá, hãy chờ một chút rồi thử lại.",
+  "That recording is too long: at most two minutes at a time.": "Đoạn ghi âm này dài quá, mỗi lần chỉ được tối đa hai phút.",
+  "Kelpie may not use the microphone. Allow it for this app in the phone's settings.": "Kelpie chưa được phép dùng micro. Bạn hãy cho phép ứng dụng này trong phần cài đặt của điện thoại.",
+  "This browser cannot record here. Voice needs the app opened from its HTTPS address.": "Trình duyệt này không ghi âm được ở đây. Muốn nói thay gõ, bạn cần mở ứng dụng từ địa chỉ HTTPS của nó.",
+  "This phone could not read its own recording. Try again, or type instead.": "Điện thoại không đọc được đoạn ghi âm của chính nó. Bạn hãy thử lại hoặc gõ chữ thay vào.",
+  "Offline: the recording was not sent.": "Đang mất kết nối nên đoạn ghi âm chưa được gửi.",
+  "The computer did not answer in time. Try again.": "Máy tính không trả lời kịp, bạn hãy thử lại.",
+  "The speech could not be turned into text.": "Không chuyển được giọng nói thành chữ.",
+  "Stop and turn into text": "Dừng và chuyển thành chữ",
+  "Speak": "Nói",
+  "Speak: hold to talk, or tap to start and tap again to stop": "Nói: giữ nút trong lúc nói, hoặc chạm để bắt đầu rồi chạm lại để dừng",
+  "Turning speech into text…": "Đang chuyển giọng nói thành chữ…"
 }

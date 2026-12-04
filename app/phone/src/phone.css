@@ -344,6 +344,16 @@ a.btn { text-decoration: none; }
 .compose-tools { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; align-items: center; }
 .compose-tools::-webkit-scrollbar { display: none; }
 .compose-tools .btn { flex: none; min-height: 36px; min-width: 40px; padding: 0 10px; font-size: var(--fs-sm); }
+/* The microphone (mic-button.tsx): the time while recording, a cancel beside it, a spinner while the computer writes the text. */
+.mic { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+.mic-btn { gap: 6px; }
+.mic.live .mic-btn { background: var(--danger); color: #fff; }
+.mic-time { font-variant-numeric: tabular-nums; font-size: var(--fs-sm); }
+.mic-cancel { min-width: 36px; padding: 0; }
+.mic-status { font-size: var(--fs-xs); white-space: nowrap; }
+.spinner { width: 16px; height: 16px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.send-row .mic-btn { border-radius: 22px; }
 /* What waited when the chat stopped running: shown, copyable, until the person lets it go. */
 .kept-chips { padding: var(--s2) var(--s3) 0; border-top: 1px solid var(--border); }
 .kept-chips .chip { flex-wrap: wrap; padding: var(--s1) var(--s1) var(--s1) var(--s3); }

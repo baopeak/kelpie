@@ -14,6 +14,7 @@ import { chipView, type PendingSend, type SendResult as ChatSendResult } from ".
 import { history } from "./history";
 import { insertChip } from "./compose";
 import { QuickChips } from "./quick-chips";
+import { MicButton } from "./mic-button";
 import { store } from "./storage";
 import { t } from "./i18n";
 
@@ -158,6 +159,7 @@ export function Composer(props: { id: string; notice: string | null; setNotice: 
           onCompositionStart={() => guard.compositionStart()} onCompositionEnd={() => guard.compositionEnd()}
           onInput={() => { history.edited(); props.setNotice(null); saveDraft(); grow(); }}
         />
+        <MicButton onText={putChip} setNote={props.setNotice} />
         <button class="btn primary" disabled={sending() || !connected()} onClick={() => void submit(force())}>{force() ? t("Send anyway") : t("Send")}</button>
       </div>
       <Show when={props.notice}><div class="notice" role="status">{props.notice}</div></Show>
@@ -398,6 +400,7 @@ export function ChatComposer(props: { id: string; alive: boolean }) {
             onKeyDown={onKeyDown} onCompositionStart={() => guard.compositionStart()} onCompositionEnd={() => guard.compositionEnd()}
             onInput={() => { setNotice(null); saveDraft(); grow(); }}
           />
+          <MicButton onText={putChip} setNote={setNotice} disabled={!props.alive} />
           <button class="btn primary" disabled={sending() || !connected() || !props.alive} onClick={() => void submit()}>{t("Send")}</button>
         </div>
         <Show when={notice()}><div class="notice" role="status">{notice()}</div></Show>

@@ -17,6 +17,7 @@ import { EnterGuard } from "../../src/lib/composer-core";
 import { growCap, insertChip, SCREEN_DRAFT_KEY, SCREEN_TEXT_OPTS_API, screenNewLine, screenSubmit, screenTextRequest, typingPieces } from "./compose";
 import { screenHistory } from "./history";
 import { QuickChips } from "./quick-chips";
+import { MicButton } from "./mic-button";
 import { store } from "./storage";
 import { pathText } from "./conn-path";
 import { needsProof, pathRows, type ViaId } from "./screen-paths";
@@ -931,6 +932,7 @@ function Live() {
           <button type="button" class="btn" aria-label={t("Earlier text")} title={t("Earlier text")} onPointerDown={(e) => e.preventDefault()} onClick={() => { recall(1); keepTyping(); }} data-screen-history><Icon name="history" size={18} /></button>
           <button type="button" class="btn" aria-label={t("Paste from phone")} title={t("Paste from phone")} onPointerDown={(e) => e.preventDefault()} onClick={pasteFromPhone} data-screen-paste><Icon name="paste" size={18} /></button>
           <button type="button" class="btn" aria-label={t("New line")} title={t("New line")} onPointerDown={(e) => e.preventDefault()} onClick={() => insert("\n")} data-screen-newline><Icon name="newline" size={18} /></button>
+          <MicButton onText={(said) => insert(said, true)} setNote={setNote} disabled={!live()} />
           {/* How a new line is typed on the computer, and whether Enter follows the text: kept on this phone. */}
           <Show when={daemonApi() >= SCREEN_TEXT_OPTS_API}>
             <button type="button" class="btn" onPointerDown={(e) => e.preventDefault()} onClick={() => screenNewLine.set(screenNewLine.get() === "shift_enter" ? "enter" : "shift_enter")} data-screen-nl={screenNewLine.get()}
