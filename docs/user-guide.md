@@ -1613,6 +1613,13 @@ Settings offers it *May take control (screen only)*, and each screen asks for Fa
 *Lock Kelpie on phones* turned off. A phone gets alerts like any other (the hosted app's Settings, *Turn on alerts*), and the link in an
 alert opens the hosted app.
 
+**Whether phones may control the screen.** When you turn phone access on, Settings → Mobile asks once: *May phones see and control this
+computer's screen?* *Yes, allow* turns on the app lock and *See and control the screen without Tailscale* (your computer asks you to verify), and
+then each phone you pair is given control by itself once its app lock is set up on it; a phone on the hosted app gets the screen only. *No* leaves
+phones reading and typing. The switch *Phones may see and control this screen* changes the answer later; turning it off stops new phones from
+getting control by themselves, and a phone that has control keeps it until you lower it. A phone that did not set up its app lock within its five
+minutes says so under *Paired devices*: press *Reset this phone's lock*, then set it up on the phone.
+
 **Seeing the screen without Tailscale.** Settings → Mobile → *See and control the screen without Tailscale* is off by default. Turned on (your
 computer asks you to verify), a phone you allow to take control can see and use this computer's screen through the relay, as Chrome Remote
 Desktop does through Google's servers. **Using Kelpie's relay for the screen means trusting whoever operates it**, as Chrome Remote Desktop

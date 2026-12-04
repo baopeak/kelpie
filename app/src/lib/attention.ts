@@ -61,6 +61,9 @@ export const SCREEN_REMOTE_API = 41;
 export const SCREEN_P2P_API = 42;
 /** Daemon API level that gives TURN through the relay (`sc_rtc_servers`, the `relay_turn` way, TURN's caps in `mobile.status`). */
 export const SCREEN_TURN_API = 43;
+/** Daemon API level that keeps the answer to "May phones see and control this computer's screen?" (`screen.control` in `mobile.status`,
+ *  `mobile.set_screen {control}`) and, with yes, gives a phone control by itself once its passkey is set up. Below it Settings never asks. */
+export const SCREEN_CONTROL_API = 60;
 
 /** Daemon API level that reads a project's pull request (`pr.status`, the phone's `pr_get`) and merges it from a phone (`pr_challenge`, `pr_merge`). Below it the phone shows no pull request line and no Merge. */
 export const PR_API = 49;

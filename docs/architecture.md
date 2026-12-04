@@ -1126,6 +1126,14 @@ Through the relay `screens` names a window by its program, never its title (the 
 says `ok` or why not (a hosted device below `control` is told what its raise waits on, `screen_remote_off`, `method_off`, `lock_off` or `no_passkey`,
 before `not_granted`); the audit line reads `monitor via relay`. A pane's takeover keeps `transport_cap`: never through the relay.
 
+**Phones may control the screen** (API 60): the answer to "May phones see and control this computer's screen?", which Settings asks once phone access
+is on while `screen.control` is null in `mobile.status`, is `ScreenOptions::control` (`mobile.set_screen {control}`). Yes is a widening, verified with
+its own prompt (`Prompt::ScreenControl`), and the app sends it with `remote: true` after turning the lock on (`controlCalls`); no, or turning it back
+off, needs nobody and turns nothing off. Only a yes is sealed, in `kelpie-screen-options/4` (a no taken out of the file only asks again). With yes, a
+phone that sets up its passkey (`lock_enrol`) is raised to `control` by `Mobile::raise_after_passkey` when `raised_by_passkey` holds: a verified record,
+a passkey, below `control`, and `record_ceiling` at `control` (for a hosted phone the screen only); the raise is `set_permission`'s, audited, and its
+connection starts again after the phone has the enrol's reply. `lock_info` says `control_after` while `enrol`, and the page says so.
+
 **Peer to peer** (API 42, Windows, `crates/kelpie-rtc`, `screen/rtc.rs`; decision 2026-11-12, replacing "not WebRTC" below): the picture can leave the link for
 WebRTC data channels straight between the phone and this computer. The daemon is the answering peer (str0m 0.25 with SChannel DTLS, `wincrypto`; one UDP
 socket per peer bound to the IPv4 address its default route leaves from, which is its host candidate (never a Tailscale 100.64/10 address), and one

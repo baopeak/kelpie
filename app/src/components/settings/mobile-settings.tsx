@@ -16,7 +16,7 @@ import { HOSTED_API, LOCK_API, RELAY_API, SCREEN_API, SCREEN_REMOTE_API, TAILSCA
 import { formatRelative, t, errorText } from "../../lib/i18n";
 import { isMac } from "../../lib/platform";
 import {
-  approvalChoices, approveWithReplace, connectionLine, deviceMethodLabel, groupDevices, hostedPairing, hostedReason, hostedTrust, joinGroup, mobileSummary, newSetup, offerNewRoom, optionState, pageKindLabel,
+  approvalChoices, approveWithReplace, connectionLine, controlCalls, controlQuestion, deviceMethodLabel, groupDevices, hostedPairing, hostedReason, hostedTrust, joinGroup, lockSetupHint, mobileSummary, newSetup, offerNewRoom, optionState, pageKindLabel,
   macPermissionRows, pairMethods, permissionChoices, permissionLabel, prunePhoneGroups, samePhoneSuggestion, screenDoubtedNote, screenMethodRows, screenRemoteShown, screenUsageLine, TURN_CAP_MAX, TURN_CAP_MIN, TURN_CAPS, turnUsageLine, telegramChoice, turnOnAccess, withConnection, withNewerConnections, type ConnectionNews, type MobileRoute, type OptionFacts, type OptionId,
   type PairMethodId, type PhoneGroup,
 } from "../../lib/mobile-options";
@@ -301,8 +301,23 @@ export function MobileSettings() {
         throw e;
       }
     });
-    // After `run` has read the status again, which has the relay's page now.
-    if (hosted) openChooser("relay");
+    // After `run` has read the status again, which has the relay's page now. The question about the screen comes first: the chooser would cover it.
+    if (hosted && controlQuestion(facts())) setChooserAfterAnswer(true);
+    else if (hosted) openChooser("relay");
+  };
+  // A new setup's choice of way, held until the question about the screen is answered.
+  const [chooserAfterAnswer, setChooserAfterAnswer] = createSignal(false);
+  // The answer to "May phones see and control this computer's screen?", from the question or its switch. Yes is verified by the daemon (`mobileSecure`).
+  const answerControl = async (yes: boolean) => {
+    const now = s();
+    if (!now) return;
+    await run(async () => {
+      for (const call of controlCalls(yes, now)) await mobileSecure(call.method, call.params);
+    });
+    if (chooserAfterAnswer() && !controlQuestion(facts())) {
+      setChooserAfterAnswer(false);
+      openChooser("relay");
+    }
   };
   // Instead of the relay: this network's listeners back on, which Tailscale mode needs running, then Tailscale mode (the person verifies).
   const useTailscaleInstead = () =>
@@ -486,8 +501,10 @@ export function MobileSettings() {
       <Show when={d.passkey}> · {t("app lock set up")}</Show>
       <Show when={d.lock_reset}> · {t("may set up a passkey")}</Show>
       <Show when={d.kind === "pwa" && d.secure_origin && !d.may_control && d.page_kind !== "hosted" && store.daemonApi() >= TAKEOVER_API}> · {t("may take control once its app lock is set up and on")}</Show>
-      {/* The hosted app may control the screen only with a passkey of its own: without this line a second phone just lacks the choice. */}
-      <Show when={d.page_kind === "hosted" && screenRemoteOn() && !d.passkey && !d.may_control}> · {t("may control the screen once its app lock is set up on the phone")}</Show>
+      {/* The hosted app may control the screen only with a passkey of its own: without this line a second phone just lacks the choice. Past its set-up window the hint below says what to do instead. */}
+      <Show when={d.page_kind === "hosted" && screenRemoteOn() && !d.passkey && !d.may_control && !lockSetupHint(d, store.daemonApi(), !!s()?.lock?.on)}> · {t("may control the screen once its app lock is set up on the phone")}</Show>
+      {/* Held at its lock with no passkey and no time left to set one up: without this line the phone is a dead end the row does not explain. */}
+      <Show when={lockSetupHint(d, store.daemonApi(), !!s()?.lock?.on)}>{(hint) => <span data-lock-setup-hint> · {hint()}</span>}</Show>
     </>
   );
   const deviceControls = (d: MobileDevice, grouped: boolean) => (
@@ -533,6 +550,16 @@ export function MobileSettings() {
       </Show>
       <OptionRow id="mobile-access" state={option("mobile-access")} onChange={(on) => void (on ? turnOn() : run(() => daemon("mobile.disable")))} />
       <Show when={shownError()}><div class="form-note error">{errorText(shownError())}</div></Show>
+      <Show when={controlQuestion(facts())}>
+        <div class="form-note" data-control-question>
+          <div><b>{t("May phones see and control this computer's screen?")}</b></div>
+          <div>{t("Yes: each phone you pair is given control once its app lock is set up on it, and the app lock and seeing the screen without Tailscale are turned on. Your computer asks you to verify first. No: phones read and type, and you can give one control later under Paired devices. You can change this answer in Settings → Mobile.")}</div>
+          <div class="inline-fields" style={{ "margin-top": "8px" }}>
+            <button class="btn primary" data-control-yes disabled={busy()} onClick={() => void answerControl(true)}>{t("Yes, allow")}</button>
+            <button class="btn" data-control-no disabled={busy()} onClick={() => void answerControl(false)}>{t("No")}</button>
+          </div>
+        </div>
+      </Show>
       <Show when={hostedRefused() && s()?.enabled && !s()!.relay?.on}>
         <div class="form-note warn-note" data-hosted-refused>
           {t("The relay did not make this computer's room, so phones cannot reach it yet. Try the relay's switch again later, or use Tailscale: it needs Tailscale on this computer and on the phone, and turns this network's listeners back on.")}
@@ -734,6 +761,7 @@ export function MobileSettings() {
         <OptionRow id="mobile-lock-recheck" state={option("mobile-lock-recheck")} onChange={(recheck) => void setLock({ recheck })} />
         <OptionRow id="mobile-lock-plain" state={option("mobile-lock-plain")} onChange={(plain_read) => void setLock({ plain_read })} />
         <Show when={screenRemoteShown(store.daemonApi())}>
+          <OptionRow id="mobile-screen-control" state={option("mobile-screen-control")} onChange={(on) => void answerControl(on)} />
           <OptionRow id="mobile-screen-remote" state={option("mobile-screen-remote")} onChange={(remote) => void setScreen({ remote })}>
             <Show when={screenDoubtedNote(facts())}>{(note) => <div class="form-note warn-note" data-screen-doubted>{note()}</div>}</Show>
           </OptionRow>

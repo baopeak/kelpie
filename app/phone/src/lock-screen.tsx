@@ -3,7 +3,7 @@ import { Show } from "solid-js";
 import { CommandBlock } from "./command-block";
 import { t } from "./i18n";
 import { Icon } from "./icons";
-import { connected, lockGo, lockShown, recheckAsked } from "./phone-state";
+import { connected, lockGo, lockInfo, lockShown, recheckAsked } from "./phone-state";
 
 function words(face: string): { title: string; text: string } {
   switch (face) {
@@ -35,6 +35,9 @@ export function LockScreen() {
         <span class="lock-icon"><Icon name="lock" size={36} /></span>
         <h2>{words(s().face).title}</h2>
         <p class="muted">{words(s().face).text}</p>
+        <Show when={s().face === "enrol" && lockInfo().control_after}>
+          <p class="muted" data-lock-control-after>{t("Once it is set up, this phone may also see and control your computer's screen.")}</p>
+        </Show>
       </div>
       <Show when={can()}>
         <button class="btn primary" data-lock-go disabled={s().asking || !connected()} onClick={() => void lockGo()}>
