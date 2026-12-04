@@ -486,6 +486,8 @@ export function MobileSettings() {
       <Show when={d.passkey}> · {t("app lock set up")}</Show>
       <Show when={d.lock_reset}> · {t("may set up a passkey")}</Show>
       <Show when={d.kind === "pwa" && d.secure_origin && !d.may_control && d.page_kind !== "hosted" && store.daemonApi() >= TAKEOVER_API}> · {t("may take control once its app lock is set up and on")}</Show>
+      {/* The hosted app may control the screen only with a passkey of its own: without this line a second phone just lacks the choice. */}
+      <Show when={d.page_kind === "hosted" && screenRemoteOn() && !d.passkey && !d.may_control}> · {t("may control the screen once its app lock is set up on the phone")}</Show>
     </>
   );
   const deviceControls = (d: MobileDevice, grouped: boolean) => (

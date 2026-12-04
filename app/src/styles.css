@@ -1296,6 +1296,11 @@ textarea.text-input { height: auto; min-height: 56px; padding: 6px 9px; line-hei
 .saved-layout { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-elev); }
 .saved-layout-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .saved-layout-main .text-input { height: 26px; }
+/* A paired device: its permission menu takes the width its choice needs, not the row's (`.text-input` is
+   100% wide, which left the name and notes one word per line). */
+.saved-layout[data-device] .saved-layout-main { min-width: 160px; }
+.saved-layout[data-device] > select.text-input { width: auto; flex: none; }
+.saved-layout[data-device] > .btn { flex: none; white-space: nowrap; }
 
 /* ---------- accounts ---------- */
 .accounts { display: flex; flex-direction: column; gap: 18px; }
