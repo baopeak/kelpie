@@ -75,6 +75,8 @@ export class TermView {
   readonly fit = new FitAddon();
   readonly search = new SearchAddon();
   private webgl: WebglAddon | null = null;
+  /** The GPU reset count this view's glyphs were last drawn for (see `gpuResets`). */
+  private glyphsFor = gpuResets;
   handle: number | null = null;
   /** Subscribed to the daemon (set at the start of attach so effects never double-attach). */
   attached = false;
@@ -328,9 +330,18 @@ export class TermView {
       });
       this.term.loadAddon(addon);
       this.webgl = addon;
+      // A new renderer reuses the shared glyph images, which a GPU reset since may have wiped.
+      this.redrawGlyphs();
     } catch {
       this.webgl = null; // DOM renderer fallback
     }
+  }
+
+  /** Draws the text again after a GPU reset (no-op otherwise; the DOM renderer keeps no glyph images). */
+  redrawGlyphs() {
+    if (!this.webgl || this.glyphsFor === gpuResets) return;
+    this.glyphsFor = gpuResets;
+    this.term.clearTextureAtlas();
   }
 
   releaseWebgl() {
@@ -477,6 +488,16 @@ function parkingLot(): HTMLDivElement {
 }
 
 const views = new Map<string, TermView>();
+
+// A GPU reset (display turned off and on, sleep, driver update) wipes the glyph images the WebGL
+// renderer keeps. xterm restores its WebGL context but reuses those images, so panes then draw
+// cell backgrounds and no text. Each restore counts as a reset; views draw their glyphs again
+// once xterm's own restore handler has run.
+let gpuResets = 0;
+document.addEventListener("webglcontextlost", () => void gpuResets++, true);
+document.addEventListener("webglcontextrestored", () => setTimeout(() => {
+  for (const v of views.values()) v.redrawGlyphs();
+}), true);
 const parked: string[] = [];
 
 export function getView(sessionId: string, settings: Settings): TermView {
