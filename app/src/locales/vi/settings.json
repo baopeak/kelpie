@@ -492,5 +492,10 @@
   "May phones see and control this computer's screen?": "Điện thoại có được xem và điều khiển màn hình máy tính này không?",
   "Yes: each phone you pair is given control once its app lock is set up on it, and the app lock and seeing the screen without Tailscale are turned on. Your computer asks you to verify first. No: phones read and type, and you can give one control later under Paired devices. You can change this answer in Settings → Mobile.": "Nếu chọn Có, mỗi điện thoại bạn ghép đôi sẽ được quyền điều khiển ngay khi khóa ứng dụng trên nó đã được thiết lập, đồng thời khóa ứng dụng và chế độ xem màn hình không cần Tailscale sẽ được bật. Máy tính sẽ yêu cầu bạn xác minh trước. Nếu chọn Không, điện thoại chỉ đọc và gõ, và sau này bạn vẫn có thể cấp quyền điều khiển cho từng điện thoại trong mục Thiết bị đã ghép đôi. Bạn có thể đổi câu trả lời này trong Cài đặt → Di động.",
   "Yes, allow": "Có, cho phép",
-  "its app lock is not set up and its five minutes to do that have passed: press Reset this phone's lock, then set it up on the phone": "khóa ứng dụng chưa được thiết lập và năm phút dành cho việc đó đã hết, vì vậy bạn hãy bấm Đặt lại khóa của điện thoại này rồi thiết lập khóa trên điện thoại"
+  "its app lock is not set up and its five minutes to do that have passed: press Reset this phone's lock, then set it up on the phone": "khóa ứng dụng chưa được thiết lập và năm phút dành cho việc đó đã hết, vì vậy bạn hãy bấm Đặt lại khóa của điện thoại này rồi thiết lập khóa trên điện thoại",
+  "“{name}” asks to set up its app lock": "“{name}” xin thiết lập khóa ứng dụng",
+  "Allow only if you are holding this phone now. You verify on this computer first, then the phone has five minutes to set up Face ID or its passkey.": "Chỉ cho phép khi bạn đang cầm chiếc điện thoại này. Bạn xác thực trên máy tính này trước, sau đó điện thoại có năm phút để thiết lập Face ID hoặc khóa truy cập.",
+  "Asked {when}.": "Đã xin {when}.",
+  "Not now": "Để sau",
+  "Allow": "Cho phép"
 }

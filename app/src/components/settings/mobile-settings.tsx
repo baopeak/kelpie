@@ -16,13 +16,13 @@ import { HOSTED_API, LOCK_API, RELAY_API, SCREEN_API, SCREEN_REMOTE_API, TAILSCA
 import { formatRelative, t, errorText } from "../../lib/i18n";
 import { isMac } from "../../lib/platform";
 import {
-  approvalChoices, approveWithReplace, connectionLine, controlCalls, controlQuestion, deviceMethodLabel, groupDevices, hostedPairing, hostedReason, hostedTrust, joinGroup, lockSetupHint, mobileSummary, newSetup, offerNewRoom, optionState, pageKindLabel,
+  approvalChoices, approveWithReplace, connectionLine, controlCalls, controlQuestion, deviceMethodLabel, groupDevices, hostedPairing, hostedReason, hostedTrust, joinGroup, lockAskShown, lockSetupHint, mobileSummary, newSetup, offerNewRoom, optionState, pageKindLabel,
   macPermissionRows, pairMethods, permissionChoices, permissionLabel, prunePhoneGroups, samePhoneSuggestion, screenDoubtedNote, screenMethodRows, screenRemoteShown, screenUsageLine, TURN_CAP_MAX, TURN_CAP_MIN, TURN_CAPS, turnUsageLine, telegramChoice, turnOnAccess, withConnection, withNewerConnections, type ConnectionNews, type MobileRoute, type OptionFacts, type OptionId,
   type PairMethodId, type PhoneGroup,
 } from "../../lib/mobile-options";
 import { pushChanged, pushRevision, telegramProblems, type PushState, type TelegramMode } from "../../lib/push-config";
 import { catalogEntry, entryMatches } from "../../lib/settings-catalog";
-import type { MobileDevicePage, MobileHostedFields, MobilePairRequest, MobilePairStart, MobileScreenStatus } from "../../lib/types";
+import type { MobileDevicePage, MobileHostedFields, MobileLockAsk, MobilePairRequest, MobilePairStart, MobileScreenStatus } from "../../lib/types";
 import { LoadBar } from "../load-bar";
 import { Icon } from "../icons";
 import { OptionRow } from "./option-row";
@@ -89,6 +89,8 @@ export interface MobileStatus extends Partial<MobileHostedFields> {
   relay?: RelayStatus;
   /** The screen without Tailscale (absent below `SCREEN_REMOTE_API`). */
   screen?: MobileScreenStatus;
+  /** Phones that ask to set up their app lock, oldest first (absent below `LOCK_ASK_API`). */
+  lock_asks?: MobileLockAsk[];
   /** This window is the verified Kelpie app: it may approve phones and raise what they may do. */
   app: boolean;
 }
@@ -1020,9 +1022,14 @@ export function MobileApprovals() {
   const [replace, setReplace] = createSignal<Record<string, boolean>>({});
   const okDevices = () => (paired()?.devices ?? []).filter((d) => d.state === "ok");
   const sameOf = (r: MobilePairRequest) => same()[r.id] ?? samePhoneSuggestion(r, okDevices()) ?? "";
+  /** When `paired` was read: a phone's request waits for so many seconds from then. */
+  const [readAt, setReadAt] = createSignal(0);
   const known = (s: MobileStatus) => {
     // A store that could not be read lists no device, which says nothing about the ones grouped here.
-    if (!s.store_error) setPaired(s);
+    if (!s.store_error) {
+      setPaired(s);
+      setReadAt(Date.now());
+    }
   };
   const groups = () => store.state.settings.phoneGroups ?? {};
   const keepOnly = (paired: string[]) => {
@@ -1100,7 +1107,44 @@ export function MobileApprovals() {
       setAllowing(null);
     }
   };
+  // A phone held at its app lock asks to set up its passkey (`lock_asks`): one at a time, until it is answered, taken back or ends. Allow is the verified
+  // reset, so nothing opens without the person verifying here; Not now asks nobody.
+  const [askBusy, setAskBusy] = createSignal(false);
+  const [askError, setAskError] = createSignal<string | null>(null);
+  const lockAsk = () => lockAskShown(paired(), store.daemonApi(), readAt(), Date.now());
+  const answerAsk = async (a: MobileLockAsk, allow: boolean) => {
+    if (askBusy()) return;
+    setAskBusy(true);
+    setAskError(null);
+    try {
+      if (allow) await mobileSecure("mobile.reset_lock", { id: a.id });
+      else await daemon("mobile.lock_ask_dismiss", { id: a.id });
+      setPaired((p) => p && { ...p, lock_asks: (p.lock_asks ?? []).filter((x) => x.id !== a.id) });
+    } catch (e) {
+      setAskError(errorText(e));
+    } finally {
+      setAskBusy(false);
+    }
+  };
   return (
+    <>
+    <Show when={lockAsk()} keyed>
+      {(a) => (
+        <div class="overlay mobile-lock-ask" data-lock-ask={a.id}>
+          <div class="modal" style={{ width: "440px" }} role="alertdialog" aria-label={t("“{name}” asks to set up its app lock", { name: a.name })}>
+            <h2>{t("“{name}” asks to set up its app lock", { name: a.name })}</h2>
+            <div style={{ color: "var(--text-dim)" }}>{t("Allow only if you are holding this phone now. You verify on this computer first, then the phone has five minutes to set up Face ID or its passkey.")}</div>
+            <div class="muted-inline" style={{ margin: "8px 0 0" }}>{t("Asked {when}.", { when: formatRelative(a.at) })}</div>
+            <Show when={askError()}><div class="form-note error">{askError()}</div></Show>
+            <div class="footer">
+              <button class="btn" data-lock-ask-dismiss disabled={askBusy()} onClick={() => void answerAsk(a, false)}>{t("Not now")}</button>
+              <span style={{ flex: 1 }} />
+              <button class="btn primary" data-lock-ask-allow disabled={askBusy()} onClick={() => void answerAsk(a, true)}>{t("Allow")}</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </Show>
     <For each={requests()}>
       {(r) => {
         const choice = approvalChoices(r);
@@ -1158,5 +1202,6 @@ export function MobileApprovals() {
         );
       }}
     </For>
+    </>
   );
 }

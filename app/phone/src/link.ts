@@ -247,8 +247,9 @@ export interface LinkHandlers {
   chat(m: ChatMsg): void;
   chatResolved(m: ChatResolved): void;
   chatRequestInfo?(m: ChatRequestInfo): void;
-  /** The computer locked this phone, or how its lock stands changed while it is locked. */
-  locked?(lock: LockInfo): void;
+  /** The computer locked this phone, or how its lock stands changed while it is locked. `api`: its level, when this is a locked hello (the lock screen's
+   *  offers depend on it, and no other hello comes until it opens). */
+  locked?(lock: LockInfo, api?: number): void;
   chatQueue?(m: ChatQueueMsg): void;
   chatResync(id: string): void;
   /** The computer's addresses (after a handshake, and when they change). */
@@ -1416,7 +1417,7 @@ export class Link {
     if (hello.locked) {
       this.facts.resyncing = false;
       this.armTick();
-      this.h.locked?.(hello.lock ?? { state: "unlock" });
+      this.h.locked?.(hello.lock ?? { state: "unlock" }, hello.api);
       return this.h.changed();
     }
     const epochChanged = this.epoch !== null && this.epoch !== hello.daemon_epoch;

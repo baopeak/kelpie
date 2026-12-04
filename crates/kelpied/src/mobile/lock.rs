@@ -10,6 +10,9 @@
 //!   expiry is checked against the clock at each message, so a sweep that runs late lets nothing through. Nothing runs for a device that is not unlocked.
 //! - **A stolen key cannot enrol its own passkey** on its own: setting one up always takes a window the desktop opened. Approving the pairing opens it, and so does `reset_lock`, each with
 //!   the person verified, for 5 minutes. That leaves a key stolen in the minutes after approval, stated in `docs/architecture.md`.
+//! - **A phone may ask for that window, and only ask** (`lock_ask`). A phone that cannot set up or use its passkey without the computer says so, and the desktop shows the
+//!   person "<phone> asks to set up its app lock" with Allow and Not now. Allow is `mobile.reset_lock`, verified as it always is; the request itself opens nothing, so a copied key
+//!   that asks gets a notice on the desktop and no further. One request waits per phone, for 10 minutes at most, and a new one is refused for half a minute after the last.
 //! - **What cannot be read never unlocks.** A passkey that does not verify, or a key that cannot be read, leaves the phone locked, and settings that cannot be believed are tighter than anything the person could have set.
 
 use std::collections::{HashMap, VecDeque};
@@ -29,6 +32,10 @@ use crate::session::now_millis;
 const CHALLENGE_TTL: Duration = Duration::from_secs(60);
 /// How long approving a phone, or "Reset this phone's lock", lets it set up a passkey.
 const RESET_WINDOW: Duration = Duration::from_secs(300);
+/// How long a phone's request for the computer's button waits for the person (`lock_ask`).
+const ASK_TTL: Duration = Duration::from_secs(600);
+/// How soon a phone may ask again after its last request began or ended (Not now, its own cancel): a copied key cannot keep the desktop's notice coming back.
+const ASK_COOLDOWN: Duration = Duration::from_secs(30);
 /// Ceremonies a device may fail in a minute. A signature cannot be guessed: this keeps a stolen key from having the daemon check them all day, and from filling the audit log.
 const FAILURES_PER_MINUTE: usize = 10;
 /// How far ahead a dangerous approval's assertion may hold.
@@ -85,6 +92,25 @@ pub struct LockMemory {
     failures: Mutex<HashMap<String, VecDeque<Instant>>>,
     /// The screens' passkey checks used, with when each expires: each is good once.
     screen_checks: Mutex<Vec<([u8; 32], u64)>>,
+    /// Each phone's request for the computer's button that waits for the person.
+    asks: Mutex<HashMap<String, Ask>>,
+    /// When each phone's last request began or ended: the next waits `ASK_COOLDOWN` from then.
+    asked_at: Mutex<HashMap<String, Instant>>,
+}
+
+/// A phone's request for the computer's button (`lock_ask`): when it came, by both clocks, and until when it waits.
+#[derive(Clone, Copy)]
+struct Ask {
+    at_ms: u64,
+    until: Instant,
+}
+
+/// One request for the desktop to show: the phone, when it asked, and how many seconds it still waits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AskShown {
+    pub id: String,
+    pub at_ms: u64,
+    pub left_s: u64,
 }
 
 impl LockMemory {
@@ -93,6 +119,8 @@ impl LockMemory {
         self.challenges.lock().remove(device);
         self.resets.lock().remove(device);
         self.failures.lock().remove(device);
+        self.asks.lock().remove(device);
+        self.asked_at.lock().remove(device);
     }
 
     fn forget_all(&self) {
@@ -100,6 +128,8 @@ impl LockMemory {
         self.challenges.lock().clear();
         self.resets.lock().clear();
         self.failures.lock().clear();
+        self.asks.lock().clear();
+        self.asked_at.lock().clear();
     }
 }
 
@@ -208,6 +238,13 @@ impl Mobile {
     pub(super) fn lock_info(&self, device: &str, state: &str, page: Option<&str>) -> Value {
         let o = self.lock_options();
         let mut info = json!({"state": state, "idle_s": o.idle_s, "recheck": o.recheck});
+        // The states in which only the computer can help: the phone may ask it (`lock_ask`), and hears whether it has and for how long that waits.
+        if matches!(state, "desktop" | "broken" | "unlock") {
+            info["can_ask"] = json!(true);
+            if let Some(left) = self.lock_asked(device) {
+                info["asked_s"] = json!(left.as_secs().max(1));
+            }
+        }
         if !matches!(state, "enrol" | "unlock" | "open") {
             return info;
         }
@@ -226,6 +263,10 @@ impl Mobile {
             // The page says that the passkey also gives it the screen, when it will (`Mobile::raise_after_passkey`).
             let with_passkey = Device { lock: Some(LockCredential { cred_id: String::new(), spki: String::new(), origin: String::new(), sign_count: 0, created_at: 0, mac: String::new() }), ..d.clone() };
             info["control_after"] = json!(super::raised_by_passkey(&with_passkey, o.on, &screen));
+            // How long the window to set it up still has, for the phone's countdown.
+            if let Some(until) = self.lock_memory.resets.lock().get(device) {
+                info["window_s"] = json!(until.saturating_duration_since(Instant::now()).as_secs());
+            }
         }
         if state != "open" {
             info["challenge"] = json!(B64.encode(self.new_challenge(device)));
@@ -473,14 +514,13 @@ impl Mobile {
         let _ = self.revoked.send(DeviceEvent { id: device.to_string(), name: String::new(), change: "lock", permission: None });
     }
 
-    /// The devices whose window has run out are locked: control stops whether or not a connection is there to notice. Called from the daemon's ticker; with none unlocked it costs one look.
-    pub fn lock_sweep(&self) {
+    /// The devices whose window has run out are locked: control stops whether or not a connection is there to notice. Requests for the computer's button
+    /// that waited too long end too, and the phone hears. Called from the daemon's ticker; with none unlocked and none asking it costs two looks. True when a request
+    /// ended, which the desktop should hear.
+    pub fn lock_sweep(&self) -> bool {
         let now = Instant::now();
         let expired: Vec<String> = {
             let mut unlocked = self.lock_memory.unlocked.lock();
-            if unlocked.is_empty() {
-                return;
-            }
             let gone = unlocked.iter().filter(|(_, w)| w.until <= now).map(|(id, _)| id.clone()).collect();
             unlocked.retain(|_, w| w.until > now);
             gone
@@ -489,6 +529,17 @@ impl Mobile {
             self.stop_grants(&device);
             self.tell_lock(&device);
         }
+        let stale: Vec<String> = {
+            let mut asks = self.lock_memory.asks.lock();
+            let gone: Vec<String> = asks.iter().filter(|(_, a)| a.until <= now).map(|(id, _)| id.clone()).collect();
+            asks.retain(|_, a| a.until > now);
+            gone
+        };
+        for device in &stale {
+            self.audit.add(device, "lock_ask_expired", "nobody answered on the desktop");
+            self.tell_lock(device);
+        }
+        !stale.is_empty()
     }
 
     pub(super) fn forget_lock(&self, device: &str) {
@@ -579,13 +630,76 @@ impl Mobile {
     }
 
     /// Opens the window in which this phone may set up a passkey. It stays locked meanwhile, and an old passkey counts until a new one replaces it.
+    /// A request the phone made for this is answered by it.
     pub fn reset_lock(&self, id: &str) {
         self.lock_memory.resets.lock().insert(id.to_string(), Instant::now() + RESET_WINDOW);
         self.lock_memory.failures.lock().remove(id);
         self.lock_memory.unlocked.lock().remove(id);
+        let asked = self.lock_memory.asks.lock().remove(id).is_some();
         self.stop_grants(id);
-        self.audit.add(id, "lock_reset", "the phone may set up a passkey for 5 minutes");
+        self.audit.add(id, "lock_reset", if asked { "the phone asked, and may set up a passkey for 5 minutes" } else { "the phone may set up a passkey for 5 minutes" });
         self.tell_lock(id);
+    }
+
+    /// A paired phone, held at its lock with no way on without the computer, asks the person at the desktop to open its window. It only asks: nothing opens until the
+    /// person presses Allow on the desktop and verifies (`mobile.reset_lock`). True when this is a new request, which the desktop should hear of; false when one already waits.
+    /// Refused for a device that is not paired and verified, one that cannot have a passkey, and within `ASK_COOLDOWN` of its last request.
+    pub(super) fn lock_ask(&self, device: &str) -> Result<bool, Refusal> {
+        let name = {
+            let c = self.config.lock();
+            let d = c.devices.iter().find(|d| d.id == device).ok_or_else(|| refuse("not_paired", "This device is no longer paired."))?;
+            if !d.verified {
+                return Err(refuse("not_paired", "This device must be paired again."));
+            }
+            if !d.secure_origin {
+                return Err(refuse("insecure", "This device was paired over plain HTTP: pair it again over HTTPS to use a passkey."));
+            }
+            d.name.clone()
+        };
+        if self.permission(device).is_none() {
+            return Err(refuse("not_paired", "This device must be paired again."));
+        }
+        let now = Instant::now();
+        if self.lock_memory.asks.lock().get(device).is_some_and(|a| a.until > now) {
+            return Ok(false);
+        }
+        {
+            let mut asked_at = self.lock_memory.asked_at.lock();
+            if asked_at.get(device).is_some_and(|at| now.duration_since(*at) < ASK_COOLDOWN) {
+                return Err(refuse("too_soon", "You asked a moment ago. Wait half a minute, then ask again."));
+            }
+            asked_at.insert(device.to_string(), now);
+        }
+        self.lock_memory.asks.lock().insert(device.to_string(), Ask { at_ms: now_millis(), until: now + ASK_TTL });
+        self.audit.add(device, "lock_asked", &format!("{name} asks to set up its app lock"));
+        self.tell_lock(device);
+        Ok(true)
+    }
+
+    /// The request of `device` ends without an answer: `by_phone` the phone took it back, otherwise the person said Not now on the desktop. Its
+    /// next request waits `ASK_COOLDOWN` from now. True when there was one.
+    pub fn lock_ask_end(&self, device: &str, by_phone: bool) -> bool {
+        let had = self.lock_memory.asks.lock().remove(device).is_some_and(|a| a.until > Instant::now());
+        if had {
+            self.lock_memory.asked_at.lock().insert(device.to_string(), Instant::now());
+            self.audit.add(device, if by_phone { "lock_ask_cancelled" } else { "lock_ask_dismissed" }, if by_phone { "taken back on the phone" } else { "not now, on the desktop" });
+            self.tell_lock(device);
+        }
+        had
+    }
+
+    /// How long the request of `device` still waits, if one does.
+    pub(super) fn lock_asked(&self, device: &str) -> Option<Duration> {
+        let now = Instant::now();
+        self.lock_memory.asks.lock().get(device).filter(|a| a.until > now).map(|a| a.until - now)
+    }
+
+    /// The requests that wait, oldest first, for `mobile.status`: the desktop shows them when its window opens.
+    pub fn lock_asks(&self) -> Vec<AskShown> {
+        let now = Instant::now();
+        let mut shown: Vec<AskShown> = self.lock_memory.asks.lock().iter().filter(|(_, a)| a.until > now).map(|(id, a)| AskShown { id: id.clone(), at_ms: a.at_ms, left_s: (a.until - now).as_secs().max(1) }).collect();
+        shown.sort_by_key(|a| a.at_ms);
+        shown
     }
 
     /// Whether `device` is unlocked now: a window its passkey opened, by the clock.
@@ -637,5 +751,20 @@ impl Mobile {
 
     pub(super) fn open_window_for_test(&self, device: &str) -> String {
         self.open_window(device)
+    }
+
+    /// Winds a phone's request, and its cool-down, back past their ends.
+    pub(super) fn age_ask(&self, device: &str, by: Duration) {
+        if let Some(a) = self.lock_memory.asks.lock().get_mut(device) {
+            a.until -= by;
+        }
+        if let Some(at) = self.lock_memory.asked_at.lock().get_mut(device) {
+            *at -= by;
+        }
+    }
+
+    /// Ends the window to set up a passkey, as five minutes would.
+    pub(super) fn expire_reset(&self, device: &str) {
+        self.lock_memory.resets.lock().remove(device);
     }
 }

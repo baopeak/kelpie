@@ -1090,6 +1090,7 @@ impl Mobile {
         // Read before the store's lock is taken below: it takes it itself.
         let screen_status = self.screen_status();
         let relay = self.relay_status();
+        let lock_asks = self.lock_asks();
         let open: HashMap<String, Value> = self.connections.lock().iter().map(|(id, o)| (id.clone(), json!({"route": o.route, "since": o.since}))).collect();
         let c = self.config.lock();
         let running = self.running.lock();
@@ -1129,6 +1130,8 @@ impl Mobile {
             "dormant_days": c.dormant_days.unwrap_or(store::DEFAULT_DORMANT_DAYS),
             "tailscale": {"on": c.tailscale, "origin": running.as_ref().and_then(|r| r.ts_origin.clone()), "to_remove": c.tailscale_remove},
             "lock": {"on": options.on, "idle_s": options.idle_s, "recheck": options.recheck, "plain_read": options.plain_read},
+            // Phones that ask for the computer's button (`lock_ask`), oldest first: the desktop shows each until it is answered or ends.
+            "lock_asks": lock_asks.iter().filter_map(|a| c.devices.iter().find(|d| d.id == a.id).map(|d| json!({"id": a.id, "name": d.name, "at": a.at_ms, "expires_in": a.left_s}))).collect::<Vec<_>>(),
             "screen": screen_status,
             "relay": relay,
             "app": app,
@@ -2671,6 +2674,8 @@ struct Conn {
     locked: bool,
     /// How its lock stands, as it was last told.
     lock_told: &'static str,
+    /// Whether it was last told that its request for the computer's button waits (`lock_ask`).
+    lock_asked: bool,
     /// A token for the relay, sent once after the hello (`relay`).
     relay_offer: Option<String>,
     _phone: Option<crate::load::PhoneGuard>,
@@ -3341,6 +3346,32 @@ impl Conn {
                 self.resume = Some(resume.clone());
                 return Ok(Some(json!({"type": "ack", "result": "ok", "resume": resume})));
             }
+            // Asks the person at the desktop to open the window for a passkey: only where the computer is the one way on, and only asking (`Mobile::lock_ask`).
+            Verb::LockAsk => {
+                let m = &self.daemon.mobile;
+                let gate = m.lock_gate(&self.device, self.lock_path, self.resume.as_deref());
+                let state = m.lock_state(&self.device, self.lock_path, gate, self.secure_page.as_deref());
+                if !self.lock_path.passkey() || !matches!(state, "desktop" | "broken" | "unlock") {
+                    return Err(refuse("not_needed", "This phone does not need the computer for its passkey now."));
+                }
+                if m.lock_ask(&self.device)? {
+                    self.daemon.broadcast("mobile.lock_ask", json!({"id": self.device, "name": self.name, "change": "asked"}));
+                    self.daemon.broadcast("mobile.updated", json!({}));
+                }
+                self.lock_asked = true;
+                return Ok(Some(json!({"type": "ack", "result": "ok", "lock": m.lock_info(&self.device, state, self.secure_page.as_deref())})));
+            }
+            Verb::LockAskCancel => {
+                let m = &self.daemon.mobile;
+                if m.lock_ask_end(&self.device, true) {
+                    self.daemon.broadcast("mobile.lock_ask", json!({"id": self.device, "name": self.name, "change": "cancelled"}));
+                    self.daemon.broadcast("mobile.updated", json!({}));
+                }
+                self.lock_asked = false;
+                let gate = m.lock_gate(&self.device, self.lock_path, self.resume.as_deref());
+                let state = m.lock_state(&self.device, self.lock_path, gate, self.secure_page.as_deref());
+                return Ok(Some(json!({"type": "ack", "result": "ok", "lock": m.lock_info(&self.device, state, self.secure_page.as_deref())})));
+            }
             Verb::LockNow => {
                 if self.lock_path.passkey() {
                     self.daemon.mobile.lock_now(&self.device);
@@ -3492,6 +3523,7 @@ impl Conn {
         self.locked = gate == Gate::Locked;
         self.media_locked.store(self.locked, Ordering::SeqCst);
         self.lock_told = m.lock_state(&self.device, self.lock_path, gate, self.secure_page.as_deref());
+        self.lock_asked = m.lock_asked(&self.device).is_some();
         let cap = if gate == Gate::ReadOnly { self.cap.min(Permission::Read) } else { self.cap };
         // Control only while it holds (`Mobile::control_now`): the phone offers takeover from what it hears here, and says why not from `control`.
         // The reason goes by what this connection may do with the lock's gate applied: one held to reading over plain HTTP hears `plain_page`.
@@ -3535,13 +3567,15 @@ impl Conn {
         let m = &daemon.mobile;
         let gate = m.lock_gate(&self.device, self.lock_path, self.resume.as_deref());
         let state = m.lock_state(&self.device, self.lock_path, gate, self.secure_page.as_deref());
-        if state == self.lock_told {
+        let asked = m.lock_asked(&self.device).is_some();
+        if state == self.lock_told && asked == self.lock_asked {
             return None;
         }
         if gate != Gate::Locked {
             return Some(self.hello(device, record).await);
         }
         self.lock_told = state;
+        self.lock_asked = asked;
         if !self.locked {
             self.locked = true;
         self.media_locked.store(true, Ordering::SeqCst);
@@ -3605,7 +3639,7 @@ async fn client(daemon: Arc<Daemon>, mut wire: Wire, generation: Arc<Generation>
     let mut conn = Conn {
         daemon: daemon.clone(), device: device.id.clone(), name: device.name.clone(), id, tx, out: lanes.bulk.clone(), media: lanes.media.clone(), cursor: lanes.cursor.clone(), ctl: lanes.ctl.clone(), media_locked: Arc::new(AtomicBool::new(false)),
         followed: HashMap::new(), watched: HashSet::new(), owed: HashSet::new(), chat_at: HashMap::new(), waiting, overflowed,
-        cap, route, list: None, rev: 0, page_origin: peer.origin.clone(), legacy, lock_path, secure_page, resume: first["resume"].as_str().filter(|r| r.len() <= 64).map(str::to_string), locked: false, lock_told: "",
+        cap, route, list: None, rev: 0, page_origin: peer.origin.clone(), legacy, lock_path, secure_page, resume: first["resume"].as_str().filter(|r| r.len() <= 64).map(str::to_string), locked: false, lock_told: "", lock_asked: false,
         relay_offer: daemon.mobile.relay_grant(&device, &first), _phone: Some(daemon.mobile.load.phone()),
     };
     // The device's older connection, if any, is told it was replaced.
@@ -4522,7 +4556,7 @@ mod tests {
         let (ctl_tx, ctl) = mpsc::channel(16);
         let conn = Conn {
             daemon: daemon.clone(), device: "phone".into(), name: "Phone".into(), id: 1, tx, out: out_tx, media: mpsc::channel(4).0, cursor: lanes::CursorSlot::default(), ctl: ctl_tx, media_locked: Arc::new(AtomicBool::new(false)), followed: HashMap::new(), watched: HashSet::new(), owed: HashSet::new(),
-            chat_at: HashMap::new(), waiting: Arc::new(AtomicUsize::new(0)), overflowed, cap: Permission::Control, route: "local", list: None, rev: 0, page_origin: None, legacy: false, lock_path: LockPath::Local, secure_page: None, resume: None, locked: false, lock_told: "none", relay_offer: None, _phone: None,
+            chat_at: HashMap::new(), waiting: Arc::new(AtomicUsize::new(0)), overflowed, cap: Permission::Control, route: "local", list: None, rev: 0, page_origin: None, legacy: false, lock_path: LockPath::Local, secure_page: None, resume: None, locked: false, lock_told: "none", lock_asked: false, relay_offer: None, _phone: None,
         };
         Rig { daemon, conn, out, ctl, term, typed, chat, phone }
     }
@@ -6209,7 +6243,7 @@ mod tests {
         let (out, _out_rx) = mpsc::channel(16);
         Conn {
             daemon: r.daemon.clone(), device: device.into(), name: name.into(), id, tx, out, media: mpsc::channel(4).0, cursor: lanes::CursorSlot::default(), ctl: mpsc::channel(4).0, media_locked: Arc::new(AtomicBool::new(false)), followed: HashMap::new(), watched: HashSet::new(), owed: HashSet::new(),
-            chat_at: HashMap::new(), waiting: Arc::new(AtomicUsize::new(0)), overflowed, cap: Permission::Control, route: "local", list: None, rev: 0, page_origin: None, legacy: false, lock_path: LockPath::Local, secure_page: None, resume: None, locked: false, lock_told: "none", relay_offer: None, _phone: None,
+            chat_at: HashMap::new(), waiting: Arc::new(AtomicUsize::new(0)), overflowed, cap: Permission::Control, route: "local", list: None, rev: 0, page_origin: None, legacy: false, lock_path: LockPath::Local, secure_page: None, resume: None, locked: false, lock_told: "none", lock_asked: false, relay_offer: None, _phone: None,
         }
     }
 

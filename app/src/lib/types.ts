@@ -716,6 +716,15 @@ export interface MobileDevicePage {
   page_kind?: MobilePageKind | null;
 }
 
+/** A paired phone held at its app lock that asks the person to allow setting up its passkey (`lock_asks` in `mobile.status`, daemon API 61). Allow is
+ *  `mobile.reset_lock`, verified; Not now is `mobile.lock_ask_dismiss`. `at`: when it asked (ms); `expires_in`: seconds it still waits. */
+export interface MobileLockAsk {
+  id: string;
+  name: string;
+  at: number;
+  expires_in: number;
+}
+
 /** A phone waiting for the person to type its code (`pending` in `mobile.status`, and the `mobile.pair_request` event). */
 export interface MobilePairRequest {
   id: string;

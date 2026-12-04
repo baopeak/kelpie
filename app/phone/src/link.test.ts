@@ -101,7 +101,7 @@ function rig(opts: { random?: number; token?: string | null; codec?: () => Codec
     chatResolved: () => {},
     chatQueue: (m) => void queues.push(m),
     chatResync: (id) => log.push(`resync ${id}`),
-    locked: (lock) => log.push(`locked ${lock.state}`),
+    locked: (lock, api) => log.push(`locked ${lock.state}${api === undefined ? "" : ` api ${api}`}`),
     unpaired: () => log.push("unpaired"),
     relay: (m) => log.push(`relay ${m.token}`),
     haveRev: (id) => have[id] ?? null,
@@ -137,7 +137,7 @@ describe("while the computer holds the phone locked", () => {
     r.link.start();
     r.link.follow("s1", "term");
     r.connect(LOCKED);
-    expect(r.log).toEqual(["locked unlock"]);
+    expect(r.log).toEqual([`locked unlock api ${hello().api}`]);
     expect(r.link.ready).toBe(true);
     expect(r.last().types()).not.toContain("sub");
   });
@@ -150,7 +150,7 @@ describe("while the computer holds the phone locked", () => {
     r.link.follow("s2", "chat");
     expect(r.last().types()).toEqual(["auth"]);
     r.last().say({ type: "hello", ...hello() });
-    expect(r.log).toEqual(["locked unlock", "hello e1"]);
+    expect(r.log).toEqual([`locked unlock api ${hello().api}`, "hello e1"]);
     expect(r.last().types()).toEqual(expect.arrayContaining(["sub", "chat_sub"]));
   });
 
@@ -173,7 +173,7 @@ describe("while the computer holds the phone locked", () => {
     r.last().die();
     r.advance(2000);
     r.connect({ ...LOCKED, daemon_epoch: "e2" });
-    expect(r.log[r.log.length - 1]).toBe("locked unlock");
+    expect(r.log[r.log.length - 1]).toBe(`locked unlock api ${hello().api}`);
     r.last().say({ type: "hello", ...hello({ daemon_epoch: "e2" }) });
     expect(r.log[r.log.length - 1]).toBe("hello e2 changed");
   });

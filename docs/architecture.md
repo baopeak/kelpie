@@ -505,7 +505,7 @@ Turning access off is therefore not how to cut a phone off: `mobile.enable` stay
 
 - **Verb table** (`mobile/verbs.rs`, closed; least permission each): `list`, `hb`, `ack`, `sub`, `unsub`, `chat_sub`, and
   `push_info`, `push_sub`, `push_unsub`, `push_prefs`, `push_test` (refused `insecure` where `transport_cap` would not let a page type), and
-  `lock_challenge`, `lock_enrol`, `lock_unlock`, `lock_now`, `lock_touch`, `pr_get` (API 49) need
+  `lock_challenge`, `lock_enrol`, `lock_unlock`, `lock_now`, `lock_touch`, `lock_ask`, `lock_ask_cancel` (API 61), `pr_get` (API 49) need
   *read*; `input`, `key`, `answer`, `chat_answer`, `chat_send`, `chat_cancel`, `chat_stop`, `chat_resume`, `new_options`, `new_session`, `boost {id, boost: 30m|1h|2h|turn|off, replace?}` (API 52) need *write*; `pr_challenge`, `pr_merge` (API 49) need *control*, as a pane's takeover and the screen do (see "Merging a pull request" below);
   anything else is `unknown_verb`. The
   permission is read from the device's record on every message, so a revoked or downgraded device is
@@ -1133,6 +1133,16 @@ off, needs nobody and turns nothing off. Only a yes is sealed, in `kelpie-screen
 phone that sets up its passkey (`lock_enrol`) is raised to `control` by `Mobile::raise_after_passkey` when `raised_by_passkey` holds: a verified record,
 a passkey, below `control`, and `record_ceiling` at `control` (for a hosted phone the screen only); the raise is `set_permission`'s, audited, and its
 connection starts again after the phone has the enrol's reply. `lock_info` says `control_after` while `enrol`, and the page says so.
+
+**A phone asks for the computer's button** (API 61, `Mobile::lock_ask`): a phone held at its lock in `desktop`, `broken` or `unlock` (its `lock_info` says
+`can_ask`) may send `lock_ask`, which passes the lock. It only asks: the request is kept in memory (one per device, 10 minutes, gone at a restart), audited
+`lock_asked`, broadcast as `mobile.lock_ask` and listed in `mobile.status` as `lock_asks`, and the desktop shows "<phone> asks to set up its app lock" with
+Allow and Not now until it is answered, also once the window opens later. Allow is `mobile.reset_lock`, verified as always, which answers it (its audit line
+says the phone asked); Not now is `mobile.lock_ask_dismiss` (no prompt, audited `lock_ask_dismissed`); the phone's `lock_ask_cancel` takes it back
+(`lock_ask_cancelled`); the ticker's `lock_sweep` ends one that waited 10 minutes (`lock_ask_expired`). A new request is refused (`too_soon`) for 30 s after
+the last began or ended, and only a paired, verified device on a secure origin may ask (`not_paired`, `insecure`, `not_needed` otherwise). The phone hears
+`asked_s` while one waits and `window_s` (the window's seconds left) while `enrol`, so it shows the wait and a countdown; a connection is told again when
+either its state or whether it has asked changes. A copied key that asks gets a notice on the desktop and no further.
 
 **Peer to peer** (API 42, Windows, `crates/kelpie-rtc`, `screen/rtc.rs`; decision 2026-11-12, replacing "not WebRTC" below): the picture can leave the link for
 WebRTC data channels straight between the phone and this computer. The daemon is the answering peer (str0m 0.25 with SChannel DTLS, `wincrypto`; one UDP

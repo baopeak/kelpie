@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { MobileDevice, MobileStatus } from "../components/settings/mobile-settings";
 import type { RelayStatus } from "../components/settings/mobile-relay-settings";
-import { HOSTED_API, LOCK_API, RELAY_API, SCREEN_CONTROL_API, SCREEN_P2P_API, SCREEN_REMOTE_API, SCREEN_TURN_API, TAILSCALE_API, TELEGRAM_API } from "./attention";
+import { HOSTED_API, LOCK_API, LOCK_ASK_API, RELAY_API, SCREEN_CONTROL_API, SCREEN_P2P_API, SCREEN_REMOTE_API, SCREEN_TURN_API, TAILSCALE_API, TELEGRAM_API } from "./attention";
 import { translated } from "./i18n";
 import {
-  alreadyRemoved, approvalChoices, macPermissionRows, approveWithReplace, asksForKey, connectionLine, controlCalls, controlQuestion, deviceMethodLabel, groupDevices, hostedLine, hostedPairing, hostedReason, hostedTrust, joinGroup, lockSetupHint, mobileSummary, movingRelayWarning, offerNewRoom,
+  alreadyRemoved, approvalChoices, macPermissionRows, approveWithReplace, asksForKey, connectionLine, controlCalls, controlQuestion, deviceMethodLabel, groupDevices, hostedLine, hostedPairing, hostedReason, hostedTrust, joinGroup, lockAskShown, lockSetupHint, mobileSummary, movingRelayWarning, offerNewRoom,
   OPTION_IDS, optionState, pageKindLabel, pairMethodOf, pairMethods, permissionChoices, permissionLabel, plainPairing, prunePhoneGroups, relayLabel, relayServesApp, routeLabel, samePhoneSuggestion, screenDoubtedNote, screenMethodRows, turnUsageLine, screenPolicyLine, screenRemoteShown, screenUsageLine,
   telegramChoice, turnOnAccess, withConnection, withNewerConnections, type AccessCalls, type ConnectionNews, type MobileRoute, type ApprovalCalls, type OptionFacts, type OptionId, type PairMethod, type PairMethodId,
 } from "./mobile-options";
@@ -884,5 +884,24 @@ describe("a phone held at its app lock", () => {
     expect(lockSetupHint(device({ page_kind: "plain", passkey: false }), API, true), "a page with no name").toBeNull();
     expect(lockSetupHint({ ...held, state: "unverified" }, API, true)).toBeNull();
     expect(lockSetupHint(held, LOCK_API - 1, true)).toBeNull();
+  });
+});
+
+describe("a phone asking to set up its app lock", () => {
+  const phone = device({ id: "p1", name: "Second iPhone" });
+  const ask = { id: "p1", name: "Second iPhone", at: 1, expires_in: 600 };
+  const s = status({ devices: [phone], lock_asks: [ask] });
+
+  it("is shown on the desktop until it ends by the clock", () => {
+    expect(lockAskShown(s, LOCK_ASK_API, 1000, 1000)).toEqual(ask);
+    expect(lockAskShown(s, LOCK_ASK_API, 1000, 1000 + 599_000)).toEqual(ask);
+    expect(lockAskShown(s, LOCK_ASK_API, 1000, 1000 + 600_000)).toBeNull();
+  });
+
+  it("is never shown from an older daemon, for a phone no longer listed, or from a store that could not be read", () => {
+    expect(lockAskShown(s, LOCK_ASK_API - 1, 0, 0)).toBeNull();
+    expect(lockAskShown(status({ devices: [], lock_asks: [ask] }), LOCK_ASK_API, 0, 0)).toBeNull();
+    expect(lockAskShown({ ...s, store_error: "unreadable" }, LOCK_ASK_API, 0, 0)).toBeNull();
+    expect(lockAskShown(status({ devices: [phone] }), LOCK_ASK_API, 0, 0)).toBeNull();
   });
 });
