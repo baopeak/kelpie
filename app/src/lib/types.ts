@@ -723,6 +723,8 @@ export interface MobileLockAsk {
   name: string;
   at: number;
   expires_in: number;
+  /** The phone's key as the pairing prompt showed it (four groups of four); the phone's waiting screen shows the same. */
+  fingerprint: string;
 }
 
 /** A phone waiting for the person to type its code (`pending` in `mobile.status`, and the `mobile.pair_request` event). */

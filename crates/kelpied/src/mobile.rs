@@ -484,6 +484,11 @@ pub fn fingerprint(pk: &[u8; 32]) -> String {
     hex.as_bytes().chunks(4).map(|c| String::from_utf8_lossy(c).into_owned()).collect::<Vec<_>>().join(" ")
 }
 
+/// A paired device's key (base64url, as the record keeps it) as `fingerprint` shows it: the phone shows the same. Empty for a key that does not read.
+fn device_fingerprint(pk: &str) -> String {
+    kelpie_link::unb64(pk).ok().and_then(|k| <[u8; 32]>::try_from(k.as_slice()).ok()).map(|k| fingerprint(&k)).unwrap_or_default()
+}
+
 /// See `Mobile::note_flood`.
 struct Flood {
     events: u32,
@@ -1131,7 +1136,7 @@ impl Mobile {
             "tailscale": {"on": c.tailscale, "origin": running.as_ref().and_then(|r| r.ts_origin.clone()), "to_remove": c.tailscale_remove},
             "lock": {"on": options.on, "idle_s": options.idle_s, "recheck": options.recheck, "plain_read": options.plain_read},
             // Phones that ask for the computer's button (`lock_ask`), oldest first: the desktop shows each until it is answered or ends.
-            "lock_asks": lock_asks.iter().filter_map(|a| c.devices.iter().find(|d| d.id == a.id).map(|d| json!({"id": a.id, "name": d.name, "at": a.at_ms, "expires_in": a.left_s}))).collect::<Vec<_>>(),
+            "lock_asks": lock_asks.iter().filter_map(|a| c.devices.iter().find(|d| d.id == a.id).map(|d| json!({"id": a.id, "name": d.name, "at": a.at_ms, "expires_in": a.left_s, "fingerprint": device_fingerprint(&d.pk)}))).collect::<Vec<_>>(),
             "screen": screen_status,
             "relay": relay,
             "app": app,

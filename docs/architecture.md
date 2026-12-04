@@ -1136,7 +1136,7 @@ connection starts again after the phone has the enrol's reply. `lock_info` says 
 
 **A phone asks for the computer's button** (API 61, `Mobile::lock_ask`): a phone held at its lock in `desktop`, `broken` or `unlock` (its `lock_info` says
 `can_ask`) may send `lock_ask`, which passes the lock. It only asks: the request is kept in memory (one per device, 10 minutes, gone at a restart), audited
-`lock_asked`, broadcast as `mobile.lock_ask` and listed in `mobile.status` as `lock_asks`, and the desktop shows "<phone> asks to set up its app lock" with
+`lock_asked`, broadcast as `mobile.lock_ask` and listed in `mobile.status` as `lock_asks` (with the device key's `fingerprint`, as the pairing prompt shows it), and the desktop shows "<phone> asks to set up its app lock" with
 Allow and Not now until it is answered, also once the window opens later. Allow is `mobile.reset_lock`, verified as always, which answers it (its audit line
 says the phone asked); Not now is `mobile.lock_ask_dismiss` (no prompt, audited `lock_ask_dismissed`); the phone's `lock_ask_cancel` takes it back
 (`lock_ask_cancelled`); the ticker's `lock_sweep` ends one that waited 10 minutes (`lock_ask_expired`). A new request is refused (`too_soon`) for 30 s after

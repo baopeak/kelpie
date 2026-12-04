@@ -1134,7 +1134,11 @@ export function MobileApprovals() {
           <div class="modal" style={{ width: "440px" }} role="alertdialog" aria-label={t("“{name}” asks to set up its app lock", { name: a.name })}>
             <h2>{t("“{name}” asks to set up its app lock", { name: a.name })}</h2>
             <div style={{ color: "var(--text-dim)" }}>{t("Allow only if you are holding this phone now. You verify on this computer first, then the phone has five minutes to set up Face ID or its passkey.")}</div>
-            <div class="muted-inline" style={{ margin: "8px 0 0" }}>{t("Asked {when}.", { when: formatRelative(a.at) })}</div>
+            <div class="muted-inline" style={{ margin: "8px 0 0" }} data-lock-ask-details>
+              <div data-lock-ask-fingerprint>{t("Device key (the phone shows the same): {fingerprint}", { fingerprint: a.fingerprint })}</div>
+              <div>{t("Allow only if the phone shows this same key.")}</div>
+              <div>{t("Asked {when}.", { when: formatRelative(a.at) })}</div>
+            </div>
             <Show when={askError()}><div class="form-note error">{askError()}</div></Show>
             <div class="footer">
               <button class="btn" data-lock-ask-dismiss disabled={askBusy()} onClick={() => void answerAsk(a, false)}>{t("Not now")}</button>

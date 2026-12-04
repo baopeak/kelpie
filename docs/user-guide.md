@@ -1623,7 +1623,7 @@ minutes says so under *Paired devices*: press *Reset this phone's lock*, then se
 **When the phone needs the computer for its app lock.** Right after pairing, the phone shows setting up Face ID as *Step 2 of 2*, with the time
 left. If those five minutes passed, or Face ID was reset, the phone shows *Ask the computer to allow*. Press it and Kelpie on the computer shows
 *"<phone>" asks to set up its app lock* with *Allow* and *Not now*; a request made while the window was closed shows when you open it, for up to
-10 minutes. *Allow* asks you to verify on the computer first, then the phone goes straight to Face ID. Allow only a phone you are holding: the
+10 minutes. The computer and the phone both show the phone's key, the same groups of letters and digits as at pairing: allow only if they match. *Allow* asks you to verify on the computer first, then the phone goes straight to Face ID. Allow only a phone you are holding: the
 request alone opens nothing, so a copied phone key that asks gets no further than that notice. The lock screen also always offers *Pair this phone
 again* and, while it is not connected, *Reconnect*.
 

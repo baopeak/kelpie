@@ -4,7 +4,7 @@ import { CommandBlock } from "./command-block";
 import { t } from "./i18n";
 import { Icon } from "./icons";
 import { lockView, type LockAction } from "./lock-view";
-import { ask, canAskComputer, connected, forgetDevice, justPaired, link, lockAskComputer, lockCancelAsk, lockGo, lockInfo, lockShown, now, recheckAsked } from "./phone-state";
+import { ask, canAskComputer, ownFingerprint, connected, forgetDevice, justPaired, link, lockAskComputer, lockCancelAsk, lockGo, lockInfo, lockShown, now, recheckAsked } from "./phone-state";
 
 function act(action: LockAction) {
   if (action === "go") return void lockGo();
@@ -25,6 +25,7 @@ export function LockScreen() {
     askedUntil: s().askedUntil,
     now: now(),
     justPaired: justPaired(),
+    fingerprint: ownFingerprint(),
   });
   const repair = () => {
     if (ask(t("Forget this pairing on this phone? You then scan a new pairing code from Kelpie on the computer."))) forgetDevice();
@@ -42,6 +43,14 @@ export function LockScreen() {
           <p class="muted" data-lock-control-after>{t("Once it is set up, this phone may also see and control your computer's screen.")}</p>
         </Show>
         <Show when={v().countdown}><p class="lock-countdown" role="timer" data-lock-countdown>{v().countdown}</p></Show>
+        <Show when={v().key}>
+          {(key) => (
+            <div class="lock-key" data-lock-key>
+              <p class="muted">{key().hint}</p>
+              <p class="pair-key" data-lock-fingerprint>{key().fingerprint}</p>
+            </div>
+          )}
+        </Show>
       </div>
       <Show when={v().main}>
         {(main) => (

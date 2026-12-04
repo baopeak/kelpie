@@ -459,5 +459,6 @@
   "Setting up the app lock needs a press on the computer, so a copied phone key cannot do it.": "Việc thiết lập khóa ứng dụng cần một lần bấm trên máy tính, nên khóa điện thoại bị sao chép không tự làm được.",
   "Press \"Reset this phone's lock\" in Kelpie → Settings → Mobile on the computer, then set it up here within five minutes.": "Hãy bấm \"Đặt lại khóa của điện thoại này\" trong Kelpie → Cài đặt → Di động trên máy tính, rồi thiết lập tại đây trong vòng năm phút.",
   "Open Kelpie through Tailscale, or change this in Kelpie → Settings → Mobile.": "Hãy mở Kelpie qua Tailscale, hoặc đổi thiết lập này trong Kelpie → Cài đặt → Di động.",
-  "This phone was paired at an address that is a number. Pair it again at an address with a name.": "Điện thoại này được ghép đôi ở một địa chỉ dạng số. Hãy ghép đôi lại ở một địa chỉ có tên miền."
+  "This phone was paired at an address that is a number. Pair it again at an address with a name.": "Điện thoại này được ghép đôi ở một địa chỉ dạng số. Hãy ghép đôi lại ở một địa chỉ có tên miền.",
+  "Allow on the computer only if it shows this same key.": "Chỉ bấm Cho phép trên máy tính khi máy tính hiện đúng khóa này."
 }

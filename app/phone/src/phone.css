@@ -481,3 +481,4 @@ main:has(.screen-live) { overscroll-behavior: none; }
 .lock-screen .lock-second { max-width: 360px; }
 .lock-screen .lock-foot { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--s2); margin-top: var(--s2); }
 .lock-screen .lock-foot .btn { font-size: var(--fs-sm); font-weight: 500; background: none; border: 1px solid var(--border); }
+.lock-screen .lock-key { display: flex; flex-direction: column; align-items: center; gap: var(--s1); margin-top: var(--s2); }

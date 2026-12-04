@@ -3,7 +3,7 @@ import { clockLeft, lockView, type LockViewInput } from "./lock-view";
 
 vi.mock("./i18n", () => ({ t: (s: string, v?: Record<string, string>) => s.replace(/\{(\w+)\}/g, (_, k) => v?.[k] ?? "") }));
 
-const base: LockViewInput = { face: "desktop", asking: false, connected: true, mayAsk: true, asked: false, windowUntil: null, askedUntil: null, now: 1_000_000, justPaired: false };
+const base: LockViewInput = { face: "desktop", asking: false, connected: true, mayAsk: true, asked: false, windowUntil: null, askedUntil: null, now: 1_000_000, justPaired: false, fingerprint: "3FF5 DFD7 2EE2 2EA5" };
 const view = (over: Partial<LockViewInput>) => lockView({ ...base, ...over });
 
 describe("the lock screen", () => {
@@ -30,6 +30,14 @@ describe("the lock screen", () => {
     expect(v.text).toContain("Press Allow in Kelpie on the computer");
     expect(v.countdown).toBe("Asks for 2:05 more.");
     expect(v.main).toEqual({ action: "cancel", label: "Cancel", primary: false });
+    expect(v.key).toEqual({ fingerprint: "3FF5 DFD7 2EE2 2EA5", hint: "Allow on the computer only if it shows this same key." });
+  });
+
+  it("shows this phone's key only while a request waits, to compare with the computer's", () => {
+    expect(view({}).key).toBeNull();
+    expect(view({ face: "enrol" }).key).toBeNull();
+    expect(view({ face: "unlock", asked: true, askedUntil: base.now + 1000 }).key?.fingerprint).toBe("3FF5 DFD7 2EE2 2EA5");
+    expect(view({ asked: true, askedUntil: base.now + 1000, fingerprint: null }).key).toBeNull();
   });
 
   it("once the computer allows it, goes to Face ID with the window's countdown", () => {

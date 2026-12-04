@@ -17,7 +17,7 @@ import { browserCredentials, LockModel, type LockInfo, type Proof } from "./lock
 import { pair, type HostedPairing, type PairSocket } from "./pair";
 import { currentPairing, forgetPairing, loadPairing, relayUrl, savePairing, seemsPaired } from "./pairing-store";
 import { HOSTED } from "./hosted";
-import type { Endpoint } from "./noise";
+import { fingerprint, type Endpoint } from "./noise";
 import { emptyView, ScreenSync, type Prompt, type ScreenFrame, type ScreenView } from "./screen-sync";
 import { forgetHistory } from "./history";
 import { discardKept, forgetGoneChats, goneChats, loadKept, saveKept, type GoneChat } from "./kept-messages";
@@ -199,6 +199,11 @@ function shownOf(): LockShown {
   return { clear: lock.clear(), face: lock.face, asking: lock.asking, error: lock.error, covered: lock.covered, mayAsk: lock.mayAsk(), windowUntil: lock.windowUntil, askedUntil: lock.askedUntil };
 }
 export const lockGo = () => lock.go();
+/** This phone's key as pairing showed it: the computer's dialog for a request shows the same, for the person to compare. */
+export const ownFingerprint = () => {
+  const p = currentPairing();
+  return p ? fingerprint(p.pub) : null;
+};
 /** The lock screen may offer to ask the computer: a state only it can help with, on a computer that takes the request. */
 export const canAskComputer = () => lockShown().mayAsk && daemonApi() >= LOCK_ASK_API;
 /** Asks the person at the computer to allow setting up this phone's passkey, and takes that back. */

@@ -497,5 +497,6 @@
   "Allow only if you are holding this phone now. You verify on this computer first, then the phone has five minutes to set up Face ID or its passkey.": "Chỉ cho phép khi bạn đang cầm chiếc điện thoại này. Bạn xác thực trên máy tính này trước, sau đó điện thoại có năm phút để thiết lập Face ID hoặc khóa truy cập.",
   "Asked {when}.": "Đã xin {when}.",
   "Not now": "Để sau",
-  "Allow": "Cho phép"
+  "Allow": "Cho phép",
+  "Allow only if the phone shows this same key.": "Chỉ cho phép khi điện thoại hiện đúng khóa này."
 }

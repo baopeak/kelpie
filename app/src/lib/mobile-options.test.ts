@@ -889,7 +889,7 @@ describe("a phone held at its app lock", () => {
 
 describe("a phone asking to set up its app lock", () => {
   const phone = device({ id: "p1", name: "Second iPhone" });
-  const ask = { id: "p1", name: "Second iPhone", at: 1, expires_in: 600 };
+  const ask = { id: "p1", name: "Second iPhone", at: 1, expires_in: 600, fingerprint: "3FF5 DFD7 2EE2 2EA5" };
   const s = status({ devices: [phone], lock_asks: [ask] });
 
   it("is shown on the desktop until it ends by the clock", () => {

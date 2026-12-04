@@ -20,6 +20,8 @@ export interface LockViewInput {
   now: number;
   /** This phone was paired in this page's life, moments ago: setting up its passkey is the pairing's second step. */
   justPaired: boolean;
+  /** This phone's key as pairing showed it (`noise.fingerprint`); the computer's dialog shows the same. Null when the pairing is not at hand. */
+  fingerprint: string | null;
 }
 
 export interface LockView {
@@ -37,6 +39,8 @@ export interface LockView {
   repair: boolean;
   /** Where the same is done by hand on the computer, in one short line. */
   manual: string | null;
+  /** While a request waits: this phone's key, and the line that says to allow only if the computer shows the same. */
+  key: { fingerprint: string; hint: string } | null;
 }
 
 /** `m:ss` for the seconds left, never below 0:00. */
@@ -48,7 +52,8 @@ export function clockLeft(ms: number): string {
 const MANUAL = () => t("On the computer you can also press \"Reset this phone's lock\" in Kelpie → Settings → Mobile.");
 
 export function lockView(i: LockViewInput): LockView {
-  const v: LockView = { step: null, title: "", text: "", countdown: null, main: null, second: null, reconnect: !i.connected, repair: true, manual: null };
+  const v: LockView = { step: null, title: "", text: "", countdown: null, main: null, second: null, reconnect: !i.connected, repair: true, manual: null, key: null };
+  const key = i.fingerprint ? { fingerprint: i.fingerprint, hint: t("Allow on the computer only if it shows this same key.") } : null;
   const waiting = i.asked && i.askedUntil !== null ? t("Asks for {time} more.", { time: clockLeft(i.askedUntil - i.now) }) : null;
   const askButton = { action: "ask" as const, label: i.asking ? t("Asking…") : t("Ask the computer to allow"), primary: true };
   const cancelButton = { action: "cancel" as const, label: t("Cancel"), primary: false };
@@ -67,6 +72,7 @@ export function lockView(i: LockViewInput): LockView {
       if (i.asked) {
         v.countdown = t("Waiting for your computer to allow a new passkey.") + (waiting ? ` ${waiting}` : "");
         v.second = { action: "cancel", label: t("Cancel the request") };
+        v.key = key;
       } else if (i.mayAsk) {
         v.second = { action: "ask", label: t("New phone or Face ID reset? Ask the computer") };
       } else {
@@ -80,6 +86,7 @@ export function lockView(i: LockViewInput): LockView {
         v.text = t("Press Allow in Kelpie on the computer. This phone then goes on to Face ID.");
         v.countdown = waiting;
         v.main = cancelButton;
+        v.key = key;
         break;
       }
       v.step = i.justPaired && i.face === "desktop" ? t("Step 2 of 2") : null;

@@ -1583,6 +1583,10 @@ async fn a_phone_may_ask_for_the_computers_button_and_asking_opens_nothing() {
     // The desktop hears of it, by name, and it is audited once.
     let asks = &m.status(true)["lock_asks"];
     assert_eq!((asks[0]["id"].as_str(), asks[0]["name"].as_str()), (Some("phone"), Some(device_of(&r).name.as_str())), "{asks}");
+    // With the key's fingerprint as pairing showed it, for the person to compare with the phone's.
+    let pk: [u8; 32] = kelpie_link::unb64(&device_of(&r).pk).unwrap().try_into().unwrap();
+    assert_eq!(asks[0]["fingerprint"].as_str(), Some(crate::mobile::fingerprint(&pk).as_str()));
+    assert_eq!(asks[0]["fingerprint"].as_str().unwrap().len(), 19, "four groups of four");
     assert_eq!(audited(m, "lock_asked").len(), 1);
     // Asking again while it waits is the same request: no second notice, no second line.
     let again = r.ask_write(json!({"type": "lock_ask"})).await;
