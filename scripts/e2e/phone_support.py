@@ -769,3 +769,24 @@ def rss_mb(pid):
     """Resident memory of a process in MiB (psutil)."""
     import psutil
     return psutil.Process(pid).memory_info().rss / (1 << 20)
+
+
+# ---------- the computer's screen on the phone ----------
+# The picture takes the whole phone screen: its controls (the mode, Keyboard, Mouse, Fit, Sharpen, the help, the connection's lines, Stop)
+# are in the menu of one floating round button, and the key bar and the text field show only once the keyboard is asked for. They stay in
+# the page while hidden, so reading them or a script's own `el.click()` needs neither; a click as a person makes it needs them shown.
+
+def screen_menu(page, selector):
+    """Clicks a control of the screen's menu as a person would: the round button opens the menu, and the menu is closed again after
+    (a control that closes it, or ends the screen, leaves nothing to close)."""
+    if page.locator("[data-screen-menu=closed]").count():
+        page.click("[data-screen-menu-button]")
+    page.click(selector)
+    if page.locator("[data-screen-menu=open]").count():
+        page.click("[data-screen-menu-close]")
+
+
+def screen_keys(page):
+    """Shows the screen's keyboard (the key bar and the text field), from the menu, unless it is shown already."""
+    if not page.locator(".screen-live[data-screen-keys=open]").count():
+        screen_menu(page, "[data-screen-keyboard]")

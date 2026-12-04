@@ -264,6 +264,40 @@ describe("what fingers do", () => {
     expect(scrolled.ops).toEqual([{ k: "wheel", x: 10, y: 10, dx: 0, dy: 240 }]);
   });
 
+  it("three fingers tapped together ask for the keyboard and send nothing; moved, or once two scrolled, they do not", () => {
+    for (const mode of ["trackpad", "direct"] as const) {
+      const g = new Gestures();
+      g.mode = mode;
+      g.cursor = { x: 10, y: 10 };
+      g.down({ id: 1, x: 100, y: 100 }, 0, f());
+      g.down({ id: 2, x: 150, y: 100 }, 10, f());
+      g.down({ id: 3, x: 200, y: 100 }, 20, f());
+      expect(g.up({ id: 1, x: 100, y: 100 }, 80, f())).toEqual({ ops: [] });
+      expect(g.up({ id: 3, x: 200, y: 100 }, 85, f())).toEqual({ ops: [] });
+      expect(g.up({ id: 2, x: 150, y: 100 }, 90, f()), mode).toEqual({ ops: [], keyboard: true });
+      expect(g.idle()).toBe(true);
+    }
+    const moved = new Gestures();
+    moved.down({ id: 1, x: 100, y: 100 }, 0, f());
+    moved.down({ id: 2, x: 150, y: 100 }, 10, f());
+    moved.down({ id: 3, x: 200, y: 100 }, 20, f());
+    expect(moved.move({ id: 3, x: 200, y: 160 }, 40, f()).ops).toEqual([]);
+    moved.up({ id: 1, x: 100, y: 100 }, 80, f());
+    moved.up({ id: 2, x: 150, y: 100 }, 85, f());
+    expect(moved.up({ id: 3, x: 200, y: 160 }, 90, f())).toEqual({ ops: [] });
+    // Two fingers already scrolling: a third one changes nothing, and no keyboard comes up.
+    const scrolling = new Gestures();
+    scrolling.cursor = { x: 10, y: 10 };
+    scrolling.down({ id: 1, x: 100, y: 100 }, 0, f());
+    scrolling.down({ id: 2, x: 200, y: 100 }, 10, f());
+    scrolling.move({ id: 1, x: 100, y: 60 }, 50, f());
+    scrolling.move({ id: 2, x: 200, y: 60 }, 60, f());
+    scrolling.down({ id: 3, x: 300, y: 100 }, 70, f());
+    scrolling.up({ id: 3, x: 300, y: 100 }, 80, f());
+    scrolling.up({ id: 1, x: 100, y: 60 }, 90, f());
+    expect(scrolling.up({ id: 2, x: 200, y: 60 }, 100, f()).keyboard).toBeUndefined();
+  });
+
   it("a second finger during a one-finger gesture is ignored, and the first finger ends it", () => {
     const g = new Gestures();
     g.cursor = { x: 100, y: 100 };

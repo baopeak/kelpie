@@ -1859,8 +1859,11 @@ computer that tries to stand in for Kelpie's window here is refused, and Kelpie 
 
 **Seeing the computer's screen from the phone** (Windows, and macOS 12.3 or later). When an agent waits on something outside Kelpie — a dialog, an installer, the app it is building,
 an IDE — a phone given *May take control* can see one of the computer's screens or one window and use it: *See the computer's screen* in the inbox or in a session lists the
-screens, then Kelpie and the code editors that are open, then the other windows. The first screen opens with a sheet of the gestures, and **?** at the top shows
-it again. The button next to it switches between the two ways a finger works:
+screens, then Kelpie and the code editors that are open, then the other windows. The picture takes the whole phone screen; everything else is behind one
+small round button floating over it, as in remote desktop apps. Drag the button anywhere (where you leave it is kept, for portrait and for landscape
+apart); it fades when left alone and comes back when you touch it, and a drag of it never reaches the computer. A tap opens its menu: the way a finger
+works (*Trackpad* or *Direct touch*), *Keyboard*, *Mouse*, *Fit* after a zoom, *How the fingers work*, the connection's lines, *Sharpen* when it is
+offered, and *Stop*. The first screen opens with the sheet of the gestures, and *How the fingers work* shows it again. The two ways a finger works:
 
 | Gesture | Trackpad (the default) | Direct touch |
 | --- | --- | --- |
@@ -1871,6 +1874,7 @@ it again. The button next to it switches between the two ways a finger works:
 | Hold until the ring shows, then move | Drags from the pointer; lift to drop | Drags from under the finger, with a magnifier above it; lift to drop |
 | Slide two fingers | Scrolls; zoomed in, moves the phone's view instead | Scrolls; zoomed in, moves the phone's view instead |
 | Pinch | Zooms the phone's view (not the computer's) around the pointer | Zooms around the fingers |
+| Tap with three fingers | Opens the keyboard on the phone; nothing is sent | Opens the keyboard on the phone; nothing is sent |
 
 Zoomed in, your fingers work on the pointer and on the phone's view, never on the page itself, which neither zooms nor scrolls while the
 screen is open (only Kelpie's own pinch zooms the picture; a page Safari had zoomed before can still be pinched back out above or below it). In Trackpad the pointer moves freely in the inner part of the picture shown, and the view follows
@@ -1878,19 +1882,20 @@ it smoothly only as it nears an edge, so the pointer stays in sight and the pict
 (after moving the view) comes back into it at your next slide, and a tap, a hold or a two-finger tap while it is out of sight only brings it
 back and clicks nothing, so nothing is ever clicked where you cannot see. In Direct touch a slide moves the pointer under your finger, and holding the
 finger at an edge for a moment moves the view that way; a tap near an edge clicks without moving the view. To scroll the computer while
-zoomed in, tap *Fit* and slide two fingers, or use PgUp, PgDn and the arrows in the key row.
+zoomed in, choose *Fit* in the menu and slide two fingers, or use PgUp, PgDn and the arrows in the key row.
 
 A ring shows where each click went (two for a double click, orange for a right click); holding still shows a ring and *Lift for a right click, or move to
 drag* before anything is sent, and *Dragging* stays at the top while the button is held. Android also buzzes for each; Safari on the iPhone cannot. *Fit*
 shows the whole picture again after a zoom. The pointer drawn on the phone follows your finger at once and is never pulled back to where it was a moment ago,
-so a tap right after a move clicks where you see it. The key row has Ctrl, Shift, Alt and Win (tap one,
+so a tap right after a move clicks where you see it. The keyboard (*Keyboard* in the menu, or a three-finger tap) brings up a key row and a
+text field under the picture, and its × puts them away again. The key row has Ctrl, Shift, Alt and Win (tap one,
 then a key, or type one letter with it held for a shortcut such as Ctrl+S or Win+E), Esc, Tab, Enter, the arrows, Home, End, PgUp, PgDn, ⊞ (the Windows key alone, for Start) and F1 to F12 (slide the row
-for the rest). *Mouse* at the top shows a row of mouse buttons under the picture (never over it), remembered for next time: *Left*, *Middle*
+for the rest). *Mouse* in the menu shows a small row of mouse buttons floating over the bottom of the picture, remembered for next time: *Left*, *Middle*
 and *Right* click where the pointer is, ▲ and ▼ scroll a notch, and *Hold* keeps the left button down until you tap *Release*, so a drag can
 take several slides with your finger lifted between them.
 The text field shows what you type, in any language your keyboard has (Vietnamese with its marks included); *Hide* masks it while you type a password. Return
 on the phone's keyboard or *Type it* types it on the computer, the keyboard stays up for more, and the phone says *Typed on the computer* or *Not sent*. While the
-keyboard is up the picture fits in the space above it. Under the picture the phone says how it is going (`720p · 15 fps · reduced: computer busy`), and a
+keyboard is up the picture fits in the space above it. In the menu the phone says how it is going (`720p · 15 fps · reduced: computer busy`), and a
 second line the way it connects, the round trip, the data rate, the frames a second, the size and how old the picture is (`Tailscale · 85 ms round trip ·
 1200 kbps · 30 fps · 1080p · 120 ms old`); tap the first line for more, and *Copy measurements* under it copies those numbers (sizes, timings and
 the kind of connection, never what the picture shows) to paste into a note or a bug report. When text stands still it is sent once more as a sharp picture (*Crisp text* in
