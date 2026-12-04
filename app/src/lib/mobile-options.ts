@@ -1,7 +1,7 @@
 // What each option of Settings → Mobile can do now, and the page's summary, from what the daemon said (`mobile.status`, `notify.get`).
 // Pure, so that every row is tested at every daemon level. The daemon enforces all of it; this only says so ahead of time:
 // `presence` follows `LockOptions::weakened_by` and `mobile.set_tailscale`, and a change it does not mention can still be refused.
-import { HOSTED_API, LOCK_API, RELAY_API, SCREEN_P2P_API, SCREEN_REMOTE_API, SCREEN_TURN_API, TAILSCALE_API, TELEGRAM_API } from "./attention";
+import { HOSTED_API, LOCK_API, RELAY_API, SCREEN_CONTROL_API, SCREEN_P2P_API, SCREEN_REMOTE_API, SCREEN_TURN_API, TAILSCALE_API, TELEGRAM_API } from "./attention";
 import { t } from "./i18n";
 import { NOTIFY_API } from "./notify-events";
 import { pushSummary, type PushState, type TelegramMode } from "./push-config";
@@ -11,7 +11,7 @@ import type { MacPermissionId, MacPermissions, MobilePageKind } from "./types";
 import type { MobileDevice, MobilePermission, MobileStatus } from "../components/settings/mobile-settings";
 import type { RelayStatus } from "../components/settings/mobile-relay-settings";
 
-export const OPTION_IDS = ["mobile-access", "mobile-hosted", "mobile-tailscale", "mobile-relay", "mobile-webpush", "mobile-lock", "mobile-lock-idle", "mobile-lock-recheck", "mobile-lock-plain", "mobile-screen-remote", "mobile-ntfy", "mobile-telegram", "mobile-lan"] as const;
+export const OPTION_IDS = ["mobile-access", "mobile-hosted", "mobile-tailscale", "mobile-relay", "mobile-webpush", "mobile-lock", "mobile-lock-idle", "mobile-lock-recheck", "mobile-lock-plain", "mobile-screen-control", "mobile-screen-remote", "mobile-ntfy", "mobile-telegram", "mobile-lan"] as const;
 export type OptionId = (typeof OPTION_IDS)[number];
 
 /** What is known. `status` or `push` is null when the daemon could not say. */
@@ -90,6 +90,11 @@ export function optionState(id: OptionId, f: OptionFacts): OptionState {
     case "mobile-screen-remote": {
       const on = !!s?.screen?.remote;
       return { on, disabled: blocked(f, SCREEN_REMOTE_API, !!s?.screen, true), presence: on ? null : t("Turning this on asks you to verify first.") };
+    }
+    // The answer to the question asked once phone access is on. Yes asks the person to verify; no asks nothing.
+    case "mobile-screen-control": {
+      const on = s?.screen?.control === true;
+      return { on, disabled: blocked(f, SCREEN_CONTROL_API, s?.screen?.control !== undefined, true), presence: on ? null : t("Turning this on asks you to verify first.") };
     }
     case "mobile-ntfy":
       return channel(f, !!f.push?.config.ntfy.enabled);
@@ -205,6 +210,38 @@ export async function turnOnAccess(f: OptionFacts, call: AccessCalls): Promise<"
   }
   await call.secure("mobile.set_relay", { on: true });
   return "hosted";
+}
+
+/** Whether Settings asks "May phones see and control this computer's screen?": phone access is on, this is the installed app (only it may answer),
+ *  and the daemon has no answer yet (`screen.control` null). It is asked until it is answered, once: the answer is the daemon's to keep. */
+export function controlQuestion(f: OptionFacts): boolean {
+  const s = f.status;
+  return f.api >= SCREEN_CONTROL_API && !!s?.enabled && !s.store_error && s.app && s.screen?.control === null;
+}
+
+/** One call that answering makes: `mobile.set_lock` or `mobile.set_screen`, through `mobileSecure`. */
+export interface ControlCall {
+  method: "mobile.set_lock" | "mobile.set_screen";
+  params: Record<string, unknown>;
+}
+
+/** What answering the question, or the switch, sends, in order. Yes turns on what a phone's control needs and may be turned on from here: the app lock
+ *  (which adds protection, so nothing is asked) and the screen without Tailscale with the answer, in one change the person verifies. No keeps the
+ *  answer and turns nothing off; nor does turning the switch off later, which only stops phones from getting control by themselves. */
+export function controlCalls(yes: boolean, s: MobileStatus): ControlCall[] {
+  if (!yes) return [{ method: "mobile.set_screen", params: { control: false } }];
+  const calls: ControlCall[] = [];
+  if (!s.lock?.on) calls.push({ method: "mobile.set_lock", params: { on: true } });
+  calls.push({ method: "mobile.set_screen", params: s.screen?.remote ? { control: true } : { remote: true, control: true } });
+  return calls;
+}
+
+/** What a phone's row says when it is held at its app lock with no passkey and can no longer set one up by itself: its five minutes after pairing, or after
+ *  Reset this phone's lock, have run out. A phone on the hosted app always uses its lock, one at this computer's Tailscale name while the lock is on. */
+export function lockSetupHint(d: MobileDevice, api: number, lockOn: boolean): string | null {
+  if (api < LOCK_API || d.state !== "ok" || !d.secure_origin || d.passkey || d.lock_reset) return null;
+  const held = d.page_kind === "hosted" || (lockOn && d.page_kind === "ts");
+  return held ? t("its app lock is not set up and its five minutes to do that have passed: press Reset this phone's lock, then set it up on the phone") : null;
 }
 
 /** Pairing on the hosted app is offered: phone access is on, the relay is on and the daemon found the app serving. */

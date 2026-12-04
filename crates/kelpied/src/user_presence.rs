@@ -114,6 +114,8 @@ pub enum Prompt {
     RelayRoom,
     /// Let this computer's screen go more ways: through the relay, or by a way that was turned off.
     RemoteScreen,
+    /// Let phones see and control this computer's screen: each is given control by itself once its passkey is set up.
+    ScreenControl,
 }
 
 /// The languages the daemon's prompts are written in.
@@ -168,6 +170,8 @@ impl Prompt {
             (Prompt::RelayRoom, Lang::Vi) => "Kelpie: tạo một phòng mới cho máy tính này trên relay. Điện thoại tự chuyển sang, và phòng cũ bị xóa.".to_string(),
             (Prompt::RemoteScreen, Lang::En) => "Kelpie: let your phones see and control this computer's screen without Tailscale, through the relay. Whoever runs the relay must be trusted with it; each phone still confirms with Face ID.".to_string(),
         (Prompt::RemoteScreen, Lang::Vi) => "Kelpie: cho phép điện thoại của bạn xem và điều khiển màn hình máy tính này qua relay, không cần Tailscale. Bạn cần tin tưởng người vận hành relay, và mỗi lần điện thoại vẫn phải xác nhận bằng Face ID.".to_string(),
+            (Prompt::ScreenControl, Lang::En) => "Kelpie: let your phones see and control this computer's screen. Each phone gets control by itself once its app lock is set up on it, and still confirms with Face ID.".to_string(),
+            (Prompt::ScreenControl, Lang::Vi) => "Kelpie: cho phép điện thoại của bạn xem và điều khiển màn hình máy tính này. Mỗi điện thoại tự được quyền điều khiển khi khóa ứng dụng trên nó đã được thiết lập, và vẫn phải xác nhận bằng Face ID.".to_string(),
         (Prompt::Relay, Lang::Vi) => "Kelpie: cho phép các điện thoại đã ghép đôi qua Tailscale kết nối tới máy tính này qua relay, nơi chuyển tiếp dữ liệu mà không đọc được nội dung.".to_string(),
         }
     }
@@ -977,6 +981,7 @@ mod tests {
             Prompt::Relay,
             Prompt::RelayRoom,
         Prompt::RemoteScreen,
+            Prompt::ScreenControl,
         ];
         for p in &prompts {
             let (en, vi) = (p.text(Lang::En), p.text(Lang::Vi));

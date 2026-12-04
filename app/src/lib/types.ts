@@ -775,6 +775,8 @@ export interface MobileScreenStatus {
   turn_used_month_mb?: number;
   turn?: string | null;
   doubted: boolean;
+  /** The answer to "May phones see and control this computer's screen?" (API 60): null while it was never given. */
+  control?: boolean | null;
 }
 
 /** `mobile.pair_start`'s answer. */

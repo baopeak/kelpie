@@ -1814,6 +1814,26 @@ impl Mobile {
         Ok((permission > d.permission).then(|| crate::user_presence::Prompt::Raise { name: d.name.clone(), permission }))
     }
 
+    /// After `device` set up its passkey (`lock_enrol`): control, where `raised_by_passkey` says so, as the desktop's own raise would give it
+    /// (`set_permission`, which checks the ceiling again). Its connection starts again with it, after the phone has its reply. Blocking.
+    pub(super) fn raise_after_passkey(&self, device: &str) -> Option<DeviceEvent> {
+        let (lock_on, screen) = (self.lock_options().on, self.screen_options());
+        let due = self.config.lock().devices.iter().any(|d| d.id == device && raised_by_passkey(d, lock_on, &screen));
+        if !due {
+            return None;
+        }
+        match self.set_permission(device, Permission::Control) {
+            Ok(event) => {
+                self.audit.add(device, "permission", &format!("{} given control by itself: its passkey was set up, and phones may control this screen", event.name));
+                Some(event)
+            }
+            Err(e) => {
+                tracing::warn!("phone access: {e:#}");
+                None
+            }
+        }
+    }
+
     /// Removes a device (or the name of one paired before kelpie-link). Whatever it controls stops first.
     pub fn revoke(&self, id: &str) -> Result<DeviceEvent> {
         self.stop_grants(id);
@@ -2287,6 +2307,14 @@ fn record_ceiling(d: &Device, lock_on: bool, screen: &store::ScreenOptions) -> P
         Kind::Pwa if d.secure_origin && d.lock.is_some() && lock_on => Permission::Control,
         Kind::Pwa => Permission::Write,
     }
+}
+
+/// Whether a phone that has just set up its passkey is given control by itself: the person answered yes to "May phones see and control this
+/// computer's screen?" (`ScreenOptions::control`, verified when given), its record checks out, it has a passkey, it may not control yet, and its
+/// record may be raised that far now (`record_ceiling`: for a phone on the hosted app, the screen alone). Never past that ceiling, and never
+/// while the answer is no or not given.
+fn raised_by_passkey(d: &Device, lock_on: bool, screen: &store::ScreenOptions) -> bool {
+    screen.control == Some(true) && d.verified && d.lock.is_some() && d.permission < Permission::Control && record_ceiling(d, lock_on, screen) == Permission::Control
 }
 
 fn ceiling_refusal(d: &Device, permission: Permission) -> String {
@@ -3293,8 +3321,16 @@ impl Conn {
             Verb::LockEnrol => {
                 let (daemon, device, req, page) = (self.daemon.clone(), self.device.clone(), req.clone(), self.secure_page.clone());
                 let told = daemon.clone();
-                let resume = tokio::task::spawn_blocking(move || daemon.mobile.lock_enrol(&device, &req, page.as_deref())).await.map_err(|_| refuse("not_kept", "That did not finish."))??;
+                let (resume, raised) = tokio::task::spawn_blocking(move || {
+                    let resume = daemon.mobile.lock_enrol(&device, &req, page.as_deref())?;
+                    Ok::<_, Refusal>((resume, daemon.mobile.raise_after_passkey(&device)))
+                })
+                .await
+                .map_err(|_| refuse("not_kept", "That did not finish."))??;
                 told.broadcast("mobile.device_changed", json!({"id": self.device, "name": self.name, "change": "lock_enrolled", "permission": null}));
+                if let Some(event) = raised {
+                    told.broadcast("mobile.device_changed", event.json());
+                }
                 told.broadcast("mobile.updated", json!({}));
                 self.resume = Some(resume.clone());
                 return Ok(Some(json!({"type": "ack", "result": "ok", "resume": resume})));
@@ -4242,6 +4278,30 @@ mod tests {
         assert_eq!(record_ceiling(&d, true, &store::ScreenOptions::default()), Permission::Control);
         d.kind = Kind::App;
         assert_eq!(record_ceiling(&Device { secure_origin: false, lock: None, ..d }, false, &store::ScreenOptions::default()), Permission::Control, "the native app");
+    }
+
+    #[test]
+    fn a_passkey_gives_control_by_itself_only_with_yes_to_the_screen_and_never_past_the_ceiling() {
+        let hosted = Device { alerts: None, push: None, lock: Some(passkey()), id: "d".into(), name: "n".into(), pk: String::new(), permission: Permission::Write, kind: Kind::Pwa, created_at: 0, last_seen: 0, mac: String::new(), secure_origin: true, secure_mac: String::new(), page: Some("https://kelpie-link-relay.example.workers.dev".into()), page_kind: Some(PageKind::Hosted), page_mac: String::new(), verified: true };
+        let yes = store::ScreenOptions { remote: true, control: Some(true), ..store::ScreenOptions::default() };
+        assert!(raised_by_passkey(&hosted, true, &yes), "yes, a passkey, the lock on and the screen allowed through the relay");
+        assert!(!raised_by_passkey(&hosted, true, &store::ScreenOptions { control: None, ..yes.clone() }), "not asked yet: as before");
+        assert!(!raised_by_passkey(&hosted, true, &store::ScreenOptions { control: Some(false), ..yes.clone() }), "no: as before, and an answer turned back to no stops it");
+        assert!(!raised_by_passkey(&Device { lock: None, ..hosted.clone() }, true, &yes), "never without a passkey");
+        assert!(!raised_by_passkey(&Device { verified: false, ..hosted.clone() }, true, &yes), "never for a record that does not verify");
+        assert!(!raised_by_passkey(&hosted, false, &yes), "the lock off: its ceiling is typing");
+        assert!(!raised_by_passkey(&hosted, true, &store::ScreenOptions { remote: false, ..yes.clone() }), "the screen off through the relay: its ceiling is typing");
+        let no_way = store::ScreenOptions { methods: store::ScreenMethods { tailscale: true, p2p: false, relay_turn: false, relay_ws: false }, ..yes.clone() };
+        assert!(!raised_by_passkey(&hosted, true, &no_way), "no way through the relay: its ceiling is typing");
+        assert!(!raised_by_passkey(&Device { permission: Permission::Control, ..hosted.clone() }, true, &yes), "it has it already");
+        // A page at this computer's own HTTPS origin: its own rule, the lock on and a passkey.
+        let page = Device { page: Some("https://desk.tail1234.ts.net:8443".into()), page_kind: Some(PageKind::Ts), ..hosted.clone() };
+        assert!(raised_by_passkey(&page, true, &store::ScreenOptions { remote: false, ..yes.clone() }), "the screen through the relay is not its way");
+        assert!(!raised_by_passkey(&page, false, &yes));
+        assert!(!raised_by_passkey(&Device { secure_origin: false, ..page.clone() }, true, &yes), "paired over plain HTTP: never");
+        for d in [&hosted, &page] {
+            assert!(!raised_by_passkey(d, true, &store::ScreenOptions::default()), "nothing chosen");
+        }
     }
 
     fn passkey() -> store::LockCredential {

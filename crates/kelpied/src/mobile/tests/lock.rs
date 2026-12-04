@@ -1441,3 +1441,106 @@ async fn screen_options_from_before_peer_to_peer_keep_the_relay_off() {
     m.check_screen_options();
     assert_eq!(m.screen_status()["doubted"], true);
 }
+
+/// A hosted phone, unlocked by the computer's button and asking for its passkey: what `lock_challenge` said, and the reply to its `lock_enrol`.
+async fn hosted_enrols(r: &mut Rig) -> (Value, Value) {
+    let device = hosted(&r.daemon);
+    let peer = Peer::relayed(crate::mobile::relay::slot_ip(1), Some(HOSTED.into()));
+    r.daemon.mobile.reset_lock("phone");
+    r.conn.lock_path = r.daemon.mobile.lock_path(&device, &peer);
+    r.conn.page_origin = Some(HOSTED.into());
+    r.conn.secure_page = Some(HOSTED.into());
+    r.conn.locked = true;
+    let asked = r.ask_write(json!({"type": "lock_challenge"})).await;
+    let c = B64.decode(asked["lock"]["challenge"].as_str().unwrap_or_else(|| panic!("no challenge in {asked}"))).unwrap();
+    let a = Authenticator::new(HOSTED);
+    let reply = r.ask_write(enrol_message(&a, &c)).await;
+    assert_eq!(reply["result"], "ok", "{reply}");
+    (asked["lock"].clone(), reply)
+}
+
+#[tokio::test]
+async fn with_yes_to_the_screen_a_hosted_phone_is_given_control_once_its_passkey_is_set_up() {
+    let mut r = rig();
+    let held = r.daemon.clone();
+    let m = &held.mobile;
+    m.set_lock(store::LockOptions { on: true, ..m.lock_options() }).unwrap();
+    m.set_screen(store::ScreenOptions { remote: true, control: Some(true), ..m.screen_options() }).unwrap();
+    assert_eq!(m.screen_status()["control"], true);
+    let mut events = m.revoked.subscribe();
+    let (lock, reply) = hosted_enrols(&mut r).await;
+    assert_eq!(lock["state"], "enrol");
+    assert_eq!(lock["control_after"], true, "the page says the passkey also gives it the screen");
+    assert!(reply["resume"].is_string(), "the phone has its window's secret before its connection starts again");
+    assert_eq!(m.permission("phone"), Some(Permission::Control), "given control by itself");
+    assert_eq!(m.status(true)["devices"][0]["permission"], "control");
+    // Its connection hears, after the lock's own news (the computer's button).
+    let heard: Vec<(&str, Option<Permission>)> = std::iter::from_fn(|| events.try_recv().ok()).map(|e| (e.change, e.permission)).collect();
+    assert!(heard.contains(&("changed", Some(Permission::Control))), "{heard:?}");
+    let audit = m.audit_entries(20).to_string();
+    assert!(audit.contains("given control by itself"), "{audit}");
+    // Control it has for the screen only: a pane's takeover stays refused.
+    assert!(!page_may_control(&device_of(&r), true));
+    // The rule still holds afterwards: the screen turned off through the relay lowers it, as it always did.
+    m.set_screen(store::ScreenOptions { remote: false, ..m.screen_options() }).unwrap();
+    assert_eq!(m.permission("phone"), Some(Permission::Write));
+}
+
+#[tokio::test]
+async fn without_yes_to_the_screen_a_passkey_leaves_the_phone_where_it_was() {
+    for answer in [None, Some(false)] {
+        let mut r = rig();
+        let held = r.daemon.clone();
+        let m = &held.mobile;
+        m.set_lock(store::LockOptions { on: true, ..m.lock_options() }).unwrap();
+        // The answer turned back: yes, then this.
+        m.set_screen(store::ScreenOptions { remote: true, control: Some(true), ..m.screen_options() }).unwrap();
+        m.set_screen(store::ScreenOptions { control: answer, ..m.screen_options() }).unwrap();
+        let (lock, _) = hosted_enrols(&mut r).await;
+        assert_eq!(lock["control_after"], false, "{answer:?}");
+        assert_eq!(m.permission("phone"), Some(Permission::Write), "{answer:?}: the desktop still raises it by hand, verified");
+        assert!(m.raise_prompt("phone", Permission::Control).unwrap().is_some());
+    }
+}
+
+#[tokio::test]
+async fn with_yes_a_passkey_never_raises_past_what_the_record_may_have() {
+    let mut r = rig();
+    let held = r.daemon.clone();
+    let m = &held.mobile;
+    // Yes, but the screen is off through the relay: a hosted phone's ceiling is typing.
+    m.set_lock(store::LockOptions { on: true, ..m.lock_options() }).unwrap();
+    m.set_screen(store::ScreenOptions { remote: false, control: Some(true), ..m.screen_options() }).unwrap();
+    let (lock, _) = hosted_enrols(&mut r).await;
+    assert_eq!(lock["control_after"], false);
+    assert_eq!(m.permission("phone"), Some(Permission::Write));
+}
+
+#[tokio::test]
+async fn yes_to_the_screen_is_sealed_and_asks_the_person() {
+    let r = rig();
+    let m = &r.daemon.mobile;
+    assert_eq!(m.screen_status()["control"], Value::Null, "not asked yet");
+    let off = m.screen_options();
+    assert!(off.widened_by(&store::ScreenOptions { control: Some(true), ..off.clone() }), "yes is verified");
+    assert!(!off.widened_by(&store::ScreenOptions { control: Some(false), ..off.clone() }), "no needs nobody");
+    assert_eq!(m.requested_screen(&json!({"control": true})).unwrap().control, Some(true));
+    assert_eq!(m.requested_screen(&json!({})).unwrap().control, None, "left out, it stays");
+    assert!(m.requested_screen(&json!({"control": "yes"})).is_err());
+    m.set_screen(store::ScreenOptions { control: Some(true), ..off.clone() }).unwrap();
+    assert!(!m.screen_options().widened_by(&store::ScreenOptions { control: Some(false), ..m.screen_options() }), "turning it back needs nobody");
+    m.check_screen_options();
+    assert_eq!((m.screen_options().control, m.screen_status()["doubted"].clone()), (Some(true), json!(false)), "it verifies as saved");
+    // A no on file turned into a yes by another program does not verify: off through the relay, and no yes.
+    m.set_screen(store::ScreenOptions { control: Some(false), ..m.screen_options() }).unwrap();
+    m.config.lock().screen.as_mut().unwrap().control = Some(true);
+    m.check_screen_options();
+    assert_eq!((m.screen_options().control, m.screen_status()["doubted"].clone()), (None, json!(true)));
+    // A no taken out of the file only asks again.
+    m.set_screen(store::ScreenOptions { control: Some(false), ..store::ScreenOptions::default() }).unwrap();
+    m.config.lock().screen.as_mut().unwrap().control = None;
+    m.check_screen_options();
+    assert_eq!((m.screen_options().control, m.screen_status()["doubted"].clone()), (None, json!(false)));
+    let audit = m.audit_entries(20).to_string();
+    assert!(audit.contains("phones may control it: yes (was not asked)") && audit.contains("phones may control it: no (was yes)"), "{audit}");
+}

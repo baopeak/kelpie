@@ -15,6 +15,8 @@ export interface LockInfo {
   name?: string;
   idle_s?: number;
   recheck?: boolean;
+  /** While `enrol`: the computer lets phones control its screen, and gives this one control once its passkey is set up. */
+  control_after?: boolean;
 }
 
 /** `unknown`: the computer has not said yet, or the person left and it has not heard. */

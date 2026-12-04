@@ -2681,8 +2681,11 @@ fn agy_trust_settings(mut args: Vec<String>, task: &crate::runs::Task, cwd: &str
                     bail!("this needs the Kelpie app: phone access is decided in Kelpie → Settings → Mobile");
                 }
                 let next = self.mobile.requested_screen(&params)?;
-                if self.mobile.screen_options().widened_by(&next) {
-                    self.after_verifying(client, tx, id, &params, crate::user_presence::Prompt::RemoteScreen, move |me| {
+                let was = self.mobile.screen_options();
+                if was.widened_by(&next) {
+                    // Saying yes to phones controlling the screen is asked as that, whatever else it turns on with it.
+                    let prompt = if next.control == Some(true) && was.control != Some(true) { crate::user_presence::Prompt::ScreenControl } else { crate::user_presence::Prompt::RemoteScreen };
+                    self.after_verifying(client, tx, id, &params, prompt, move |me| {
                         let v = me.mobile.set_screen(next)?;
                         me.broadcast("mobile.updated", json!({}));
                         Ok(v)

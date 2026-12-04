@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { MobileDevice, MobileStatus } from "../components/settings/mobile-settings";
 import type { RelayStatus } from "../components/settings/mobile-relay-settings";
-import { HOSTED_API, LOCK_API, RELAY_API, SCREEN_P2P_API, SCREEN_REMOTE_API, SCREEN_TURN_API, TAILSCALE_API, TELEGRAM_API } from "./attention";
+import { HOSTED_API, LOCK_API, RELAY_API, SCREEN_CONTROL_API, SCREEN_P2P_API, SCREEN_REMOTE_API, SCREEN_TURN_API, TAILSCALE_API, TELEGRAM_API } from "./attention";
 import { translated } from "./i18n";
 import {
-  alreadyRemoved, approvalChoices, macPermissionRows, approveWithReplace, asksForKey, connectionLine, deviceMethodLabel, groupDevices, hostedLine, hostedPairing, hostedReason, hostedTrust, joinGroup, mobileSummary, movingRelayWarning, offerNewRoom,
+  alreadyRemoved, approvalChoices, macPermissionRows, approveWithReplace, asksForKey, connectionLine, controlCalls, controlQuestion, deviceMethodLabel, groupDevices, hostedLine, hostedPairing, hostedReason, hostedTrust, joinGroup, lockSetupHint, mobileSummary, movingRelayWarning, offerNewRoom,
   OPTION_IDS, optionState, pageKindLabel, pairMethodOf, pairMethods, permissionChoices, permissionLabel, plainPairing, prunePhoneGroups, relayLabel, relayServesApp, routeLabel, samePhoneSuggestion, screenDoubtedNote, screenMethodRows, turnUsageLine, screenPolicyLine, screenRemoteShown, screenUsageLine,
   telegramChoice, turnOnAccess, withConnection, withNewerConnections, type AccessCalls, type ConnectionNews, type MobileRoute, type ApprovalCalls, type OptionFacts, type OptionId, type PairMethod, type PairMethodId,
 } from "./mobile-options";
@@ -12,7 +12,7 @@ import { NOTIFY_API } from "./notify-events";
 import { emptyPushConfig, type PushState } from "./push-config";
 import { catalogEntry, entryMatches } from "./settings-catalog";
 
-const API = SCREEN_REMOTE_API;
+const API = SCREEN_CONTROL_API;
 const RESTART = "Restart Kelpie's background service";
 
 /** A new install with phone access just turned on, as the daemon reports it. */
@@ -22,7 +22,7 @@ function status(patch: Partial<MobileStatus> = {}): MobileStatus {
     devices: [], legacy: [], pairing_expires_in: null, pending: [], dormant_days: 90,
     tailscale: { on: false, origin: null },
     lock: { on: true, idle_s: 300, recheck: false, plain_read: true },
-    screen: { remote: false, methods: { tailscale: true, p2p: true, relay_turn: true, relay_ws: true }, relay_ws_kbps: 500, relay_ws_month_mb: 1024, relay_ws_used_mb: 0, doubted: false },
+    screen: { remote: false, methods: { tailscale: true, p2p: true, relay_turn: true, relay_ws: true }, relay_ws_kbps: 500, relay_ws_month_mb: 1024, relay_ws_used_mb: 0, doubted: false, control: false },
     relay: {
       on: false, url: "wss://relay.example", default_url: "wss://relay.example", room: false, origin: null, operator_key: false, connected: false, error: null, rtt_ms: null, slow: false, phones: 0,
       version: null, hosted: { available: false, origin: "https://relay.example", version: null, reason: "not checked yet", install_qr: "<svg/>" }, hosted_devices: 0,
@@ -45,12 +45,12 @@ const facts = (patch: Partial<OptionFacts> = {}): OptionFacts => ({ api: API, st
 const state = (id: OptionId, patch: Partial<OptionFacts> = {}) => optionState(id, facts(patch));
 
 /** The options the daemon keeps with phone access, and the level that brought each. */
-const PHONE_ROWS: [OptionId, number][] = [["mobile-tailscale", TAILSCALE_API], ["mobile-relay", RELAY_API], ["mobile-lock", LOCK_API], ["mobile-lock-idle", LOCK_API], ["mobile-lock-recheck", LOCK_API], ["mobile-lock-plain", LOCK_API], ["mobile-screen-remote", SCREEN_REMOTE_API]];
+const PHONE_ROWS: [OptionId, number][] = [["mobile-tailscale", TAILSCALE_API], ["mobile-relay", RELAY_API], ["mobile-lock", LOCK_API], ["mobile-lock-idle", LOCK_API], ["mobile-lock-recheck", LOCK_API], ["mobile-lock-plain", LOCK_API], ["mobile-screen-control", SCREEN_CONTROL_API], ["mobile-screen-remote", SCREEN_REMOTE_API]];
 
 describe("a new install", () => {
   it("has the safe defaults", () => {
     const on = Object.fromEntries(OPTION_IDS.map((id) => [id, state(id).on]));
-    expect(on).toEqual({ "mobile-access": true, "mobile-hosted": false, "mobile-tailscale": false, "mobile-relay": false, "mobile-webpush": false, "mobile-lock": true, "mobile-lock-idle": true, "mobile-lock-recheck": false, "mobile-lock-plain": true, "mobile-screen-remote": false, "mobile-ntfy": false, "mobile-telegram": false, "mobile-lan": true });
+    expect(on).toEqual({ "mobile-access": true, "mobile-hosted": false, "mobile-tailscale": false, "mobile-relay": false, "mobile-webpush": false, "mobile-lock": true, "mobile-lock-idle": true, "mobile-lock-recheck": false, "mobile-lock-plain": true, "mobile-screen-control": false, "mobile-screen-remote": false, "mobile-ntfy": false, "mobile-telegram": false, "mobile-lan": true });
     expect(state("mobile-access", { status: status({ enabled: false }) }).on).toBe(false);
   });
 
@@ -468,7 +468,7 @@ describe("the screen without Tailscale", () => {
   });
 
   it("lists the ways in order, as they are set, and says which are not built yet", () => {
-    const rows = screenMethodRows(facts(screen({ methods: { tailscale: true, p2p: false, relay_turn: true, relay_ws: false } })));
+    const rows = screenMethodRows({ ...facts(screen({ methods: { tailscale: true, p2p: false, relay_turn: true, relay_ws: false } })), api: SCREEN_REMOTE_API });
     expect(rows.map((r) => [r.id, r.label, r.on])).toEqual([["tailscale", "Tailscale", true], ["p2p", "Direct link (P2P)", false], ["relay_turn", "Relay (TURN)", true], ["relay_ws", "Relay WebSocket", false]]);
     expect(rows.find((r) => r.id === "p2p")!.note, "a computer before peer to peer").toContain("later update");
     expect(rows.find((r) => r.id === "relay_turn")!.note).toContain("later update");
@@ -834,5 +834,55 @@ describe("a Mac's permissions for the screen", () => {
     expect(rows.map((r) => [r.id, r.allowed])).toEqual([["screen", true], ["accessibility", false]]);
     expect(rows[0].label).toBe("Screen Recording");
     expect(rows[1].what, "without it, the screen is still seen").toContain("only sees the screen");
+  });
+});
+
+describe("the question about the screen", () => {
+  const screen = (patch: Partial<NonNullable<MobileStatus["screen"]>>) => ({ ...status().screen!, ...patch });
+  const unanswered = (patch: Partial<MobileStatus> = {}) => status({ screen: screen({ control: null }), ...patch });
+
+  it("is asked once phone access is on, until it is answered, by the installed app at a daemon that keeps the answer", () => {
+    expect(controlQuestion(facts({ status: unanswered() }))).toBe(true);
+    expect(controlQuestion(facts()), "answered no").toBe(false);
+    expect(controlQuestion(facts({ status: status({ screen: screen({ control: true }) }) })), "answered yes").toBe(false);
+    expect(controlQuestion(facts({ status: unanswered({ enabled: false, running: false }) })), "phone access off").toBe(false);
+    expect(controlQuestion(facts({ status: unanswered({ app: false }) })), "only the installed app may answer").toBe(false);
+    expect(controlQuestion(facts({ status: unanswered({ store_error: "bad file" }) }))).toBe(false);
+    expect(controlQuestion(facts({ api: SCREEN_CONTROL_API - 1, status: unanswered() })), "an older daemon keeps no answer").toBe(false);
+    const { control: _, ...older } = status().screen!;
+    expect(controlQuestion(facts({ status: status({ screen: older }) }))).toBe(false);
+    expect(controlQuestion(facts({ status: null }))).toBe(false);
+  });
+
+  it("yes turns on the app lock and the screen without Tailscale with the answer, and no turns nothing on or off", () => {
+    const off = unanswered({ lock: { on: false, idle_s: 300, recheck: false, plain_read: true }, screen: screen({ remote: false, control: null }) });
+    expect(controlCalls(true, off)).toEqual([{ method: "mobile.set_lock", params: { on: true } }, { method: "mobile.set_screen", params: { remote: true, control: true } }]);
+    expect(controlCalls(true, status({ screen: screen({ remote: true, control: null }) })), "only what is still off").toEqual([{ method: "mobile.set_screen", params: { control: true } }]);
+    expect(controlCalls(false, off)).toEqual([{ method: "mobile.set_screen", params: { control: false } }]);
+    expect(controlCalls(false, status({ screen: screen({ remote: true, control: true }) })), "turning the switch off leaves the rest").toEqual([{ method: "mobile.set_screen", params: { control: false } }]);
+  });
+
+  it("has a switch that shows the answer and asks to verify only for yes", () => {
+    expect(state("mobile-screen-control")).toEqual({ on: false, disabled: null, presence: "Turning this on asks you to verify first." });
+    expect(state("mobile-screen-control", { status: unanswered() }).on).toBe(false);
+    expect(state("mobile-screen-control", { status: status({ screen: screen({ control: true }) }) })).toEqual({ on: true, disabled: null, presence: null });
+  });
+});
+
+describe("a phone held at its app lock", () => {
+  const held = device({ page_kind: "hosted", secure_origin: true, passkey: false, lock_reset: false });
+
+  it("says to press Reset this phone's lock once its time to set the lock up has passed", () => {
+    expect(lockSetupHint(held, API, false)).toContain("press Reset this phone's lock");
+    expect(lockSetupHint(device({ page_kind: "ts", secure_origin: true, passkey: false }), API, true)).toContain("Reset this phone's lock");
+  });
+
+  it("says nothing while it may still set it up, once it has, or where no passkey is asked for", () => {
+    expect(lockSetupHint({ ...held, lock_reset: true }, API, true), "its five minutes").toBeNull();
+    expect(lockSetupHint({ ...held, passkey: true }, API, true)).toBeNull();
+    expect(lockSetupHint(device({ page_kind: "ts", secure_origin: true, passkey: false }), API, false), "the lock off").toBeNull();
+    expect(lockSetupHint(device({ page_kind: "plain", passkey: false }), API, true), "a page with no name").toBeNull();
+    expect(lockSetupHint({ ...held, state: "unverified" }, API, true)).toBeNull();
+    expect(lockSetupHint(held, LOCK_API - 1, true)).toBeNull();
   });
 });

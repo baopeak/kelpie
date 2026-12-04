@@ -211,6 +211,8 @@ impl Mobile {
         if !matches!(state, "enrol" | "unlock" | "open") {
             return info;
         }
+        // Read before the store's lock is taken: it has its own.
+        let screen = self.screen_options();
         let c = self.config.lock();
         let Some(d) = c.devices.iter().find(|d| d.id == device) else { return info };
         if let Some(l) = &d.lock {
@@ -221,6 +223,9 @@ impl Mobile {
             info["rp_id"] = json!(page.and_then(webauthn::rp_id));
             info["user"] = json!(B64.encode(d.id.as_bytes()));
             info["name"] = json!(d.name);
+            // The page says that the passkey also gives it the screen, when it will (`Mobile::raise_after_passkey`).
+            let with_passkey = Device { lock: Some(LockCredential { cred_id: String::new(), spki: String::new(), origin: String::new(), sign_count: 0, created_at: 0, mac: String::new() }), ..d.clone() };
+            info["control_after"] = json!(super::raised_by_passkey(&with_passkey, o.on, &screen));
         }
         if state != "open" {
             info["challenge"] = json!(B64.encode(self.new_challenge(device)));
