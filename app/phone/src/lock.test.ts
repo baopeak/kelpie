@@ -12,7 +12,7 @@ const ENROL = { state: "enrol", challenge: toB64(new Uint8Array(32).fill(9)), rp
 function rig(seen?: string) {
   const kept = new Map<string, string>(seen ? [["kelpie-lock-seen", seen]] : []);
   const asked: Record<string, unknown>[] = [];
-  const state = { grace: 0, connected: true, now: 1000, refusal: null as Outcome | null, denied: null as string | null, spki: new Uint8Array(91) as Uint8Array | null };
+  const state = { grace: 0, connected: true, now: 1000, refusal: null as Outcome | null, denied: null as string | null, spki: new Uint8Array(91) as Uint8Array | null, replies: {} as Record<string, Outcome> };
   const lockNow = vi.fn();
   const touch = vi.fn();
   const setResume = vi.fn();
@@ -36,6 +36,8 @@ function rig(seen?: string) {
     credentials: { available: () => true, create, get },
     async ask(m) {
       asked.push(m);
+      const reply = state.replies[m.type as string];
+      if (reply) return reply;
       if (m.type === "lock_challenge") return { t: "ack", lock: { ...UNLOCK, challenge: toB64(new Uint8Array(32).fill(8)) } };
       return state.refusal ?? { t: "ack", resume: "the-secret" };
     },
@@ -627,5 +629,85 @@ describe("what a card shows", () => {
     expect(levelClass({ level: "dangerous", tags: [] })).toBe("dangerous");
     expect(tagText("delete")).not.toBe("delete");
     expect(tagText("some_new_tag")).toBe("some_new_tag");
+  });
+});
+
+describe("asking the computer for its button", () => {
+  const DESKTOP = { state: "desktop", can_ask: true };
+  const askedTypes = (r: ReturnType<typeof rig>) => r.asked.map((m) => m.type);
+
+  it("asks only from a state the computer alone can help with, on a computer that takes it", async () => {
+    const r = rig();
+    for (const info of [{ state: "desktop" }, ENROL, { state: "open" }, { state: "no_name", can_ask: true }]) {
+      r.lock.told(info);
+      expect(r.lock.mayAsk(), info.state).toBe(false);
+      await r.lock.askComputer();
+    }
+    expect(askedTypes(r)).not.toContain("lock_ask");
+    for (const state of ["desktop", "broken", "unlock"]) {
+      r.lock.told({ ...UNLOCK, state, can_ask: true });
+      expect(r.lock.mayAsk(), state).toBe(true);
+    }
+  });
+
+  it("sends the request, follows what the computer says back, and counts down by this page's clock", async () => {
+    const r = rig();
+    r.lock.told(DESKTOP);
+    r.state.replies.lock_ask = { t: "ack", lock: { ...DESKTOP, asked_s: 600 } };
+    await r.lock.askComputer();
+    expect(askedTypes(r)).toEqual(["lock_ask"]);
+    expect(r.lock.face).toBe("desktop");
+    expect(r.lock.asked()).toBe(true);
+    expect(r.lock.askedUntil).toBe(1000 + 600_000);
+    r.state.now += 600_000;
+    expect(r.lock.asked()).toBe(false);
+  });
+
+  it("a refusal says why in one line, and nothing is taken as asked", async () => {
+    const r = rig();
+    r.lock.told(DESKTOP);
+    r.state.replies.lock_ask = { t: "error", code: "too_soon", reason: null, message: "You asked a moment ago. Wait half a minute, then ask again." };
+    await r.lock.askComputer();
+    expect(r.lock.error).toContain("moment ago");
+    expect(r.lock.asked()).toBe(false);
+    expect(r.lock.asking).toBe(false);
+  });
+
+  it("Cancel takes it back at once", async () => {
+    const r = rig();
+    r.lock.told({ ...DESKTOP, asked_s: 300 });
+    expect(r.lock.asked()).toBe(true);
+    r.state.replies.lock_ask_cancel = { t: "ack", lock: DESKTOP };
+    await r.lock.cancelAsk();
+    expect(askedTypes(r)).toEqual(["lock_ask_cancel"]);
+    expect(r.lock.asked()).toBe(false);
+  });
+
+  it("when the computer allows it, the phone is at the passkey step with the window's end, and the ceremony runs on the tap", async () => {
+    const r = rig();
+    r.lock.told({ ...DESKTOP, asked_s: 300 });
+    r.lock.told({ ...ENROL, window_s: 300 });
+    expect(r.lock.face).toBe("enrol");
+    expect(r.lock.asked()).toBe(false);
+    expect(r.lock.windowUntil).toBe(1000 + 300_000);
+    await r.lock.go();
+    expect(r.create).toHaveBeenCalledTimes(1);
+    expect(r.setResume).toHaveBeenLastCalledWith("the-secret");
+  });
+
+  it("asks the computer again once the window or the request has run out, so the screen never shows a step that is gone", () => {
+    const r = rig();
+    r.lock.told({ ...ENROL, window_s: 10 });
+    r.state.now += 9_000;
+    r.lock.tick();
+    expect(askedTypes(r)).toEqual([]);
+    r.state.now += 1_500;
+    r.lock.tick();
+    expect(askedTypes(r)).toEqual(["lock_challenge"]);
+    const q = rig();
+    q.lock.told({ ...DESKTOP, asked_s: 5 });
+    q.state.now += 6_000;
+    q.lock.tick();
+    expect(askedTypes(q)).toEqual(["lock_challenge"]);
   });
 });

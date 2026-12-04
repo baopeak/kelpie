@@ -65,6 +65,10 @@ export const SCREEN_TURN_API = 43;
  *  `mobile.set_screen {control}`) and, with yes, gives a phone control by itself once its passkey is set up. Below it Settings never asks. */
 export const SCREEN_CONTROL_API = 60;
 
+/** Daemon API level at which a phone held at its app lock may ask the desktop for the computer's button: the phone's `lock_ask`, `can_ask`/`asked_s`/`window_s`
+ *  in its lock info, `lock_asks` in `mobile.status`, the `mobile.lock_ask` event and `mobile.lock_ask_dismiss`. */
+export const LOCK_ASK_API = 61;
+
 /** Daemon API level that reads a project's pull request (`pr.status`, the phone's `pr_get`) and merges it from a phone (`pr_challenge`, `pr_merge`). Below it the phone shows no pull request line and no Merge. */
 export const PR_API = 49;
 

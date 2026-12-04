@@ -1,13 +1,13 @@
 // What each option of Settings → Mobile can do now, and the page's summary, from what the daemon said (`mobile.status`, `notify.get`).
 // Pure, so that every row is tested at every daemon level. The daemon enforces all of it; this only says so ahead of time:
 // `presence` follows `LockOptions::weakened_by` and `mobile.set_tailscale`, and a change it does not mention can still be refused.
-import { HOSTED_API, LOCK_API, RELAY_API, SCREEN_CONTROL_API, SCREEN_P2P_API, SCREEN_REMOTE_API, SCREEN_TURN_API, TAILSCALE_API, TELEGRAM_API } from "./attention";
+import { HOSTED_API, LOCK_API, LOCK_ASK_API, RELAY_API, SCREEN_CONTROL_API, SCREEN_P2P_API, SCREEN_REMOTE_API, SCREEN_TURN_API, TAILSCALE_API, TELEGRAM_API } from "./attention";
 import { t } from "./i18n";
 import { NOTIFY_API } from "./notify-events";
 import { pushSummary, type PushState, type TelegramMode } from "./push-config";
 import { isWindows } from "./platform";
 import { offersControl } from "./takeover-panes";
-import type { MacPermissionId, MacPermissions, MobilePageKind } from "./types";
+import type { MacPermissionId, MacPermissions, MobileLockAsk, MobilePageKind } from "./types";
 import type { MobileDevice, MobilePermission, MobileStatus } from "../components/settings/mobile-settings";
 import type { RelayStatus } from "../components/settings/mobile-relay-settings";
 
@@ -234,6 +234,13 @@ export function controlCalls(yes: boolean, s: MobileStatus): ControlCall[] {
   if (!s.lock?.on) calls.push({ method: "mobile.set_lock", params: { on: true } });
   calls.push({ method: "mobile.set_screen", params: s.screen?.remote ? { control: true } : { remote: true, control: true } });
   return calls;
+}
+
+/** The phone's request to set up its app lock that the desktop shows now: the oldest that still waits, by `now` against when the status was read
+ *  (`readAt`); none from a daemon below `LOCK_ASK_API`, or from a store that could not be read. */
+export function lockAskShown(s: MobileStatus | null | undefined, api: number, readAt: number, now: number): MobileLockAsk | null {
+  if (!s || s.store_error || api < LOCK_ASK_API) return null;
+  return (s.lock_asks ?? []).find((a) => readAt + a.expires_in * 1000 > now && s.devices.some((d) => d.id === a.id)) ?? null;
 }
 
 /** What a phone's row says when it is held at its app lock with no passkey and can no longer set one up by itself: its five minutes after pairing, or after

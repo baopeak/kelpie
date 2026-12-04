@@ -17,7 +17,7 @@ import { browserCredentials, LockModel, type LockInfo, type Proof } from "./lock
 import { pair, type HostedPairing, type PairSocket } from "./pair";
 import { currentPairing, forgetPairing, loadPairing, relayUrl, savePairing, seemsPaired } from "./pairing-store";
 import { HOSTED } from "./hosted";
-import type { Endpoint } from "./noise";
+import { fingerprint, type Endpoint } from "./noise";
 import { emptyView, ScreenSync, type Prompt, type ScreenFrame, type ScreenView } from "./screen-sync";
 import { forgetHistory } from "./history";
 import { discardKept, forgetGoneChats, goneChats, loadKept, saveKept, type GoneChat } from "./kept-messages";
@@ -33,7 +33,7 @@ import { Alerts, browserAlerts, readAlertLink, type AlertsState } from "./push";
 import { locale, t } from "./i18n";
 import { TakeoverSession, type FrameMeta, type TakeoverState } from "./takeover";
 import { ScreenSession, type ScreenState } from "./screen";
-import { NEW_SESSION_API, PR_API, SCREEN_API, SCREEN_FLOW_API, SCREEN_P2P_API, SCREEN_REMOTE_API, SCREEN_TURN_API, TAKEOVER_API } from "../../src/lib/attention";
+import { LOCK_ASK_API, NEW_SESSION_API, PR_API, SCREEN_API, SCREEN_FLOW_API, SCREEN_P2P_API, SCREEN_REMOTE_API, SCREEN_TURN_API, TAKEOVER_API } from "../../src/lib/attention";
 import { challengeOutcome, DEFAULT_METHOD, mergeBlockWords, mergeOutcome, mergeRequestId, mergeRequestOf, type MergeMethod, type MergeRequest } from "./merge";
 import { pullView, type PullInfo, type PullView } from "./pull-line";
 import { ScreenPeer, type OfferReply } from "./screen-rtc";
@@ -166,7 +166,12 @@ export const [rtt, setRtt] = createSignal<number | null>(null);
 export const livePathNow = () => livePath(route(), PAGE_METHOD, location.hostname);
 
 /** How the app lock stands, for the views: whether what is behind it may be shown, and the state of its screen. */
-export const [lockShown, setLockShown] = createSignal<{ clear: boolean; face: string; asking: boolean; error: string | null; covered: boolean }>({ clear: false, face: "unknown", asking: false, error: null, covered: false });
+export const [lockShown, setLockShown] = createSignal<LockShown>({ clear: false, face: "unknown", asking: false, error: null, covered: false, mayAsk: false, windowUntil: null, askedUntil: null });
+/** `mayAsk`: the computer takes a request for its button from here (daemon API 61, `LOCK_ASK_API`). `windowUntil`, `askedUntil`: the window to set up a
+ *  passkey, and the request, by this page's clock. */
+interface LockShown { clear: boolean; face: string; asking: boolean; error: string | null; covered: boolean; mayAsk: boolean; windowUntil: number | null; askedUntil: number | null }
+/** This phone was paired in this page's life: setting up its passkey is shown as the pairing's second step. */
+export const [justPaired, setJustPaired] = createSignal(false);
 /** What the computer last said of the lock (its idle time and the re-check of dangerous approvals), for Settings. */
 export const [lockInfo, setLockInfo] = createSignal<LockInfo>({ state: "unknown" });
 
@@ -185,11 +190,26 @@ const lock = new LockModel({
   now: () => Date.now(),
   store,
 }, () => {
-  setLockShown({ clear: lock.clear(), face: lock.face, asking: lock.asking, error: lock.error, covered: lock.covered });
+  setLockShown(shownOf());
   setLockInfo(lock.lastInfo());
+  // Once it opens, the pairing's steps are done.
+  if (lock.face === "open") setJustPaired(false);
 });
+function shownOf(): LockShown {
+  return { clear: lock.clear(), face: lock.face, asking: lock.asking, error: lock.error, covered: lock.covered, mayAsk: lock.mayAsk(), windowUntil: lock.windowUntil, askedUntil: lock.askedUntil };
+}
 export const lockGo = () => lock.go();
-setLockShown({ clear: lock.clear(), face: lock.face, asking: false, error: null, covered: false });
+/** This phone's key as pairing showed it: the computer's dialog for a request shows the same, for the person to compare. */
+export const ownFingerprint = () => {
+  const p = currentPairing();
+  return p ? fingerprint(p.pub) : null;
+};
+/** The lock screen may offer to ask the computer: a state only it can help with, on a computer that takes the request. */
+export const canAskComputer = () => lockShown().mayAsk && daemonApi() >= LOCK_ASK_API;
+/** Asks the person at the computer to allow setting up this phone's passkey, and takes that back. */
+export const lockAskComputer = () => lock.askComputer();
+export const lockCancelAsk = () => lock.cancelAsk();
+setLockShown(shownOf());
 
 /** Seeing or controlling the computer asks for the passkey again after any time out of sight, even within the lock's grace (owner rule 2026-11-12):
  *  the lock screen comes back, and what was asked for opens once it is unlocked. */
@@ -250,7 +270,8 @@ const link = new Link(browserEnv(), () => {
   return p ? linkCodec(p) : null;
 }, {
   changed: () => recompute(),
-  locked(info: LockInfo) {
+  locked(info: LockInfo, api?: number) {
+    if (typeof api === "number") setDaemonApi(api);
     lock.told(info);
     // The computer ended any screen this phone saw when it locked: no grace (owner decision 2026-11-06).
     remoteScreens.locked();
@@ -959,6 +980,7 @@ export async function pairDevice(code: string, name: string): Promise<string | n
   setPairing(null);
   setPaired(true);
   link.start();
+  setJustPaired(true);
   // What the hosted app trusts, said once the pairing is made (and from the menu at any time).
   if (HOSTED) setTrustOpen(true);
   return null;

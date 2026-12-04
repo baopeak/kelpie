@@ -17,6 +17,12 @@ export interface LockInfo {
   recheck?: boolean;
   /** While `enrol`: the computer lets phones control its screen, and gives this one control once its passkey is set up. */
   control_after?: boolean;
+  /** While `enrol` (daemon API 61): seconds left in the window to set up the passkey. */
+  window_s?: number;
+  /** In `desktop`, `broken` and `unlock` (daemon API 61): this phone may ask the computer to open that window (`lock_ask`). */
+  can_ask?: boolean;
+  /** It has asked, and the request waits this many more seconds for the person at the computer. */
+  asked_s?: number;
 }
 
 /** `unknown`: the computer has not said yet, or the person left and it has not heard. */
@@ -129,6 +135,10 @@ export class LockModel {
   error: string | null = null;
   /** An opaque cover over everything: up from the moment the page is hidden. */
   covered = false;
+  /** Until when, by this page's clock, the computer's window to set up a passkey stays open (`enrol`); null when it did not say. */
+  windowUntil: number | null = null;
+  /** Until when this phone's request for the computer's button waits; null when none does. */
+  askedUntil: number | null = null;
   private info: LockInfo = { state: "unknown" };
   private infoAt = 0;
   /** The person left while the phone was open, and the computer has not been heard saying it is locked. */
@@ -170,6 +180,8 @@ export class LockModel {
   told(info: LockInfo) {
     this.info = info;
     this.infoAt = this.env.now();
+    this.windowUntil = info.state === "enrol" && typeof info.window_s === "number" ? this.infoAt + info.window_s * 1000 : null;
+    this.askedUntil = typeof info.asked_s === "number" && info.asked_s > 0 ? this.infoAt + info.asked_s * 1000 : null;
     const face = info.state as LockFace;
     if (face === "open" && this.leftOpen) {
       // It reconnected as though nothing had happened: the computer has not heard that the person left, and it hears now.
@@ -288,8 +300,50 @@ export class LockModel {
 
   /** Once a second, while the page is shown: the challenge the button will use stays fresh, since asking for one on the tap could cost the tap's right to start a ceremony. */
   tick() {
-    if (this.asking || (this.face !== "unlock" && this.face !== "enrol") || !this.env.connected()) return;
-    if (this.env.now() - this.infoAt > CHALLENGE_FRESH_MS) void this.refresh();
+    if (this.asking || !this.env.connected()) return;
+    const now = this.env.now();
+    // The window to set up a passkey ran out, or a request ran out unanswered: the computer says what holds now.
+    const ran = (until: number | null) => until !== null && now >= until && this.infoAt < until;
+    if ((this.face === "enrol" && ran(this.windowUntil)) || ran(this.askedUntil)) return void this.refresh();
+    if (this.face !== "unlock" && this.face !== "enrol") return;
+    if (now - this.infoAt > CHALLENGE_FRESH_MS) void this.refresh();
+  }
+
+  /** Whether the person can ask the computer from here: a state only the computer can help with, and a computer that takes the request. */
+  mayAsk(): boolean {
+    return !!this.info.can_ask && ["desktop", "broken", "unlock"].includes(this.face);
+  }
+
+  /** Whether a request for the computer's button waits now. */
+  asked(): boolean {
+    return this.askedUntil !== null && this.env.now() < this.askedUntil;
+  }
+
+  /** Asks the person at the computer to open the window for a passkey (`lock_ask`). It only asks: the computer opens nothing until they press Allow there and verify. */
+  async askComputer(): Promise<void> {
+    if (this.asking || !this.mayAsk()) return;
+    await this.request({ type: "lock_ask" });
+  }
+
+  /** Takes the request back. */
+  async cancelAsk(): Promise<void> {
+    if (this.asking) return;
+    this.askedUntil = null;
+    await this.request({ type: "lock_ask_cancel" });
+  }
+
+  private async request(msg: Record<string, unknown>) {
+    this.asking = true;
+    this.error = null;
+    this.changed();
+    try {
+      const o = await this.env.ask(msg);
+      if (o.t === "ack" && o.lock) this.told(o.lock);
+      else if (o.t !== "ack") this.error = o.t === "error" ? o.message : t("You are offline. Try again when the connection is back.");
+    } finally {
+      this.asking = false;
+      this.changed();
+    }
   }
 
   private async refresh() {

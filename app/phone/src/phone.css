@@ -502,3 +502,12 @@ main:has(.screen-live) { overscroll-behavior: none; }
 .load-bar::after { content: ""; position: absolute; inset: 0; width: 40%; background: var(--working); animation: load-sweep 1.4s cubic-bezier(.4, 0, .2, 1) infinite; }
 @keyframes load-sweep { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
 @media (prefers-reduced-motion: reduce) { .load-bar::after { animation-duration: 3s; } }
+
+/* ---------- lock screen: asking the computer, the pairing's second step, the small ways out (lock-screen.tsx) ---------- */
+.lock-screen .lock-step { font-size: var(--fs-sm); font-weight: 600; color: var(--accent-text); letter-spacing: .02em; }
+.lock-screen .lock-countdown { font-size: var(--fs-sm); font-variant-numeric: tabular-nums; color: var(--dim); }
+.lock-screen .lock-main { width: 100%; max-width: 360px; min-height: 52px; font-size: var(--fs-lg); }
+.lock-screen .lock-second { max-width: 360px; }
+.lock-screen .lock-foot { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--s2); margin-top: var(--s2); }
+.lock-screen .lock-foot .btn { font-size: var(--fs-sm); font-weight: 500; background: none; border: 1px solid var(--border); }
+.lock-screen .lock-key { display: flex; flex-direction: column; align-items: center; gap: var(--s1); margin-top: var(--s2); }

@@ -2131,7 +2131,11 @@ fn agy_trust_settings(mut args: Vec<String>, task: &crate::runs::Task, cwd: &str
                 self.run_tick();
                 self.board_tick();
                 self.priority_sweep();
-                self.mobile.lock_sweep();
+                // A phone's request for the computer's button that ended unanswered leaves the desktop's notice.
+                if self.mobile.lock_sweep() {
+                    self.broadcast("mobile.lock_ask", json!({"change": "expired"}));
+                    self.broadcast("mobile.updated", json!({}));
+                }
             }
             // Mail between sessions: one look a second, and nothing but a lock when nobody has any.
             if now.duration_since(last_mail_tick) >= Duration::from_secs(1) {
@@ -2706,6 +2710,16 @@ fn agy_trust_settings(mut args: Vec<String>, task: &crate::runs::Task, cwd: &str
                     Ok(json!(true))
                 })?;
                 return Ok(None);
+            }
+            // Not now, to a phone's request for the computer's button (`lock_ask`): it ends, and the phone hears. Saying no raises nothing, so it asks nobody.
+            "mobile.lock_ask_dismiss" => {
+                let device = param(&params, "id")?.as_str().unwrap_or_default().to_string();
+                let had = self.mobile.lock_ask_end(&device, false);
+                if had {
+                    self.broadcast("mobile.lock_ask", json!({"id": device, "change": "dismissed"}));
+                    self.broadcast("mobile.updated", json!({}));
+                }
+                json!(had)
             }
             // What phones did: newest first, and whether the log's hash chain holds. `action` keeps one kind of line only (the app reads
             // back the phones' starts, `session_new`, among a line for every key typed); left out, every kind as before. `from` says

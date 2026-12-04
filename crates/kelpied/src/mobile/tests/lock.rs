@@ -80,7 +80,7 @@ async fn while_locked_only_keeping_the_line_up_and_the_locks_own_verbs_are_answe
         assert!(r.typed.writes().is_empty(), "{name}");
     }
     assert!(r.conn.followed.is_empty() && r.conn.watched.is_empty());
-    for name in ["hb", "ack", "lock_challenge", "lock_now", "lock_touch", "lock_enrol", "lock_unlock"] {
+    for name in ["hb", "ack", "lock_challenge", "lock_now", "lock_touch", "lock_enrol", "lock_unlock", "lock_ask", "lock_ask_cancel"] {
         let reply = r.ask_write(json!({"type": name, "id": "t1", "rev": 1})).await;
         assert_ne!(code(&reply), Some("locked"), "{name}: {reply}");
     }
@@ -1543,4 +1543,198 @@ async fn yes_to_the_screen_is_sealed_and_asks_the_person() {
     assert_eq!((m.screen_options().control, m.screen_status()["doubted"].clone()), (None, json!(false)));
     let audit = m.audit_entries(20).to_string();
     assert!(audit.contains("phones may control it: yes (was not asked)") && audit.contains("phones may control it: no (was yes)"), "{audit}");
+}
+
+/// The rig's phone held at its lock with no window to set up a passkey: the five minutes after approval went by.
+fn asking_rig() -> Rig {
+    let mut r = lock_rig();
+    r.daemon.mobile.expire_reset("phone");
+    r.conn.lock_told = "desktop";
+    r
+}
+
+fn audited(m: &Mobile, action: &str) -> Vec<Value> {
+    m.audit_of(100, Some(action))["entries"].as_array().cloned().unwrap_or_default()
+}
+
+#[tokio::test]
+async fn a_phone_may_ask_for_the_computers_button_and_asking_opens_nothing() {
+    let mut r = asking_rig();
+    let held = r.daemon.clone();
+    let m = &held.mobile;
+    let told = r.ask_write(json!({"type": "lock_challenge"})).await;
+    assert_eq!((told["lock"]["state"].as_str(), told["lock"]["can_ask"].as_bool()), (Some("desktop"), Some(true)), "{told}");
+    assert!(told["lock"]["asked_s"].is_null());
+
+    let reply = r.ask_write(json!({"type": "lock_ask"})).await;
+    assert_eq!(reply["result"], "ok", "{reply}");
+    assert_eq!(reply["lock"]["state"], "desktop", "asking leaves it where it was");
+    let left = reply["lock"]["asked_s"].as_u64().unwrap();
+    assert!((590..=600).contains(&left), "ten minutes: {left}");
+    // Nothing opened: no window, still locked, and a passkey of its own is refused as before.
+    assert_eq!(m.lock_facts("phone"), (false, false));
+    assert_eq!(m.lock_gate("phone", LockPath::Passkey, None), Gate::Locked);
+    let thief = Authenticator::new(ORIGIN);
+    // A challenge as a page at the enrol step would hold one: the window is what is missing.
+    let c = B64.decode(m.lock_info("phone", "enrol", Some(ORIGIN))["challenge"].as_str().unwrap()).unwrap();
+    assert_eq!(code(&r.ask_write(enrol_message(&thief, &c)).await), Some("needs_desktop"));
+    assert!(m.config.lock().devices[0].lock.is_none());
+    assert_eq!(code(&r.ask_write(json!({"type": "list"})).await), Some("locked"));
+    // The desktop hears of it, by name, and it is audited once.
+    let asks = &m.status(true)["lock_asks"];
+    assert_eq!((asks[0]["id"].as_str(), asks[0]["name"].as_str()), (Some("phone"), Some(device_of(&r).name.as_str())), "{asks}");
+    // With the key's fingerprint as pairing showed it, for the person to compare with the phone's.
+    let pk: [u8; 32] = kelpie_link::unb64(&device_of(&r).pk).unwrap().try_into().unwrap();
+    assert_eq!(asks[0]["fingerprint"].as_str(), Some(crate::mobile::fingerprint(&pk).as_str()));
+    assert_eq!(asks[0]["fingerprint"].as_str().unwrap().len(), 19, "four groups of four");
+    assert_eq!(audited(m, "lock_asked").len(), 1);
+    // Asking again while it waits is the same request: no second notice, no second line.
+    let again = r.ask_write(json!({"type": "lock_ask"})).await;
+    assert_eq!(again["result"], "ok");
+    assert_eq!(m.status(true)["lock_asks"].as_array().unwrap().len(), 1);
+    assert_eq!(audited(m, "lock_asked").len(), 1);
+}
+
+#[tokio::test]
+async fn a_request_is_one_per_phone_and_a_new_one_waits_half_a_minute() {
+    let mut r = asking_rig();
+    let held = r.daemon.clone();
+    let m = &held.mobile;
+    assert_eq!(r.ask_write(json!({"type": "lock_ask"})).await["result"], "ok");
+    // The phone takes it back: gone from the desktop, audited, and the phone hears it waits no more.
+    let cancelled = r.ask_write(json!({"type": "lock_ask_cancel"})).await;
+    assert_eq!(cancelled["result"], "ok");
+    assert!(cancelled["lock"]["asked_s"].is_null(), "{cancelled}");
+    assert!(m.status(true)["lock_asks"].as_array().unwrap().is_empty());
+    assert_eq!(audited(m, "lock_ask_cancelled").len(), 1);
+    // Straight away again: refused, with nothing new on the desktop and nothing audited.
+    let soon = r.ask_write(json!({"type": "lock_ask"})).await;
+    assert_eq!(code(&soon), Some("too_soon"), "{soon}");
+    assert!(m.status(true)["lock_asks"].as_array().unwrap().is_empty());
+    assert_eq!(audited(m, "lock_asked").len(), 1);
+    // Half a minute on, it may.
+    m.age_ask("phone", Duration::from_secs(31));
+    assert_eq!(r.ask_write(json!({"type": "lock_ask"})).await["result"], "ok");
+    assert_eq!(audited(m, "lock_asked").len(), 2);
+    // A cancel with nothing waiting changes nothing.
+    assert!(m.lock_ask_end("phone", true));
+    assert!(!m.lock_ask_end("phone", true));
+    assert_eq!(audited(m, "lock_ask_cancelled").len(), 2);
+}
+
+#[tokio::test]
+async fn only_a_paired_verified_phone_that_needs_the_computer_may_ask() {
+    let mut r = asking_rig();
+    let held = r.daemon.clone();
+    let m = &held.mobile;
+    // A device the daemon does not hold.
+    assert_eq!(m.lock_ask("nobody").err().map(|e| e.code), Some("not_paired"));
+    // While its window is open it needs nobody: refused, and nothing reaches the desktop.
+    m.reset_lock("phone");
+    r.conn.lock_told = "enrol";
+    assert_eq!(code(&r.ask_write(json!({"type": "lock_ask"})).await), Some("not_needed"));
+    m.expire_reset("phone");
+    // A connection that has no passkey path (plain, or this machine) has nothing to ask for.
+    r.conn.lock_path = LockPath::Plain;
+    assert_eq!(code(&r.ask_write(json!({"type": "lock_ask"})).await), Some("not_needed"));
+    r.conn.lock_path = LockPath::Passkey;
+    // A record that does not verify.
+    let key = m.mac_key(true).unwrap().unwrap();
+    {
+        let mut c = m.config.lock();
+        let phone = c.devices.iter_mut().find(|x| x.id == "phone").unwrap();
+        phone.verified = false;
+    }
+    assert_eq!(m.lock_ask("phone").err().map(|e| e.code), Some("not_paired"));
+    // One paired over plain HTTP can have no passkey.
+    {
+        let mut c = m.config.lock();
+        let phone = c.devices.iter_mut().find(|x| x.id == "phone").unwrap();
+        phone.verified = true;
+        phone.secure_origin = false;
+        store::seal(phone, &key);
+    }
+    assert_eq!(m.lock_ask("phone").err().map(|e| e.code), Some("insecure"));
+    assert!(m.status(true)["lock_asks"].as_array().unwrap().is_empty());
+    assert!(audited(m, "lock_asked").is_empty());
+}
+
+#[tokio::test]
+async fn allow_is_the_verified_reset_and_the_phone_goes_on_to_its_passkey() {
+    let mut r = asking_rig();
+    let d = r.daemon.clone();
+    let m = &d.mobile;
+    let (tx, mut replies) = app_client(&d, 84);
+    let (user_tx, _user_rx) = crate::session::client_channel();
+    d.set_client_role(85, &crate::auth::Role::User);
+    assert_eq!(r.ask_write(json!({"type": "lock_ask"})).await["result"], "ok");
+    let device = device_of(&r);
+    // Allow is `mobile.reset_lock`: a program with the user's token cannot, and the person refusing leaves the request waiting with nothing open.
+    assert!(d.dispatch(85, &user_tx, &json!(1), "mobile.reset_lock", json!({"id": "phone"})).unwrap_err().to_string().contains("Kelpie app"));
+    d.presence.inject(|_| Err("Verification was cancelled.".into()));
+    assert!(ask_app(&d, &tx, &mut replies, 84, "mobile.reset_lock", json!({"id": "phone"})).await["error"].is_object());
+    assert_eq!(m.lock_facts("phone"), (false, false));
+    assert_eq!(m.status(true)["lock_asks"].as_array().unwrap().len(), 1, "still asking");
+    assert!(r.conn.lock_change(&device, Permission::Write).await.is_none(), "nothing for the phone to hear");
+    // Verified: the window opens, the request is answered, and the phone moves to setting up its passkey, with how long it has.
+    d.presence.inject(|reason| if reason.contains("passkey") { Ok(()) } else { Err(reason.to_string()) });
+    assert_eq!(ask_app(&d, &tx, &mut replies, 84, "mobile.reset_lock", json!({"id": "phone"})).await["result"], true);
+    assert!(m.status(true)["lock_asks"].as_array().unwrap().is_empty());
+    let reset = audited(m, "lock_reset");
+    assert!(reset[0]["summary"].as_str().unwrap().contains("the phone asked"), "{reset:?}");
+    let told = r.conn.lock_change(&device, Permission::Write).await.expect("told");
+    assert_eq!(told["lock"]["state"], "enrol");
+    let window = told["lock"]["window_s"].as_u64().unwrap();
+    assert!((295..=300).contains(&window), "{window}");
+    assert!(told["lock"]["can_ask"].is_null(), "nothing to ask for now");
+    let a = Authenticator::new(ORIGIN);
+    let c = challenge(&mut r).await;
+    assert_eq!(r.ask_write(enrol_message(&a, &c)).await["result"], "ok");
+}
+
+#[tokio::test]
+async fn not_now_and_ten_minutes_end_a_request_and_the_phone_hears() {
+    let mut r = asking_rig();
+    let d = r.daemon.clone();
+    let m = &d.mobile;
+    let device = device_of(&r);
+    assert_eq!(r.ask_write(json!({"type": "lock_ask"})).await["result"], "ok");
+    // Not now on the desktop: it asks nobody, the phone is told it waits no more, and it is audited.
+    let (user_tx, _user_rx) = crate::session::client_channel();
+    d.set_client_role(86, &crate::auth::Role::User);
+    no_prompt_expected(&d);
+    assert_eq!(d.dispatch(86, &user_tx, &json!(1), "mobile.lock_ask_dismiss", json!({"id": "phone"})).unwrap().unwrap(), json!(true));
+    assert_eq!(d.dispatch(86, &user_tx, &json!(2), "mobile.lock_ask_dismiss", json!({"id": "phone"})).unwrap().unwrap(), json!(false), "once");
+    let told = r.conn.lock_change(&device, Permission::Write).await.expect("told");
+    assert_eq!((told["lock"]["state"].as_str(), told["lock"]["asked_s"].is_null()), (Some("desktop"), true), "{told}");
+    assert_eq!(audited(m, "lock_ask_dismissed").len(), 1);
+    assert_eq!(code(&r.ask_write(json!({"type": "lock_ask"})).await), Some("too_soon"), "Not now holds for half a minute");
+    // Asked again later, and nobody answers for ten minutes: it ends at the sweep, audited, and the phone hears.
+    m.age_ask("phone", Duration::from_secs(31));
+    assert_eq!(r.ask_write(json!({"type": "lock_ask"})).await["result"], "ok");
+    assert!(!m.lock_sweep(), "not yet");
+    m.age_ask("phone", Duration::from_secs(600));
+    assert!(m.lock_asked("phone").is_none(), "gone by the clock before the sweep");
+    assert!(m.status(true)["lock_asks"].as_array().unwrap().is_empty());
+    assert!(m.lock_sweep());
+    assert!(!m.lock_sweep(), "once");
+    assert_eq!(audited(m, "lock_ask_expired").len(), 1);
+    let told = r.conn.lock_change(&device, Permission::Write).await.expect("told");
+    assert!(told["lock"]["asked_s"].is_null());
+    assert_eq!(m.lock_facts("phone"), (false, false), "nothing opened along the way");
+}
+
+#[tokio::test]
+async fn a_phone_with_a_passkey_the_computer_cannot_use_may_ask_too_and_forgetting_it_drops_the_request() {
+    let (mut r, _a) = enrolled().await;
+    let held = r.daemon.clone();
+    let m = &held.mobile;
+    m.lock_now("phone");
+    let device = device_of(&r);
+    let told = r.conn.lock_change(&device, Permission::Write).await.expect("told");
+    assert_eq!((told["lock"]["state"].as_str(), told["lock"]["can_ask"].as_bool()), (Some("unlock"), Some(true)), "Face ID reset or a new phone");
+    assert_eq!(r.ask_write(json!({"type": "lock_ask"})).await["result"], "ok");
+    assert_eq!(m.status(true)["lock_asks"].as_array().unwrap().len(), 1);
+    m.forget_lock("phone");
+    assert!(m.status(true)["lock_asks"].as_array().unwrap().is_empty());
 }
