@@ -20,6 +20,7 @@ import { HOSTED } from "./hosted";
 import { fingerprint, type Endpoint } from "./noise";
 import { emptyView, ScreenSync, type Prompt, type ScreenFrame, type ScreenView } from "./screen-sync";
 import { forgetHistory } from "./history";
+import { VOICE_API, type VoicePort } from "./voice";
 import { discardKept, forgetGoneChats, goneChats, loadKept, saveKept, type GoneChat } from "./kept-messages";
 import { browserReloadEnv, ShellReload, SHELL_CHANGED } from "./shell-reload";
 import { labelOf } from "./inbox-order";
@@ -86,6 +87,13 @@ export function dismissNotice() {
 }
 
 export const canType = () => !!device()?.can_write;
+/** This phone may speak instead of typing: it may type, and the computer turns speech into text (`voice`). */
+export const canVoice = () => canType() && daemonApi() >= VOICE_API;
+export const voicePort: VoicePort = {
+  info: () => link.voiceInfo(),
+  chunk: (vid, seq, pcm, last) => link.voiceChunk(vid, seq, pcm, last),
+  cancel: (vid) => link.voiceCancel(vid),
+};
 /** The computer's feature level, from its last hello. */
 export const [daemonApi, setDaemonApi] = createSignal(0);
 /** This phone may take over the computer's browser panes here (a device given control, on this computer's HTTPS address, unlocked). */
@@ -428,7 +436,7 @@ const remoteScreens = new ScreenSession({
   targets: () => link.screens(),
   start: (target, via, recheck) => link.scStart(target, via, recheck, canP2p()),
   stop: (sc) => link.scStop(sc),
-  text: (sc, text, st) => link.scText(sc, text, st),
+  text: (sc, text, st, opts) => link.scText(sc, text, st, opts),
   rebind: (sc) => link.scRebind(sc),
   resume: (sc) => link.scResume(sc),
   input: (sc, ops, st) => link.scInput(sc, ops, st),

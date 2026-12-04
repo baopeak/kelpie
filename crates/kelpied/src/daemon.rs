@@ -285,6 +285,8 @@ pub struct Daemon {
     pub takeover: crate::takeover::Broker,
     /// Phones that see this computer's screen (`screen`).
     pub screen: crate::screen::Broker,
+    /// Phones' speech turned into text (`speech`, the phone's `voice`).
+    pub speech: crate::speech::Speech,
     /// This daemon, for threads that outlive a call.
     me: std::sync::Weak<Daemon>,
 }
@@ -453,6 +455,7 @@ impl Daemon {
                 window: Arc::new(crate::window_agent::State::new(policy.window, &data_dir)),
                 takeover: crate::takeover::Broker::default(),
                 screen: crate::screen::Broker::default(),
+                speech: crate::speech::Speech::new(&data_dir),
                 me: weak,
                 data_dir,
                 exe,

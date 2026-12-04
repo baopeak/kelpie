@@ -223,10 +223,39 @@ pub fn key_events(key: &str, mods: &[&str]) -> Vec<KeyEvent> {
     out
 }
 
-/// Text as key events: each UTF-16 unit as Unicode (a character outside the BMP is its two surrogates), a new line as Enter (programs do
-/// not take a Unicode carriage return as one), a tab as Tab.
-pub fn text_events(text: &str) -> Vec<KeyEvent> {
-    let mut out = Vec::with_capacity(text.len() * 2);
+/// How a text is typed (`sc_text {nl, enter}`, daemon API 62): a new line as Shift+Enter, so that a chat box takes it as a new line instead of
+/// sending what came before it, and Enter after the text, which sends it. A request that says neither types a new line as Enter, as before.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TextOpts {
+    pub shift_newline: bool,
+    pub submit: bool,
+}
+
+impl TextOpts {
+    /// What a `text` request (the phone's, the daemon's or the app's) says: `nl: "shift_enter"` and `enter: true`; anything else is the default.
+    pub fn from_request(req: &Value) -> TextOpts {
+        TextOpts { shift_newline: req["nl"].as_str() == Some("shift_enter"), submit: req["enter"].as_bool() == Some(true) }
+    }
+
+    /// Puts these options in a request: nothing for the default, so that an older reader sees what it always saw.
+    pub fn to_request(self, req: &mut Value) {
+        if self.shift_newline {
+            req["nl"] = json!("shift_enter");
+        }
+        if self.submit {
+            req["enter"] = json!(true);
+        }
+    }
+}
+
+const VK_SHIFT: u16 = 0x10;
+
+/// Text as the units it is typed in, one `SendInput` call each: a character as its UTF-16 units as Unicode (a character outside the BMP is its
+/// two surrogates), a new line as Enter (programs do not take a Unicode carriage return as one) or as Shift+Enter, a tab as Tab, and Enter
+/// after the text when it is to be sent. Shift+Enter is one unit, so typing that stops between units never leaves Shift down.
+pub fn text_units(text: &str, opts: TextOpts) -> Vec<Vec<KeyEvent>> {
+    let tap = |vk: u16| vec![KeyEvent::Vk { vk, extended: false, up: false }, KeyEvent::Vk { vk, extended: false, up: true }];
+    let mut out = Vec::with_capacity(text.len() + 1);
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
         let vk = match c {
@@ -240,18 +269,31 @@ pub fn text_events(text: &str) -> Vec<KeyEvent> {
             '\t' => Some(0x09),
             _ => None,
         };
-        if let Some(vk) = vk {
-            out.push(KeyEvent::Vk { vk, extended: false, up: false });
-            out.push(KeyEvent::Vk { vk, extended: false, up: true });
-            continue;
-        }
-        let mut buf = [0u16; 2];
-        for &unit in c.encode_utf16(&mut buf).iter() {
-            out.push(KeyEvent::Unicode { unit, up: false });
-            out.push(KeyEvent::Unicode { unit, up: true });
+        match vk {
+            Some(0x0D) if opts.shift_newline => out.push(vec![
+                KeyEvent::Vk { vk: VK_SHIFT, extended: false, up: false },
+                KeyEvent::Vk { vk: 0x0D, extended: false, up: false },
+                KeyEvent::Vk { vk: 0x0D, extended: false, up: true },
+                KeyEvent::Vk { vk: VK_SHIFT, extended: false, up: true },
+            ]),
+            Some(vk) => out.push(tap(vk)),
+            None => {
+                let mut buf = [0u16; 2];
+                for &unit in c.encode_utf16(&mut buf).iter() {
+                    out.push(vec![KeyEvent::Unicode { unit, up: false }, KeyEvent::Unicode { unit, up: true }]);
+                }
+            }
         }
     }
+    if opts.submit {
+        out.push(tap(0x0D));
+    }
     out
+}
+
+/// Text as key events, typed as a request with no options asks (a new line as Enter, nothing after the text).
+pub fn text_events(text: &str) -> Vec<KeyEvent> {
+    text_units(text, TextOpts::default()).concat()
 }
 
 /// A key of the table on a Mac, by its Windows virtual key: the Mac's virtual key code (`kVK_*`, the ANSI layout, as `CGEventCreateKeyboardEvent`
@@ -332,11 +374,19 @@ pub fn mac_key_events(key: &str, mods: &[&str]) -> Vec<MacKey> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MacTyped {
     Key(u16),
+    /// A key with Shift held (a new line as Shift+Return): its down and up both carry the Shift flag.
+    ShiftKey(u16),
     Char([u16; 2], usize),
 }
 
 pub fn mac_text(text: &str) -> Vec<MacTyped> {
-    let mut out = Vec::with_capacity(text.len());
+    mac_text_with(text, TextOpts::default())
+}
+
+/// `mac_text` as the request's options ask: a new line as Shift+Return, and Return after the text.
+pub fn mac_text_with(text: &str, opts: TextOpts) -> Vec<MacTyped> {
+    let line = if opts.shift_newline { MacTyped::ShiftKey(0x24) } else { MacTyped::Key(0x24) };
+    let mut out = Vec::with_capacity(text.len() + 1);
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
         out.push(match c {
@@ -344,9 +394,9 @@ pub fn mac_text(text: &str) -> Vec<MacTyped> {
                 if chars.peek() == Some(&'\n') {
                     chars.next();
                 }
-                MacTyped::Key(0x24)
+                line
             }
-            '\n' => MacTyped::Key(0x24),
+            '\n' => line,
             '\t' => MacTyped::Key(0x30),
             _ => {
                 let mut buf = [0u16; 2];
@@ -354,6 +404,9 @@ pub fn mac_text(text: &str) -> Vec<MacTyped> {
                 MacTyped::Char(buf, n)
             }
         });
+    }
+    if opts.submit {
+        out.push(MacTyped::Key(0x24));
     }
     out
 }
@@ -577,6 +630,32 @@ mod tests {
         };
         assert_eq!(mac_text("é\r\n😀\tx\n"), [units("é"), MacTyped::Key(0x24), units("😀"), MacTyped::Key(0x30), units("x"), MacTyped::Key(0x24)]);
         assert_eq!(units("😀"), MacTyped::Char([0xD83D, 0xDE00], 2), "both surrogates in one event");
+        let opts = TextOpts { shift_newline: true, submit: true };
+        assert_eq!(mac_text_with("a\r\nb\n", opts), [units("a"), MacTyped::ShiftKey(0x24), units("b"), MacTyped::ShiftKey(0x24), MacTyped::Key(0x24)], "new lines with Shift, then Return sends");
+    }
+
+    #[test]
+    fn a_text_s_new_lines_may_be_shift_enter_and_enter_may_follow_it() {
+        use serde_json::json;
+        let shift = KeyEvent::Vk { vk: 0x10, extended: false, up: false };
+        let units = text_units("a\nb", TextOpts { shift_newline: true, submit: false });
+        assert_eq!(units.len(), 3);
+        assert_eq!(units[1], [shift, vk_ev(0x0D, false), vk_ev(0x0D, true), KeyEvent::Vk { vk: 0x10, extended: false, up: true }], "Shift+Enter in one call: Shift is never left down");
+        let sent = text_units("a\r\n", TextOpts { shift_newline: false, submit: true });
+        assert_eq!(sent, [vec![KeyEvent::Unicode { unit: 0x61, up: false }, KeyEvent::Unicode { unit: 0x61, up: true }], vec![vk_ev(0x0D, false), vk_ev(0x0D, true)], vec![vk_ev(0x0D, false), vk_ev(0x0D, true)]]);
+        assert_eq!(text_events("x\ny"), text_units("x\ny", TextOpts::default()).concat(), "no options: as before");
+        // The request's words, both ways; anything else is the default.
+        assert_eq!(TextOpts::from_request(&json!({"nl": "shift_enter", "enter": true})), TextOpts { shift_newline: true, submit: true });
+        assert_eq!(TextOpts::from_request(&json!({"nl": "enter", "enter": "yes"})), TextOpts::default());
+        let mut req = json!({"text": "x"});
+        TextOpts::default().to_request(&mut req);
+        assert_eq!(req, json!({"text": "x"}), "an older reader sees nothing new");
+        TextOpts { shift_newline: true, submit: true }.to_request(&mut req);
+        assert_eq!(TextOpts::from_request(&req), TextOpts { shift_newline: true, submit: true });
+    }
+
+    fn vk_ev(vk: u16, up: bool) -> KeyEvent {
+        KeyEvent::Vk { vk, extended: false, up }
     }
 
     #[test]

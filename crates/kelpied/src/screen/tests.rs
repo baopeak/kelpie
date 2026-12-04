@@ -449,6 +449,15 @@ async fn late_stale_or_flooding_input_is_dropped_and_only_input_a_screen_takes_g
     }
     let sent = r.verb("sc_text", json!({"sc": sc, "text": "hunter2", "st": now_millis()})).await.unwrap().unwrap();
     assert_eq!(sent["result"], "sent");
+    // How new lines are typed and whether Enter follows (API 62) go to the app as the phone said, and nothing when it said nothing.
+    let plain = r.asked("screen.text").pop().unwrap();
+    assert!(plain.get("nl").is_none() && plain.get("enter").is_none(), "{plain}");
+    r.verb("sc_text", json!({"sc": sc, "text": "one\ntwo", "nl": "shift_enter", "enter": true, "st": now_millis()})).await.unwrap().unwrap();
+    let asked = r.asked("screen.text").pop().unwrap();
+    assert_eq!((asked["text"].as_str(), asked["nl"].as_str(), asked["enter"].as_bool()), (Some("one\ntwo"), Some("shift_enter"), Some(true)), "{asked}");
+    r.verb("sc_text", json!({"sc": sc, "text": "x", "nl": "eval", "enter": "yes", "st": now_millis()})).await.unwrap().unwrap();
+    let odd = r.asked("screen.text").pop().unwrap();
+    assert!(odd.get("nl").is_none() && odd.get("enter").is_none(), "only the two known words pass: {odd}");
     for _ in 0..(INPUT_PER_SECOND + 20) {
         r.verb("sc_input", json!({"sc": sc, "ops": [{"k": "move", "x": 1, "y": 1}], "st": now_millis()})).await.unwrap();
     }

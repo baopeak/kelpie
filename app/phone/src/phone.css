@@ -330,6 +330,30 @@ a.btn { text-decoration: none; }
 .chip-note { flex-basis: 100%; display: flex; align-items: center; gap: var(--s2); color: var(--waiting-text); font-size: var(--fs-sm); padding-bottom: 4px; }
 .chip-note span { flex: 1; }
 .chip-note .link-btn { font-weight: 600; }
+/* Quick texts over a text box (quick-chips.tsx): one row that scrolls sideways; a tap puts one in the box, holding one sends it. */
+.quick-chips { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin: 0 calc(-1 * var(--s3)); padding: 0 var(--s3); -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 24px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 24px), transparent); }
+.quick-chips::-webkit-scrollbar { display: none; }
+.quick-chip { flex: none; max-width: 70vw; min-height: 34px; padding: 0 12px; border-radius: 17px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); font-size: var(--fs-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: pan-x; }
+.quick-chip:active:not(:disabled) { background: var(--surface-3); }
+.quick-chip:disabled { opacity: .5; }
+.quick-chip.edit { display: inline-flex; align-items: center; justify-content: center; min-width: 34px; padding: 0; color: var(--dim); }
+.chips-edit { display: flex; flex-direction: column; gap: var(--s2); }
+.chips-edit label { font-size: var(--fs-sm); }
+.chips-edit .actions { display: flex; gap: var(--s2); justify-content: flex-end; }
+/* A box's small tools: earlier text, paste from the phone, a new line, the microphone and how the text is typed. */
+.compose-tools { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; align-items: center; }
+.compose-tools::-webkit-scrollbar { display: none; }
+.compose-tools .btn { flex: none; min-height: 36px; min-width: 40px; padding: 0 10px; font-size: var(--fs-sm); }
+/* The microphone (mic-button.tsx): the time while recording, a cancel beside it, a spinner while the computer writes the text. */
+.mic { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+.mic-btn { gap: 6px; }
+.mic.live .mic-btn { background: var(--danger); color: #fff; }
+.mic-time { font-variant-numeric: tabular-nums; font-size: var(--fs-sm); }
+.mic-cancel { min-width: 36px; padding: 0; }
+.mic-status { font-size: var(--fs-xs); white-space: nowrap; }
+.spinner { width: 16px; height: 16px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.send-row .mic-btn { border-radius: 22px; }
 /* What waited when the chat stopped running: shown, copyable, until the person lets it go. */
 .kept-chips { padding: var(--s2) var(--s3) 0; border-top: 1px solid var(--border); }
 .kept-chips .chip { flex-wrap: wrap; padding: var(--s1) var(--s1) var(--s1) var(--s3); }
@@ -484,6 +508,13 @@ a.btn { text-decoration: none; }
 .screen-keys { display: none; }
 .screen-keys.open { display: flex; }
 .screen-keys-close { flex: none; width: var(--tap); padding: 0; }
+/* The keyboard's text box grows with its lines (up to 40% of what shows, set from the script); its buttons sit at its foot. Hidden, it is
+   masked like a password field while staying the phone's own text field. */
+.screen-keys .takeover-text { align-items: flex-end; }
+.screen-keys .takeover-text .field { resize: none; max-height: 40vh; overflow-y: auto; }
+.field.masked { -webkit-text-security: disc; }
+.screen-keys .keybar { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 24px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 24px), transparent); }
+.screen-keys .keybar::-webkit-scrollbar { display: none; }
 /* While the screen is open the page never scrolls or bounces: only the app's view of the picture moves (screen-page-guard.ts). */
 html:has(.screen-live), body:has(.screen-live) { overscroll-behavior: none; }
 main:has(.screen-live) { overscroll-behavior: none; }

@@ -49,7 +49,7 @@ const ONLY_WINDOWS: &str = "this computer's graphics can share only a single win
 
 enum InputCmd {
     Ops(Vec<Value>, Option<u64>),
-    Text(String, Option<u64>, u64),
+    Text(String, crate::input::TextOpts, Option<u64>, u64),
 }
 
 enum Source {
@@ -196,7 +196,7 @@ impl Host {
             }
             "text" => {
                 let Some(text) = req["text"].as_str().and_then(crate::input::checked_text) else { return Some(Err("not text that can be typed".into())) };
-                Some(match r.input.try_send(InputCmd::Text(text.to_string(), t, req["id"].as_u64().unwrap_or(0))) {
+                Some(match r.input.try_send(InputCmd::Text(text.to_string(), crate::input::TextOpts::from_request(req), t, req["id"].as_u64().unwrap_or(0))) {
                     // The answer comes from the input thread, once typed.
                     Ok(()) => return None,
                     Err(_) => Err("too much input waiting".into()),
@@ -579,7 +579,7 @@ fn input_loop(rx: Receiver<InputCmd>, shared: Arc<Mutex<Shared>>, outcomes: Send
         };
         if stopping.load(Ordering::SeqCst) {
             // What still waits is not done: the screen was stopped.
-            if let InputCmd::Text(_, _, id) = cmd {
+            if let InputCmd::Text(_, _, _, id) = cmd {
                 emit(&out, json!({"id": id, "err": "the screen was stopped"}));
             }
             continue;
@@ -602,11 +602,11 @@ fn input_loop(rx: Receiver<InputCmd>, shared: Arc<Mutex<Shared>>, outcomes: Send
                     let _ = outcomes.send(o);
                 }
             }
-            InputCmd::Text(text, t, id) => {
+            InputCmd::Text(text, opts, t, id) => {
                 let reply = if !fresh(t, wall_ms()) {
                     json!({"id": id, "err": "it came too late"})
                 } else {
-                    match input_win::type_text(&text, &g, p) {
+                    match input_win::type_text(&text, opts, &g, p) {
                         (Outcome::Done, _) => json!({"id": id, "ok": true}),
                         (Outcome::NotFront, 0) => {
                             let _ = outcomes.send(Outcome::NotFront);

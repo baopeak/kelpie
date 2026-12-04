@@ -836,7 +836,10 @@ impl Broker {
         if !hold.live() {
             return Err(refused("sc_gone", "That screen has ended."));
         }
-        let asked = d.providers.begin("screen", "screen.text", json!({"sc": hold.sc, "text": text, "t": now_millis()})).map_err(|e| refused("not_sent", format!("Not sent: {e}. Check the screen, then type it again.")))?;
+        // How its new lines are typed, and whether Enter follows it (API 62): passed on as the phone said, nothing when it said nothing.
+        let mut params = json!({"sc": hold.sc, "text": text, "t": now_millis()});
+        kelpie_screen::input::TextOpts::from_request(req).to_request(&mut params);
+        let asked = d.providers.begin("screen", "screen.text", params).map_err(|e| refused("not_sent", format!("Not sent: {e}. Check the screen, then type it again.")))?;
         hold.state.lock().typing = true;
         let d = d.clone();
         Ok(async move {

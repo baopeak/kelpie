@@ -159,7 +159,12 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// 61: a phone held at its app lock may ask the desktop for the computer's button: the phone's `lock_ask` and `lock_ask_cancel` (passing the lock),
 /// `can_ask` and `asked_s` in its lock info for the `desktop`, `broken` and `unlock` states, `window_s` while `enrol`; `lock_asks` in `mobile.status`,
 /// the `mobile.lock_ask` event and `mobile.lock_ask_dismiss {id}`. Allow is `mobile.reset_lock` as before. An older daemon has none of it.
-pub const API_LEVEL: u32 = 61;
+/// 62: typing text on the shared screen as the phone asks: `sc_text` may carry `nl: "shift_enter"` (a new line typed as Shift+Enter, so a chat
+/// box does not send early) and `enter: true` (Enter after the text, which sends it), passed on to the app's `screen.text` and its helper. An
+/// older daemon types a new line as Enter and nothing after, so the phone offers both only at 62.
+/// Also at 62: the phone's `voice {op: info | chunk | cancel}` (needs `write`): 16 kHz mono PCM in acknowledged pieces, turned into text by
+/// this computer's speech helper with the model chosen in Settings → Voice; the text goes back to the phone, never typed or sent by the daemon.
+pub const API_LEVEL: u32 = 62;
 /// Raised by a release that fixes a security problem in the daemon. Updates keep the previous
 /// daemon running with its sessions; an app whose level is higher keeps asking the user to switch
 /// (it never stops sessions by itself). Daemons that predate it report none: level 1.

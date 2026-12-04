@@ -231,7 +231,7 @@ export type Outcome =
   /** `qid`, `state` and `ahead` come with a `chat_send`: what the message was called, and where it stands. `vapid` with a `push_info`: the key alerts are signed with.
    *  `prefs` with a `push_prefs`: the choices the computer keeps. `ready`, `projects`, `agents` and `why` with a `new_options`; `id` with a `new_session` (the session
    *  started), `dup` when that start was asked for before. */
-  | { t: "ack"; entered?: boolean; result?: string; qid?: string; state?: string; ahead?: number; vapid?: string; prefs?: AlertPrefs | null; lock?: LockInfo; resume?: string; tk?: string; title?: string; host?: string; panes?: PaneRow[]; sc?: string; kind?: string; w?: number; h?: number; encoder?: string; t0?: number; targets?: TargetRow[]; paths?: PathInfo[]; relay?: RelayInfo | null; via?: string; ready?: boolean; projects?: NewOptions["projects"]; agents?: NewOptions["agents"]; why?: string; id?: string; dup?: boolean; sdp?: string; nonce?: string; ice_servers?: RTCIceServer[]; turn?: string | null; pr?: PullStatus; expiry?: number; command?: string; repo?: string; number?: number; head?: string; method?: string; os?: string; tasks?: PhoneTaskRow[] }
+  | { t: "ack"; entered?: boolean; result?: string; qid?: string; state?: string; ahead?: number; vapid?: string; prefs?: AlertPrefs | null; lock?: LockInfo; resume?: string; tk?: string; title?: string; host?: string; panes?: PaneRow[]; sc?: string; kind?: string; w?: number; h?: number; encoder?: string; t0?: number; targets?: TargetRow[]; paths?: PathInfo[]; relay?: RelayInfo | null; via?: string; ready?: boolean; projects?: NewOptions["projects"]; agents?: NewOptions["agents"]; why?: string; id?: string; dup?: boolean; sdp?: string; nonce?: string; ice_servers?: RTCIceServer[]; turn?: string | null; pr?: PullStatus; expiry?: number; command?: string; repo?: string; number?: number; head?: string; method?: string; os?: string; tasks?: PhoneTaskRow[]; text?: string; seconds?: number; model?: string }
   | ({ t: "error" } & ReplyError)
   /** Not connected: nothing was sent (and nothing is kept to send later). */
   | { t: "offline" }
@@ -424,6 +424,8 @@ const HELLO_MS = 8000;
 /** An answer is retried once if the connection dropped within this time of sending it. */
 export const RETRY_WINDOW_MS = 60_000;
 const REPLY_MS = 30_000;
+/** The computer turning a recording into text: up to two minutes of speech, on its own processor. */
+const VOICE_REPLY_MS = 240_000;
 const TICK_MS = 2000;
 /** A restart's resync is given up on (and typing allowed) after this long. */
 const RESYNC_MS = 5000;
@@ -473,6 +475,8 @@ interface Pending {
   /** The connection dropped with this in flight: it is sent again after the next hello (once). */
   lost: boolean;
   timer: unknown;
+  /** How long to wait for the reply (`REPLY_MS` unless the request says). */
+  wait?: number;
 }
 
 interface Wanted {
@@ -688,12 +692,12 @@ export class Link {
   /** Sends a request and resolves with what the daemon says. Refused at once when not connected: nothing is kept for later.
    *  `retry`: if the connection drops before the reply, send it once more after the next hello within a minute
    *  (only for requests the daemon treats as first-wins). */
-  request(msg: Record<string, unknown>, opts: { retry?: boolean; write?: boolean } = {}): Promise<Outcome> {
+  request(msg: Record<string, unknown>, opts: { retry?: boolean; write?: boolean; wait?: number } = {}): Promise<Outcome> {
     return new Promise((resolve) => {
       if (!this.facts.ready || !this.ws) return resolve({ t: "offline" });
       // `cid` names a write for the daemon: a retry of it (after a lost reply, over any connection) is answered, never done twice.
       const cid = opts.write === false || msg.cid !== undefined ? {} : { cid: newCid(this.env) };
-      const p: Pending = { msg: { ...msg, ...cid, ...(opts.write === false ? {} : { epoch: this.epoch }) }, resolve, retry: !!opts.retry, firstAt: this.env.now(), attempts: 0, lost: false, timer: null };
+      const p: Pending = { msg: { ...msg, ...cid, ...(opts.write === false ? {} : { epoch: this.epoch }) }, resolve, retry: !!opts.retry, firstAt: this.env.now(), attempts: 0, lost: false, timer: null, wait: opts.wait };
       this.transmit(p);
     });
   }
@@ -710,7 +714,7 @@ export class Link {
         p.resolve({ t: "unknown" });
         if (!this.hideSubs) this.probe();
       }
-    }, REPLY_MS);
+    }, p.wait ?? REPLY_MS);
     this.post({ ...p.msg, req });
   }
 
@@ -882,8 +886,22 @@ export class Link {
     return this.request({ type: "sc_rebind", sc }, { write: false });
   }
 
-  scText(sc: string, text: string, st: number) {
-    return this.request({ type: "sc_text", sc, text, st }, { write: false });
+  scText(sc: string, text: string, st: number, opts?: { nl?: "shift_enter"; enter?: true }) {
+    return this.request({ type: "sc_text", sc, text, st, ...opts }, { write: false });
+  }
+
+  // Speech to text (`voice`, API 62): is there a model, then the recording in pieces, each answered; the last one's answer is the text.
+
+  voiceInfo() {
+    return this.request({ type: "voice", op: "info" }, { write: false });
+  }
+
+  voiceChunk(vid: string, seq: number, pcm: string, last: boolean) {
+    return this.request({ type: "voice", op: "chunk", vid, seq, pcm, last }, { write: false, ...(last ? { wait: VOICE_REPLY_MS } : {}) });
+  }
+
+  voiceCancel(vid: string) {
+    return this.request({ type: "voice", op: "cancel", vid }, { write: false });
   }
 
   scInput(sc: string, ops: ScOp[], st: number) {
@@ -1469,7 +1487,7 @@ export class Link {
       const { code, reason, message, result, answered_by, at, busy } = m;
       p.resolve({ t: "error", code, reason, message, result, answered_by, at, busy });
     } else {
-      p.resolve({ t: "ack", entered: m.entered, result: m.result, qid: m.qid, state: m.state, ahead: m.ahead, vapid: m.vapid, prefs: m.prefs, lock: m.lock, resume: m.resume, tk: m.tk, title: m.title, host: m.host, panes: m.panes, sc: m.sc, kind: m.kind, w: m.w, h: m.h, encoder: m.encoder, t0: m.t0, targets: m.targets, paths: m.paths, relay: m.relay, via: m.via, ready: m.ready, projects: m.projects, agents: m.agents, why: m.why, id: m.id, dup: m.dup, sdp: m.sdp, nonce: m.nonce, ice_servers: m.ice_servers, turn: m.turn, pr: m.pr, expiry: m.expiry, command: m.command, repo: m.repo, number: m.number, head: m.head, method: m.method, os: m.os, tasks: m.tasks });
+      p.resolve({ t: "ack", entered: m.entered, result: m.result, qid: m.qid, state: m.state, ahead: m.ahead, vapid: m.vapid, prefs: m.prefs, lock: m.lock, resume: m.resume, tk: m.tk, title: m.title, host: m.host, panes: m.panes, sc: m.sc, kind: m.kind, w: m.w, h: m.h, encoder: m.encoder, t0: m.t0, targets: m.targets, paths: m.paths, relay: m.relay, via: m.via, ready: m.ready, projects: m.projects, agents: m.agents, why: m.why, id: m.id, dup: m.dup, sdp: m.sdp, nonce: m.nonce, ice_servers: m.ice_servers, turn: m.turn, pr: m.pr, expiry: m.expiry, command: m.command, repo: m.repo, number: m.number, head: m.head, method: m.method, os: m.os, tasks: m.tasks, text: m.text, seconds: m.seconds, model: m.model });
     }
     this.h.changed();
     return true;

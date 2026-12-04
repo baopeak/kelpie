@@ -6,18 +6,27 @@
 // Nothing waits to be shown: a decoded frame is drawn as it comes out of the decoder (no smoothing buffer), on a low-latency canvas where the
 // browser offers one, and a frame the decoder is too far behind for is skipped. The cursor is a layer of its own over the picture: moving it
 // never draws the picture again, so it follows the finger at the screen's own rate, at once where the finger puts it (local echo).
-import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { FAB_IDLE_MS, FabFinger, fabFaded, fabFromPoint, fabPlace, keepFabPos, keptFabPos, orientationOf, type FabPos, type Orientation } from "./screen-fab";
 import { Icon } from "./icons";
 import { avcChunk, Backlog, canDecode, clampView, decoderWedged, fedSince, detailsText, echoAt, echoPoint, fitView, FrameTimes, followHostCursor, Gestures, keepInView, keyLabel, keyOp, keysFor, LONG_PRESS_MS, modLabel, modsFor, Overlay, parseMedia, pickerHint, qualityText, remoteText, sameSetup, setupFor, shortcutHint, toClient, visibleRect, type CursorEcho, type DecoderSetup, type Feel, type Frame, type GestureOut, type Mod, type ScOp, type TargetRow, type View } from "./screen";
 import { holdPageStill } from "./screen-page-guard";
 import { screenGesturesSeen, screenMouseBar } from "./prefs";
-import { canSharpen, connected, livePathNow, onScreenMedia, remoteScreen, remoteScreens, route } from "./phone-state";
+import { canSharpen, connected, daemonApi, livePathNow, onScreenMedia, remoteScreen, remoteScreens, route } from "./phone-state";
+import { EnterGuard } from "../../src/lib/composer-core";
+import { growCap, insertChip, SCREEN_DRAFT_KEY, SCREEN_TEXT_OPTS_API, screenNewLine, screenSubmit, screenTextRequest, typingPieces } from "./compose";
+import { screenHistory } from "./history";
+import { QuickChips } from "./quick-chips";
+import { MicButton } from "./mic-button";
+import { store } from "./storage";
 import { pathText } from "./conn-path";
 import { needsProof, pathRows, type ViaId } from "./screen-paths";
 import { HOSTED } from "./hosted";
 import { msg, t } from "./i18n";
 
+
+/** Characters a phone keyboard keeps on another page, for prompts and shells: the key bar puts them in the text box. */
+const CHAR_KEYS = ["/", "@", "~", "|", "`"] as const;
 
 /** What a finger does in each mode, as the help sheet lists it: the gesture, then what the computer gets. */
 const GESTURE_ROWS: Record<"trackpad" | "direct", [string, string][]> = {
@@ -182,11 +191,12 @@ function Live() {
   let canvas!: HTMLCanvasElement;
   let cursorEl!: HTMLDivElement;
   let loupeEl: HTMLCanvasElement | undefined;
-  let textField!: HTMLInputElement;
+  let textField!: HTMLTextAreaElement;
   const gestures = new Gestures();
   const [mode, setMode] = createSignal<"trackpad" | "direct">("trackpad");
   const [mods, setMods] = createSignal<Mod[]>([]);
-  const [text, setText] = createSignal("");
+  // The text to type: kept as a draft in this browser (not while hidden), so a closed keyboard or a trip to another app loses nothing.
+  const [text, setText] = createSignal(store.get(SCREEN_DRAFT_KEY) ?? "");
   const [debug, setDebug] = createSignal(false);
   const [view, setView] = createSignal<View>({ zoom: 1, cx: 0, cy: 0 });
   const [queue, setQueue] = createSignal(0);
@@ -643,16 +653,99 @@ function Live() {
     setCopied(done);
     setTimeout(() => setCopied(null), 2000);
   };
-  const sendText = async () => {
-    const value = text();
+  // The text box: Enter types it on the computer (never while an input method is composing), Shift+Enter or the new-line button is a new line.
+  const guard = new EnterGuard();
+  const [typing, setTyping] = createSignal(false);
+  const [note, setNote] = createSignal<string | null>(null);
+  const saveDraft = () => {
+    if (text() && !hideText()) store.set(SCREEN_DRAFT_KEY, text());
+    else store.del(SCREEN_DRAFT_KEY);
+  };
+  const edit = (value: string, caret?: number) => {
+    setText(value);
+    setNote(null);
+    saveDraft();
+    if (caret !== undefined) textField.setSelectionRange(caret, caret);
+  };
+  // The box grows with its lines, up to 40% of what the page shows above the keyboard.
+  createEffect(() => {
+    text();
+    if (!textField) return;
+    textField.style.height = "auto";
+    textField.style.height = `${Math.min(textField.scrollHeight, growCap(window.visualViewport?.height ?? window.innerHeight))}px`;
+  });
+  /** `chunk` at the caret (in place of a selection); a chip gets a space before it when it would stick to a word. */
+  const insert = (chunk: string, chip = false) => {
+    const start = textField.selectionStart ?? text().length;
+    const end = textField.selectionEnd ?? start;
+    const r = chip ? insertChip(text(), start, end, chunk) : { value: text().slice(0, start) + chunk + text().slice(end), caret: start + chunk.length };
+    edit(r.value, r.caret);
+    screenHistory.edited();
+    keepTyping();
+  };
+  /** An older text from the history (↑, or the history button), or a newer one (↓). */
+  const recall = (dir: 1 | -1) => {
+    const next = screenHistory.step(dir, text());
+    if (next === null) return false;
+    edit(next, next.length);
+    return true;
+  };
+  const sendText = async (value = text(), fromBox = true) => {
     // With a modifier held, one letter or digit is a shortcut (Ctrl+S), not text.
-    if (mods().length && /^[A-Za-z0-9]$/.test(value)) {
+    if (fromBox && mods().length && /^[A-Za-z0-9]$/.test(value)) {
       key(value.toUpperCase());
-      setText("");
+      edit("");
       return;
     }
-    // Only what was sent leaves the field: words typed while it went stay there.
-    if (await remoteScreens.type(value)) setText((now) => (now.startsWith(value) ? now.slice(value.length) : now));
+    if (!value || typing()) return;
+    const req = screenTextRequest(value, { newline: screenNewLine.get(), submit: screenSubmit.get() }, daemonApi());
+    const pieces = typingPieces(req.text);
+    setTyping(true);
+    setNote(null);
+    let typed = 0;
+    try {
+      for (const [i, piece] of pieces.entries()) {
+        const last = i === pieces.length - 1;
+        if (!(await remoteScreens.type(piece, { ...(req.nl ? { nl: req.nl } : {}), ...(req.enter && last ? { enter: true as const } : {}) }))) break;
+        typed += piece.length;
+      }
+    } finally {
+      setTyping(false);
+    }
+    const all = typed === req.text.length;
+    // A computer that cannot press Enter after a text itself: the phone presses it, once the text is typed.
+    if (all && req.enterAfter) send([keyOp("Enter", [])]);
+    if (all && !hideText()) screenHistory.sent(value);
+    if (!fromBox) return;
+    // Only what was typed leaves the box: words typed meanwhile stay, and what a failure left untyped stays to try again.
+    // (A textarea's lines end in a line feed alone, so what was typed is a prefix of the box as it was.)
+    const done = all ? value : value.slice(0, typed);
+    if (done) edit(text().startsWith(done) ? text().slice(done.length) : text());
+    if (!all && typed) setNote(t("Part of the text was typed on the computer; the rest is still in the box."));
+  };
+  const onTextKey = (e: KeyboardEvent) => {
+    if (guard.sends(e) && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault();
+      void sendText();
+      return;
+    }
+    // Enter that only confirms a composition (Telex, VNI, dictation) is the input method's.
+    if (e.key === "Enter" && (e.isComposing || e.keyCode === 229)) return;
+    if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !e.isComposing) {
+      const atEdge = e.key === "ArrowUp" ? textField.selectionStart === 0 : textField.selectionEnd === text().length;
+      if ((atEdge || !text()) && recall(e.key === "ArrowUp" ? 1 : -1)) e.preventDefault();
+    }
+  };
+  /** The phone's clipboard into the box: read on the tap itself (Safari asks with its own Paste bubble). */
+  const pasteFromPhone = () => {
+    if (!navigator.clipboard?.readText) {
+      setNote(t("This browser does not let Kelpie read the clipboard: hold the box and paste."));
+      return;
+    }
+    navigator.clipboard.readText().then(
+      (clip) => (clip ? insert(clip) : setNote(t("The phone's clipboard has no text."))),
+      () => setNote(t("This browser does not let Kelpie read the clipboard: hold the box and paste.")),
+    );
   };
   /** The field keeps the focus (and the keyboard stays up) after a button next to it: asked again within the tap itself. */
   const keepTyping = () => textField.focus({ preventScroll: true });
@@ -828,19 +921,41 @@ function Live() {
         </button>
       </div>
       <div class="composer screen-keys" classList={{ open: keys() }}>
-        <div class="keybar">
+        <div class="keybar" role="toolbar" aria-label={t("Keys")}>
           <For each={modsFor(s().os)}>{(m) => <button class="btn" classList={{ primary: mods().includes(m) }} aria-pressed={mods().includes(m)} disabled={!live()} onClick={() => toggleMod(m)} data-mod={m}>{modLabel(m, s().os)}</button>}</For>
           <For each={keysFor(s().os)}>{(k) => <button class="btn" disabled={!live()} aria-label={k} onClick={() => key(k)} data-key={k}>{keyLabel(k)}</button>}</For>
+          {/* Characters a phone keyboard hides behind its symbols page: they go into the box at the caret, with what is typed around them. */}
+          <For each={CHAR_KEYS}>{(c) => <button type="button" class="btn" disabled={!live()} onPointerDown={(e) => e.preventDefault()} onClick={() => insert(c)} data-char={c}>{c}</button>}</For>
+        </div>
+        <QuickChips onInsert={(c) => insert(c, true)} onSend={(c) => void sendText(c, false)} disabled={!live()} sendDisabled={typing()} />
+        <div class="compose-tools" role="toolbar" aria-label={t("Text tools")}>
+          <button type="button" class="btn" aria-label={t("Earlier text")} title={t("Earlier text")} onPointerDown={(e) => e.preventDefault()} onClick={() => { recall(1); keepTyping(); }} data-screen-history><Icon name="history" size={18} /></button>
+          <button type="button" class="btn" aria-label={t("Paste from phone")} title={t("Paste from phone")} onPointerDown={(e) => e.preventDefault()} onClick={pasteFromPhone} data-screen-paste><Icon name="paste" size={18} /></button>
+          <button type="button" class="btn" aria-label={t("New line")} title={t("New line")} onPointerDown={(e) => e.preventDefault()} onClick={() => insert("\n")} data-screen-newline><Icon name="newline" size={18} /></button>
+          <MicButton onText={(said) => insert(said, true)} setNote={setNote} disabled={!live()} />
+          {/* How a new line is typed on the computer, and whether Enter follows the text: kept on this phone. */}
+          <Show when={daemonApi() >= SCREEN_TEXT_OPTS_API}>
+            <button type="button" class="btn" onPointerDown={(e) => e.preventDefault()} onClick={() => screenNewLine.set(screenNewLine.get() === "shift_enter" ? "enter" : "shift_enter")} data-screen-nl={screenNewLine.get()}
+              title={screenNewLine.get() === "shift_enter" ? t("A new line is typed as Shift+Enter, so a chat box does not send early") : t("A new line is typed as Enter")}>
+              {screenNewLine.get() === "shift_enter" ? t("New line ⇧⏎") : t("New line ⏎")}
+            </button>
+          </Show>
+          <button type="button" class="btn" classList={{ primary: screenSubmit.get() }} aria-pressed={screenSubmit.get()} onPointerDown={(e) => e.preventDefault()} onClick={() => screenSubmit.set(!screenSubmit.get())} title={t("Press Enter after the text, which sends it")} data-screen-submit>{t("Then ⏎")}</button>
+          <button type="button" class="btn" classList={{ primary: hideText() }} aria-pressed={hideText()} onPointerDown={(e) => e.preventDefault()} onClick={() => { setHideText(!hideText()); saveDraft(); keepTyping(); }} data-screen-text-hide>{t("Hide")}</button>
         </div>
         <form class="takeover-text" onSubmit={(e) => { e.preventDefault(); keepTyping(); void sendText(); }}>
-          {/* Shown as typed, so the person sees what goes to the computer (a password field would also force an English keyboard on the
-              iPhone, with no Vietnamese); Hide masks it for a password. Enter while a word is still being composed does not send. */}
-          <input class="field" ref={textField} type={hideText() ? "password" : "text"} autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck={false} enterkeyhint="send" placeholder={t("Text to type on the computer")} value={text()} onInput={(e) => setText(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === "Enter" && (e.isComposing || e.keyCode === 229)) e.preventDefault(); }} disabled={!live()} data-screen-text />
-          <button type="button" class="btn" classList={{ primary: hideText() }} aria-pressed={hideText()} onPointerDown={(e) => e.preventDefault()} onClick={() => { setHideText(!hideText()); keepTyping(); }} data-screen-text-hide>{t("Hide")}</button>
+          {/* Shown as typed, so the person sees what goes to the computer; Hide masks it for a password (and keeps it out of the history and the
+              draft). The phone's own text field, so its input methods, autocorrect and dictation work. Enter while a word is still being composed
+              does not send; Shift+Enter is a new line. */}
+          <textarea class="field" classList={{ masked: hideText() }} ref={textField} rows="1" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck={false} enterkeyhint="send"
+            placeholder={t("Text to type on the computer")} value={text()}
+            onInput={(e) => { edit(e.currentTarget.value); screenHistory.edited(); }} onKeyDown={onTextKey}
+            onCompositionStart={() => guard.compositionStart()} onCompositionEnd={() => guard.compositionEnd()} disabled={!live()} data-screen-text />
           {/* Pressed without taking the focus from the field: the keyboard stays up for the next words. */}
-          <button class="btn primary" onPointerDown={(e) => e.preventDefault()} disabled={!live() || !text() || s().text === "sending"} data-screen-type>{t("Type it")}</button>
+          <button class="btn primary" onPointerDown={(e) => e.preventDefault()} disabled={!live() || !text() || typing()} data-screen-type>{t("Type it")}</button>
           <button type="button" class="btn screen-keys-close" aria-label={t("Close keyboard")} onClick={closeKeys} data-screen-keys-close><Icon name="close" size={20} /></button>
         </form>
+        <Show when={note()}><p class="muted" role="status" data-screen-note>{note()}</p></Show>
         <Show when={s().text}>
           {(r) => <p class="muted" role="status" data-text-result={r()}>{r() === "sending" ? t("Sending…") : r() === "sent" ? t("Typed on the computer.") : t("Not sent: check the screen, then type it again.")}</p>}
         </Show>

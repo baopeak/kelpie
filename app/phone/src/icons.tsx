@@ -58,6 +58,21 @@ const PATHS: Record<string, () => JSX.Element> = {
     </>
   ),
   menu: () => <path d="M4 7h16M4 12h16M4 17h16" />,
+  mic: () => (
+    <>
+      <rect x="9" y="3" width="6" height="11" rx="3" />
+      <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
+    </>
+  ),
+  history: () => <path d="M3 12a9 9 0 1 0 3-6.7M3 4v4h4M12 8v4l3 2" />,
+  paste: () => (
+    <>
+      <rect x="6" y="4" width="12" height="17" rx="2" />
+      <path d="M9 4V3h6v1M9 10h6M9 14h6" />
+    </>
+  ),
+  edit: () => <path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4" />,
+  newline: () => <path d="M19 5v6a3 3 0 0 1-3 3H6M10 10l-4 4 4 4" />,
   keyboard: () => (
     <>
       <rect x="2.5" y="6" width="19" height="12" rx="2" />
@@ -66,7 +81,7 @@ const PATHS: Record<string, () => JSX.Element> = {
   ),
 };
 
-export type IconName = "back" | "forward" | "plus" | "close" | "gear" | "lock" | "monitor" | "globe" | "needs" | "working" | "done" | "idle" | "stopped" | "alert" | "offline" | "info" | "refresh" | "bolt" | "menu" | "keyboard";
+export type IconName = "back" | "forward" | "plus" | "close" | "gear" | "lock" | "monitor" | "globe" | "needs" | "working" | "done" | "idle" | "stopped" | "alert" | "offline" | "info" | "refresh" | "bolt" | "menu" | "keyboard" | "mic" | "history" | "paste" | "edit" | "newline";
 
 export function Icon(props: { name: IconName; size?: number; class?: string }): JSX.Element {
   return (
