@@ -1050,6 +1050,12 @@ export type Reply =
   | { t: "unknown" };
 
 type Translate = (text: string, vars?: Record<string, string | number>) => string;
+
+/** How a text is typed on the computer (`sc_text`): a new line as Shift+Enter, Enter after it. */
+export interface TextOpts {
+  nl?: "shift_enter";
+  enter?: true;
+}
 const fillIn: Translate = (s, vars) => (vars ? s.replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m)) : s);
 
 export interface ScreenPort {
@@ -1057,7 +1063,8 @@ export interface ScreenPort {
   /** `via`: the way chosen (null: the computer does not offer a choice). `recheck`: the passkey assertion a start through the relay needs. */
   start(target: string, via: ViaId | null, recheck?: Record<string, unknown>): Promise<Reply>;
   stop(sc: string): Promise<Reply>;
-  text(sc: string, text: string, st: number): Promise<Reply>;
+  /** `opts`: how its new lines are typed and whether Enter follows (`sc_text {nl, enter}`, API 62); left out, as before. */
+  text(sc: string, text: string, st: number, opts?: TextOpts): Promise<Reply>;
   rebind(sc: string): Promise<Reply>;
   resume(sc: string): void;
   input(sc: string, ops: ScOp[], st: number): void;
@@ -1678,11 +1685,11 @@ export class ScreenSession {
   }
 
   /** Text into the focused field: said as sent or not sent, never sent twice. */
-  async type(text: string): Promise<boolean> {
+  async type(text: string, opts?: TextOpts): Promise<boolean> {
     if (!this.live() || !this.state?.sc || !text) return false;
     this.flush();
     this.patch({ text: "sending" });
-    const r = await this.port.text(this.state.sc, text, this.port.serverNow());
+    const r = await this.port.text(this.state.sc, text, this.port.serverNow(), opts);
     const ok = r.t === "ack" && r.result === "sent";
     // A Mac that has not allowed Kelpie to control it: the line over the picture says so, as for a tap it refused.
     this.patch(r.t === "error" && r.code === "no_accessibility" ? { text: "not_sent", remote: "blocked" } : { text: ok ? "sent" : "not_sent" });

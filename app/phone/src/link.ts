@@ -882,8 +882,8 @@ export class Link {
     return this.request({ type: "sc_rebind", sc }, { write: false });
   }
 
-  scText(sc: string, text: string, st: number) {
-    return this.request({ type: "sc_text", sc, text, st }, { write: false });
+  scText(sc: string, text: string, st: number, opts?: { nl?: "shift_enter"; enter?: true }) {
+    return this.request({ type: "sc_text", sc, text, st, ...opts }, { write: false });
   }
 
   scInput(sc: string, ops: ScOp[], st: number) {

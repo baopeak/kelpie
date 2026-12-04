@@ -55,14 +55,17 @@ export const store = {
 };
 
 
-/** Drafts and any earlier build's saved reply history: what was typed on this phone is not kept once the device is forgotten. */
+/** Drafts and the saved histories (the screen's, and any earlier build's reply history): what was typed on this phone is not kept once the
+ *  device is forgotten. */
+const typedKey = (key: string) => key.startsWith("kelpie-draft:") || key === "kelpie-history" || key.startsWith("kelpie-history:");
+
 export function wipeTypedText() {
   try {
-    for (const key of Object.keys(localStorage)) if (key.startsWith("kelpie-draft:") || key === "kelpie-history") localStorage.removeItem(key);
+    for (const key of Object.keys(localStorage)) if (typedKey(key)) localStorage.removeItem(key);
   } catch {
     /* no storage */
   }
-  for (const key of [...memory.keys()]) if (key.startsWith("kelpie-draft:") || key === "kelpie-history") memory.delete(key);
+  for (const key of [...memory.keys()]) if (typedKey(key)) memory.delete(key);
 }
 
 /** Whether this browser holds a device token from before end-to-end encryption (which is removed: nothing accepts it). */
