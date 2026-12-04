@@ -418,12 +418,12 @@ def run_phone(d, phone, hwnd):
     # ---------- 2. trackpad ----------
     check("the screen starts in trackpad mode", "Trackpad" in page.locator("[data-screen-mode]").inner_text())
     # Put the computer's cursor in the pad first: a tap at the pad in direct mode, then back to trackpad.
-    page.click("[data-screen-mode]")
+    ps.screen_menu(page, "[data-screen-mode]")
     n = len(events())
     phone.tap(*pic.at(*centre))
     got = wait_event(n, "click")
     check("direct touch: a tap clicks under the finger", bool(got) and near(xy(got[0]), centre, tol + 4), (got, centre))
-    page.click("[data-screen-mode]")
+    ps.screen_menu(page, "[data-screen-mode]")
     time.sleep(0.6)
     b = pic.box()
     start = (b["x"] + 60, b["y"] + b["height"] * 0.6)
@@ -486,9 +486,9 @@ def run_phone(d, phone, hwnd):
     check("…and the drag's chip goes when the finger lifts", not phone.has("[data-screen-dragging]"))
     # The wheel turns where the cursor is, which the drag may have taken out of the window (a wheel there is refused by design): back in the
     # window first, with a tap in direct mode.
-    page.click("[data-screen-mode]")
+    ps.screen_menu(page, "[data-screen-mode]")
     phone.tap(*pic.at(*centre))
-    page.click("[data-screen-mode]")
+    ps.screen_menu(page, "[data-screen-mode]")
     time.sleep(0.6)
     n = len(events())
     phone.two(b["x"] + 190, b["y"] + 150, dy=-120)
@@ -497,14 +497,14 @@ def run_phone(d, phone, hwnd):
 
     # ---------- 3. the help sheet ----------
     if phone.has("[data-screen-help]"):
-        page.click("[data-screen-help]")
+        ps.screen_menu(page, "[data-screen-help]")
     sheet = phone.js("() => document.querySelector('[data-screen-help-sheet]')?.textContent ?? ''")
-    check("the ? button shows the gestures of the mode in use", "Tap twice" in sheet and "two fingers" in sheet, sheet[:120])
+    check("the menu's help shows the gestures of the mode in use", "Tap twice" in sheet and "two fingers" in sheet, sheet[:120])
     if phone.has("[data-screen-help-close]"):
         page.click("[data-screen-help-close]")
 
     # ---------- 4. direct touch ----------
-    page.click("[data-screen-mode]")
+    ps.screen_menu(page, "[data-screen-mode]")
     check("the mode switches to direct touch", "Direct" in page.locator("[data-screen-mode]").inner_text())
     target = (pad[0] + 200, pad[1] + 150)
     time.sleep(0.6)
@@ -538,11 +538,11 @@ def run_phone(d, phone, hwnd):
     check("direct touch: a quick slide scrolls", bool(got), events()[n:])
 
     # ---------- 5. pinch zoom ----------
-    page.click("[data-screen-mode]")  # trackpad: the zoom goes around the cursor
+    ps.screen_menu(page, "[data-screen-mode]")  # trackpad: the zoom goes around the cursor
     time.sleep(0.3)
     b = pic.box()
     phone.two(b["x"] + b["width"] / 2, b["y"] + b["height"] / 2, spread=90)
-    zoomed = phone.has("[data-screen-fit]") or page.locator(".takeover-head button:has-text('Fit')").count() > 0
+    zoomed = phone.has("[data-screen-fit]")
     check("a pinch zooms the phone's view in (Fit shows)", zoomed)
     shown = shown_cursor(phone)
     b = pic.box()
@@ -553,15 +553,17 @@ def run_phone(d, phone, hwnd):
     check("…also after a trackpad slide toward the edge (the view follows it)", shown is not None and b["x"] <= shown[0] <= b["x"] + b["width"], (shown, b))
     zoomed_fingers(phone, pic, pad, centre)
     if zoomed:
-        page.locator(".takeover-head button:has-text('Fit')").click()
-    check("Fit goes back to the whole picture", not page.locator(".takeover-head button:has-text('Fit')").count())
+        ps.screen_menu(page, "[data-screen-fit]")
+    check("Fit goes back to the whole picture", not phone.has("[data-screen-fit]"))
 
     # ---------- 6. text ----------
-    page.click("[data-screen-mode]")  # direct: tap the field
+    ps.screen_menu(page, "[data-screen-mode]")  # direct: tap the field
     time.sleep(0.6)
     n = len(events())
     phone.tap(*pic.at(field[0] + 40, field[1] + field[3] // 2))
     check("a tap focuses the window's text field", bool(wait_event(n, "focus")), events()[n:])
+    # The keyboard (the key bar and the text field) shows once asked for, from the round button's menu.
+    ps.screen_keys(page)
     box = page.locator("[data-screen-text], .takeover-text input").first
     box.fill(TYPED)
     check("the text field shows what is typed (not dots)", box.get_attribute("type") == "text", box.get_attribute("type"))
@@ -595,7 +597,7 @@ def run_phone(d, phone, hwnd):
     check("Ctrl then a letter is a shortcut (Ctrl+A), not text", bool(got), since(n, "key"))
 
     # ---------- 7. Stop, again, leaving the app ----------
-    page.click("[data-screen-stop]")
+    ps.screen_menu(page, "[data-screen-stop]")
     check("Stop ends the screen", bool(page.wait_for_selector("[data-screen-ended]", timeout=5000)))
     page.click("[data-screen-ended] .btn")
     stops = json.dumps(d.call("mobile.audit", {"limit": 50})["entries"]).count("screen_stop")
@@ -681,7 +683,7 @@ def phone_slept(phone):
         check("…and the app answers: the inbox is back", bool(until(lambda: phone.has("[data-see-screen]"), 10)))
         if not gone:
             # A page that kept its screen (an older build): ended by hand, so that the rest still runs.
-            page.click("[data-screen-stop]")
+            ps.screen_menu(page, "[data-screen-stop]")
             page.click("[data-screen-ended] .btn")
             page.wait_for_selector("[data-see-screen]", timeout=10000)
         start_screen(phone)
@@ -694,7 +696,7 @@ def phone_slept(phone):
     check("hidden, frozen and shown again: the screen has ended and the app answers", bool(until(lambda: page.locator(".screen-live").count() == 0 and phone.has("[data-see-screen]"), 10)))
     start_screen(phone)
     check("…and the next screen asks for Face ID again, and is live", phone.asked_face_id and page.locator(".screen-live[data-phase=live]").count() == 1)
-    page.click("[data-screen-stop]")
+    ps.screen_menu(page, "[data-screen-stop]")
     check("…and Stop still ends it", bool(page.wait_for_selector("[data-screen-ended]", timeout=5000)))
 
 
@@ -762,7 +764,7 @@ def zoomed_fingers(phone, pic, pad, centre):
     check("…and send nothing: no scroll, no click, the cursor where it was", not events()[n:] and near(ss.cursor(), cur, 2), (events()[n:], cur, ss.cursor()))
 
     # Direct touch, zoomed: a one-finger slide moves the cursor under the finger.
-    page.click("[data-screen-mode]")
+    ps.screen_menu(page, "[data-screen-mode]")
     time.sleep(0.4)
     n = len(events())
     end = (mid[0] + 40, mid[1] + 20)
@@ -797,7 +799,7 @@ def zoomed_fingers(phone, pic, pad, centre):
     check("zoomed direct touch: a finger held at an edge pans the view that way", moved > 5, (left, v5, v6))
     check("…the cursor still under the finger", near(shown, at_edge, 4) and near(ss.cursor(), pic.under(*at_edge, v6), tol + 4), (shown, ss.cursor(), pic.under(*at_edge, v6)))
     check("…and the page itself never zoomed or scrolled", still(page_still(phone)), page_still(phone))
-    page.click("[data-screen-mode]")  # back to trackpad, as the rest expects
+    ps.screen_menu(page, "[data-screen-mode]")  # back to trackpad, as the rest expects
     time.sleep(0.3)
 
 

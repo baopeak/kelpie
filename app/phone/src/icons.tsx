@@ -57,9 +57,16 @@ const PATHS: Record<string, () => JSX.Element> = {
       <path d="M12 11v5M12 8h.01" />
     </>
   ),
+  menu: () => <path d="M4 7h16M4 12h16M4 17h16" />,
+  keyboard: () => (
+    <>
+      <rect x="2.5" y="6" width="19" height="12" rx="2" />
+      <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8" />
+    </>
+  ),
 };
 
-export type IconName = "back" | "forward" | "plus" | "close" | "gear" | "lock" | "monitor" | "globe" | "needs" | "working" | "done" | "idle" | "stopped" | "alert" | "offline" | "info" | "refresh" | "bolt";
+export type IconName = "back" | "forward" | "plus" | "close" | "gear" | "lock" | "monitor" | "globe" | "needs" | "working" | "done" | "idle" | "stopped" | "alert" | "offline" | "info" | "refresh" | "bolt" | "menu" | "keyboard";
 
 export function Icon(props: { name: IconName; size?: number; class?: string }): JSX.Element {
   return (

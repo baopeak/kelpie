@@ -1,10 +1,14 @@
 // The computer's screen on the phone: what to see (its screens, Kelpie and IDEs first, then windows), then the picture, which a finger drives
-// as a trackpad or directly, a key bar with Ctrl, Shift and Alt (⌘ ⌥ ⌃ ⇧ on a Mac), a field for text (sent as one message, said as sent or not sent), the
-// quality line, and Stop. Video is decoded with WebCodecs and drawn with the crisp tiles and the cursor over it; the logic is screen.ts.
+// as a trackpad or directly. The picture takes the whole phone screen: everything else sits behind one small round button that floats over it
+// (screen-fab.ts) and opens a menu with the mode, the keyboard, the mouse buttons, Fit, Sharpen, the help, the connection's lines and Stop.
+// The keyboard (a key bar with Ctrl, Shift and Alt, ⌘ ⌥ ⌃ ⇧ on a Mac, and a field for text sent as one message, said as sent or not sent)
+// comes up from the menu or a three-finger tap; the mouse buttons float over the bottom of the picture. Video is decoded with WebCodecs and drawn with the crisp tiles and the cursor over it; the logic is screen.ts.
 // Nothing waits to be shown: a decoded frame is drawn as it comes out of the decoder (no smoothing buffer), on a low-latency canvas where the
 // browser offers one, and a frame the decoder is too far behind for is skipped. The cursor is a layer of its own over the picture: moving it
 // never draws the picture again, so it follows the finger at the screen's own rate, at once where the finger puts it (local echo).
 import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { FAB_IDLE_MS, FabFinger, fabFaded, fabFromPoint, fabPlace, keepFabPos, keptFabPos, orientationOf, type FabPos, type Orientation } from "./screen-fab";
+import { Icon } from "./icons";
 import { avcChunk, Backlog, canDecode, clampView, decoderWedged, fedSince, detailsText, echoAt, echoPoint, fitView, FrameTimes, followHostCursor, Gestures, keepInView, keyLabel, keyOp, keysFor, LONG_PRESS_MS, modLabel, modsFor, Overlay, parseMedia, pickerHint, qualityText, remoteText, sameSetup, setupFor, shortcutHint, toClient, visibleRect, type CursorEcho, type DecoderSetup, type Feel, type Frame, type GestureOut, type Mod, type ScOp, type TargetRow, type View } from "./screen";
 import { holdPageStill } from "./screen-page-guard";
 import { screenGesturesSeen, screenMouseBar } from "./prefs";
@@ -27,6 +31,7 @@ const GESTURE_ROWS: Record<"trackpad" | "direct", [string, string][]> = {
     [msg("Tap with the cursor out of sight"), msg("Brings the cursor back into view and clicks nothing; tap again to click")],
     [msg("Slide two fingers"), msg("Scrolls; zoomed in, moves this phone's view instead (Fit, then slide, to scroll)")],
     [msg("Pinch"), msg("Zooms this phone's view around the cursor; Fit shows all of it again")],
+    [msg("Tap with three fingers"), msg("Opens the keyboard on this phone; nothing goes to the computer")],
   ],
   direct: [
     [msg("Tap"), msg("Clicks under the finger")],
@@ -36,6 +41,7 @@ const GESTURE_ROWS: Record<"trackpad" | "direct", [string, string][]> = {
     [msg("Slide one finger"), msg("Scrolls; zoomed in, moves the cursor under the finger, and holding it near an edge moves the view")],
     [msg("Slide two fingers"), msg("Scrolls; zoomed in, moves this phone's view instead (Fit, then slide, to scroll)")],
     [msg("Pinch"), msg("Zooms this phone's view; Fit shows all of it again")],
+    [msg("Tap with three fingers"), msg("Opens the keyboard on this phone; nothing goes to the computer")],
   ],
 };
 
@@ -171,6 +177,7 @@ function CursorShape(props: { shape: number }) {
 
 function Live() {
   const s = () => remoteScreen()!;
+  let stage!: HTMLDivElement;
   let box!: HTMLDivElement;
   let canvas!: HTMLCanvasElement;
   let cursorEl!: HTMLDivElement;
@@ -190,7 +197,7 @@ function Live() {
   const [dragging, setDragging] = createSignal(false);
   const [loupe, setLoupe] = createSignal<{ x: number; y: number } | null>(null);
   const [help, setHelp] = createSignal(!screenGesturesSeen.get());
-  // The on-screen mouse (under the picture, never over it), and whether its Hold keeps the left button down.
+  // The on-screen mouse (floating over the bottom of the picture), and whether its Hold keeps the left button down.
   const [mouseBar, setMouseBar] = createSignal(screenMouseBar.get());
   const [holding, setHolding] = createSignal(false);
   // The text field shows what is typed; hidden (a password) on request.
@@ -198,6 +205,17 @@ function Live() {
   // The on-screen keyboard is up: the screen fits in what is left above it (the visual viewport), not under it.
   const [keyboard, setKeyboard] = createSignal<{ top: number; height: number } | null>(null);
   const live = () => s().phase === "live" && connected();
+  // The round button's menu, and the keyboard (the key bar and the text field), each shown only when asked for.
+  const [menu, setMenu] = createSignal(false);
+  const [keys, setKeys] = createSignal(false);
+  // The room the picture has (the round button stays in it), the button's place in each orientation, and when it was last touched.
+  const [area, setArea] = createSignal({ w: 0, h: 0 });
+  const [fabPos, setFabPos] = createSignal<Record<Orientation, FabPos>>({ portrait: keptFabPos("portrait"), landscape: keptFabPos("landscape") });
+  const [fabTouched, setFabTouched] = createSignal(performance.now());
+  const [clock, setClock] = createSignal(performance.now());
+  const orientation = () => orientationOf(area());
+  const fabAt = () => fabPlace(fabPos()[orientation()], area());
+  const faded = () => fabFaded(fabTouched(), clock(), menu());
 
   let decoder: VideoDecoder | null = null;
   let setup: DecoderSetup | null = null;
@@ -417,6 +435,10 @@ function Live() {
     });
     sized.observe(box);
     onCleanup(() => sized.disconnect());
+    const room = new ResizeObserver(() => setArea({ w: stage.clientWidth, h: stage.clientHeight }));
+    room.observe(stage);
+    onCleanup(() => room.disconnect());
+    wake();
     // A wedged decoder is looked for on a timer: one that never answers leaves frames unacknowledged, and the computer stops sending.
     const wedgeCheck = setInterval(unwedge, 500);
     onCleanup(() => clearInterval(wedgeCheck));
@@ -445,6 +467,7 @@ function Live() {
     if (panFrame) cancelAnimationFrame(panFrame);
     panFrame = 0;
     clearTimeout(holdTimer);
+    clearTimeout(fadeTimer);
     letGo();
     onScreenMedia(null);
     decoder?.close();
@@ -506,6 +529,8 @@ function Live() {
   let holdTimer: ReturnType<typeof setTimeout> | undefined;
 
   const out = (o: GestureOut) => {
+    // Three fingers tapped: this phone's keyboard, and nothing for the computer.
+    if (o.keyboard) openKeys();
     if (o.view) {
       setView(o.view);
       redraw();
@@ -642,90 +667,167 @@ function Live() {
     setHelp(false);
   };
 
+  /** The keyboard: the key bar and the text field come up, the field takes the focus (within the tap, so the phone's own keyboard shows). */
+  const openKeys = () => {
+    setMenu(false);
+    setKeys(true);
+    keepTyping();
+  };
+  const closeKeys = () => {
+    textField.blur();
+    setKeys(false);
+  };
+
+  // The round button: touched, it shows at full strength, and fades again once left alone (`fabFaded`).
+  let fadeTimer: ReturnType<typeof setTimeout> | undefined;
+  const wake = () => {
+    const now = performance.now();
+    setFabTouched(now);
+    setClock(now);
+    clearTimeout(fadeTimer);
+    fadeTimer = setTimeout(() => setClock(performance.now()), FAB_IDLE_MS + 50);
+  };
+  // A finger on it either taps it (the menu) or moves it (never both, and never sent to the computer: the button is not on the picture).
+  const fabFinger = new FabFinger();
+  let fabDropped = false;
+  const fabDown = (e: PointerEvent) => {
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    fabFinger.down(e.clientX, e.clientY);
+    fabDropped = false;
+    wake();
+  };
+  const fabMove = (e: PointerEvent) => {
+    if (!fabFinger.move(e.clientX, e.clientY)) return;
+    const r = stage.getBoundingClientRect();
+    const o = orientation();
+    setFabPos((all) => ({ ...all, [o]: fabFromPoint({ x: e.clientX - r.left, y: e.clientY - r.top }, area()) }));
+    wake();
+  };
+  const fabUp = () => {
+    if (fabFinger.up() === "drop") {
+      fabDropped = true;
+      keepFabPos(orientation(), fabPos()[orientation()]);
+    }
+    wake();
+  };
+  // A tap (or Enter on a keyboard): the click after a move is the drop, not a tap.
+  const fabClick = () => {
+    if (fabDropped) {
+      fabDropped = false;
+      return;
+    }
+    setMenu(!menu());
+    wake();
+  };
+  const closeMenu = () => {
+    setMenu(false);
+    wake();
+  };
+
   return (
-    <div class="takeover screen-live" classList={{ dim: !live(), keyboard: !!keyboard() }} data-phase={s().phase} data-keyboard={keyboard() ? "up" : undefined}
-      style={keyboard() ? { position: "fixed", left: "0", right: "0", top: `${keyboard()!.top}px`, height: `${keyboard()!.height}px` } : undefined}>
-      <div class="takeover-head">
-        <span class="takeover-title">{s().title}</span>
-        <button class="btn" data-screen-mode onClick={() => setMode(mode() === "trackpad" ? "direct" : "trackpad")}>{mode() === "trackpad" ? t("Trackpad") : t("Direct touch")}</button>
-        <button class="btn" data-screen-help aria-label={t("How the fingers work")} aria-expanded={help()} onClick={() => (help() ? closeHelp() : setHelp(true))}>?</button>
-        <button class="btn" classList={{ primary: mouseBar() }} aria-pressed={mouseBar()} data-screen-mouse-toggle onClick={toggleMouseBar}>{t("Mouse")}</button>
-        <Show when={view().zoom > 1}><button class="btn" data-screen-fit onClick={resetView}>{t("Fit")}</button></Show>
-        <button class="btn danger" data-screen-stop onClick={() => void remoteScreens.stop()}>{t("Stop")}</button>
-      </div>
-      <div class="takeover-screen screen-canvas" ref={box} style={{ "touch-action": "none" }} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={cancel}>
-        <canvas ref={canvas} aria-label={t("The computer's screen")} />
-        <div class="screen-cursor" ref={cursorEl} style={{ display: "none" }} aria-hidden="true" data-screen-cursor><CursorShape shape={cursorShape()} /></div>
-        <For each={marks()}>
-          {(m) => (
-            <div class={`screen-mark ${m.feel}`} style={{ transform: `translate3d(${m.x}px, ${m.y}px, 0)` }} aria-hidden="true" data-screen-mark={m.feel}>
-              <Show when={FEEL_TEXT[m.feel]}><span>{t(FEEL_TEXT[m.feel])}</span></Show>
+    <div class="takeover screen-live" classList={{ dim: !live(), keyboard: !!keyboard() }} data-phase={s().phase} data-keyboard={keyboard() ? "up" : undefined} data-screen-keys={keys() ? "open" : undefined}
+      style={keyboard() ? { top: `${keyboard()!.top}px`, height: `${keyboard()!.height}px`, bottom: "auto" } : undefined}>
+      <div class="screen-stage" ref={stage}>
+        <div class="takeover-screen screen-canvas" ref={box} style={{ "touch-action": "none" }} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={cancel}>
+          <canvas ref={canvas} aria-label={t("The computer's screen")} />
+          <div class="screen-cursor" ref={cursorEl} style={{ display: "none" }} aria-hidden="true" data-screen-cursor><CursorShape shape={cursorShape()} /></div>
+          <For each={marks()}>
+            {(m) => (
+              <div class={`screen-mark ${m.feel}`} style={{ transform: `translate3d(${m.x}px, ${m.y}px, 0)` }} aria-hidden="true" data-screen-mark={m.feel}>
+                <Show when={FEEL_TEXT[m.feel]}><span>{t(FEEL_TEXT[m.feel])}</span></Show>
+              </div>
+            )}
+          </For>
+          <Show when={hold()}>
+            {(h) => (
+              <div class="screen-mark held" style={{ transform: `translate3d(${h().x}px, ${h().y}px, 0)` }} data-screen-held>
+                <span>{t("Lift for a right click, or move to drag")}</span>
+              </div>
+            )}
+          </Show>
+          <Show when={loupe()}>
+            {(l) => <canvas class="screen-loupe" ref={(el) => { loupeEl = el; queueMicrotask(drawLoupe); }} style={{ transform: `translate3d(${l().x - LOUPE / 2}px, ${Math.max(0, l().y - LOUPE - 40)}px, 0)` }} aria-hidden="true" data-screen-loupe />}
+          </Show>
+          <Show when={dragging()}><div class="screen-chip" role="status" data-screen-dragging>{t("Dragging: lift your finger to drop")}</div></Show>
+          <Show when={remoteText(s().remote, t, s().os)}>{(line) => <div class="takeover-lost" role="status" data-remote-state={s().remote}>{line()}</div>}</Show>
+          <Show when={s().phase === "frozen" || !connected()}>
+            <div class="takeover-lost" role="status" data-screen-reconnecting>
+              {s().graceLeft !== null ? t("Reconnecting… the computer keeps this screen for {s} s more. Nothing is sent until the picture is back.", { s: s().graceLeft ?? 0 }) : t("Connection lost: nothing is sent until the picture is back.")}
             </div>
-          )}
-        </For>
-        <Show when={hold()}>
-          {(h) => (
-            <div class="screen-mark held" style={{ transform: `translate3d(${h().x}px, ${h().y}px, 0)` }} data-screen-held>
-              <span>{t("Lift for a right click, or move to drag")}</span>
-            </div>
-          )}
-        </Show>
-        <Show when={loupe()}>
-          {(l) => <canvas class="screen-loupe" ref={(el) => { loupeEl = el; queueMicrotask(drawLoupe); }} style={{ transform: `translate3d(${l().x - LOUPE / 2}px, ${Math.max(0, l().y - LOUPE - 40)}px, 0)` }} aria-hidden="true" data-screen-loupe />}
-        </Show>
-        <Show when={dragging()}><div class="screen-chip" role="status" data-screen-dragging>{t("Dragging: lift your finger to drop")}</div></Show>
-        <Show when={remoteText(s().remote, t, s().os)}>{(line) => <div class="takeover-lost" role="status" data-remote-state={s().remote}>{line()}</div>}</Show>
-        <Show when={s().phase === "frozen" || !connected()}>
-          <div class="takeover-lost" role="status" data-screen-reconnecting>
-            {s().graceLeft !== null ? t("Reconnecting… the computer keeps this screen for {s} s more. Nothing is sent until the picture is back.", { s: s().graceLeft ?? 0 }) : t("Connection lost: nothing is sent until the picture is back.")}
+          </Show>
+          <Show when={s().phase === "live" && s().stuck}><div class="takeover-lost" role="status" data-screen-stuck>{t("The picture is stuck: asking the computer for a fresh one.")}</div></Show>
+          <Show when={debug()}>
+            <pre class="screen-debug">{JSON.stringify({ ...s().stats, age_ms_p50: s().age, queue: queue(), shown: shownSeq, tiles: overlay.count, encoder: s().encoder, phone: { ...times.snapshot(), desynchronized: lowLatency() } }, null, 1)}</pre>
+          </Show>
+        </div>
+        <Show when={mouseBar()}>
+          {/* Over the bottom of the picture, small: buttons that act where the cursor is, for a person who would rather press than gesture.
+              Beside the picture, not in it, so a press here never reaches the computer as a touch. */}
+          <div class="screen-mouse" role="toolbar" aria-label={t("Mouse buttons")} data-screen-mouse>
+            <button class="btn" disabled={!live()} onClick={() => mouse("left")} data-mouse="left">{t("Left")}</button>
+            <button class="btn" disabled={!live()} onClick={() => mouse("middle")} data-mouse="middle">{t("Middle")}</button>
+            <button class="btn" disabled={!live()} onClick={() => mouse("right")} data-mouse="right">{t("Right")}</button>
+            <button class="btn" disabled={!live()} aria-label={t("Scroll up")} onClick={() => mouse("up")} data-mouse="up">▲</button>
+            <button class="btn" disabled={!live()} aria-label={t("Scroll down")} onClick={() => mouse("down")} data-mouse="down">▼</button>
+            <button class="btn" classList={{ primary: holding() }} aria-pressed={holding()} disabled={!live()} onClick={() => mouse("hold")} data-mouse="hold">{holding() ? t("Release") : t("Hold")}</button>
           </div>
         </Show>
-        <Show when={s().phase === "live" && s().stuck}><div class="takeover-lost" role="status" data-screen-stuck>{t("The picture is stuck: asking the computer for a fresh one.")}</div></Show>
-        <Show when={debug()}>
-          <pre class="screen-debug">{JSON.stringify({ ...s().stats, age_ms_p50: s().age, queue: queue(), shown: shownSeq, tiles: overlay.count, encoder: s().encoder, phone: { ...times.snapshot(), desynchronized: lowLatency() } }, null, 1)}</pre>
+        {/* The menu's scrim: a tap outside the menu closes it and never reaches the computer. */}
+        <div class="screen-menu-scrim" classList={{ open: menu() }} onClick={closeMenu} aria-hidden="true" />
+        {/* Always in the page (hidden while closed), so a test driver finds every control in one place. */}
+        <div class="screen-menu" classList={{ open: menu() }} role="dialog" aria-modal="false" aria-label={t("Screen menu")} data-screen-menu={menu() ? "open" : "closed"}>
+          <div class="screen-menu-head">
+            <span class="takeover-title">{s().title}</span>
+            <button class="btn" aria-label={t("Close menu")} onClick={closeMenu} data-screen-menu-close><Icon name="close" size={20} /></button>
+          </div>
+          <div class="screen-menu-grid">
+            <button class="btn" data-screen-mode onClick={() => setMode(mode() === "trackpad" ? "direct" : "trackpad")}>{mode() === "trackpad" ? t("Trackpad") : t("Direct touch")}</button>
+            <button class="btn" classList={{ primary: keys() }} aria-pressed={keys()} data-screen-keyboard onClick={() => (keys() ? closeKeys() : openKeys())}><Icon name="keyboard" size={20} />{t("Keyboard")}</button>
+            <button class="btn" classList={{ primary: mouseBar() }} aria-pressed={mouseBar()} data-screen-mouse-toggle onClick={toggleMouseBar}>{t("Mouse")}</button>
+            <Show when={view().zoom > 1}><button class="btn" data-screen-fit onClick={() => { resetView(); closeMenu(); }}>{t("Fit")}</button></Show>
+            <button class="btn" aria-expanded={help()} data-screen-help onClick={() => { setMenu(false); help() ? closeHelp() : setHelp(true); }}>{t("How the fingers work")}</button>
+          </div>
+          <div class="screen-menu-conn">
+            <p class="muted screen-quality" onClick={() => setDebug(!debug())}>
+              {qualityText(s().stats, t)}
+              <Show when={s().encoder === "sw"}> · {t("software encoder")}</Show>
+              <Show when={s().stats?.crisp === false && live() && canSharpen()}>
+                {" "}
+                <button class="btn" data-screen-sharpen onClick={(e) => { e.stopPropagation(); sharpen(); closeMenu(); }}>{t("Sharpen")}</button>
+              </Show>
+            </p>
+            <Show when={debug()}>
+              {/* Off the picture: a tap here never reaches the computer. */}
+              <button class="btn" data-screen-copy onClick={() => void copyMeasurements()}>{copied() === "yes" ? t("Copied") : copied() === "no" ? t("Not copied") : t("Copy measurements")}</button>
+            </Show>
+            <p class="muted screen-details" data-screen-details data-screen-path={s().path ?? ""} data-screen-p2p={s().path === "p2p" ? (s().pathStats?.path ?? "p2p") : ""}>
+              {detailsText(s().stats, connected() ? pathText(livePathNow(), t) : null, s().age, t, s().path === "link" ? (s().usedVia === "p2p" ? null : s().usedVia) : s().usedVia, s().path === "p2p" ? (s().pathStats ?? { path: "p2p", local: "", remote: "", relayProtocol: null, rttMs: null, bytesReceived: 0 }) : null)}
+            </p>
+            <SwitchWay />
+          </div>
+          <button class="btn danger" data-screen-stop onClick={() => void remoteScreens.stop()}>{t("Stop")}</button>
+        </div>
+        <Show when={help()}>
+          <div class="screen-help card" role="dialog" aria-modal="false" aria-label={t("How the fingers work")} data-screen-help-sheet={mode()}>
+            <h3>{mode() === "trackpad" ? t("Trackpad: the finger moves the cursor") : t("Direct touch: the finger is the cursor")}</h3>
+            <table>
+              <tbody>
+                <For each={GESTURE_ROWS[mode()]}>{([g, a]) => <tr><th>{t(g)}</th><td>{t(a)}</td></tr>}</For>
+              </tbody>
+            </table>
+            <p class="muted">{t("The round button opens the menu: Trackpad or Direct touch, the keyboard, the mouse buttons and Stop. Drag it anywhere; it fades when left alone. Text you type is shown as you type it; Hide covers a password.")}</p>
+            <p class="muted" data-screen-shortcut-hint>{shortcutHint(s().os, t)}</p>
+            <div class="actions"><button class="btn primary" data-screen-help-close onClick={closeHelp}>{t("Got it")}</button></div>
+          </div>
         </Show>
+        {/* The round button: over the picture, not part of it. */}
+        <button class="screen-fab" classList={{ faded: faded(), open: menu() }} style={{ transform: `translate3d(${fabAt().x}px, ${fabAt().y}px, 0)` }}
+          aria-label={t("Screen menu")} aria-expanded={menu()} data-screen-menu-button
+          onPointerDown={fabDown} onPointerMove={fabMove} onPointerUp={fabUp} onPointerCancel={() => fabFinger.cancel()} onClick={fabClick}>
+          <Icon name={menu() ? "close" : "menu"} size={22} />
+        </button>
       </div>
-      <Show when={mouseBar()}>
-        {/* Under the picture, never over it: buttons that act where the cursor is, for a person who would rather press than gesture. */}
-        <div class="screen-mouse" role="toolbar" aria-label={t("Mouse buttons")} data-screen-mouse>
-          <button class="btn" disabled={!live()} onClick={() => mouse("left")} data-mouse="left">{t("Left")}</button>
-          <button class="btn" disabled={!live()} onClick={() => mouse("middle")} data-mouse="middle">{t("Middle")}</button>
-          <button class="btn" disabled={!live()} onClick={() => mouse("right")} data-mouse="right">{t("Right")}</button>
-          <button class="btn" disabled={!live()} aria-label={t("Scroll up")} onClick={() => mouse("up")} data-mouse="up">▲</button>
-          <button class="btn" disabled={!live()} aria-label={t("Scroll down")} onClick={() => mouse("down")} data-mouse="down">▼</button>
-          <button class="btn" classList={{ primary: holding() }} aria-pressed={holding()} disabled={!live()} onClick={() => mouse("hold")} data-mouse="hold">{holding() ? t("Release") : t("Hold")}</button>
-        </div>
-      </Show>
-      <p class="muted screen-quality" onClick={() => setDebug(!debug())}>
-        {qualityText(s().stats, t)}
-        <Show when={s().encoder === "sw"}> · {t("software encoder")}</Show>
-        <Show when={s().stats?.crisp === false && live() && canSharpen()}>
-          {" "}
-          <button class="btn" data-screen-sharpen onClick={(e) => { e.stopPropagation(); sharpen(); }}>{t("Sharpen")}</button>
-        </Show>
-      </p>
-      <Show when={debug()}>
-        {/* Outside the picture: a tap here never reaches the computer. */}
-        <button class="btn" data-screen-copy onClick={() => void copyMeasurements()}>{copied() === "yes" ? t("Copied") : copied() === "no" ? t("Not copied") : t("Copy measurements")}</button>
-      </Show>
-      <p class="muted screen-details" data-screen-details data-screen-path={s().path ?? ""} data-screen-p2p={s().path === "p2p" ? (s().pathStats?.path ?? "p2p") : ""}>
-        {detailsText(s().stats, connected() ? pathText(livePathNow(), t) : null, s().age, t, s().path === "link" ? (s().usedVia === "p2p" ? null : s().usedVia) : s().usedVia, s().path === "p2p" ? (s().pathStats ?? { path: "p2p", local: "", remote: "", relayProtocol: null, rttMs: null, bytesReceived: 0 }) : null)}
-      </p>
-      <SwitchWay />
-      <Show when={help()}>
-        <div class="screen-help card" role="dialog" aria-modal="false" aria-label={t("How the fingers work")} data-screen-help-sheet={mode()}>
-          <h3>{mode() === "trackpad" ? t("Trackpad: the finger moves the cursor") : t("Direct touch: the finger is the cursor")}</h3>
-          <table>
-            <tbody>
-              <For each={GESTURE_ROWS[mode()]}>{([g, a]) => <tr><th>{t(g)}</th><td>{t(a)}</td></tr>}</For>
-            </tbody>
-          </table>
-          <p class="muted">{t("The button at the top switches between Trackpad and Direct touch. Text you type below is shown as you type it; Hide covers a password.")}</p>
-          <p class="muted" data-screen-shortcut-hint>{shortcutHint(s().os, t)}</p>
-          <div class="actions"><button class="btn primary" data-screen-help-close onClick={closeHelp}>{t("Got it")}</button></div>
-        </div>
-      </Show>
-      <div class="composer">
+      <div class="composer screen-keys" classList={{ open: keys() }}>
         <div class="keybar">
           <For each={modsFor(s().os)}>{(m) => <button class="btn" classList={{ primary: mods().includes(m) }} aria-pressed={mods().includes(m)} disabled={!live()} onClick={() => toggleMod(m)} data-mod={m}>{modLabel(m, s().os)}</button>}</For>
           <For each={keysFor(s().os)}>{(k) => <button class="btn" disabled={!live()} aria-label={k} onClick={() => key(k)} data-key={k}>{keyLabel(k)}</button>}</For>
@@ -737,6 +839,7 @@ function Live() {
           <button type="button" class="btn" classList={{ primary: hideText() }} aria-pressed={hideText()} onPointerDown={(e) => e.preventDefault()} onClick={() => { setHideText(!hideText()); keepTyping(); }} data-screen-text-hide>{t("Hide")}</button>
           {/* Pressed without taking the focus from the field: the keyboard stays up for the next words. */}
           <button class="btn primary" onPointerDown={(e) => e.preventDefault()} disabled={!live() || !text() || s().text === "sending"} data-screen-type>{t("Type it")}</button>
+          <button type="button" class="btn screen-keys-close" aria-label={t("Close keyboard")} onClick={closeKeys} data-screen-keys-close><Icon name="close" size={20} /></button>
         </form>
         <Show when={s().text}>
           {(r) => <p class="muted" role="status" data-text-result={r()}>{r() === "sending" ? t("Sending…") : r() === "sent" ? t("Typed on the computer.") : t("Not sent: check the screen, then type it again.")}</p>}
