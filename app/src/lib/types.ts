@@ -381,9 +381,13 @@ export interface ProviderUsage {
   error: string | null;
   /** The plan the provider names ("Pro", "max"), when it says. */
   plan?: string | null;
+  /** When the numbers were current (ms), for a source that reports them rather than being asked (Claude Code's status
+   *  line, Antigravity's CLI run at most every 15 minutes). */
+  updated_at?: number | null;
 }
 
-/** `usage_fetch`: Claude and Codex always; other agents whose provider says its limits, by agent kind, when the app has them. */
+/** `usage_fetch`: Claude and Codex always; other agents whose provider says its limits (gemini, agy, devin, copilot, cursor,
+ *  kimi), by agent kind, when the app has them. */
 export interface UsageReport {
   claude: ProviderUsage;
   codex: ProviderUsage;

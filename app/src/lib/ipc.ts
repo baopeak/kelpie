@@ -248,7 +248,8 @@ export const agentRun = (kind: string, prompt: string, cwd: string, env?: Record
 /** `count`: also refresh prompt counts in the background (`agent-history-counted` when done). */
 export const agentHistoryList = (count = true, homes?: { claude: string[]; codex: string[] }) => invoke<HistoryItem[]>("agent_history_list", { count, homes });
 /** Usage of the given accounts (config homes; absent = the agents' default sign-in). */
-export const usageFetch = (claudeDir?: string, codexDir?: string) => invoke<UsageReport>("usage_fetch", { claudeDir, codexDir });
+/** `manual`: the person asked (Refresh); Antigravity's CLI then runs before its usual 15 minutes. */
+export const usageFetch = (claudeDir?: string, codexDir?: string, manual = false) => invoke<UsageReport>("usage_fetch", { claudeDir, codexDir, manual });
 export const memoryStats = (daemonPid: number | null) => invoke<MemoryStats>("memory_stats", { daemonPid });
 export const agentLatestSession = (kind: string, cwd: string, home?: string) =>
   invoke<{ id: string; path: string } | null>("agent_latest_session", { kind, cwd, home });

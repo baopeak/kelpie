@@ -1,8 +1,14 @@
-//! Subscription usage (rate-limit windows) for Claude, Codex and Gemini CLI, read the way their
-//! own CLIs and Orca do: the user's OAuth token from the agent's credential store, sent only to
-//! the agent vendor's usage endpoint. Tokens never leave this module: they are not logged and not
-//! returned to the webview, which only sees percentages and reset times. A token is only read,
-//! never refreshed or written: an expired one waits for the agent itself to refresh it.
+//! Subscription usage (rate-limit windows) per agent, from where each agent's own tools get it:
+//!
+//! - Claude Code: the limits its status line received, kept by Kelpie's status line for the sessions Kelpie starts
+//!   (`kelpie_proto::claude_limits`). No token is read.
+//! - Antigravity: its own CLI, `agy usage --json` (`usage/agy.rs`). No token is read.
+//! - Codex, Gemini CLI, Devin, GitHub Copilot, Cursor and Kimi: the user's sign-in from the agent's own credential
+//!   store, sent only to that vendor's usage endpoint.
+//!
+//! Tokens never leave this module: they are not logged and not returned to the webview, which only sees percentages
+//! and reset times. A token is only read, never refreshed, written or moved: an expired one waits for the agent itself
+//! to refresh it.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -12,9 +18,16 @@ use serde_json::{json, Value};
 
 use crate::fs_ops::{err, CmdResult};
 
-#[derive(Serialize, Default)]
+mod agy;
+mod claude;
+mod copilot;
+mod cursor;
+mod devin;
+mod kimi;
+
+#[derive(Serialize, Default, Clone, Debug, PartialEq)]
 pub struct UsageWindow {
-    /// "5h", "week", ... (derived from the window length).
+    /// "5h", "week", "month", ... (derived from the window length).
     label: String,
     used_percent: f64,
     /// Reset time, ms since the epoch.
@@ -24,19 +37,34 @@ pub struct UsageWindow {
     model: Option<String>,
 }
 
-#[derive(Serialize, Default)]
+impl UsageWindow {
+    fn new(label: impl Into<String>, used_percent: f64, resets_at: Option<u64>, model: Option<String>) -> UsageWindow {
+        UsageWindow { label: label.into(), used_percent: used_percent.clamp(0.0, 100.0), resets_at, model }
+    }
+}
+
+#[derive(Serialize, Default, Clone, Debug)]
 pub struct ProviderUsage {
     windows: Vec<UsageWindow>,
-    /// Why there is no data ("not signed in", "sign-in expired", HTTP status...).
+    /// Why there is no data ("not signed in", "sign-in expired", HTTP status...). One starting with "not signed in" or
+    /// "no " means there is nothing to read, not that reading failed: the app stays quiet about it.
     error: Option<String>,
     /// The plan the provider names ("Max", "plus"), when it says.
     #[serde(skip_serializing_if = "Option::is_none")]
     plan: Option<String>,
+    /// When the numbers were current (ms since the epoch), for a source that reports them rather than being asked now
+    /// (Claude Code's status line, a throttled `agy usage`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    updated_at: Option<u64>,
 }
 
 impl ProviderUsage {
     fn failed(e: impl Into<String>) -> ProviderUsage {
         ProviderUsage { error: Some(e.into()), ..Default::default() }
+    }
+
+    fn of(windows: Vec<UsageWindow>, plan: Option<String>) -> ProviderUsage {
+        ProviderUsage { windows, plan, ..Default::default() }
     }
 }
 
@@ -45,13 +73,25 @@ pub struct UsageReport {
     claude: ProviderUsage,
     codex: ProviderUsage,
     gemini: ProviderUsage,
+    agy: ProviderUsage,
+    devin: ProviderUsage,
+    copilot: ProviderUsage,
+    cursor: ProviderUsage,
+    kimi: ProviderUsage,
 }
 
 /// Kelpie identifies itself; it does not pose as the vendors' own CLIs.
 const USER_AGENT: &str = concat!("kelpie/", env!("CARGO_PKG_VERSION"));
 
+/// The error of a source with no sign-in on this computer (quiet in the app).
+const NOT_SIGNED_IN: &str = "not signed in";
+
 fn home() -> PathBuf {
     std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from).unwrap_or_default()
+}
+
+fn env_dir(key: &str) -> Option<PathBuf> {
+    std::env::var_os(key).filter(|v| !v.is_empty()).map(PathBuf::from)
 }
 
 fn agent() -> ureq::Agent {
@@ -62,10 +102,16 @@ fn agent() -> ureq::Agent {
         .into()
 }
 
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
 fn window_label(minutes: u64) -> String {
     match minutes {
         0 => "?".into(),
         m if m % 10080 == 0 => if m == 10080 { "week".into() } else { format!("{}w", m / 10080) },
+        // A billing month (28 to 31 days).
+        m if (40_320..=44_640).contains(&m) => "month".into(),
         m if m % 1440 == 0 => format!("{}d", m / 1440),
         m if m % 60 == 0 => format!("{}h", m / 60),
         m => format!("{m}m"),
@@ -74,25 +120,20 @@ fn window_label(minutes: u64) -> String {
 
 pub(crate) use kelpie_proto::usage::parse_iso_ms;
 
-// ---------- Claude ----------
-
-fn default_claude_dir() -> PathBuf {
-    std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).unwrap_or_else(|| home().join(".claude"))
+/// A reset time as providers write it: ISO-8601, or seconds (milliseconds past 1e12) since the epoch. The epoch
+/// itself, or none, is no reset.
+fn reset_ms(v: &Value) -> Option<u64> {
+    let ms = match v {
+        Value::String(s) => parse_iso_ms(s).or_else(|| s.parse::<f64>().ok().map(|n| if n > 1e12 { n as u64 } else { (n * 1000.0) as u64 })),
+        Value::Number(n) => n.as_f64().map(|n| if n > 1e12 { n as u64 } else { (n * 1000.0) as u64 }),
+        _ => None,
+    }?;
+    (ms > 0).then_some(ms)
 }
 
-fn default_codex_dir() -> PathBuf {
-    std::env::var_os("CODEX_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".codex"))
-}
-
-/// The access token, and the plan the login names (`subscriptionType`: "max", "pro").
-fn claude_token(dir: &Path) -> Option<(String, Option<String>)> {
-    let v: Value = std::fs::read_to_string(dir.join(".credentials.json"))
-        .ok()
-        .and_then(|raw| serde_json::from_str(&raw).ok())
-        .or_else(|| claude_keychain_json(dir))?;
-    let o = &v["claudeAiOauth"];
-    let token = o["accessToken"].as_str().filter(|t| !t.is_empty())?.to_string();
-    Some((token, o["subscriptionType"].as_str().filter(|p| !p.is_empty()).map(capitalized)))
+/// A number that may come as a JSON string.
+fn num(v: &Value) -> Option<f64> {
+    v.as_f64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())).filter(|n| n.is_finite())
 }
 
 fn capitalized(s: &str) -> String {
@@ -100,85 +141,36 @@ fn capitalized(s: &str) -> String {
     c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
 }
 
-/// macOS keeps Claude Code's login in the keychain instead of the credentials file: service
-/// `Claude Code-credentials`, or with a custom `CLAUDE_CONFIG_DIR` that name plus `-` and the
-/// first 8 hex digits of the SHA-256 of the directory path.
-#[cfg(target_os = "macos")]
-pub(crate) fn claude_keychain_json(dir: &Path) -> Option<Value> {
-    use sha2::Digest as _;
-    let service = if dir == home().join(".claude") {
-        "Claude Code-credentials".to_string()
-    } else {
-        let hash = sha2::Sha256::digest(dir.to_string_lossy().as_bytes());
-        let hex: String = hash.iter().take(4).map(|b| format!("{b:02x}")).collect();
-        format!("Claude Code-credentials-{hex}")
-    };
-    let out = std::process::Command::new("security").args(["find-generic-password", "-s", &service, "-w"]).output().ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    serde_json::from_str(String::from_utf8_lossy(&out.stdout).trim()).ok()
+fn read_json_file(path: &Path) -> Option<Value> {
+    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
 }
 
-#[cfg(not(target_os = "macos"))]
-pub(crate) fn claude_keychain_json(_dir: &Path) -> Option<Value> {
-    None
+/// The claims of a JWT, unverified (only to read who and until when).
+fn jwt_claims(token: &str) -> Option<Value> {
+    use base64::Engine as _;
+    let payload = token.split('.').nth(1)?;
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(payload.trim_end_matches('=')).ok()?;
+    serde_json::from_slice(&bytes).ok()
 }
 
-fn claude_window(v: &Value, minutes: u64) -> Option<UsageWindow> {
-    let used = v["utilization"].as_f64().or(v["used_percentage"].as_f64())?;
-    let resets_at = match &v["resets_at"] {
-        Value::String(s) => parse_iso_ms(s),
-        Value::Number(n) => n.as_f64().map(|s| if s > 1e12 { s as u64 } else { (s * 1000.0) as u64 }),
-        _ => None,
-    };
-    Some(UsageWindow { label: window_label(minutes), used_percent: used.clamp(0.0, 100.0), resets_at, model: None })
-}
-
-/// Claude's windows from its usage answer: five hours and the week for every model, then the week per model — the
-/// newer `limits` list (`weekly_scoped`), else the older `seven_day_opus` / `seven_day_sonnet`.
-fn claude_windows(body: &Value) -> Vec<UsageWindow> {
-    let mut windows: Vec<UsageWindow> = [("five_hour", 300), ("seven_day", 10080)].into_iter().filter_map(|(key, minutes)| claude_window(&body[key], minutes)).collect();
-    if windows.iter().all(|w| w.label != "week") {
-        windows.extend(claude_window(&body["seven_day_oauth_apps"], 10080));
+fn read_json(resp: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Result<Value, String> {
+    // Error texts are built here, never from the request, so no header value can leak.
+    let mut resp = resp.map_err(|e| format!("network error: {}", e.to_string().chars().take(120).collect::<String>()))?;
+    match resp.status().as_u16() {
+        200 => {}
+        401 | 403 => return Err("sign-in expired: run the agent once to refresh it".into()),
+        429 => return Err("usage endpoint rate limited".into()),
+        s => return Err(format!("HTTP {s}")),
     }
-    let scoped: Vec<UsageWindow> = body["limits"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|l| l["group"] == "weekly" && l["kind"] == "weekly_scoped")
-        .filter_map(|l| {
-            let model = l["scope"]["model"]["display_name"].as_str().or(l["scope"]["model"]["id"].as_str())?.to_string();
-            let used = l["percent"].as_f64().or(l["utilization"].as_f64())?;
-            let resets_at = claude_window(&json!({"utilization": used, "resets_at": l["resets_at"].clone()}), 10080)?.resets_at;
-            Some(UsageWindow { label: window_label(10080), used_percent: used.clamp(0.0, 100.0), resets_at, model: Some(model) })
-        })
-        .collect();
-    if scoped.is_empty() {
-        for (key, model) in [("seven_day_opus", "Opus"), ("seven_day_sonnet", "Sonnet")] {
-            windows.extend(claude_window(&body[key], 10080).map(|w| UsageWindow { model: Some(model.into()), ..w }));
-        }
-    } else {
-        windows.extend(scoped);
-    }
-    windows
-}
-
-fn claude_usage(agent: &ureq::Agent, dir: &Path) -> ProviderUsage {
-    let Some((token, plan)) = claude_token(dir) else { return ProviderUsage::failed("not signed in") };
-    let resp = agent
-        .get("https://api.anthropic.com/api/oauth/usage")
-        .header("Authorization", &format!("Bearer {token}"))
-        .header("anthropic-beta", "oauth-2025-04-20")
-        .header("User-Agent", USER_AGENT)
-        .call();
-    match read_json(resp) {
-        Ok(body) => ProviderUsage { windows: claude_windows(&body), error: None, plan },
-        Err(e) => ProviderUsage { plan, ..ProviderUsage::failed(e) },
-    }
+    let text = resp.body_mut().read_to_string().map_err(|_| "unreadable response".to_string())?;
+    serde_json::from_str(&text).map_err(|_| "unexpected response".to_string())
 }
 
 // ---------- Codex ----------
+
+fn default_codex_dir() -> PathBuf {
+    env_dir("CODEX_HOME").unwrap_or_else(|| home().join(".codex"))
+}
 
 fn codex_usage(agent: &ureq::Agent, dir: &Path) -> ProviderUsage {
     let auth: Option<Value> = std::fs::read_to_string(dir.join("auth.json")).ok().and_then(|s| serde_json::from_str(&s).ok());
@@ -210,12 +202,7 @@ fn codex_report(body: &Value) -> ProviderUsage {
                 let w = &limit[key];
                 let used = w["used_percent"].as_f64()?;
                 let minutes = w["limit_window_seconds"].as_u64().map_or(0, |s| s.div_ceil(60));
-                Some(UsageWindow {
-                    label: window_label(minutes),
-                    used_percent: used.clamp(0.0, 100.0),
-                    resets_at: w["reset_at"].as_u64().map(|s| s * 1000),
-                    model: model.map(str::to_string),
-                })
+                Some(UsageWindow::new(window_label(minutes), used, w["reset_at"].as_u64().map(|s| s * 1000), model.map(str::to_string)))
             })
             .collect()
     };
@@ -224,7 +211,7 @@ fn codex_report(body: &Value) -> ProviderUsage {
         let name = extra["limit_name"].as_str().or(extra["metered_feature"].as_str()).unwrap_or("other");
         windows.extend(windows_of(&extra["rate_limit"], Some(name)));
     }
-    ProviderUsage { windows, error: None, plan: body["plan_type"].as_str().filter(|p| !p.is_empty()).map(capitalized) }
+    ProviderUsage::of(windows, body["plan_type"].as_str().filter(|p| !p.is_empty()).map(capitalized))
 }
 
 // ---------- Gemini CLI ----------
@@ -265,7 +252,7 @@ fn gemini_usage(agent: &ureq::Agent, dir: &Path, now_ms: u64) -> ProviderUsage {
     };
     let Some(project) = project else { return ProviderUsage { plan, ..ProviderUsage::failed("no Gemini CLI quota for this Google account (no Code Assist project)") } };
     match post("retrieveUserQuota", json!({"project": project})) {
-        Ok(body) => ProviderUsage { windows: gemini_windows(&body), error: None, plan },
+        Ok(body) => ProviderUsage::of(gemini_windows(&body), plan),
         Err(e) => ProviderUsage { plan, ..ProviderUsage::failed(e) },
     }
 }
@@ -275,12 +262,7 @@ fn gemini_windows(body: &Value) -> Vec<UsageWindow> {
     let mut by_model: Vec<UsageWindow> = Vec::new();
     for b in body["buckets"].as_array().into_iter().flatten() {
         let (Some(model), Some(left)) = (b["modelId"].as_str(), b["remainingFraction"].as_f64()) else { continue };
-        let w = UsageWindow {
-            label: window_label(1440),
-            used_percent: ((1.0 - left) * 100.0).clamp(0.0, 100.0),
-            resets_at: b["resetTime"].as_str().and_then(parse_iso_ms),
-            model: Some(model.to_string()),
-        };
+        let w = UsageWindow::new(window_label(1440), (1.0 - left) * 100.0, b["resetTime"].as_str().and_then(parse_iso_ms), Some(model.to_string()));
         match by_model.iter_mut().find(|x| x.model.as_deref() == Some(model)) {
             Some(x) if x.used_percent < w.used_percent => *x = w,
             Some(_) => {}
@@ -290,35 +272,36 @@ fn gemini_windows(body: &Value) -> Vec<UsageWindow> {
     by_model
 }
 
-fn read_json(resp: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Result<Value, String> {
-    // Error texts are built here, never from the request, so no header value can leak.
-    let mut resp = resp.map_err(|e| format!("network error: {}", e.to_string().chars().take(120).collect::<String>()))?;
-    match resp.status().as_u16() {
-        200 => {}
-        401 | 403 => return Err("sign-in expired: run the agent once to refresh it".into()),
-        429 => return Err("usage endpoint rate limited".into()),
-        s => return Err(format!("HTTP {s}")),
-    }
-    let text = resp.body_mut().read_to_string().map_err(|_| "unreadable response".to_string())?;
-    serde_json::from_str(&text).map_err(|_| "unexpected response".to_string())
-}
-
-/// Every provider's windows for the active accounts (`*_dir` = an account's config home; none =
-/// the agent's default). Each provider fails independently.
+/// Every provider's windows for the active accounts (`*_dir` = an account's config home; none = the agent's default).
+/// Each provider fails independently. `manual`: the person asked (Refresh), so Antigravity's CLI may run before its
+/// usual interval.
 #[tauri::command]
-pub async fn usage_fetch(claude_dir: Option<String>, codex_dir: Option<String>) -> CmdResult<UsageReport> {
-    let claude_dir = claude_dir.filter(|d| !d.is_empty()).map(PathBuf::from).unwrap_or_else(default_claude_dir);
+pub async fn usage_fetch(claude_dir: Option<String>, codex_dir: Option<String>, manual: Option<bool>) -> CmdResult<UsageReport> {
+    let claude_dir = claude_dir.filter(|d| !d.is_empty()).map(PathBuf::from).unwrap_or_else(claude::default_dir);
     let codex_dir = codex_dir.filter(|d| !d.is_empty()).map(PathBuf::from).unwrap_or_else(default_codex_dir);
+    let manual = manual.unwrap_or(false);
     tauri::async_runtime::spawn_blocking(move || {
         let agent = agent();
-        let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
-        let (claude, codex, gemini) = std::thread::scope(|s| {
-            let c = s.spawn(|| claude_usage(&agent, &claude_dir));
-            let g = s.spawn(|| gemini_usage(&agent, &default_gemini_dir(), now_ms));
-            let x = codex_usage(&agent, &codex_dir);
-            (c.join().unwrap_or_default(), x, g.join().unwrap_or_default())
-        });
-        UsageReport { claude, codex, gemini }
+        let now = now_ms();
+        std::thread::scope(|s| {
+            let gemini = s.spawn(|| gemini_usage(&agent, &default_gemini_dir(), now));
+            let agy = s.spawn(|| agy::usage(manual));
+            let devin = s.spawn(|| devin::usage(&agent));
+            let copilot = s.spawn(|| copilot::usage(&agent));
+            let cursor = s.spawn(|| cursor::usage(&agent, now));
+            let kimi = s.spawn(|| kimi::usage(&agent, now));
+            let codex = codex_usage(&agent, &codex_dir);
+            UsageReport {
+                claude: claude::usage(&kelpie_proto::data_dir(), &claude_dir, now),
+                codex,
+                gemini: gemini.join().unwrap_or_default(),
+                agy: agy.join().unwrap_or_default(),
+                devin: devin.join().unwrap_or_default(),
+                copilot: copilot.join().unwrap_or_default(),
+                cursor: cursor.join().unwrap_or_default(),
+                kimi: kimi.join().unwrap_or_default(),
+            }
+        })
     })
     .await
     .map_err(err)
@@ -335,42 +318,37 @@ mod tests {
         assert_eq!(parse_iso_ms("2026-10-20T13:00:00+07:00"), Some(1792476000000));
     }
 
-    /// `cargo test -p kelpie --lib -- --ignored --nocapture live_usage` — calls both endpoints
-    /// with this machine's sign-in; prints only window labels, percentages or the error.
+    #[test]
+    fn reads_reset_times_in_every_form() {
+        assert_eq!(reset_ms(&json!("2026-10-20T06:00:00Z")), Some(1792476000000));
+        assert_eq!(reset_ms(&json!(1792476000)), Some(1792476000000));
+        assert_eq!(reset_ms(&json!(1792476000000u64)), Some(1792476000000));
+        assert_eq!(reset_ms(&json!("1792476000")), Some(1792476000000));
+        assert_eq!(reset_ms(&json!("1970-01-01T00:00:00Z")), None, "the epoch is no reset");
+        assert_eq!(reset_ms(&Value::Null), None);
+    }
+
+    /// `cargo test -p kelpie --lib -- --ignored --nocapture live_usage` — asks every source with this machine's sign-ins
+    /// (and runs `agy usage` once); prints only window labels, percentages or the error.
     #[test]
     #[ignore]
     fn live_usage() {
         let agent = agent();
-        let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+        let now = now_ms();
         for (name, u) in [
-            ("claude", claude_usage(&agent, &default_claude_dir())),
+            ("claude", claude::usage(&kelpie_proto::data_dir(), &claude::default_dir(), now)),
             ("codex", codex_usage(&agent, &default_codex_dir())),
-            ("gemini", gemini_usage(&agent, &default_gemini_dir(), now_ms)),
+            ("gemini", gemini_usage(&agent, &default_gemini_dir(), now)),
+            ("agy", agy::usage(true)),
+            ("devin", devin::usage(&agent)),
+            ("copilot", copilot::usage(&agent)),
+            ("cursor", cursor::usage(&agent, now)),
+            ("kimi", kimi::usage(&agent, now)),
         ] {
             let w: Vec<String> = u.windows.iter().map(|w| format!("{}{} {:.0}%", w.label, w.model.as_deref().map(|m| format!(" {m}")).unwrap_or_default(), w.used_percent)).collect();
-            println!("{name}: {w:?} error={:?}", u.error);
+            let age = u.updated_at.map(|at| format!(" updated {} s ago", now.saturating_sub(at) / 1000)).unwrap_or_default();
+            println!("{name}: {w:?} plan={:?} error={:?}{age}", u.plan, u.error);
         }
-    }
-
-    #[test]
-    fn reads_claudes_windows_per_model() {
-        let body = json!({
-            "five_hour": {"utilization": 33.0, "resets_at": "2026-12-05T10:00:00Z"},
-            "seven_day": {"utilization": 69.4, "resets_at": "2026-12-09T08:00:00Z"},
-            "seven_day_opus": {"utilization": 90.0, "resets_at": null},
-            "seven_day_sonnet": null,
-        });
-        let w = claude_windows(&body);
-        let got: Vec<(&str, i64, Option<&str>)> = w.iter().map(|w| (w.label.as_str(), w.used_percent.round() as i64, w.model.as_deref())).collect();
-        assert_eq!(got, [("5h", 33, None), ("week", 69, None), ("week", 90, Some("Opus"))]);
-        // The newer list wins over the older keys.
-        let newer = json!({"seven_day": {"utilization": 10.0}, "seven_day_opus": {"utilization": 90.0}, "limits": [
-            {"kind": "weekly_scoped", "group": "weekly", "percent": 42.0, "resets_at": "2026-12-09T08:00:00Z", "scope": {"model": {"id": "claude-fable", "display_name": "Fable"}}},
-            {"kind": "session", "group": "five_hour", "percent": 1.0},
-        ]});
-        let w = claude_windows(&newer);
-        assert_eq!(w.iter().map(|w| w.model.as_deref()).collect::<Vec<_>>(), [None, Some("Fable")]);
-        assert_eq!(w[1].resets_at, parse_iso_ms("2026-12-09T08:00:00Z"));
     }
 
     #[test]
@@ -421,5 +399,16 @@ mod tests {
         assert_eq!(window_label(300), "5h");
         assert_eq!(window_label(10080), "week");
         assert_eq!(window_label(1440), "1d");
+        assert_eq!(window_label(30 * 1440), "month");
+        assert_eq!(window_label(31 * 1440), "month");
+        assert_eq!(window_label(14 * 1440), "2w");
+    }
+
+    #[test]
+    fn reads_jwt_claims_without_checking_them() {
+        // {"sub":"auth0|user_1","exp":1800000000}
+        let token = "e30.eyJzdWIiOiJhdXRoMHx1c2VyXzEiLCJleHAiOjE4MDAwMDAwMDB9.sig";
+        assert_eq!(jwt_claims(token).unwrap()["exp"], 1800000000u64);
+        assert!(jwt_claims("not-a-jwt").is_none());
     }
 }

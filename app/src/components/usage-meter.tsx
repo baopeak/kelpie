@@ -53,11 +53,21 @@ const warned = new Set<string>();
 
 /** Agents whose provider says their plan limits, and where Kelpie reads them (the card's source line). */
 const PROVIDERS: Record<string, string> = {
-  claude: msg("Anthropic usage endpoint, with Claude Code's own sign-in"),
+  claude: msg("Claude Code's status line, in the sessions Kelpie starts"),
   codex: msg("ChatGPT usage endpoint, with Codex's own sign-in"),
   gemini: msg("Google Code Assist quota, with Gemini CLI's own sign-in"),
+  agy: msg("Antigravity's own CLI (agy usage), at most every 15 minutes"),
+  devin: msg("Devin's quota page, with the Devin CLI's own sign-in"),
+  copilot: msg("GitHub Copilot quota, with the Copilot CLI's own sign-in"),
+  cursor: msg("Cursor usage page, with the Cursor CLI's own sign-in"),
+  kimi: msg("Kimi Code usage endpoint, with the Kimi CLI's own sign-in"),
 };
 const PROVIDER_KINDS = Object.keys(PROVIDERS);
+/** Offered in the agent list even before they have data: the ones #176 always offered. The others are offered once
+ *  installed or once they have limits. */
+const ALWAYS_OFFERED = ["claude", "codex", "gemini"];
+/** Numbers a source reported this long ago (Claude Code's status line) are shown dimmed: no session has run since. */
+const REPORTED_OLD = 3600_000;
 
 /** What a chip shows: the latest windows, or the last good ones when a refresh failed. */
 type Shown = ProviderUsage & { stale?: string; at?: number };
@@ -91,7 +101,8 @@ const notSignedIn = (e: string | null | undefined) => !!e && e.startsWith("not s
 const quiet = (e: string | null | undefined) => notSignedIn(e) || (!!e && e.startsWith("no "));
 
 function shown(fresh: ProviderUsage | null, cached: Cache[string]): Shown | null {
-  if (fresh?.windows.length) return fresh;
+  // A reported source says when its numbers were current.
+  if (fresh?.windows.length) return fresh.updated_at ? { ...fresh, at: fresh.updated_at } : fresh;
   const usable = cached && Date.now() - cached.at < CACHE_MAX_AGE;
   if (usable && (!fresh || (fresh.error && !quiet(fresh.error)))) {
     return { windows: cached.windows, error: null, plan: cached.plan, stale: fresh?.error ?? "not refreshed yet", at: cached.at };
@@ -116,6 +127,7 @@ function accountMenu(e: MouseEvent, agent: AccountAgent) {
 /** "5h" / "week" / "2w" as the usage endpoints name their windows, in the interface language, short (the chip). */
 function windowLabel(label: string) {
   if (label === "week") return t("week");
+  if (label === "month") return t("month");
   const m = /^(\d+)([hdw])$/.exec(label);
   return m ? t(m[2] === "h" ? "{n}h" : m[2] === "d" ? "{n}d" : "{n}w", { n: m[1] }) : label;
 }
@@ -125,6 +137,7 @@ function windowName(w: UsageWindow) {
   const m = /^(\d+)([hdw])$/.exec(w.label);
   const base =
     w.label === "week" ? t("Weekly")
+    : w.label === "month" ? t("Monthly")
     : w.label === "1d" ? t("Daily")
     : m ? t(m[2] === "h" ? "{n}-hour window" : m[2] === "d" ? "{n}-day window" : "{n}-week window", { n: m[1] })
     : w.label;
@@ -146,6 +159,8 @@ const hasMeasured = (e: Entry) => !!e.measured && (e.measured.week.tokens > 0 ||
 /** An entry worth a chip without the person asking: limits, spending, or a failed refresh of an agent that had limits
  *  before (a Gemini sign-in that merely expired does not bring a "!" chip of its own). */
 const hasData = (e: Entry) => hasWindows(e) || hasMeasured(e) || (!!e.usage?.error && !quiet(e.usage.error) && e.hadWindows);
+/** Claude Code's reported numbers from long ago (no session since): the chip is dimmed and the card says when. */
+const reportedOld = (e: Entry) => e.kind === "claude" && !!e.usage?.updated_at && !!e.usage.windows.length && Date.now() - e.usage.updated_at > REPORTED_OLD;
 const levelOf = (e: Entry): QuotaLevel => {
   const w = chipWindow(e.usage?.windows ?? []);
   return w ? quotaLevel(w.used_percent) : "ok";
@@ -198,7 +213,7 @@ function Chip(props: { entry: Entry; onOpen: (kind: string, pin: boolean) => voi
   return (
     <button
       type="button"
-      class={`quota-chip ${level()}${e().usage?.stale ? " stale" : ""}`}
+      class={`quota-chip ${level()}${e().usage?.stale || reportedOld(e()) ? " stale" : ""}`}
       data-provider={e().kind}
       aria-label={label()}
       onMouseEnter={() => (timer = window.setTimeout(() => props.onOpen(e().kind, false), 350))}
@@ -264,6 +279,9 @@ function AgentCard(props: { entry: Entry; fetchedAt: number | null }) {
       <Show when={e().usage?.stale}>
         {(why) => <div class="quota-error">{t("Last refresh failed ({reason}); showing data from {time}.", { reason: t(why()), time: formatTime(e().usage!.at!) })}</div>}
       </Show>
+      <Show when={!e().usage?.stale && reportedOld(e())}>
+        <div class="quota-error">{t("No Claude Code session has run since {time}: these numbers are from then.", { time: formatDateTime(e().usage!.updated_at!, { weekday: "short", hour: "2-digit", minute: "2-digit" }) })}</div>
+      </Show>
       <Show when={e().measured}>
         {(m) => (
           <div class="quota-measured-line">
@@ -312,7 +330,8 @@ function entry(kind: string): Entry {
 
 /** Every agent the person can choose: the ones with a provider, the ones Kelpie measured, the installed ones. */
 function quotaCandidates(): Entry[] {
-  const kinds = [...PROVIDER_KINDS];
+  const installed = new Set(agentPresets().filter((p) => p.installed).map((p) => p.id));
+  const kinds = PROVIDER_KINDS.filter((k) => ALWAYS_OFFERED.includes(k) || installed.has(k) || !!report()?.[k]?.windows.length || !!cache[cacheKey(k)]);
   for (const k of Object.keys(usage()?.agents ?? {})) if (!kinds.includes(k)) kinds.push(k);
   for (const p of agentPresets()) if (p.installed && !kinds.includes(p.id)) kinds.push(p.id);
   return kinds.map(entry);
@@ -338,6 +357,7 @@ export function QuotaAgentToggles() {
           const note = () => {
             if (hasWindows(e)) return "";
             if (notSignedIn(e.usage?.error)) return t("not signed in");
+            if (e.kind === "claude" && e.usage?.error?.startsWith("no limits reported")) return t("after the next Claude Code session");
             if (quiet(e.usage?.error)) return t("no quota for this account");
             if (hasMeasured(e)) return t("measured by Kelpie");
             return PROVIDERS[e.kind] ? t("no data yet") : t("no usage source");
@@ -363,19 +383,20 @@ export function UsageMeters() {
   const [barWidth, setBarWidth] = createSignal(1400);
   let last = 0;
   const [tooSoon, setTooSoon] = createSignal(false);
-  const refresh = () => {
+  /** `manual`: the person clicked Refresh (Antigravity's CLI then runs before its 15 minutes are up). */
+  const refresh = (manual = false) => {
     if (Date.now() - last < USAGE_MIN_GAP) return;
     last = Date.now();
     setTooSoon(true);
     setTimeout(() => setTooSoon(false), USAGE_MIN_GAP);
-    fetchUsage();
+    fetchUsage(manual);
   };
-  const fetchUsage = () => {
+  const fetchUsage = (manual = false) => {
     setBusy(true);
     if (store.daemonApi() >= USAGE_API) void refreshUsage();
-    void usageFetch(activeAccount("claude")?.dir, activeAccount("codex")?.dir)
+    void usageFetch(activeAccount("claude")?.dir, activeAccount("codex")?.dir, manual)
       .then((r) => {
-        for (const [p, u] of Object.entries(r)) if (u?.windows.length) cache[cacheKey(p)] = { windows: u.windows, at: Date.now(), plan: u.plan };
+        for (const [p, u] of Object.entries(r)) if (u?.windows.length) cache[cacheKey(p)] = { windows: u.windows, at: u.updated_at ?? Date.now(), plan: u.plan };
         saveCache(cache);
         setReport(r);
         setFetchedAt(Date.now());
@@ -475,7 +496,7 @@ export function UsageMeters() {
             </div>
           </Show>
           <footer class="quota-foot">
-            <button type="button" class="btn mini" disabled={busy() || tooSoon()} title={tooSoon() && !busy() ? t("The usage endpoints are rate limited: refresh again in a moment.") : undefined} onClick={refresh}>
+            <button type="button" class="btn mini" disabled={busy() || tooSoon()} title={tooSoon() && !busy() ? t("The usage endpoints are rate limited: refresh again in a moment.") : undefined} onClick={() => refresh(true)}>
               <Icon name="refresh" size={12} /> {busy() ? t("Refreshing…") : t("Refresh")}
             </button>
             <button type="button" class="btn mini" onClick={() => { setOpen(null); store.setOverlay("cost"); }}>{t("Usage & cost…")}</button>

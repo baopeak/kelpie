@@ -624,7 +624,7 @@ fn write_claude_hook_settings(hook_exe: &Path, data_dir: &Path, allow_kelpie_too
     if let Some(pre) = hooks.get_mut("PreToolUse").and_then(|v| v.as_array_mut()) {
         pre.push(gate);
     }
-    let mut settings = serde_json::json!({ "hooks": hooks });
+    let mut settings = serde_json::json!({ "hooks": hooks, "statusLine": claude_status_line(&exe) });
     let name = if allow_kelpie_tools {
         settings["permissions"] = serde_json::json!({ "allow": kelpie_allow_rules(bypass) });
         if bypass { "claude-hooks-sub-bypass.json" } else { "claude-hooks-sub.json" }
@@ -632,6 +632,16 @@ fn write_claude_hook_settings(hook_exe: &Path, data_dir: &Path, allow_kelpie_too
         "claude-hooks.json"
     };
     write_if_changed(&data_dir.join(name), &serde_json::to_vec_pretty(&settings)?)
+}
+
+/// Kelpie's status line for the Claude sessions it starts (`claude_status`): it keeps the plan limits Claude Code passes a
+/// status line, then prints the person's own status line, so theirs still shows. Theirs is replaced in the session only by
+/// this one, which runs it; its display options (padding, refresh interval) are carried over from their user settings.
+fn claude_status_line(exe: &str) -> serde_json::Value {
+    let mut line = crate::claude_status::user_display_options(&crate::claude_status::config_dir());
+    line.insert("type".into(), "command".into());
+    line.insert("command".into(), format!("\"{exe}\" {}", crate::claude_status::SUBCOMMAND).into());
+    serde_json::Value::Object(line)
 }
 
 /// Claude's permission rule that covers every tool of the `kelpie` MCP server.
@@ -934,6 +944,9 @@ mod tests {
         assert_eq!(pre[1]["matcher"], "Bash");
         assert_eq!(pre[1]["hooks"][0]["timeout"], 120);
         assert!(pre[1]["hooks"][0]["command"].as_str().unwrap().ends_with("hook claude-gate"));
+        // The status line is Kelpie's, which keeps the plan limits and runs the person's own.
+        assert_eq!(settings["statusLine"]["type"], "command");
+        assert_eq!(settings["statusLine"]["command"], "\"/fixture/kelpied\" hook claude-status");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
