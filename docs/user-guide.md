@@ -236,11 +236,17 @@ exportable: other ACP agents keep their history where Kelpie cannot read it.
 
 ### Usage and memory
 
-The status bar shows one usage chip per agent: the agent's icon, a ring and the percent of its plan's
-tightest window (5-hour, weekly, monthly, or Gemini's daily per-model quota). From 80 % the chip turns amber with a
-triangle and shows when the window resets; from 95 % it turns red with an octagon, and at 100 % a notice says
-so. Hover or click a chip for its card: every window as a bar with its reset time, per-model limits where the
-provider has them (Claude's weekly model limits, Codex's extra limits), the plan, the account in use (a picker
+The status bar shows one usage chip per agent, so that you can pace your work across agents. After the agent's
+icon come two thin rows: the plan's shortest window on top (normally the 5-hour one, `5h`) and the weekly one below
+(`W`; an agent with other windows shows their own short labels, such as `D` for a daily quota). Each row has a small
+bar, the percent used and the time until that window resets (`2h10`, `4d21h`, `45m`). An agent with a single window
+shows one row; per-model limits stay in the card. A thin mark on each bar shows the even pace: where usage would
+stand now if the window were spent evenly until its reset. A bar that reaches past the mark is being spent faster
+than that, and when it is ahead by 10 points or more the mark turns amber. From 80 % a row turns amber and the chip
+gets a triangle; from 95 % it turns red with an octagon, and at 100 % a notice says so. Hover or click a chip for
+its card: every window as a bar with its pace mark and reset time, the even pace next to your own share ("Even pace
+now: 46 % · you: 34 %"), and for a window spent faster than even pace how long before the reset it would run out
+at that rate. The card also lists per-model limits where the provider has them (Claude's weekly model limits, Codex's extra limits), the plan, the account in use (a picker
 when you have several; right-click the chip for the account menu as before), what Kelpie measured from the
 agent's transcripts today and over the last 7 days, where the numbers come from and how fresh they are, and a
 Refresh button. Agents with no limit Kelpie can read (OMP, or an agent whose source answered nothing it understands)

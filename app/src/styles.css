@@ -616,14 +616,23 @@ textarea.text-input { height: auto; min-height: 56px; padding: 6px 9px; line-hei
 .quota-chip { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 6px 0 3px; border: 0; border-radius: 6px; background: transparent; color: var(--text-dim); font: inherit; font-variant-numeric: tabular-nums; cursor: pointer; flex: none; }
 .quota-chip:hover, .quota-chip:focus-visible { background: var(--bg-hover); color: var(--text); }
 .quota-chip .kind-glyph { box-shadow: none; }
-.quota-pct { min-width: 3.2ch; text-align: right; }
+.quota-pct { min-width: 4ch; text-align: right; }
 .quota-reset { color: var(--text-faint); }
-.quota-ring .ring-bg { fill: none; stroke: var(--control-border); stroke-width: 2.4; }
-.quota-ring .ring { fill: none; stroke: var(--working); stroke-width: 2.4; stroke-linecap: round; transition: stroke-dasharray .3s; }
-.quota-chip.warn, .quota-row.warn .quota-row-pct { color: var(--waiting); }
-.quota-chip.warn .ring { stroke: var(--waiting); }
-.quota-chip.critical, .quota-row.critical .quota-row-pct { color: var(--danger); font-weight: 600; }
-.quota-chip.critical .ring { stroke: var(--danger); }
+/* A chip's window rows: two thin lines stacked in the 20px chip, their columns aligned, numbers in fixed widths. */
+.quota-rows { display: grid; grid-template-columns: auto 30px auto auto; align-items: center; column-gap: 3px; row-gap: 1px; font-size: 9.5px; line-height: 9px; letter-spacing: -.01em; }
+.quota-line { display: contents; }
+.quota-line-label { min-width: 2ch; color: var(--text-faint); }
+.quota-line .quota-reset { min-width: 5ch; }
+.quota-mini { position: relative; height: 3px; border-radius: 1.5px; background: var(--control-border); }
+.quota-mini .fill, .quota-bar .fill { display: block; height: 100%; border-radius: inherit; background: var(--working); }
+/* The even pace mark: where usage would stand if spent evenly until the reset. Amber and wider when spent faster. */
+.quota-mini .pace, .quota-bar .pace { position: absolute; width: 1px; margin-left: -.5px; background: var(--text-dim); box-shadow: 0 0 0 1px var(--bg-elev); }
+.quota-mini .pace { top: -2px; bottom: -2px; }
+.quota-mini.ahead .pace, .quota-bar.ahead .pace { width: 2px; margin-left: -1px; background: var(--waiting); }
+.quota-line.warn .fill, .quota-row.warn .quota-bar .fill { background: var(--waiting); }
+.quota-line.critical .fill, .quota-row.critical .quota-bar .fill { background: var(--danger); }
+.quota-line.warn .quota-pct, .quota-chip.warn .quota-mark, .quota-more.warn, .quota-row.warn .quota-row-pct { color: var(--waiting); }
+.quota-line.critical .quota-pct, .quota-chip.critical .quota-mark, .quota-more.critical, .quota-row.critical .quota-row-pct { color: var(--danger); font-weight: 600; }
 .quota-chip.stale { opacity: .6; }
 .quota-mark { flex: none; }
 .quota-err, .quota-measured { color: var(--text-faint); }
@@ -641,11 +650,11 @@ textarea.text-input { height: auto; min-height: 56px; padding: 6px 9px; line-hei
 .quota-row { display: grid; grid-template-columns: 1fr auto; grid-template-areas: "name pct" "bar bar" "reset reset"; gap: 3px 8px; }
 .quota-row-name { grid-area: name; color: var(--text-dim); }
 .quota-row-pct { grid-area: pct; display: inline-flex; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; }
-.quota-row-reset { grid-area: reset; color: var(--text-faint); font-size: 11px; }
-.quota-bar { grid-area: bar; height: 6px; border-radius: 3px; background: var(--bg-hover); overflow: hidden; box-shadow: inset 0 0 0 1px var(--border); }
-.quota-bar > span { display: block; height: 100%; border-radius: 3px; background: var(--working); }
-.quota-row.warn .quota-bar > span { background: var(--waiting); }
-.quota-row.critical .quota-bar > span { background: var(--danger); }
+.quota-row-notes { grid-area: reset; display: flex; flex-direction: column; gap: 2px; }
+.quota-row-reset, .quota-row-pace { color: var(--text-faint); font-size: 11px; }
+.quota-row-ahead { color: var(--waiting); font-size: 11px; }
+.quota-bar { grid-area: bar; position: relative; height: 6px; border-radius: 3px; background: var(--bg-hover); box-shadow: inset 0 0 0 1px var(--border); }
+.quota-bar .pace { top: -1px; bottom: -1px; box-shadow: 0 0 0 1px var(--bg-elev-2); }
 .quota-measured-line { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 8px; color: var(--text); }
 .quota-error { color: var(--waiting); font-size: 11.5px; }
 .quota-source { color: var(--text-faint); font-size: 11px; }

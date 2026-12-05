@@ -451,7 +451,6 @@
   "{n}-week window": "Khung {n} tuần",
   "nearly used up": "sắp dùng hết",
   "used up or almost": "đã dùng hết hoặc gần hết",
-  "{name}: {percent} of the {window} limit used{level}": "{name}: đã dùng {percent} hạn mức {window}{level}",
   "{name}: usage not available": "{name}: chưa đọc được mức dùng",
   "{name}: measured by Kelpie": "{name}: số liệu do Kelpie tự đo",
   "Not signed in: sign in once in the agent itself, and Kelpie reads its limits.": "Chưa đăng nhập: bạn hãy đăng nhập một lần trong chính agent đó, sau đó Kelpie sẽ đọc được hạn mức của nó.",
@@ -482,5 +481,17 @@
   "month": "tháng",
   "Monthly": "Hằng tháng",
   "No Claude Code session has run since {time}: these numbers are from then.": "Từ {time} đến nay chưa có phiên Claude Code nào chạy, nên các số này là số của lúc đó.",
-  "after the next Claude Code session": "có sau phiên Claude Code kế tiếp"
+  "after the next Claude Code session": "có sau phiên Claude Code kế tiếp",
+  "{d}d{h}h": "{d}d{h}h",
+  "{h}h{m}": "{h}h{m}",
+  "{m}m": "{m}m",
+  "W": "W",
+  "M": "M",
+  "D": "D",
+  "Faster than even pace: at this rate it runs out about {time} before the reset.": "Đang dùng nhanh hơn mức đều: nếu giữ tốc độ này thì hạn mức hết khoảng {time} trước khi đặt lại.",
+  "Faster than even pace.": "Đang dùng nhanh hơn mức đều.",
+  "{window}: {percent} used, resets in {time}": "{window}: đã dùng {percent}, đặt lại sau {time}",
+  "{window}: {percent} used": "{window}: đã dùng {percent}",
+  "faster than even pace": "nhanh hơn mức đều",
+  "Even pace now: {pace} · you: {used}": "Nếu dùng đều thì lúc này ở mức {pace} · bạn đang ở {used}"
 }
