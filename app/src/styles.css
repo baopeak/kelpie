@@ -33,7 +33,7 @@
   --radius: 8px;
   --font-ui: "Inter", "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", "Cascadia Code", Menlo, Consolas, monospace;
-  --cm-active-line: #181d2a;
+  --cm-active-line: rgba(255, 255, 255, .035);
   --diff-add-text: #b8f0b4;
   --diff-del-text: #ffb3bb;
   --user-msg-border: #4a3326;
@@ -101,7 +101,7 @@
   --modified: #8f5f0c;
   --deleted: #c4303f;
   --untracked: #0e7474;
-  --cm-active-line: #f7f2ea;
+  --cm-active-line: rgba(120, 80, 30, .05);
   --diff-add-text: #1f6b3a;
   --diff-del-text: #a3283a;
   --user-msg-border: #ebcdb9;
