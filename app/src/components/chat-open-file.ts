@@ -40,11 +40,13 @@ export async function resolveChatFile(project: Project, ref: FileRef, cwd?: stri
   const suffix = exact.filter((p) => p === named || p.endsWith(`/${named}`));
   if (suffix.length === 1) return { rel: suffix[0] };
   if (exact.length === 1) return { rel: exact[0] };
-  const rest = exact.filter((p) => !suffix.includes(p));
-  const choices = [...suffix, ...rest].sort((a, b) => {
+  // Within each group the newest file comes first (the agent most likely wrote about the one it just made); a file whose time cannot be
+  // read goes last, then shorter paths and the name decide.
+  const times = new Map(await Promise.all(exact.map(async (p) => [p, await ipc.readFile(project.path, p, 1).then((f) => f.mtime || 0, () => 0)] as const)));
+  const choices = [...exact].sort((a, b) => {
     const ai = suffix.includes(a) ? 0 : 1;
     const bi = suffix.includes(b) ? 0 : 1;
-    return ai - bi || a.length - b.length || a.localeCompare(b);
+    return ai - bi || (times.get(b) ?? 0) - (times.get(a) ?? 0) || a.length - b.length || a.localeCompare(b);
   });
   return { choices: choices.slice(0, 10) };
 }

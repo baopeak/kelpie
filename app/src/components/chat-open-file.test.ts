@@ -133,6 +133,29 @@ describe("openChatFile", () => {
     expect(openFile).toHaveBeenCalledWith("p1", "content/items/261127-gpu-explainer/package/youtube-shorts.vi.md", { line: undefined });
   });
 
+  it("lists the newest of several files first, suffix matches still ahead of the rest", async () => {
+    const mtimes: Record<string, number> = {
+      "content/items/261125-local-ai-guide/package/youtube.vi.md": 100,
+      "content/items/261204-jensen-huang-hearing/package/youtube.vi.md": 300,
+      "content/items/261127-gpu-explainer/package/youtube.vi.md": 200,
+      "content/old/youtube.vi.md": 900,
+    };
+    readFile.mockImplementation(async (_root: string, path: string) => {
+      if (path in mtimes) return { size: 1, mtime: mtimes[path] };
+      throw new Error("not found");
+    });
+    quickOpen.mockResolvedValue(Object.keys(mtimes).map((p) => hit(p)));
+    const found = await resolveChatFile(project, { path: "package\\youtube.vi.md" });
+    expect(found).toEqual({
+      choices: [
+        "content/items/261204-jensen-huang-hearing/package/youtube.vi.md",
+        "content/items/261127-gpu-explainer/package/youtube.vi.md",
+        "content/items/261125-local-ai-guide/package/youtube.vi.md",
+        "content/old/youtube.vi.md",
+      ],
+    });
+  });
+
   it("opens the one file whose path ends with the named suffix, no questions asked", async () => {
     readFile.mockRejectedValue(new Error("not found"));
     quickOpen.mockResolvedValue([hit("deep/a/package/x.md"), hit("deep/b/x.md")]);
