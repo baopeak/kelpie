@@ -240,7 +240,7 @@ function Chip(props: { entry: Entry; onOpen: (kind: string, pin: boolean) => voi
       onClick={(ev) => { ev.stopPropagation(); clearTimeout(timer); props.onOpen(e().kind, true); }}
       onContextMenu={(ev) => isAccountAgent(e().kind) && accountMenu(ev, e().kind as AccountAgent)}
     >
-      <KindGlyph kind={e().kind} size={13} />
+      <KindGlyph kind={e().kind} size={16} />
       <Show
         when={rows().length}
         fallback={
@@ -342,11 +342,11 @@ function AccountPicker(props: { agent: AccountAgent }) {
 
 /** Chip widths for the overflow estimate (px at the default scale, gap included): a chip with window rows, one with what
  *  Kelpie measured, one with only "!" or "–". */
-const ROWS_W = 126;
+const ROWS_W = 166;
 /** The warning or critical mark after the rows. */
-const MARK_W = 14;
-const MEASURED_W = 100;
-const BARE_W = 40;
+const MARK_W = 16;
+const MEASURED_W = 112;
+const BARE_W = 46;
 const MORE_W = 44;
 const chipWidth = (e: Entry) => (chipRows(e.usage?.windows ?? []).length ? ROWS_W + (levelOf(e) === "ok" ? 0 : MARK_W) : !e.usage?.error && hasMeasured(e) ? MEASURED_W : BARE_W);
 
