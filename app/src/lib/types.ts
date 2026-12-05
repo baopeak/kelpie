@@ -229,8 +229,10 @@ export interface Settings {
   projectFilter: "all" | "running" | "attention";
   projectSort: "manual" | "recent";
   profiles: AgentProfile[];
-  /** Claude / Codex subscription usage in the status bar (reads the agents' own sign-in). */
+  /** Agents' plan usage in the status bar (reads the agents' own sign-in). */
   usageMeters: boolean;
+  /** Per agent kind, whether it has a chip in the status bar; an agent not listed has one when it has data. */
+  quotaAgents?: Record<string, boolean>;
   memoryMeter: boolean;
   /** Per-session cost cap in USD (0 = off): a session over it gets a red chip and an inbox entry. */
   costCap: number;
@@ -370,16 +372,22 @@ export interface UsageWindow {
   label: string;
   used_percent: number;
   resets_at: number | null;
+  /** The model a window is for ("Opus"), when it is not the whole agent's; older apps' cached windows have none. */
+  model?: string | null;
 }
 
 export interface ProviderUsage {
   windows: UsageWindow[];
   error: string | null;
+  /** The plan the provider names ("Pro", "max"), when it says. */
+  plan?: string | null;
 }
 
+/** `usage_fetch`: Claude and Codex always; other agents whose provider says its limits, by agent kind, when the app has them. */
 export interface UsageReport {
   claude: ProviderUsage;
   codex: ProviderUsage;
+  [kind: string]: ProviderUsage | undefined;
 }
 
 /** A conversation's numbers from its transcript (app core `session_usage`). */

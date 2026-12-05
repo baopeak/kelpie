@@ -101,6 +101,13 @@ describe("settings classification", () => {
     expect(out.fontSize).toBe(14);
   });
 
+  it("imports the quota chips' agent choice only when every entry is a kind and a yes or no", () => {
+    expect(importableSettings({ quotaAgents: { claude: false, agy: true } }, defaults).values).toEqual({ quotaAgents: { claude: false, agy: true } });
+    for (const bad of [{ claude: "yes" }, { "../x": true }, ["claude"], "claude"]) {
+      expect(importableSettings({ quotaAgents: bad }, defaults).invalid).toEqual(["quotaAgents"]);
+    }
+  });
+
   it("imports values the settings page allows and names the rest", () => {
     const r = importableSettings({
       fontSize: 0, scrollback: 1e10, uiScale: 40, hibernateMinutes: 0, theme: "purple", language: "fr", keepAwake: "sometimes", resumeSessions: "x",

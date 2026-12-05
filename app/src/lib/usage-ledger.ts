@@ -36,8 +36,17 @@ export interface ProjectUsage {
   standing: Standing | null;
 }
 
+/** What an agent spent over a span, as Kelpie measured it from transcripts. */
+export interface AgentSpend {
+  tokens: number;
+  usd: number;
+  unpriced: number;
+}
+
 export interface UsageSnapshot {
   projects: Record<string, ProjectUsage>;
+  /** Per agent kind, whichever project: today and the last seven days. Absent from daemons before this field. */
+  agents?: Record<string, { today: AgentSpend; week: AgentSpend }>;
   sessions: Record<string, { tokens: number; usd: number; cache_ttl_ms: number; cold: boolean; held_mail?: number }>;
   day_start: number;
 }

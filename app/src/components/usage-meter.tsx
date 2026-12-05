@@ -1,12 +1,19 @@
-// Status-bar meters: Claude / Codex subscription windows (5 h, week) and Kelpie's memory use.
-import { For, Show, createEffect, createSignal, on, onCleanup, onMount } from "solid-js";
+// Status-bar meters: one quota chip per agent (its plan's tightest window, or what Kelpie measured), a card with every
+// window, the account and the data's source on hover or click, and Kelpie's memory use. The rules are in lib/quota.ts.
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js";
 import { store } from "../lib/store";
 import { daemon, memoryStats, onEvent, usageFetch } from "../lib/ipc";
-import { KindGlyph } from "./icons";
+import { Icon, KindGlyph } from "./icons";
+import { Toggle } from "./settings/setting-row";
 import { openContextMenu, type MenuItem } from "./context-menu";
-import { accountsOf, activeAccount, setActiveAccount, type AccountAgent } from "../lib/accounts";
+import { accountsOf, activeAccount, isAccountAgent, setActiveAccount, type AccountAgent } from "../lib/accounts";
+import { agentPresets, kindInfo } from "../lib/agents";
+import { setCovering } from "../lib/overlays";
+import { USAGE_API, refreshUsage, usage, type AgentSpend } from "../lib/usage-ledger";
+import { formatCost, formatTokens } from "../lib/usage-format";
+import { chipRoom, chipWindow, fitChips, quotaLevel, remainParts, showsReset, shownAgents, worstLevel, type QuotaLevel } from "../lib/quota";
 import type { MemoryStats, ProviderUsage, UsageReport, UsageWindow } from "../lib/types";
-import { t, formatDateTime, formatDuration, formatTime } from "../lib/i18n";
+import { t, msg, formatDateTime, formatDuration, formatRelative, formatTime } from "../lib/i18n";
 
 const USAGE_EVERY = 5 * 60_000;
 /** Clicks refresh at most this often: the usage endpoints are strictly rate limited. */
@@ -24,42 +31,44 @@ function poll(fn: () => void, ms: number) {
   onCleanup(() => clearTimeout(timer));
 }
 
-const level = (pct: number) => (pct >= 100 ? " full" : pct >= 80 ? " high" : "");
+/** Ticks once a minute so the countdowns stay current between usage refreshes. */
+const [now, setNow] = createSignal(Date.now());
 
 function resetText(at: number | null): string {
   if (!at) return "";
-  return t("resets in {rel} ({when})", { rel: formatDuration(at - Date.now()), when: formatDateTime(at, { weekday: "short", hour: "2-digit", minute: "2-digit" }) });
+  return t("resets in {rel} ({when})", { rel: formatDuration(at - now()), when: formatDateTime(at, { weekday: "short", hour: "2-digit", minute: "2-digit" }) });
 }
 
-/** Ticks once a minute so the inline countdowns stay current between usage refreshes. */
-const [now, setNow] = createSignal(Date.now());
-
-/** Compact time left until a window resets, for the status bar: "45m", "2h 13m", "4d 5h". */
+/** Compact time left until a window resets, for the chip: "45m", "2h 13m", "4d 5h". */
 function remainText(at: number | null): string {
-  if (!at) return "";
-  const m = Math.ceil((at - now()) / 60_000);
-  if (m <= 0) return "";
-  if (m < 60) return t("{n}m", { n: m });
-  const h = Math.floor(m / 60);
-  if (h < 24) return m % 60 ? `${t("{n}h", { n: h })} ${t("{n}m", { n: m % 60 })}` : t("{n}h", { n: h });
-  const d = Math.floor(h / 24);
-  return h % 24 ? `${t("{n}d", { n: d })} ${t("{n}h", { n: h % 24 })}` : t("{n}d", { n: d });
+  const p = remainParts(at, now());
+  if (!p) return "";
+  if (p.d) return p.h ? `${t("{n}d", { n: p.d })} ${t("{n}h", { n: p.h })}` : t("{n}d", { n: p.d });
+  if (p.h) return p.m ? `${t("{n}h", { n: p.h })} ${t("{n}m", { n: p.m })}` : t("{n}h", { n: p.h });
+  return t("{n}m", { n: p.m });
 }
 
 /** One toast per window and reset period when a limit is reached. */
 const warned = new Set<string>();
 
-/** What a meter shows: the latest windows, or the last good ones when a refresh failed. */
+/** Agents whose provider says their plan limits, and where Kelpie reads them (the card's source line). */
+const PROVIDERS: Record<string, string> = {
+  claude: msg("Anthropic usage endpoint, with Claude Code's own sign-in"),
+  codex: msg("ChatGPT usage endpoint, with Codex's own sign-in"),
+  gemini: msg("Google Code Assist quota, with Gemini CLI's own sign-in"),
+};
+const PROVIDER_KINDS = Object.keys(PROVIDERS);
+
+/** What a chip shows: the latest windows, or the last good ones when a refresh failed. */
 type Shown = ProviderUsage & { stale?: string; at?: number };
-type ProviderId = "claude" | "codex";
 
 /** Last successful windows per provider and account, kept across launches: a failed refresh
  *  (rate limit, network) keeps showing them, marked stale, instead of a bare "!". */
 const CACHE_KEY = "kelpie-usage";
-const accountKey = (p: ProviderId) => activeAccount(p)?.id ?? "default";
+const accountKey = (p: string) => (isAccountAgent(p) ? activeAccount(p)?.id ?? "default" : "default");
 const CACHE_MAX_AGE = 12 * 3600_000;
-type Cache = Partial<Record<string, { windows: UsageWindow[]; at: number }>>;
-const cacheKey = (p: ProviderId) => (accountKey(p) === "default" ? p : `${p}:${accountKey(p)}`);
+type Cache = Partial<Record<string, { windows: UsageWindow[]; at: number; plan?: string | null }>>;
+const cacheKey = (p: string) => (accountKey(p) === "default" ? p : `${p}:${accountKey(p)}`);
 
 function loadCache(): Cache {
   try {
@@ -77,17 +86,22 @@ function saveCache(c: Cache) {
   }
 }
 
+const notSignedIn = (e: string | null | undefined) => !!e && e.startsWith("not signed in");
+/** Errors that mean "nothing to read here", not "reading failed": no chip, no "!". */
+const quiet = (e: string | null | undefined) => notSignedIn(e) || (!!e && e.startsWith("no "));
+
 function shown(fresh: ProviderUsage | null, cached: Cache[string]): Shown | null {
   if (fresh?.windows.length) return fresh;
   const usable = cached && Date.now() - cached.at < CACHE_MAX_AGE;
-  if (usable && (!fresh || (fresh.error && !fresh.error.startsWith("not signed in")))) {
-    return { windows: cached.windows, error: null, stale: fresh?.error ?? "not refreshed yet", at: cached.at };
+  if (usable && (!fresh || (fresh.error && !quiet(fresh.error)))) {
+    return { windows: cached.windows, error: null, plan: cached.plan, stale: fresh?.error ?? "not refreshed yet", at: cached.at };
   }
   return fresh;
 }
 
 /** Right-click: which account new sessions of this agent use. */
 function accountMenu(e: MouseEvent, agent: AccountAgent) {
+  e.preventDefault();
   const current = activeAccount(agent)?.id ?? null;
   const items: MenuItem[] = [
     { label: `${current === null ? "● " : ""}${t("Default")}`, run: () => setActiveAccount(agent, null) },
@@ -99,72 +113,287 @@ function accountMenu(e: MouseEvent, agent: AccountAgent) {
   openContextMenu(e, items);
 }
 
-function Provider(props: { kind: ProviderId; name: string; usage: Shown | null }) {
-  const u = (): Shown => props.usage ?? { windows: [], error: null };
-  const who = () => (accountsOf(props.kind).length ? ` · ${activeAccount(props.kind)?.label ?? t("Default")}` : "");
-  const hint = () => "\n" + t("Click to refresh · right-click to switch account");
-  const title = () => {
-    if (u().error) return t("{name}{who} usage: {error}", { name: props.name, who: who(), error: u().error! }) + hint();
-    const lines = u().windows.map((w) => `${windowLabel(w.label)}: ${Math.round(w.used_percent)}% ${resetText(w.resets_at)}`);
-    const stale = u().stale ? "\n" + t("Last refresh failed ({reason}); showing data from {time}.", { reason: t(u().stale!), time: formatTime(u().at!) }) : "";
-    return t("{name}{who} usage", { name: props.name, who: who() }) + `\n${lines.join("\n")}${stale}${hint()}`;
-  };
-  return (
-    <Show when={u().windows.length || (u().error && !u().error!.startsWith("not signed in"))}>
-      <span class={`item meter${u().stale ? " stale" : ""}`} title={title()} data-provider={props.kind} onContextMenu={(e) => accountMenu(e, props.kind)}>
-        <KindGlyph kind={props.kind} size={12} />
-        <Show when={!u().error} fallback={<span class="meter-err">!</span>}>
-          <For each={u().windows}>
-            {(w: UsageWindow) => (
-              <span class={`meter-win${level(w.used_percent)}`}>
-                <span class="meter-label">{windowLabel(w.label)}</span>
-                <span class="meter-bar"><span style={{ width: `${Math.min(100, w.used_percent)}%` }} /></span>
-                {Math.round(w.used_percent)}%
-                <Show when={remainText(w.resets_at)}>{(r) => <span class="meter-reset">{r()}</span>}</Show>
-              </span>
-            )}
-          </For>
-        </Show>
-      </span>
-    </Show>
-  );
-}
-
-/** "5h" / "week" / "2w" as the usage endpoint names its windows, in the interface language. */
+/** "5h" / "week" / "2w" as the usage endpoints name their windows, in the interface language, short (the chip). */
 function windowLabel(label: string) {
   if (label === "week") return t("week");
   const m = /^(\d+)([hdw])$/.exec(label);
   return m ? t(m[2] === "h" ? "{n}h" : m[2] === "d" ? "{n}d" : "{n}w", { n: m[1] }) : label;
 }
 
+/** The card's name for a window: "5-hour window", "Weekly", "Weekly · Opus". */
+function windowName(w: UsageWindow) {
+  const m = /^(\d+)([hdw])$/.exec(w.label);
+  const base =
+    w.label === "week" ? t("Weekly")
+    : w.label === "1d" ? t("Daily")
+    : m ? t(m[2] === "h" ? "{n}-hour window" : m[2] === "d" ? "{n}-day window" : "{n}-week window", { n: m[1] })
+    : w.label;
+  return w.model ? `${base} · ${w.model}` : base;
+}
+
+/** Everything the bar knows about one agent. */
+interface Entry {
+  kind: string;
+  /** Provider windows (latest or cached); null when its provider says no limits or Kelpie cannot read them. */
+  usage: Shown | null;
+  measured: { today: AgentSpend; week: AgentSpend } | null;
+  /** Limits were read for it on this computer before (the cache has them, however old). */
+  hadWindows: boolean;
+}
+
+const hasWindows = (e: Entry) => !!e.usage?.windows.length;
+const hasMeasured = (e: Entry) => !!e.measured && (e.measured.week.tokens > 0 || e.measured.today.tokens > 0);
+/** An entry worth a chip without the person asking: limits, spending, or a failed refresh of an agent that had limits
+ *  before (a Gemini sign-in that merely expired does not bring a "!" chip of its own). */
+const hasData = (e: Entry) => hasWindows(e) || hasMeasured(e) || (!!e.usage?.error && !quiet(e.usage.error) && e.hadWindows);
+const levelOf = (e: Entry): QuotaLevel => {
+  const w = chipWindow(e.usage?.windows ?? []);
+  return w ? quotaLevel(w.used_percent) : "ok";
+};
+const spendText = (s: AgentSpend) => (s.usd > 0 ? formatCost(s.usd, false) : t("{n} tokens", { n: formatTokens(s.tokens) }));
+
+/** A ring that fills with the share used; at the warning and critical levels a mark beside it says so by shape too. */
+function Ring(props: { percent: number; level: QuotaLevel }) {
+  const R = 5.5;
+  const C = 2 * Math.PI * R;
+  return (
+    <svg class="quota-ring" width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+      <circle class="ring-bg" cx="7" cy="7" r={R} />
+      <circle class="ring" cx="7" cy="7" r={R} stroke-dasharray={`${(C * Math.min(100, Math.max(0, props.percent))) / 100} ${C}`} transform="rotate(-90 7 7)" />
+    </svg>
+  );
+}
+
+/** Warning: a triangle with "!"; critical: a filled octagon with "!". Shapes, so the level does not rest on colour alone. */
+function LevelMark(props: { level: QuotaLevel }) {
+  return (
+    <Show when={props.level !== "ok"}>
+      <svg class="quota-mark" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+        <Show when={props.level === "critical"} fallback={<><path d="M5 1L9.3 8.6H.7z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" /><path d="M5 4v2.1M5 7.4v.1" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" /></>}>
+          <path d="M3.3.8h3.4l2.5 2.5v3.4L6.7 9.2H3.3L.8 6.7V3.3z" fill="currentColor" />
+          <path d="M5 2.8v2.6M5 7v.1" stroke="var(--bg-elev)" stroke-width="1.3" stroke-linecap="round" />
+        </Show>
+      </svg>
+    </Show>
+  );
+}
+
+const LEVEL_WORD: Record<QuotaLevel, string> = { ok: "", warn: msg("nearly used up"), critical: msg("used up or almost") };
+
+/** One agent's chip: icon, ring and percent of its tightest window; the reset only once it matters. Kelpie's own measure
+ *  (no limit) shows what was spent today instead, with no ring. */
+function Chip(props: { entry: Entry; onOpen: (kind: string, pin: boolean) => void; onLeave: () => void }) {
+  const e = () => props.entry;
+  const w = () => chipWindow(e().usage?.windows ?? []);
+  const level = () => levelOf(e());
+  const label = () => {
+    const name = kindInfo(e().kind).label;
+    const tw = w();
+    if (tw) return t("{name}: {percent} of the {window} limit used{level}", { name, percent: `${Math.round(tw.used_percent)}%`, window: windowLabel(tw.label), level: level() === "ok" ? "" : ` (${t(LEVEL_WORD[level()])})` });
+    if (e().usage?.error) return t("{name}: usage not available", { name });
+    return t("{name}: measured by Kelpie", { name });
+  };
+  let timer = 0;
+  onCleanup(() => clearTimeout(timer));
+  return (
+    <button
+      type="button"
+      class={`quota-chip ${level()}${e().usage?.stale ? " stale" : ""}`}
+      data-provider={e().kind}
+      aria-label={label()}
+      onMouseEnter={() => (timer = window.setTimeout(() => props.onOpen(e().kind, false), 350))}
+      onMouseLeave={() => { clearTimeout(timer); props.onLeave(); }}
+      onClick={(ev) => { ev.stopPropagation(); clearTimeout(timer); props.onOpen(e().kind, true); }}
+      onContextMenu={(ev) => isAccountAgent(e().kind) && accountMenu(ev, e().kind as AccountAgent)}
+    >
+      <KindGlyph kind={e().kind} size={13} />
+      <Show
+        when={w()}
+        fallback={
+          <Show when={!e().usage?.error && hasMeasured(e())} fallback={<span class="quota-err">{e().usage?.error ? "!" : "–"}</span>}>
+            <span class="quota-measured">{spendText(e().measured!.today)} <span class="quota-reset">{t("today")}</span></span>
+          </Show>
+        }
+      >
+        {(tw) => (
+          <>
+            <Ring percent={tw().used_percent} level={level()} />
+            <span class="quota-pct">{Math.round(tw().used_percent)}%</span>
+            <LevelMark level={level()} />
+            <Show when={showsReset(tw().used_percent) && remainText(tw().resets_at)}>{(r) => <span class="quota-reset">{r()}</span>}</Show>
+          </>
+        )}
+      </Show>
+    </button>
+  );
+}
+
+/** The card of one agent: every window, the account, what Kelpie measured, where the numbers come from and how fresh. */
+function AgentCard(props: { entry: Entry; fetchedAt: number | null }) {
+  const e = () => props.entry;
+  const kind = () => e().kind;
+  const source = () => PROVIDERS[kind()];
+  const freshAt = () => e().usage?.at ?? (e().usage?.windows.length || e().usage?.error ? props.fetchedAt : null);
+  return (
+    <section class="quota-card" data-quota-card={kind()}>
+      <header class="quota-card-head">
+        <KindGlyph kind={kind()} size={16} />
+        <span class="quota-card-name">{kindInfo(kind()).label}</span>
+        <Show when={e().usage?.plan}>{(p) => <span class="quota-plan">{p()}</span>}</Show>
+        <span class="spacer" />
+        <Show when={isAccountAgent(kind())}>
+          <AccountPicker agent={kind() as AccountAgent} />
+        </Show>
+      </header>
+      <For each={e().usage?.windows ?? []}>
+        {(w) => {
+          const level = () => quotaLevel(w.used_percent);
+          return (
+            <div class={`quota-row ${level()}`}>
+              <span class="quota-row-name">{windowName(w)}</span>
+              <span class="quota-bar"><span style={{ width: `${Math.min(100, w.used_percent)}%` }} /></span>
+              <span class="quota-row-pct"><LevelMark level={level()} />{Math.round(w.used_percent)}%</span>
+              <Show when={resetText(w.resets_at)}>{(r) => <span class="quota-row-reset">{r()}</span>}</Show>
+            </div>
+          );
+        }}
+      </For>
+      <Show when={e().usage?.error}>
+        {(err) => <div class="quota-error">{notSignedIn(err()) ? t("Not signed in: sign in once in the agent itself, and Kelpie reads its limits.") : t("Could not read the limits: {error}", { error: t(err()) })}</div>}
+      </Show>
+      <Show when={e().usage?.stale}>
+        {(why) => <div class="quota-error">{t("Last refresh failed ({reason}); showing data from {time}.", { reason: t(why()), time: formatTime(e().usage!.at!) })}</div>}
+      </Show>
+      <Show when={e().measured}>
+        {(m) => (
+          <div class="quota-measured-line">
+            <span class="quota-row-name">{t("Measured by Kelpie")}</span>
+            <span>{t("today {today} · last 7 days {week}", { today: spendText(m().today), week: spendText(m().week) })}</span>
+          </div>
+        )}
+      </Show>
+      <div class="quota-source">
+        {source() ? t(source()!) : t("Kelpie's own count from the agent's transcripts: not a limit.")}
+        <Show when={source() ? freshAt() : null}>{(at) => <> · {t("updated {when}", { when: formatRelative(at(), now()) })}</>}</Show>
+      </div>
+    </section>
+  );
+}
+
+function AccountPicker(props: { agent: AccountAgent }) {
+  const current = () => activeAccount(props.agent)?.id ?? "";
+  return (
+    <Show when={accountsOf(props.agent).length} fallback={<span class="quota-account" title={t("Manage accounts…")} onClick={() => store.openSettings("accounts")}>{t("Default")}</span>}>
+      <select class="quota-account-select" aria-label={t("Account")} value={current()} onChange={(ev) => setActiveAccount(props.agent, ev.currentTarget.value || null)}>
+        <option value="">{t("Default")}</option>
+        <For each={accountsOf(props.agent)}>{(a) => <option value={a.id}>{a.label}</option>}</For>
+      </select>
+    </Show>
+  );
+}
+
+/** Chip widths for the overflow estimate (px at the default scale): a chip with its reset is wider. */
+const CHIP_W = 78;
+const MORE_W = 34;
+
+/** The last answer of `usage_fetch` and when it came, shared by the chips and the settings page. */
+const cache = loadCache();
+const [report, setReport] = createSignal<UsageReport | null>(null);
+const [fetchedAt, setFetchedAt] = createSignal<number | null>(null);
+
+function entry(kind: string): Entry {
+  return {
+    kind,
+    usage: PROVIDERS[kind] ? shown(report()?.[kind] ?? null, cache[cacheKey(kind)]) : null,
+    measured: usage()?.agents?.[kind] ?? null,
+    hadWindows: !!cache[cacheKey(kind)],
+  };
+}
+
+/** Every agent the person can choose: the ones with a provider, the ones Kelpie measured, the installed ones. */
+function quotaCandidates(): Entry[] {
+  const kinds = [...PROVIDER_KINDS];
+  for (const k of Object.keys(usage()?.agents ?? {})) if (!kinds.includes(k)) kinds.push(k);
+  for (const p of agentPresets()) if (p.installed && !kinds.includes(p.id)) kinds.push(p.id);
+  return kinds.map(entry);
+}
+
+/** The agents with a chip, in order. */
+function quotaChips(all: Entry[]): Entry[] {
+  const kinds = shownAgents(all.map((e) => ({ kind: e.kind, hasData: hasData(e) })), store.state.settings.quotaAgents);
+  return all.filter((e) => kinds.includes(e.kind));
+}
+
+const setShown = (kind: string, on: boolean) => store.setSettings({ quotaAgents: { ...(store.state.settings.quotaAgents ?? {}), [kind]: on } });
+
+/** "Show in status bar" per agent (the popover and Settings → Usage). */
+export function QuotaAgentToggles() {
+  const all = createMemo(quotaCandidates);
+  const chips = createMemo(() => quotaChips(all()));
+  return (
+    <div class="quota-choose-list">
+      <For each={all()}>
+        {(e) => {
+          const on = () => chips().some((c) => c.kind === e.kind);
+          const note = () => {
+            if (hasWindows(e)) return "";
+            if (notSignedIn(e.usage?.error)) return t("not signed in");
+            if (quiet(e.usage?.error)) return t("no quota for this account");
+            if (hasMeasured(e)) return t("measured by Kelpie");
+            return PROVIDERS[e.kind] ? t("no data yet") : t("no usage source");
+          };
+          return (
+            <label class="quota-choose-row" data-quota-toggle={e.kind}>
+              <KindGlyph kind={e.kind} size={13} />
+              <span class="quota-choose-name">{kindInfo(e.kind).label}</span>
+              <span class="quota-choose-note">{note()}</span>
+              <Toggle on={on()} label={t("Show {name} in the status bar", { name: kindInfo(e.kind).label })} onChange={(v) => setShown(e.kind, v)} />
+            </label>
+          );
+        }}
+      </For>
+    </div>
+  );
+}
+
 export function UsageMeters() {
-  const cache = loadCache();
-  const [report, setReport] = createSignal<UsageReport | null>(null);
-  const view = (p: ProviderId) => shown(report()?.[p] ?? null, cache[cacheKey(p)]);
+  const [busy, setBusy] = createSignal(false);
+  const [open, setOpen] = createSignal<{ kinds: string[]; pinned: boolean } | null>(null);
+  const [choosing, setChoosing] = createSignal(false);
+  const [barWidth, setBarWidth] = createSignal(1400);
   let last = 0;
+  const [tooSoon, setTooSoon] = createSignal(false);
   const refresh = () => {
     if (Date.now() - last < USAGE_MIN_GAP) return;
     last = Date.now();
+    setTooSoon(true);
+    setTimeout(() => setTooSoon(false), USAGE_MIN_GAP);
     fetchUsage();
   };
-  const fetchUsage = () =>
+  const fetchUsage = () => {
+    setBusy(true);
+    if (store.daemonApi() >= USAGE_API) void refreshUsage();
     void usageFetch(activeAccount("claude")?.dir, activeAccount("codex")?.dir)
       .then((r) => {
-        for (const p of ["claude", "codex"] as const) if (r[p].windows.length) cache[cacheKey(p)] = { windows: r[p].windows, at: Date.now() };
+        for (const [p, u] of Object.entries(r)) if (u?.windows.length) cache[cacheKey(p)] = { windows: u.windows, at: Date.now(), plan: u.plan };
         saveCache(cache);
         setReport(r);
-        for (const [name, u] of [["Claude", r.claude], ["Codex", r.codex]] as const) {
-          for (const w of u.windows) {
-            const key = `${name}:${w.label}:${w.resets_at ?? ""}`;
+        setFetchedAt(Date.now());
+        for (const [p, u] of Object.entries(r)) {
+          const name = kindInfo(p).label;
+          for (const w of u?.windows ?? []) {
+            const key = `${p}:${w.label}:${w.model ?? ""}:${w.resets_at ?? ""}`;
             if (w.used_percent >= 100 && !warned.has(key)) {
               warned.add(key);
-              store.notify(t("{name} {window} limit reached — {reset}", { name, window: windowLabel(w.label), reset: resetText(w.resets_at) }), undefined, 8000);
+              store.notify(t("{name} {window} limit reached — {reset}", { name, window: w.model ? `${windowLabel(w.label)} · ${w.model}` : windowLabel(w.label), reset: resetText(w.resets_at) }), undefined, 8000);
             }
           }
         }
       })
-      .catch(() => {});
-  poll(refresh, USAGE_EVERY);
+      .catch(() => {})
+      .finally(() => setBusy(false));
+  };
+  poll(() => refresh(), USAGE_EVERY);
   poll(() => setNow(Date.now()), 60_000);
   // Another active account: fetch its own numbers at once.
   createEffect(on(() => `${accountKey("claude")}|${accountKey("codex")}`, () => {
@@ -172,14 +401,90 @@ export function UsageMeters() {
     last = Date.now();
     fetchUsage();
   }, { defer: true }));
+
+  const candidates = createMemo(quotaCandidates);
+  const chips = createMemo(() => quotaChips(candidates()));
+  const fit = () => fitChips(chips().length, chipRoom(barWidth()), CHIP_W, MORE_W);
+  const visible = () => chips().slice(0, fit());
+  const hidden = () => chips().slice(fit());
+
+  let leaveTimer = 0;
+  const openFor = (kinds: string[], pin: boolean) => {
+    clearTimeout(leaveTimer);
+    const cur = open();
+    if (pin && cur?.pinned && cur.kinds.join() === kinds.join()) return setOpen(null);
+    if (!pin && cur?.pinned) return;
+    setOpen({ kinds, pinned: pin });
+  };
+  const leave = () => {
+    clearTimeout(leaveTimer);
+    if (open() && !open()!.pinned) leaveTimer = window.setTimeout(() => setOpen(null), 250);
+  };
+  let root: HTMLSpanElement | undefined;
+  onMount(() => {
+    const bar = root?.closest(".statusbar") as HTMLElement | null;
+    if (bar) {
+      const ro = new ResizeObserver(() => setBarWidth(bar.clientWidth));
+      ro.observe(bar);
+      onCleanup(() => ro.disconnect());
+    }
+    const close = (ev: PointerEvent) => { if (!root?.contains(ev.target as Node)) setOpen(null); };
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key !== "Escape" || !open()) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      setOpen(null);
+    };
+    window.addEventListener("pointerdown", close);
+    window.addEventListener("keydown", onKey, true);
+    onCleanup(() => {
+      window.removeEventListener("pointerdown", close);
+      window.removeEventListener("keydown", onKey, true);
+      clearTimeout(leaveTimer);
+    });
+  });
+  createEffect(() => setCovering("quota", !!open()));
+  createEffect(() => !open() && setChoosing(false));
+  onCleanup(() => setCovering("quota", false));
+  const cardEntries = () => (open()?.kinds ?? []).map((k) => candidates().find((e) => e.kind === k) ?? entry(k));
+
   return (
-    <Show when={view("claude") || view("codex")}>
-      <span class="meters clickable" onClick={refresh} title={t("Click to refresh")}>
-        <Provider kind="claude" name="Claude" usage={view("claude")} />
-        <Provider kind="codex" name="Codex" usage={view("codex")} />
-        <span class="item clickable" title={t("Usage & cost")} onClick={(e) => { e.stopPropagation(); store.setOverlay("cost"); }}>{t("Cost")}</span>
-      </span>
-    </Show>
+    <span ref={root} class="meters quota" data-quota>
+      <For each={visible()}>{(e) => <Chip entry={e} onOpen={(k, pin) => openFor([k], pin)} onLeave={leave} />}</For>
+      <Show when={hidden().length}>
+        <button type="button" class={`quota-chip quota-more ${worstLevel(hidden().map(levelOf))}`} aria-label={t("{n} more agents", { n: hidden().length })}
+          onMouseEnter={() => openFor(hidden().map((e) => e.kind), false)} onMouseLeave={leave}
+          onClick={(ev) => { ev.stopPropagation(); openFor(hidden().map((e) => e.kind), true); }}>
+          +{hidden().length}<LevelMark level={worstLevel(hidden().map(levelOf))} />
+        </button>
+      </Show>
+      <Show when={!chips().length}>
+        <button type="button" class="quota-chip quota-empty" aria-label={t("Agent usage")} onClick={(ev) => { ev.stopPropagation(); setChoosing(true); openFor([], true); }}>
+          <Icon name="clock" size={13} />
+        </button>
+      </Show>
+      <span class="item clickable" title={t("Usage & cost")} onClick={(ev) => { ev.stopPropagation(); store.setOverlay("cost"); }}>{t("Cost")}</span>
+      <Show when={open()}>
+        <div class="quota-pop" role="dialog" aria-label={t("Agent usage")} onPointerDown={(ev) => ev.stopPropagation()} onClick={(ev) => ev.stopPropagation()}
+          onMouseEnter={() => clearTimeout(leaveTimer)} onMouseLeave={leave}>
+          <For each={cardEntries()}>{(e) => <AgentCard entry={e} fetchedAt={fetchedAt()} />}</For>
+          <Show when={choosing() || !cardEntries().length}>
+            <div class="quota-choose">
+              <div class="quota-choose-head">{t("Show in status bar")}</div>
+              <QuotaAgentToggles />
+            </div>
+          </Show>
+          <footer class="quota-foot">
+            <button type="button" class="btn mini" disabled={busy() || tooSoon()} title={tooSoon() && !busy() ? t("The usage endpoints are rate limited: refresh again in a moment.") : undefined} onClick={refresh}>
+              <Icon name="refresh" size={12} /> {busy() ? t("Refreshing…") : t("Refresh")}
+            </button>
+            <button type="button" class="btn mini" onClick={() => { setOpen(null); store.setOverlay("cost"); }}>{t("Usage & cost…")}</button>
+            <span class="spacer" />
+            <button type="button" class={`btn mini${choosing() ? " on" : ""}`} aria-expanded={choosing()} onClick={() => { setChoosing(!choosing()); setOpen({ kinds: open()!.kinds, pinned: true }); }}>{t("Choose agents…")}</button>
+          </footer>
+        </div>
+      </Show>
+    </span>
   );
 }
 

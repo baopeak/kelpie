@@ -126,7 +126,7 @@ impl Daemon {
     }
 
     /// `usage.get {project?}`: per project, today's spending, its 5-hour window and its standing against its budget; per
-    /// session, what it spent and whether its cache has gone cold.
+    /// session, what it spent and whether its cache has gone cold; per agent, what it spent today and in the last seven days.
     pub(super) fn usage_rpc(&self, method: &str, params: &Value) -> Result<Value> {
         if method == "usage.seat_costs" {
             // What each seat cost per finished task, machine-wide — or one project's when given.
@@ -162,7 +162,9 @@ impl Daemon {
                 (i.spec.id.clone(), v)
             })
             .collect();
-        Ok(json!({"projects": projects, "sessions": sessions, "day_start": day_start}))
+        // Per agent, whichever project: what Kelpie measured today and this week (the status bar's quota card).
+        let agents = self.usage.agents_json(now, day_start);
+        Ok(json!({"projects": projects, "sessions": sessions, "agents": agents, "day_start": day_start}))
     }
 }
 
