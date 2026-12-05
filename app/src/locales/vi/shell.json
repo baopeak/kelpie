@@ -442,7 +442,6 @@
   "Show fewer worktrees": "Thu gọn các worktree",
   "{n} more worktrees": "Còn {n} worktree khác",
   "This page could not be shown": "Không hiển thị được trang này",
-  "Anthropic usage endpoint, with Claude Code's own sign-in": "Máy chủ mức dùng của Anthropic, đọc bằng chính phiên đăng nhập của Claude Code",
   "ChatGPT usage endpoint, with Codex's own sign-in": "Máy chủ mức dùng của ChatGPT, đọc bằng chính phiên đăng nhập của Codex",
   "Google Code Assist quota, with Gemini CLI's own sign-in": "Hạn mức Google Code Assist, đọc bằng chính phiên đăng nhập của Gemini CLI",
   "Weekly": "Hằng tuần",
@@ -473,5 +472,15 @@
   "Choose agents…": "Chọn agent…",
   "today": "hôm nay",
   "not signed in": "chưa đăng nhập",
-  "no quota for this account": "tài khoản không có hạn mức"
+  "no quota for this account": "tài khoản không có hạn mức",
+  "Claude Code's status line, in the sessions Kelpie starts": "Dòng trạng thái của Claude Code, trong các phiên do Kelpie khởi động",
+  "Antigravity's own CLI (agy usage), at most every 15 minutes": "Chính CLI của Antigravity (agy usage), tối đa 15 phút một lần",
+  "Devin's quota page, with the Devin CLI's own sign-in": "Trang hạn mức của Devin, đọc bằng chính phiên đăng nhập của Devin CLI",
+  "GitHub Copilot quota, with the Copilot CLI's own sign-in": "Hạn mức GitHub Copilot, đọc bằng chính phiên đăng nhập của Copilot CLI",
+  "Cursor usage page, with the Cursor CLI's own sign-in": "Trang mức dùng của Cursor, đọc bằng chính phiên đăng nhập của Cursor CLI",
+  "Kimi Code usage endpoint, with the Kimi CLI's own sign-in": "Máy chủ mức dùng của Kimi Code, đọc bằng chính phiên đăng nhập của Kimi CLI",
+  "month": "tháng",
+  "Monthly": "Hằng tháng",
+  "No Claude Code session has run since {time}: these numbers are from then.": "Từ {time} đến nay chưa có phiên Claude Code nào chạy, nên các số này là số của lúc đó.",
+  "after the next Claude Code session": "có sau phiên Claude Code kế tiếp"
 }

@@ -13,6 +13,7 @@ use std::io;
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
+pub mod claude_limits;
 pub mod durable;
 pub mod materialize;
 pub mod procs;

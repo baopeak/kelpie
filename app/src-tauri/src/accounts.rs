@@ -131,8 +131,33 @@ fn read_json(path: &Path) -> Option<Value> {
     serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
 }
 
+/// macOS keeps Claude Code's login in the keychain instead of the credentials file: service
+/// `Claude Code-credentials`, or with a custom `CLAUDE_CONFIG_DIR` that name plus `-` and the
+/// first 8 hex digits of the SHA-256 of the directory path. Read only to say whether an account is signed in.
+#[cfg(target_os = "macos")]
+fn claude_keychain_json(dir: &Path) -> Option<Value> {
+    use sha2::Digest as _;
+    let service = if dir == home().join(".claude") {
+        "Claude Code-credentials".to_string()
+    } else {
+        let hash = sha2::Sha256::digest(dir.to_string_lossy().as_bytes());
+        let hex: String = hash.iter().take(4).map(|b| format!("{b:02x}")).collect();
+        format!("Claude Code-credentials-{hex}")
+    };
+    let out = std::process::Command::new("security").args(["find-generic-password", "-s", &service, "-w"]).output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    serde_json::from_str(String::from_utf8_lossy(&out.stdout).trim()).ok()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn claude_keychain_json(_dir: &Path) -> Option<Value> {
+    None
+}
+
 fn claude_status(dir: &Path) -> AccountStatus {
-    let creds = read_json(&dir.join(".credentials.json")).or_else(|| crate::usage::claude_keychain_json(dir));
+    let creds = read_json(&dir.join(".credentials.json")).or_else(|| claude_keychain_json(dir));
     let oauth = creds.as_ref().map(|c| &c["claudeAiOauth"]);
     let signed_in = oauth.and_then(|o| o["accessToken"].as_str()).is_some_and(|t| !t.is_empty())
         || oauth.and_then(|o| o["refreshToken"].as_str()).is_some_and(|t| !t.is_empty());

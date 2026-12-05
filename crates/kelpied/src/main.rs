@@ -30,6 +30,7 @@ mod browser_guide;
 mod chat;
 mod checkpoints;
 mod choices;
+mod claude_status;
 mod cli;
 mod client;
 mod daemon;
@@ -512,6 +513,10 @@ fn gate_hook_output(payload: &serde_json::Value, a: &serde_json::Value) -> Optio
 /// SessionStart stdout into the model context) and never fail the agent.
 fn hook(args: &[String]) {
     let agent = args.first().cloned().unwrap_or_default();
+    // The status line of Claude sessions: it prints what the person's own status line prints, in Kelpie or not.
+    if agent == "claude-status" {
+        std::process::exit(claude_status::run());
+    }
     let Ok(session_id) = std::env::var("KELPIE_SESSION_ID") else {
         // Antigravity reads a required `decision` even from a hook that has nothing to say (a run outside Kelpie).
         if agent == "agy-gate" {
