@@ -1,5 +1,6 @@
-// Status-bar meters: one quota chip per agent (its plan's tightest window, or what Kelpie measured), a card with every
-// window, the account and the data's source on hover or click, and Kelpie's memory use. The rules are in lib/quota.ts.
+// Status-bar meters: one quota chip per agent (its short and weekly windows with their even pace, or what Kelpie
+// measured), a card with every window, the account and the data's source on hover or click, and Kelpie's memory use.
+// The rules are in lib/quota.ts.
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js";
 import { store } from "../lib/store";
 import { daemon, memoryStats, onEvent, usageFetch } from "../lib/ipc";
@@ -11,7 +12,7 @@ import { agentPresets, kindInfo } from "../lib/agents";
 import { setCovering } from "../lib/overlays";
 import { USAGE_API, refreshUsage, usage, type AgentSpend } from "../lib/usage-ledger";
 import { formatCost, formatTokens } from "../lib/usage-format";
-import { chipRoom, chipWindow, fitChips, quotaLevel, remainParts, showsReset, shownAgents, worstLevel, type QuotaLevel } from "../lib/quota";
+import { aheadOfPace, chipRoom, chipRows, chipWindow, countdown, evenPace, fitChips, quotaLevel, runsOutEarly, shownAgents, worstLevel, type QuotaLevel } from "../lib/quota";
 import type { MemoryStats, ProviderUsage, UsageReport, UsageWindow } from "../lib/types";
 import { t, msg, formatDateTime, formatDuration, formatRelative, formatTime } from "../lib/i18n";
 
@@ -39,14 +40,8 @@ function resetText(at: number | null): string {
   return t("resets in {rel} ({when})", { rel: formatDuration(at - now()), when: formatDateTime(at, { weekday: "short", hour: "2-digit", minute: "2-digit" }) });
 }
 
-/** Compact time left until a window resets, for the chip: "45m", "2h 13m", "4d 5h". */
-function remainText(at: number | null): string {
-  const p = remainParts(at, now());
-  if (!p) return "";
-  if (p.d) return p.h ? `${t("{n}d", { n: p.d })} ${t("{n}h", { n: p.h })}` : t("{n}d", { n: p.d });
-  if (p.h) return p.m ? `${t("{n}h", { n: p.h })} ${t("{n}m", { n: p.m })}` : t("{n}h", { n: p.h });
-  return t("{n}m", { n: p.m });
-}
+/** Compact time left until a window resets, for a chip row: "45m", "2h10", "4d21h". */
+const remainText = (at: number | null) => countdown(at, now(), { dh: t("{d}d{h}h"), hm: t("{h}h{m}"), m: t("{m}m") });
 
 /** One toast per window and reset period when a limit is reached. */
 const warned = new Set<string>();
@@ -132,6 +127,15 @@ function windowLabel(label: string) {
   return m ? t(m[2] === "h" ? "{n}h" : m[2] === "d" ? "{n}d" : "{n}w", { n: m[1] }) : label;
 }
 
+/** A chip row's label: "5h", "W" for the week, "D" for a day, "M" for a month. */
+function rowLabel(label: string) {
+  if (label === "week") return t("W");
+  if (label === "month") return t("M");
+  if (label === "1d") return t("D");
+  const m = /^(\d+)([dw])$/.exec(label);
+  return m ? `${m[1]}${t(m[2] === "d" ? "D" : "W")}` : label;
+}
+
 /** The card's name for a window: "5-hour window", "Weekly", "Weekly · Opus". */
 function windowName(w: UsageWindow) {
   const m = /^(\d+)([hdw])$/.exec(w.label);
@@ -167,16 +171,23 @@ const levelOf = (e: Entry): QuotaLevel => {
 };
 const spendText = (s: AgentSpend) => (s.usd > 0 ? formatCost(s.usd, false) : t("{n} tokens", { n: formatTokens(s.tokens) }));
 
-/** A ring that fills with the share used; at the warning and critical levels a mark beside it says so by shape too. */
-function Ring(props: { percent: number; level: QuotaLevel }) {
-  const R = 5.5;
-  const C = 2 * Math.PI * R;
+/** A bar that fills with the share used, with a mark where even spending would stand now; the mark turns amber when the
+ *  window is spent faster than that. */
+function PaceBar(props: { window: UsageWindow; class: string }) {
+  const pace = () => evenPace(props.window, now());
   return (
-    <svg class="quota-ring" width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
-      <circle class="ring-bg" cx="7" cy="7" r={R} />
-      <circle class="ring" cx="7" cy="7" r={R} stroke-dasharray={`${(C * Math.min(100, Math.max(0, props.percent))) / 100} ${C}`} transform="rotate(-90 7 7)" />
-    </svg>
+    <span class={`${props.class}${aheadOfPace(props.window, now()) ? " ahead" : ""}`}>
+      <span class="fill" style={{ width: `${Math.min(100, Math.max(0, props.window.used_percent))}%` }} />
+      <Show when={pace() != null}><span class="pace" style={{ left: `${pace()}%` }} /></Show>
+    </span>
   );
+}
+
+/** "Faster than even pace: …" for a window spent faster than even, when it would run out before its reset. */
+function aheadText(w: UsageWindow): string {
+  if (!aheadOfPace(w, now())) return "";
+  const early = runsOutEarly(w, now());
+  return early ? t("Faster than even pace: at this rate it runs out about {time} before the reset.", { time: formatDuration(early) }) : t("Faster than even pace.");
 }
 
 /** Warning: a triangle with "!"; critical: a filled octagon with "!". Shapes, so the level does not rest on colour alone. */
@@ -195,16 +206,24 @@ function LevelMark(props: { level: QuotaLevel }) {
 
 const LEVEL_WORD: Record<QuotaLevel, string> = { ok: "", warn: msg("nearly used up"), critical: msg("used up or almost") };
 
-/** One agent's chip: icon, ring and percent of its tightest window; the reset only once it matters. Kelpie's own measure
- *  (no limit) shows what was spent today instead, with no ring. */
+/** One row of a chip, for a screen reader: "5-hour window: 34% used, resets in 2 h 10 min". */
+function rowSpoken(w: UsageWindow): string {
+  const percent = `${Math.round(w.used_percent)}%`;
+  const base = w.resets_at && w.resets_at > now()
+    ? t("{window}: {percent} used, resets in {time}", { window: windowName(w), percent, time: formatDuration(w.resets_at - now()) })
+    : t("{window}: {percent} used", { window: windowName(w), percent });
+  return aheadOfPace(w, now()) ? `${base} (${t("faster than even pace")})` : base;
+}
+
+/** One agent's chip: icon, then a row per window (the short one on top, the weekly one below), each with its bar, even
+ *  pace mark, percent and time to reset. Kelpie's own measure (no limit) shows what was spent today instead. */
 function Chip(props: { entry: Entry; onOpen: (kind: string, pin: boolean) => void; onLeave: () => void }) {
   const e = () => props.entry;
-  const w = () => chipWindow(e().usage?.windows ?? []);
+  const rows = () => chipRows(e().usage?.windows ?? []);
   const level = () => levelOf(e());
   const label = () => {
     const name = kindInfo(e().kind).label;
-    const tw = w();
-    if (tw) return t("{name}: {percent} of the {window} limit used{level}", { name, percent: `${Math.round(tw.used_percent)}%`, window: windowLabel(tw.label), level: level() === "ok" ? "" : ` (${t(LEVEL_WORD[level()])})` });
+    if (rows().length) return `${name}: ${rows().map(rowSpoken).join("; ")}${level() === "ok" ? "" : ` (${t(LEVEL_WORD[level()])})`}`;
     if (e().usage?.error) return t("{name}: usage not available", { name });
     return t("{name}: measured by Kelpie", { name });
   };
@@ -223,21 +242,26 @@ function Chip(props: { entry: Entry; onOpen: (kind: string, pin: boolean) => voi
     >
       <KindGlyph kind={e().kind} size={13} />
       <Show
-        when={w()}
+        when={rows().length}
         fallback={
           <Show when={!e().usage?.error && hasMeasured(e())} fallback={<span class="quota-err">{e().usage?.error ? "!" : "–"}</span>}>
             <span class="quota-measured">{spendText(e().measured!.today)} <span class="quota-reset">{t("today")}</span></span>
           </Show>
         }
       >
-        {(tw) => (
-          <>
-            <Ring percent={tw().used_percent} level={level()} />
-            <span class="quota-pct">{Math.round(tw().used_percent)}%</span>
-            <LevelMark level={level()} />
-            <Show when={showsReset(tw().used_percent) && remainText(tw().resets_at)}>{(r) => <span class="quota-reset">{r()}</span>}</Show>
-          </>
-        )}
+        <span class="quota-rows">
+          <For each={rows()}>
+            {(w) => (
+              <span class={`quota-line ${quotaLevel(w.used_percent)}`}>
+                <span class="quota-line-label">{rowLabel(w.label)}</span>
+                <PaceBar window={w} class="quota-mini" />
+                <span class="quota-pct">{Math.round(w.used_percent)}%</span>
+                <span class="quota-reset">{remainText(w.resets_at)}</span>
+              </span>
+            )}
+          </For>
+        </span>
+        <LevelMark level={level()} />
       </Show>
     </button>
   );
@@ -266,9 +290,15 @@ function AgentCard(props: { entry: Entry; fetchedAt: number | null }) {
           return (
             <div class={`quota-row ${level()}`}>
               <span class="quota-row-name">{windowName(w)}</span>
-              <span class="quota-bar"><span style={{ width: `${Math.min(100, w.used_percent)}%` }} /></span>
+              <PaceBar window={w} class="quota-bar" />
               <span class="quota-row-pct"><LevelMark level={level()} />{Math.round(w.used_percent)}%</span>
-              <Show when={resetText(w.resets_at)}>{(r) => <span class="quota-row-reset">{r()}</span>}</Show>
+              <span class="quota-row-notes">
+                <Show when={resetText(w.resets_at)}>{(r) => <span class="quota-row-reset">{r()}</span>}</Show>
+                <Show when={evenPace(w, now()) != null}>
+                  <span class="quota-row-pace">{t("Even pace now: {pace} · you: {used}", { pace: `${Math.round(evenPace(w, now())!)}%`, used: `${Math.round(w.used_percent)}%` })}</span>
+                </Show>
+                <Show when={aheadText(w)}>{(a) => <span class="quota-row-ahead">{a()}</span>}</Show>
+              </span>
             </div>
           );
         }}
@@ -310,9 +340,15 @@ function AccountPicker(props: { agent: AccountAgent }) {
   );
 }
 
-/** Chip widths for the overflow estimate (px at the default scale): a chip with its reset is wider. */
-const CHIP_W = 78;
-const MORE_W = 34;
+/** Chip widths for the overflow estimate (px at the default scale, gap included): a chip with window rows, one with what
+ *  Kelpie measured, one with only "!" or "–". */
+const ROWS_W = 126;
+/** The warning or critical mark after the rows. */
+const MARK_W = 14;
+const MEASURED_W = 100;
+const BARE_W = 40;
+const MORE_W = 44;
+const chipWidth = (e: Entry) => (chipRows(e.usage?.windows ?? []).length ? ROWS_W + (levelOf(e) === "ok" ? 0 : MARK_W) : !e.usage?.error && hasMeasured(e) ? MEASURED_W : BARE_W);
 
 /** The last answer of `usage_fetch` and when it came, shared by the chips and the settings page. */
 const cache = loadCache();
@@ -425,7 +461,7 @@ export function UsageMeters() {
 
   const candidates = createMemo(quotaCandidates);
   const chips = createMemo(() => quotaChips(candidates()));
-  const fit = () => fitChips(chips().length, chipRoom(barWidth()), CHIP_W, MORE_W);
+  const fit = () => fitChips(chips().map(chipWidth), chipRoom(barWidth()), MORE_W);
   const visible = () => chips().slice(0, fit());
   const hidden = () => chips().slice(fit());
 
