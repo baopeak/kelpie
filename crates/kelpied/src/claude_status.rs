@@ -127,6 +127,12 @@ pub fn run_chained(argv: &[String], input: &[u8], timeout: Duration) -> Option<(
         // No console window of its own: its output comes back through the pipe.
         cmd.creation_flags(0x0800_0000);
     }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt as _;
+        // Its own process group, so a hung one is stopped with what it started (`sh -c` runs the command as a child).
+        cmd.process_group(0);
+    }
     let mut child = cmd.spawn().ok()?;
     let mut stdin = child.stdin.take()?;
     let input = input.to_vec();
@@ -145,18 +151,23 @@ pub fn run_chained(argv: &[String], input: &[u8], timeout: Duration) -> Option<(
             Ok(Some(status)) => break Some(status),
             Ok(None) if start.elapsed() < timeout => std::thread::sleep(Duration::from_millis(10)),
             _ => {
+                #[cfg(unix)]
+                // SAFETY: a signal to the process group this child leads (`process_group(0)` above).
+                unsafe {
+                    libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL);
+                }
                 let _ = child.kill();
                 let _ = child.wait();
                 break None;
             }
         }
     };
+    // Stopped: nothing it printed is used, and a process it started may still hold the pipes open, so the threads are left to end
+    // on their own rather than waited for.
+    let Some(status) = status else { return Some((1, Vec::new())) };
     let _ = writer.join();
     let out = reader.join().unwrap_or_default();
-    Some(match status {
-        Some(s) => (s.code().unwrap_or(1), out),
-        None => (1, Vec::new()),
-    })
+    Some((status.code().unwrap_or(1), out))
 }
 
 #[cfg(test)]
