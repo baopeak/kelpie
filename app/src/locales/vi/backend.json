@@ -259,6 +259,7 @@
   "no limits reported yet: they come with the next Claude Code session started in Kelpie": "chưa có hạn mức nào được báo: số liệu sẽ có khi bạn mở phiên Claude Code tiếp theo trong Kelpie",
   "no limits reported since the last reset": "chưa có hạn mức nào được báo kể từ lần đặt lại gần nhất",
   "no quota in Antigravity's answer": "câu trả lời của Antigravity không có hạn mức",
+  "Antigravity's quota is read while agy is in use": "Hạn mức của Antigravity được đọc trong lúc bạn đang dùng agy",
   "no Antigravity CLI (agy) found": "không tìm thấy CLI của Antigravity (agy)",
   "agy usage did not answer": "lệnh agy usage không trả lời",
   "no quota on this Devin plan": "gói Devin này không có hạn mức",

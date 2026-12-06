@@ -1,14 +1,19 @@
 //! Antigravity: its own CLI says the account's quota, `agy usage --json` (the same as `/usage` in a session). Kelpie
 //! reads no Antigravity token. Checked on agy 1.5.24: the command asks Code Assist `loadCodeAssist` and
 //! `fetchAvailableModels` and nothing else (no model request, no conversation, 0 tokens in its answer); it starts agy's
-//! own update check at most every 15 minutes as any agy start does. Its log goes to a temporary file that is removed,
-//! so no file is left behind. It runs at most every 15 minutes, or on Refresh (the app keeps 30 s between those), with
-//! a time limit, no shell and no window.
+//! own update check at most every 15 minutes as any agy start does. On Windows that check starts `agy --bg-updater`
+//! detached, which runs `agy --version` in a console of its own: with Windows Terminal as the default terminal that is a
+//! window flashing open and shut, whatever window flags Kelpie passes (and `AGY_CLI_DISABLE_AUTO_UPDATE` does not stop
+//! it, agy 1.5.24). So on Windows Kelpie asks only while agy's last update check is under 15 minutes old (agy then
+//! skips it): the numbers follow while the person uses agy, which is when they change. Kelpie only reads that file's
+//! time, never writes it, so agy's own updates are untouched. Its log goes to a temporary file that is removed, so no
+//! file is left behind. It runs at most every 15 minutes, or on Refresh (the app keeps 30 s between those), with a
+//! time limit, no shell and no window.
 
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::Value;
 
@@ -30,12 +35,28 @@ pub fn usage(manual: bool) -> ProviderUsage {
         }
     }
     let Some(exe) = find_agy() else { return ProviderUsage::failed("no Antigravity CLI (agy) found") };
+    if cfg!(windows) && !update_check_recent(&home(), SystemTime::now()) {
+        // Asking now would start agy's update check and flash its console: keep what was last said.
+        return last.as_ref().map(|(_, u)| u.clone()).unwrap_or_else(|| ProviderUsage::failed(WAITS_FOR_AGY));
+    }
     let u = match run(&exe) {
         Some(out) => ProviderUsage { updated_at: Some(now_ms()), ..report(&out) },
         None => ProviderUsage::failed("agy usage did not answer"),
     };
     *last = Some((Instant::now(), u.clone()));
     u
+}
+
+/// The quiet error before agy has been used lately (Windows): the chip then shows Kelpie's own measure.
+pub const WAITS_FOR_AGY: &str = "Antigravity's quota is read while agy is in use";
+/// How long agy skips its update check after one (its `auto_updater`, "less than 15 minutes ago"), with a margin.
+const UPDATE_FAST_PATH: Duration = Duration::from_secs(14 * 60);
+
+/// True while agy's last update check (`~/.gemini/antigravity-cli/last_check.timestamp`, by its time) is recent
+/// enough that `agy usage` skips the next one.
+fn update_check_recent(home: &std::path::Path, now: SystemTime) -> bool {
+    let stamp = home.join(".gemini").join("antigravity-cli").join("last_check.timestamp");
+    std::fs::metadata(stamp).and_then(|m| m.modified()).ok().and_then(|at| now.duration_since(at).ok()).is_some_and(|age| age < UPDATE_FAST_PATH)
 }
 
 /// agy on PATH, else where its installer puts it (a desktop app may not see the shell's PATH).
@@ -180,6 +201,19 @@ mod tests {
         assert_eq!(minutes("2w"), Some(20160));
         assert_eq!(minutes("h"), None);
         assert_eq!(minutes(""), None);
+    }
+
+    #[test]
+    fn asks_only_while_agy_s_update_check_is_recent() {
+        let home = std::env::temp_dir().join(format!("kelpie-agy-stamp-{}", std::process::id()));
+        let dir = home.join(".gemini").join("antigravity-cli");
+        std::fs::create_dir_all(&dir).unwrap();
+        let now = SystemTime::now();
+        assert!(!update_check_recent(&home, now), "no stamp: agy would check for updates");
+        std::fs::write(dir.join("last_check.timestamp"), "").unwrap();
+        assert!(update_check_recent(&home, now + Duration::from_secs(60)));
+        assert!(!update_check_recent(&home, now + Duration::from_secs(15 * 60)));
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
