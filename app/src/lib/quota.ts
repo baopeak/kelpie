@@ -94,14 +94,21 @@ export function runsOutEarly(w: UsageWindow, now: number): number | null {
   return early > 0 ? early : null;
 }
 
+/** The model group a chip shows for an agent whose limits come per group of models: Antigravity is used mostly for Gemini,
+ *  so its chip shows the Gemini group even while another group is tighter (the card lists them all). */
+const CHIP_MODELS: Record<string, RegExp> = { agy: /gemini/i };
+
 /** The windows a chip shows as rows: the shortest on top (normally 5 hours) and the weekly one below (else the longest),
  *  the tightest where several share a length. Agent-wide windows only; a model's own windows only when the agent has
- *  no other (the card lists them all). One row when there is one length, none without windows. */
-export function chipRows(windows: UsageWindow[]): UsageWindow[] {
+ *  no other, and then the agent's main group of models when it has one (`CHIP_MODELS`). One row when there is one
+ *  length, none without windows. */
+export function chipRows(windows: UsageWindow[], kind?: string): UsageWindow[] {
   const valid = windows.filter((w) => Number.isFinite(w.used_percent));
   const general = valid.filter((w) => !w.model);
+  const main = kind ? CHIP_MODELS[kind] : undefined;
+  const preferred = main ? valid.filter((w) => w.model && main.test(w.model)) : [];
   const byLabel = new Map<string, UsageWindow>();
-  for (const w of general.length ? general : valid) {
+  for (const w of general.length ? general : preferred.length ? preferred : valid) {
     const prev = byLabel.get(w.label);
     byLabel.set(w.label, prev ? tightest([prev, w])! : w);
   }
