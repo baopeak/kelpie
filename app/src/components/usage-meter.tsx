@@ -417,7 +417,7 @@ export function UsageMeters() {
   const [open, setOpen] = createSignal<{ kinds: string[]; pinned: boolean } | null>(null);
   const [choosing, setChoosing] = createSignal(false);
   /** What the status bar leaves free (below zero when it is too full) and what the chips take now, in the bar's own pixels; null until measured. */
-  const [space, setSpace] = createSignal<{ free: number; chips: number } | null>(null);
+  const [space, setSpace] = createSignal<{ free: number; chips: number; widths: Record<string, number>; more: number | null } | null>(null);
   let last = 0;
   const [tooSoon, setTooSoon] = createSignal(false);
   /** `manual`: the person clicked Refresh (Antigravity's CLI then runs before its 15 minutes are up). */
@@ -462,7 +462,11 @@ export function UsageMeters() {
 
   const candidates = createMemo(quotaCandidates);
   const chips = createMemo(() => quotaChips(candidates()));
-  const fit = () => fitChips(chips().map(chipWidth), chipRoom(space()?.free ?? null, space()?.chips ?? 0), MORE_W);
+  // A chip shown before is counted at the width it took (gap included), one never shown at the estimate.
+  const fit = () => {
+    const sp = space();
+    return fitChips(chips().map((e) => sp?.widths[e.kind] ?? chipWidth(e)), chipRoom(sp?.free ?? null, sp?.chips ?? 0), sp?.more ?? MORE_W);
+  };
   const visible = () => chips().slice(0, fit());
   const hidden = () => chips().slice(fit());
 
@@ -493,13 +497,17 @@ export function UsageMeters() {
           // Free = the bar's width less every other item and the gaps, not the spacer's width: with the bar too full the spacer is
           // only 0, while this goes below it and hides chips.
           const style = getComputedStyle(bar);
-          const items = [...bar.children] as HTMLElement[];
+          // Items hidden by the bar's container queries take neither room nor a gap.
+          const items = ([...bar.children] as HTMLElement[]).filter((el) => el.getClientRects().length > 0);
           const taken = items.reduce((sum, el) => (el === spacer ? sum : sum + el.offsetWidth), 0);
           const gaps = (parseFloat(style.columnGap) || 0) * Math.max(0, items.length - 1);
           const inner = bar.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
-          const next = { free: Math.floor(inner - taken - gaps), chips: box.offsetWidth };
-          const cur = space();
-          if (!cur || cur.free !== next.free || cur.chips !== next.chips) setSpace(next);
+          const gap = parseFloat(getComputedStyle(box).columnGap) || 0;
+          const widths = { ...space()?.widths };
+          for (const el of box.querySelectorAll<HTMLElement>(":scope > [data-provider]")) widths[el.dataset.provider!] = el.offsetWidth + gap;
+          const moreEl = box.querySelector<HTMLElement>(":scope > .quota-more");
+          const next = { free: Math.floor(inner - taken - gaps), chips: box.offsetWidth, widths, more: moreEl ? moreEl.offsetWidth + gap : (space()?.more ?? null) };
+          if (JSON.stringify(next) !== JSON.stringify(space())) setSpace(next);
         });
       };
       const ro = new ResizeObserver(measure);
