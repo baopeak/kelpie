@@ -487,7 +487,8 @@ a.btn { text-decoration: none; }
 .screen-help th, .screen-help td { text-align: left; vertical-align: top; padding: 6px 4px; border-top: 1px solid var(--border); }
 .screen-help th { font-weight: 600; width: 42%; }
 /* The picture takes the whole phone screen, over the app's header: the safe areas are kept for the notch and the rounded corners, the
-   page's sheets (z-index 10) and the lock's cover stay above it. Everything else is behind the round button. */
+   page's sheets (z-index 10) and the lock's cover stay above it. Everything else is behind the round button. It is rendered under <body>
+   (screen-view.tsx), and the header is hidden while it shows, so that nothing the page draws can cover the round button. */
 .screen-live { position: fixed; inset: 0; z-index: 8; padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); background: #000; }
 .screen-stage { position: relative; flex: 1; min-height: 0; overflow: hidden; }
 .screen-stage > .screen-canvas { position: absolute; inset: 0; }
@@ -523,6 +524,7 @@ a.btn { text-decoration: none; }
 .screen-keys .keybar::-webkit-scrollbar { display: none; }
 /* While the screen is open the page never scrolls or bounces: only the app's view of the picture moves (screen-page-guard.ts). */
 html:has(.screen-live), body:has(.screen-live) { overscroll-behavior: none; }
+body:has(.screen-live) #top { visibility: hidden; }
 main:has(.screen-live) { overscroll-behavior: none; }
 /* The phone's keyboard is up: the screen fills what is left above it (the visual viewport, set on the element). */
 .screen-live.keyboard .screen-keys { padding-bottom: var(--s2); }
