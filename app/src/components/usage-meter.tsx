@@ -219,7 +219,7 @@ function rowSpoken(w: UsageWindow): string {
  *  pace mark, percent and time to reset. Kelpie's own measure (no limit) shows what was spent today instead. */
 function Chip(props: { entry: Entry; onOpen: (kind: string, pin: boolean) => void; onLeave: () => void }) {
   const e = () => props.entry;
-  const rows = () => chipRows(e().usage?.windows ?? []);
+  const rows = () => chipRows(e().usage?.windows ?? [], e().kind);
   const level = () => levelOf(e());
   const label = () => {
     const name = kindInfo(e().kind).label;
@@ -348,7 +348,7 @@ const MARK_W = 16;
 const MEASURED_W = 118;
 const BARE_W = 52;
 const MORE_W = 44;
-const chipWidth = (e: Entry) => (chipRows(e.usage?.windows ?? []).length ? ROWS_W + (levelOf(e) === "ok" ? 0 : MARK_W) : !e.usage?.error && hasMeasured(e) ? MEASURED_W : BARE_W);
+const chipWidth = (e: Entry) => (chipRows(e.usage?.windows ?? [], e.kind).length ? ROWS_W + (levelOf(e) === "ok" ? 0 : MARK_W) : !e.usage?.error && hasMeasured(e) ? MEASURED_W : BARE_W);
 
 /** The last answer of `usage_fetch` and when it came, shared by the chips and the settings page. */
 const cache = loadCache();

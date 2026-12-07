@@ -168,6 +168,14 @@ describe("chip rows", () => {
     const gemini = chipRows([w("1d", 40, null, "Gemini Pro"), w("1d", 10, null, "Gemini Flash")]);
     expect(gemini.map((r) => r.model)).toEqual(["Gemini Pro"]);
   });
+
+  it("shows Antigravity's Gemini group even while its Claude and GPT group is tighter, and the tightest group for other agents", () => {
+    const agy = [w("5h", 82, null, "Gemini Models"), w("week", 48, null, "Gemini Models"), w("5h", 100, null, "Claude and GPT models"), w("week", 50, null, "Claude and GPT models")];
+    expect(chipRows(agy, "agy").map((r) => [r.label, r.used_percent])).toEqual([["5h", 82], ["week", 48]]);
+    expect(chipRows(agy, "gemini").map((r) => r.used_percent)).toEqual([100, 50]);
+    // No Gemini group reported: the tightest of what there is.
+    expect(chipRows(agy.slice(2), "agy").map((r) => r.used_percent)).toEqual([100, 50]);
+  });
 });
 
 describe("countdown", () => {
