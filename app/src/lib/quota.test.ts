@@ -68,10 +68,14 @@ describe("overflow", () => {
     expect(fitChips([120, 60, 60, 120], 300, 30)).toBe(3);
   });
 
-  it("gives the chips less room on a narrow bar", () => {
-    const rooms = [1800, 1300, 1000, 700].map(chipRoom);
-    expect(rooms).toEqual([...rooms].sort((a, b) => b - a));
-    expect(chipRoom(700)).toBeGreaterThan(0);
+  it("gives the chips what they take now plus what the bar leaves free", () => {
+    expect(chipRoom(300, 400)).toBe(700);
+    expect(chipRoom(0, 400)).toBe(400);
+    expect(chipRoom(-100, 400)).toBe(300);
+    expect(chipRoom(-500, 400)).toBe(0);
+    expect(chipRoom(null, 0)).toBe(Infinity);
+    // Four two-row chips (166 px) fit where three and a "+1" did, once the free space is counted.
+    expect(fitChips([166, 166, 166, 166], chipRoom(200, 3 * 166 + 44), 44)).toBe(4);
   });
 });
 

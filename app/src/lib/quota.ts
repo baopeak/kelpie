@@ -144,14 +144,10 @@ export function fitChips(widths: number[], room: number, more: number): number {
   return Math.max(1, n);
 }
 
-/** Room for the chips at a status bar width: the bar's other items keep theirs (see the container queries in styles.css). */
-export function chipRoom(barWidth: number): number {
-  if (barWidth >= 1800) return 720;
-  if (barWidth >= 1600) return 580;
-  if (barWidth >= 1400) return 460;
-  if (barWidth >= 1280) return 420;
-  if (barWidth >= 960) return 290;
-  return 150;
+/** Room for the chips: the width they take now plus what the bar leaves free (negative when it is too full), so that they use every space the bar
+ *  has and no more. Nothing measured yet: room for all. */
+export function chipRoom(free: number | null, chipsNow: number): number {
+  return free == null ? Infinity : Math.max(0, free + chipsNow);
 }
 
 /** "45m", "2h 13m", "4d 5h" until `at`, compact, from `now`; "" once it has passed. Units are given translated. */
