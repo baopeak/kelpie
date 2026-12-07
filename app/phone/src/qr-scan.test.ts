@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { blankFrame, chooseDetect, orderCameras, startScan, type FrameSource, type ScanEnv, type ScanInfo } from "./qr-scan";
+import { blankFrame, chooseDetect, orderCameras, paintPreview, startScan, type FrameSource, type ScanEnv, type ScanInfo } from "./qr-scan";
 
 const frame: FrameSource = { videoWidth: 4, videoHeight: 4 };
 const env = (over: Partial<ScanEnv> = {}): ScanEnv => ({
@@ -213,5 +213,32 @@ describe("a camera that shows no picture", () => {
     expect(asked.at(-1)).toHaveProperty("width");
     expect(infos.at(-1)?.chosen).toBeNull();
     scanner!.stop();
+  });
+});
+
+describe("the picture shown while scanning", () => {
+  it("draws each frame on the canvas at the video's shape, no wider than the preview, and stops when told", () => {
+    const video = { videoWidth: 0, videoHeight: 0 };
+    const drawn: number[][] = [];
+    const canvas = { width: 300, height: 150, getContext: () => ({ drawImage: (_s: unknown, ...a: number[]) => void drawn.push(a) }) };
+    const queued: (() => void)[] = [];
+    const cancelled: number[] = [];
+    let ids = 0;
+    const stop = paintPreview(video, canvas as never, (f) => (queued.push(f), ++ids), (id) => void cancelled.push(id));
+    queued.shift()!();
+    expect(drawn).toEqual([]);
+    video.videoWidth = 480;
+    video.videoHeight = 640;
+    queued.shift()!();
+    expect([canvas.width, canvas.height]).toEqual([480, 640]);
+    video.videoWidth = 1920;
+    video.videoHeight = 1080;
+    queued.shift()!();
+    expect([canvas.width, canvas.height]).toEqual([1280, 720]);
+    expect(drawn).toEqual([[0, 0, 480, 640], [0, 0, 1280, 720]]);
+    stop();
+    expect(cancelled).toEqual([4]);
+    queued.shift()!();
+    expect(drawn.length).toBe(2);
   });
 });

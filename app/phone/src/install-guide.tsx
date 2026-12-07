@@ -5,7 +5,7 @@ import { methodLines, pageMethod } from "./conn-path";
 import { HOSTED } from "./hosted";
 import { t } from "./i18n";
 import { firstScreen, platformOf, readCode, type CodeReading, type FirstScreen } from "./install-state";
-import { startScan, type ScanInfo, type Scanner } from "./qr-scan";
+import { paintPreview, startScan, type ScanInfo, type Scanner } from "./qr-scan";
 import { store } from "./storage";
 
 interface InstallPromptEvent extends Event {
@@ -99,12 +99,16 @@ export function InstallGuide() {
 /** The pairing code: from the camera, or pasted. `done` gets the code to pair with. */
 export function ScanCode(props: { done: (code: string) => void; message: string | null }) {
   let video!: HTMLVideoElement;
+  let preview!: HTMLCanvasElement;
   let scanner: Scanner | null = null;
+  let unpaint: (() => void) | null = null;
   const [scanning, setScanning] = createSignal(false);
   const [problem, setProblem] = createSignal<string | null>(null);
   const [cam, setCam] = createSignal<ScanInfo | null>(null);
   const [text, setText] = createSignal("");
   const stop = () => {
+    unpaint?.();
+    unpaint = null;
     scanner?.stop();
     scanner = null;
     setScanning(false);
@@ -138,7 +142,8 @@ export function ScanCode(props: { done: (code: string) => void; message: string 
       return;
     }
     scanner = started;
-    if (!started) {
+    if (started) unpaint = paintPreview(video, preview);
+    else {
       setScanning(false);
       setProblem(t("The camera could not be used here. Paste the pairing link instead: copy it from Kelpie on your computer."));
     }
@@ -147,7 +152,10 @@ export function ScanCode(props: { done: (code: string) => void; message: string 
     <div class="card" data-scan>
       <h2>{t("Pair this device")}</h2>
       <p class="muted">{props.message ?? t("In Kelpie on your computer open Settings → Mobile, press Step 2: Pair, and scan the code it shows.")}</p>
-      <video ref={video} class="scan-view" classList={{ on: scanning() }} playsinline muted />
+      <div class="scan-view" classList={{ on: scanning() }}>
+        <video ref={video} playsinline muted />
+        <canvas ref={preview} data-scan-preview />
+      </div>
       <Show when={scanning() && cam()}>
         {(c) => (
           <p class="muted scan-info" data-scan-info data-picture={c().picture}>
