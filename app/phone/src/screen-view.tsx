@@ -8,8 +8,8 @@
 // never draws the picture again, so it follows the finger at the screen's own rate, at once where the finger puts it (local echo).
 import { createEffect, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { Portal } from "solid-js/web";
-import { FAB_IDLE_MS, FabFinger, fabFaded, fabFromPoint, fabPlace, keepFabPos, keptFabPos, orientationOf, type FabPos, type Orientation } from "./screen-fab";
-import { Icon } from "./icons";
+import { FAB_IDLE_MS, FabFinger, fabFaded, fabFromPoint, fabPlace, fabSnap, keepFabPos, keptFabPos, orientationOf, type FabPos, type Orientation } from "./screen-fab";
+import { Icon, type IconName } from "./icons";
 import { avcChunk, Backlog, canDecode, clampView, decoderWedged, fedSince, detailsText, echoAt, echoPoint, fitView, FrameTimes, followHostCursor, Gestures, keepInView, keyLabel, keyOp, keysFor, LONG_PRESS_MS, modLabel, modsFor, Overlay, parseMedia, pickerHint, qualityText, remoteText, sameSetup, setupFor, shortcutHint, toClient, visibleRect, type CursorEcho, type DecoderSetup, type Feel, type Frame, type GestureOut, type Mod, type ScOp, type TargetRow, type View } from "./screen";
 import { holdPageStill } from "./screen-page-guard";
 import { screenGesturesSeen, screenMouseBar } from "./prefs";
@@ -25,6 +25,15 @@ import { needsProof, pathRows, type ViaId } from "./screen-paths";
 import { HOSTED } from "./hosted";
 import { msg, t } from "./i18n";
 
+
+type Deck = "keys" | "quick" | "tools";
+const DECK_KEY = "kelpie-screen-deck";
+const DECKS: { id: Deck; icon: IconName; label: string }[] = [
+  { id: "keys", icon: "keyboard", label: msg("Keys") },
+  { id: "quick", icon: "bolt", label: msg("Quick texts") },
+  { id: "tools", icon: "edit", label: msg("Text tools") },
+];
+const readDeck = (v: string | null): Deck => (v === "quick" || v === "tools" ? v : "keys");
 
 /** Characters a phone keyboard keeps on another page, for prompts and shells: the key bar puts them in the text box. */
 const CHAR_KEYS = ["/", "@", "~", "|", "`"] as const;
@@ -219,6 +228,13 @@ function Live() {
   // The round button's menu, and the keyboard (the key bar and the text field), each shown only when asked for.
   const [menu, setMenu] = createSignal(false);
   const [keys, setKeys] = createSignal(false);
+  // Which row shows over the text field: the keys, the quick texts or the text tools. One row at a time, so the picture keeps its room
+  // while the phone's keyboard is up; the choice is kept on this phone.
+  const [deck, setDeckNow] = createSignal<Deck>(readDeck(store.get(DECK_KEY)));
+  const setDeck = (d: Deck) => {
+    setDeckNow(d);
+    store.set(DECK_KEY, d);
+  };
   // The room the picture has (the round button stays in it), the button's place in each orientation, and when it was last touched.
   const [area, setArea] = createSignal({ w: 0, h: 0 });
   const [fabPos, setFabPos] = createSignal<Record<Orientation, FabPos>>({ portrait: keptFabPos("portrait"), landscape: keptFabPos("landscape") });
@@ -673,7 +689,7 @@ function Live() {
     text();
     if (!textField) return;
     textField.style.height = "auto";
-    textField.style.height = `${Math.min(textField.scrollHeight, growCap(window.visualViewport?.height ?? window.innerHeight))}px`;
+    textField.style.height = `${Math.min(textField.scrollHeight, growCap(window.visualViewport?.height ?? window.innerHeight, true))}px`;
   });
   /** `chunk` at the caret (in place of a selection); a chip gets a space before it when it would stick to a word. */
   const insert = (chunk: string, chip = false) => {
@@ -800,7 +816,10 @@ function Live() {
   const fabUp = () => {
     if (fabFinger.up() === "drop") {
       fabDropped = true;
-      keepFabPos(orientation(), fabPos()[orientation()]);
+      const o = orientation();
+      const settled = fabSnap(fabPos()[o]);
+      setFabPos((all) => ({ ...all, [o]: settled }));
+      keepFabPos(o, settled);
     }
     wake();
   };
@@ -874,12 +893,13 @@ function Live() {
             <span class="takeover-title">{s().title}</span>
             <button class="btn" aria-label={t("Close menu")} onClick={closeMenu} data-screen-menu-close><Icon name="close" size={20} /></button>
           </div>
+          {/* Tiles, an icon over a word: found at a glance, the way remote desktop apps lay out their menus. */}
           <div class="screen-menu-grid">
-            <button class="btn" data-screen-mode onClick={() => setMode(mode() === "trackpad" ? "direct" : "trackpad")}>{mode() === "trackpad" ? t("Trackpad") : t("Direct touch")}</button>
-            <button class="btn" classList={{ primary: keys() }} aria-pressed={keys()} data-screen-keyboard onClick={() => (keys() ? closeKeys() : openKeys())}><Icon name="keyboard" size={20} />{t("Keyboard")}</button>
-            <button class="btn" classList={{ primary: mouseBar() }} aria-pressed={mouseBar()} data-screen-mouse-toggle onClick={toggleMouseBar}>{t("Mouse")}</button>
-            <Show when={view().zoom > 1}><button class="btn" data-screen-fit onClick={() => { resetView(); closeMenu(); }}>{t("Fit")}</button></Show>
-            <button class="btn" aria-expanded={help()} data-screen-help onClick={() => { setMenu(false); help() ? closeHelp() : setHelp(true); }}>{t("How the fingers work")}</button>
+            <button class="btn tile" classList={{ primary: keys() }} aria-pressed={keys()} data-screen-keyboard onClick={() => (keys() ? closeKeys() : openKeys())}><Icon name="keyboard" size={22} /><span>{t("Keyboard")}</span></button>
+            <button class="btn tile" classList={{ primary: mouseBar() }} aria-pressed={mouseBar()} data-screen-mouse-toggle onClick={toggleMouseBar}><Icon name="mouse" size={22} /><span>{t("Mouse")}</span></button>
+            <button class="btn tile" data-screen-mode onClick={() => setMode(mode() === "trackpad" ? "direct" : "trackpad")}><Icon name="touch" size={22} /><span>{mode() === "trackpad" ? t("Trackpad") : t("Direct touch")}</span></button>
+            <Show when={view().zoom > 1}><button class="btn tile" data-screen-fit onClick={() => { resetView(); closeMenu(); }}><Icon name="fit" size={22} /><span>{t("Fit")}</span></button></Show>
+            <button class="btn tile" aria-expanded={help()} data-screen-help onClick={() => { setMenu(false); help() ? closeHelp() : setHelp(true); }}><Icon name="info" size={22} /><span>{t("How the fingers work")}</span></button>
           </div>
           <div class="screen-menu-conn">
             <p class="muted screen-quality" onClick={() => setDebug(!debug())}>
@@ -915,34 +935,54 @@ function Live() {
           </div>
         </Show>
         {/* The round button: over the picture, not part of it. */}
-        <button class="screen-fab" classList={{ faded: faded(), open: menu() }} style={{ transform: `translate3d(${fabAt().x}px, ${fabAt().y}px, 0)` }}
+        <button class="screen-fab" classList={{ faded: faded(), open: menu(), gone: !!keyboard() && keys() }} style={{ transform: `translate3d(${fabAt().x}px, ${fabAt().y}px, 0)` }}
           aria-label={t("Screen menu")} aria-expanded={menu()} data-screen-menu-button
           onPointerDown={fabDown} onPointerMove={fabMove} onPointerUp={fabUp} onPointerCancel={() => fabFinger.cancel()} onClick={fabClick}>
           <Icon name={menu() ? "close" : "menu"} size={22} />
         </button>
       </div>
       <div class="composer screen-keys" classList={{ open: keys() }}>
-        <div class="keybar" role="toolbar" aria-label={t("Keys")}>
-          <For each={modsFor(s().os)}>{(m) => <button class="btn" classList={{ primary: mods().includes(m) }} aria-pressed={mods().includes(m)} disabled={!live()} onClick={() => toggleMod(m)} data-mod={m}>{modLabel(m, s().os)}</button>}</For>
-          <For each={keysFor(s().os)}>{(k) => <button class="btn" disabled={!live()} aria-label={k} onClick={() => key(k)} data-key={k}>{keyLabel(k)}</button>}</For>
-          {/* Characters a phone keyboard hides behind its symbols page: they go into the box at the caret, with what is typed around them. */}
-          <For each={CHAR_KEYS}>{(c) => <button type="button" class="btn" disabled={!live()} onPointerDown={(e) => e.preventDefault()} onClick={() => insert(c)} data-char={c}>{c}</button>}</For>
-        </div>
-        <QuickChips onInsert={(c) => insert(c, true)} onSend={(c) => void sendText(c, false)} disabled={!live()} sendDisabled={typing()} />
-        <div class="compose-tools" role="toolbar" aria-label={t("Text tools")}>
-          <button type="button" class="btn" aria-label={t("Earlier text")} title={t("Earlier text")} onPointerDown={(e) => e.preventDefault()} onClick={() => { recall(1); keepTyping(); }} data-screen-history><Icon name="history" size={18} /></button>
-          <button type="button" class="btn" aria-label={t("Paste from phone")} title={t("Paste from phone")} onPointerDown={(e) => e.preventDefault()} onClick={pasteFromPhone} data-screen-paste><Icon name="paste" size={18} /></button>
-          <button type="button" class="btn" aria-label={t("New line")} title={t("New line")} onPointerDown={(e) => e.preventDefault()} onClick={() => insert("\n")} data-screen-newline><Icon name="newline" size={18} /></button>
-          <MicButton onText={(said) => insert(said, true)} setNote={setNote} disabled={!live()} />
-          {/* How a new line is typed on the computer, and whether Enter follows the text: kept on this phone. */}
-          <Show when={daemonApi() >= SCREEN_TEXT_OPTS_API}>
-            <button type="button" class="btn" onPointerDown={(e) => e.preventDefault()} onClick={() => screenNewLine.set(screenNewLine.get() === "shift_enter" ? "enter" : "shift_enter")} data-screen-nl={screenNewLine.get()}
-              title={screenNewLine.get() === "shift_enter" ? t("A new line is typed as Shift+Enter, so a chat box does not send early") : t("A new line is typed as Enter")}>
-              {screenNewLine.get() === "shift_enter" ? t("New line ⇧⏎") : t("New line ⏎")}
-            </button>
-          </Show>
-          <button type="button" class="btn" classList={{ primary: screenSubmit.get() }} aria-pressed={screenSubmit.get()} onPointerDown={(e) => e.preventDefault()} onClick={() => screenSubmit.set(!screenSubmit.get())} title={t("Press Enter after the text, which sends it")} data-screen-submit>{t("Then ⏎")}</button>
-          <button type="button" class="btn" classList={{ primary: hideText() }} aria-pressed={hideText()} onPointerDown={(e) => e.preventDefault()} onClick={() => { setHideText(!hideText()); saveDraft(); keepTyping(); }} data-screen-text-hide>{t("Hide")}</button>
+        {/* One row over the text field, and tabs to change it: the keys, the quick texts, the text tools. Three rows stacked took a quarter of a
+            phone with its keyboard up, as much as the picture had. While the phone's keyboard is up the menu is here too, in place of the round
+            button over the picture. */}
+        <div class="screen-acc">
+          <div class="screen-deck" role="tablist" aria-label={t("Keyboard")}>
+            <Show when={keyboard()}>
+              <button type="button" class="btn" classList={{ primary: menu() }} aria-label={t("Screen menu")} aria-expanded={menu()} onPointerDown={(e) => e.preventDefault()} onClick={() => setMenu(!menu())} data-screen-acc-menu><Icon name="menu" size={18} /></button>
+            </Show>
+            <For each={DECKS}>
+              {(d) => (
+                <button type="button" role="tab" class="btn" classList={{ on: deck() === d.id }} aria-selected={deck() === d.id} aria-label={t(d.label)} title={t(d.label)}
+                  onPointerDown={(e) => e.preventDefault()} onClick={() => setDeck(d.id)} data-screen-deck={d.id}><Icon name={d.icon} size={18} /></button>
+              )}
+            </For>
+          </div>
+          <div class="screen-acc-row" data-deck={deck()}>
+            <div class="keybar" role="toolbar" aria-label={t("Keys")}>
+              <For each={modsFor(s().os)}>{(m) => <button class="btn" classList={{ primary: mods().includes(m) }} aria-pressed={mods().includes(m)} disabled={!live()} onClick={() => toggleMod(m)} data-mod={m}>{modLabel(m, s().os)}</button>}</For>
+              <For each={keysFor(s().os)}>{(k) => <button class="btn" disabled={!live()} aria-label={k} onClick={() => key(k)} data-key={k}>{keyLabel(k)}</button>}</For>
+              {/* Characters a phone keyboard hides behind its symbols page: they go into the box at the caret, with what is typed around them. */}
+              <For each={CHAR_KEYS}>{(c) => <button type="button" class="btn" disabled={!live()} onPointerDown={(e) => e.preventDefault()} onClick={() => insert(c)} data-char={c}>{c}</button>}</For>
+            </div>
+            <div class="screen-acc-quick">
+              <QuickChips onInsert={(c) => insert(c, true)} onSend={(c) => void sendText(c, false)} disabled={!live()} sendDisabled={typing()} />
+            </div>
+            <div class="compose-tools" role="toolbar" aria-label={t("Text tools")}>
+              <button type="button" class="btn" aria-label={t("Earlier text")} title={t("Earlier text")} onPointerDown={(e) => e.preventDefault()} onClick={() => { recall(1); keepTyping(); }} data-screen-history><Icon name="history" size={18} /></button>
+              <button type="button" class="btn" aria-label={t("Paste from phone")} title={t("Paste from phone")} onPointerDown={(e) => e.preventDefault()} onClick={pasteFromPhone} data-screen-paste><Icon name="paste" size={18} /></button>
+              <button type="button" class="btn" aria-label={t("New line")} title={t("New line")} onPointerDown={(e) => e.preventDefault()} onClick={() => insert("\n")} data-screen-newline><Icon name="newline" size={18} /></button>
+              <MicButton onText={(said) => insert(said, true)} setNote={setNote} disabled={!live()} />
+              {/* How a new line is typed on the computer, and whether Enter follows the text: kept on this phone. */}
+              <Show when={daemonApi() >= SCREEN_TEXT_OPTS_API}>
+                <button type="button" class="btn" onPointerDown={(e) => e.preventDefault()} onClick={() => screenNewLine.set(screenNewLine.get() === "shift_enter" ? "enter" : "shift_enter")} data-screen-nl={screenNewLine.get()}
+                  title={screenNewLine.get() === "shift_enter" ? t("A new line is typed as Shift+Enter, so a chat box does not send early") : t("A new line is typed as Enter")}>
+                  {screenNewLine.get() === "shift_enter" ? t("New line ⇧⏎") : t("New line ⏎")}
+                </button>
+              </Show>
+              <button type="button" class="btn" classList={{ primary: screenSubmit.get() }} aria-pressed={screenSubmit.get()} onPointerDown={(e) => e.preventDefault()} onClick={() => screenSubmit.set(!screenSubmit.get())} title={t("Press Enter after the text, which sends it")} data-screen-submit>{t("Then ⏎")}</button>
+              <button type="button" class="btn" classList={{ primary: hideText() }} aria-pressed={hideText()} onPointerDown={(e) => e.preventDefault()} onClick={() => { setHideText(!hideText()); saveDraft(); keepTyping(); }} data-screen-text-hide>{t("Hide")}</button>
+            </div>
+          </div>
         </div>
         <form class="takeover-text" onSubmit={(e) => { e.preventDefault(); keepTyping(); void sendText(); }}>
           {/* Shown as typed, so the person sees what goes to the computer; Hide masks it for a password (and keeps it out of the history and the
@@ -953,7 +993,7 @@ function Live() {
             onInput={(e) => { edit(e.currentTarget.value); screenHistory.edited(); }} onKeyDown={onTextKey}
             onCompositionStart={() => guard.compositionStart()} onCompositionEnd={() => guard.compositionEnd()} disabled={!live()} data-screen-text />
           {/* Pressed without taking the focus from the field: the keyboard stays up for the next words. */}
-          <button class="btn primary" onPointerDown={(e) => e.preventDefault()} disabled={!live() || !text() || typing()} data-screen-type>{t("Type it")}</button>
+          <button class="btn primary screen-type" aria-label={t("Type it")} title={t("Type it")} onPointerDown={(e) => e.preventDefault()} disabled={!live() || !text() || typing()} data-screen-type><Icon name="send" size={20} /></button>
           <button type="button" class="btn screen-keys-close" aria-label={t("Close keyboard")} onClick={closeKeys} data-screen-keys-close><Icon name="close" size={20} /></button>
         </form>
         <Show when={note()}><p class="muted" role="status" data-screen-note>{note()}</p></Show>

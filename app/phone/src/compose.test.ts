@@ -101,5 +101,7 @@ describe("Enter in the screen's box", () => {
   it("grows the box to 40% of what shows, at least three lines", () => {
     expect(growCap(800)).toBe(320);
     expect(growCap(100)).toBe(72);
+    expect(growCap(800, true)).toBe(112);
+    expect(growCap(100, true)).toBe(72);
   });
 });

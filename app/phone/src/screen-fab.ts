@@ -60,6 +60,10 @@ export function fabFromPoint(center: { x: number; y: number }, area: Area, size 
   return { fx: f(center.x, area.w), fy: f(center.y, area.h) };
 }
 
+/** Where a dropped button settles: against the nearer side edge, at the height it was dropped, the way the iPhone's own floating button does.
+ *  In the middle of the picture it hid what was under it (a line of text) and read as part of the picture, not as a button. */
+export const fabSnap = (pos: FabPos): FabPos => ({ fx: pos.fx < 0.5 ? 0 : 1, fy: unit(pos.fy) });
+
 /** One finger on the button: a tap opens the menu, a move past the slop moves the button, and once moved it never turns into a tap. */
 export class FabFinger {
   private start: { x: number; y: number } | null = null;
