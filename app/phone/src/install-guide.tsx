@@ -131,9 +131,7 @@ export function ScanCode(props: { done: (code: string) => void; message: string 
     const started = await startScan(video, (seen) => void take(seen), undefined, (i) => {
       setCam(i);
       if (i.picture === "blank") {
-        setProblem(i.cameras.length > 1
-          ? t("This camera shows no picture. Pick another camera above, or paste the pairing link: copy it from Kelpie on your computer.")
-          : t("The camera could not be used here. Paste the pairing link instead: copy it from Kelpie on your computer."));
+        setProblem(t("The camera could not be used here. Paste the pairing link instead: copy it from Kelpie on your computer."));
       }
       else if (i.picture === "ok") setProblem(null);
     });
@@ -168,19 +166,6 @@ export function ScanCode(props: { done: (code: string) => void; message: string 
             ].filter(Boolean).join(" · ")}
           </p>
         )}
-      </Show>
-      <Show when={scanning() && (cam()?.cameras.length ?? 0) > 1}>
-        <div class="scan-cams" role="group" aria-label={t("Choose a camera")} data-scan-cams>
-          <button type="button" class="quick-chip" classList={{ on: !cam()!.chosen }} aria-pressed={!cam()!.chosen} data-scan-cam="auto"
-            onClick={() => void scanner?.choose(null)}>{t("Automatic")}</button>
-          <For each={cam()!.cameras}>
-            {(c) => (
-              <button type="button" class="quick-chip" classList={{ on: cam()!.chosen === c.id }} aria-pressed={cam()!.chosen === c.id} data-scan-cam={c.id}
-                onClick={() => void scanner?.choose(c.id)}>{c.label}</button>
-            )}
-          </For>
-        </div>
-        <p class="muted scan-info">{t("No picture? Pick another camera.")}</p>
       </Show>
       <div class="actions">
         <Show when={!scanning()} fallback={<button class="btn" data-scan-stop onClick={stop}>{t("Stop the camera")}</button>}>

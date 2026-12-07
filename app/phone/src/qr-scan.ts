@@ -54,7 +54,7 @@ const PLAIN_ASK: MediaTrackConstraints = { facingMode: { ideal: "environment" } 
 /** How many cameras by id are tried after the two ways above. */
 const MAX_BY_ID = 3;
 
-/** A camera the person can pick. */
+/** A camera found on the phone. */
 export interface CameraChoice {
   id: string;
   label: string;
@@ -62,7 +62,7 @@ export interface CameraChoice {
 
 const FRONT = /front|user|trước|facetime/i;
 
-/** The cameras to offer, back ones first and the plainest name first among them: on an iPhone "Back Camera" is the single wide lens,
+/** The cameras to try, back ones first and the plainest name first among them: on an iPhone "Back Camera" is the single wide lens,
  *  where "Back Triple Camera" and the like switch lenses by themselves. A camera with no name (no permission yet) is "Camera" and its number, the same in both languages. */
 export function orderCameras(devices: readonly { kind: string; deviceId: string; label: string }[]): CameraChoice[] {
   return devices
@@ -179,8 +179,6 @@ export function paintPreview(
 
 export interface Scanner {
   stop(): void;
-  /** Switches to one camera by id, kept even when it shows no picture; null goes back to choosing by itself. */
-  choose(id: string | null): Promise<void>;
 }
 
 /** What the camera does now, for the line under the picture: which camera, its size, its track, whether a picture came. */
@@ -193,15 +191,11 @@ export interface ScanInfo {
   /** Which way of asking this is (1 = the first), of how many known so far. */
   attempt: number;
   of: number;
-  /** The cameras the person can pick, once they are known. */
-  cameras: CameraChoice[];
-  /** The camera the person picked; null while Kelpie chooses. */
-  chosen: string | null;
 }
 
 /** Starts the camera in `video` and calls `found` with each code it reads until stopped. Null when there is no camera to use. While
  *  Kelpie chooses, a camera that shows no picture within a moment is let go and the next way of asking is tried (another size, then
- *  each back camera by id); a camera the person picked stays. `info` hears each change. The camera is let go on stop, whatever happened. */
+ *  each back camera by id). `info` hears each change. The camera is let go on stop, whatever happened. */
 export async function startScan(
   video: HTMLVideoElement,
   found: (text: string) => void,
@@ -220,8 +214,6 @@ export async function startScan(
   }
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let cameras: CameraChoice[] | null = null;
-  let chosen: string | null = null;
   /** Bumped by each switch, so that a switch overtaken by another lets its camera go. */
   let turn = 0;
   let since = Date.now();
@@ -238,8 +230,6 @@ export async function startScan(
       picture,
       attempt: attempt + 1,
       of: asks.length,
-      cameras: cameras ?? [],
-      chosen,
     });
   };
   const watch = () => {
@@ -277,8 +267,7 @@ export async function startScan(
       } catch {
         /* none to offer */
       }
-      cameras = list;
-      if (!chosen) asks = [...asks, ...backOnly(list).slice(0, MAX_BY_ID).map((id) => ({ deviceId: { exact: id } }))];
+      asks = [...asks, ...backOnly(list).slice(0, MAX_BY_ID).map((id) => ({ deviceId: { exact: id } }))];
     })());
   /** Opens `asks[at]` in place of the camera now. False when it could not be opened. */
   const open = async (at: number): Promise<boolean> => {
@@ -305,20 +294,6 @@ export async function startScan(
     while (attempt + 1 < asks.length) if (await open(attempt + 1)) return true;
     return false;
   };
-  const choose = async (id: string | null) => {
-    if (stopped) return;
-    chosen = id;
-    if (id) {
-      asks = [{ deviceId: { exact: id } }];
-    } else {
-      asks = [FIRST_ASK, PLAIN_ASK];
-      if (cameras) asks.push(...backOnly(cameras).slice(0, MAX_BY_ID).map((c) => ({ deviceId: { exact: c } })));
-    }
-    if (!(await open(0)) && !stopped) {
-      picture = "blank";
-      tell();
-    }
-  };
   try {
     await show();
     void known().then(() => !stopped && tell());
@@ -332,7 +307,7 @@ export async function startScan(
           picture = "ok";
           tell();
         } else if (Date.now() - since > within && picture === "waiting") {
-          if (chosen || !(await next())) {
+          if (!(await next())) {
             picture = "blank";
             tell();
           }
@@ -354,5 +329,5 @@ export async function startScan(
     stop();
     return null;
   }
-  return { stop, choose };
+  return { stop };
 }
