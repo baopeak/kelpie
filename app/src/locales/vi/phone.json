@@ -495,5 +495,15 @@
   "Stop and turn into text": "Dừng và chuyển thành chữ",
   "Speak": "Nói",
   "Speak: hold to talk, or tap to start and tap again to stop": "Nói: giữ nút trong lúc nói, hoặc chạm để bắt đầu rồi chạm lại để dừng",
-  "Turning speech into text…": "Đang chuyển giọng nói thành chữ…"
+  "Turning speech into text…": "Đang chuyển giọng nói thành chữ…",
+  "Camera": "Camera",
+  "muted": "bị tắt tiếng",
+  "stopped": "đã dừng",
+  "picture": "có hình",
+  "no picture": "không có hình",
+  "waiting for a picture": "đang chờ hình",
+  "This camera shows no picture. Pick another camera above, or paste the pairing link: copy it from Kelpie on your computer.": "Camera này không cho hình. Hãy chọn camera khác ở trên, hoặc dán liên kết ghép đôi: sao chép từ Kelpie trên máy tính.",
+  "Choose a camera": "Chọn camera",
+  "Automatic": "Tự động",
+  "No picture? Pick another camera.": "Không thấy hình? Hãy chọn camera khác."
 }

@@ -166,6 +166,12 @@ a.btn { text-decoration: none; }
 .steps li { margin: 6px 0; }
 .scan-view { display: none; width: 100%; max-height: 50vh; border-radius: var(--r-md); background: #000; object-fit: cover; }
 .scan-view.on { display: block; }
+.scan-info { margin: var(--s1) 0 0; font-size: var(--fs-xs); overflow-wrap: anywhere; }
+.scan-cams { display: flex; flex-wrap: wrap; gap: 6px; margin-top: var(--s2); }
+.scan-cams .quick-chip.on { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.scan-info { margin: var(--s1) 0 0; font-size: var(--fs-xs); overflow-wrap: anywhere; }
+.scan-cams { display: flex; flex-wrap: wrap; gap: 6px; margin-top: var(--s2); }
+.scan-cams .quick-chip.on { border-color: var(--accent); color: var(--accent); font-weight: 600; }
 .notice { font-size: var(--fs-sm); color: var(--waiting-text); }
 @media (prefers-reduced-motion: reduce) { .btn { transition: none; } }
 
