@@ -6,6 +6,8 @@
 const SCAN_GAP_MS = 200;
 /** Frames are read at this width at most: enough for a code on a screen, and little work for the phone. */
 const FRAME_WIDTH = 960;
+/** The picture shown is drawn at this width at most. */
+const PREVIEW_WIDTH = 1280;
 
 export interface FrameSource {
   videoWidth: number;
@@ -139,6 +141,39 @@ export async function chooseDetect(env: ScanEnv): Promise<Detect> {
   return async (source) => {
     const frame = env.pixels(source);
     return frame ? decode(frame.data, frame.width, frame.height) : null;
+  };
+}
+
+/** Keeps drawing the camera's frames on `canvas` until the returned function is called. The picture is shown this way and not by the
+ *  video element itself: on an iPhone 15 Pro Max (Safari) the video element stayed white while its frames could be read. */
+export function paintPreview(
+  video: FrameSource,
+  canvas: { width: number; height: number; getContext(id: "2d"): Pick<CanvasRenderingContext2D, "drawImage"> | null },
+  frame: (paint: () => void) => number = requestAnimationFrame,
+  cancel: (id: number) => void = cancelAnimationFrame,
+): () => void {
+  let id = 0;
+  let stopped = false;
+  const paint = () => {
+    if (stopped) return;
+    const w = video.videoWidth;
+    const h = video.videoHeight;
+    if (w && h) {
+      const scale = Math.min(1, PREVIEW_WIDTH / w);
+      const cw = Math.round(w * scale);
+      const ch = Math.round(h * scale);
+      if (canvas.width !== cw || canvas.height !== ch) {
+        canvas.width = cw;
+        canvas.height = ch;
+      }
+      canvas.getContext("2d")?.drawImage(video as unknown as CanvasImageSource, 0, 0, cw, ch);
+    }
+    id = frame(paint);
+  };
+  id = frame(paint);
+  return () => {
+    stopped = true;
+    cancel(id);
   };
 }
 
