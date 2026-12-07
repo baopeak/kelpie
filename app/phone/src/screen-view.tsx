@@ -7,6 +7,7 @@
 // browser offers one, and a frame the decoder is too far behind for is skipped. The cursor is a layer of its own over the picture: moving it
 // never draws the picture again, so it follows the finger at the screen's own rate, at once where the finger puts it (local echo).
 import { createEffect, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { Portal } from "solid-js/web";
 import { FAB_IDLE_MS, FabFinger, fabFaded, fabFromPoint, fabPlace, keepFabPos, keptFabPos, orientationOf, type FabPos, type Orientation } from "./screen-fab";
 import { Icon } from "./icons";
 import { avcChunk, Backlog, canDecode, clampView, decoderWedged, fedSince, detailsText, echoAt, echoPoint, fitView, FrameTimes, followHostCursor, Gestures, keepInView, keyLabel, keyOp, keysFor, LONG_PRESS_MS, modLabel, modsFor, Overlay, parseMedia, pickerHint, qualityText, remoteText, sameSetup, setupFor, shortcutHint, toClient, visibleRect, type CursorEcho, type DecoderSetup, type Feel, type Frame, type GestureOut, type Mod, type ScOp, type TargetRow, type View } from "./screen";
@@ -986,7 +987,9 @@ export function ScreenView() {
                 <div class="actions"><button class="btn" onClick={() => remoteScreens.close()}>{t("Close")}</button></div>
               </div>
             }>
-              <Live />
+              {/* Out of <main>, under <body>: in iOS Safari the scrolling <main> is a layer of its own, so a fixed picture inside it, whatever
+                  its z-index, stayed under the header, and the header hid the round button and with it every control. */}
+              <Portal><Live /></Portal>
             </Show>
           </Show>
         </Show>
