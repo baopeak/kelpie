@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FAB_DEFAULT, FAB_DRAG_SLOP, FAB_IDLE_MS, FAB_MARGIN, FAB_SIZE, FabFinger, fabFaded, fabFromPoint, fabPlace, keepFabPos, keptFabPos, orientationOf, readFabPos } from "./screen-fab";
+import { FAB_DEFAULT, FAB_DRAG_SLOP, FAB_IDLE_MS, FAB_MARGIN, FAB_SIZE, FabFinger, fabFaded, fabFromPoint, fabPlace, fabSnap, keepFabPos, keptFabPos, orientationOf, readFabPos } from "./screen-fab";
 
 describe("the screen's round button: a finger on it", () => {
   it("is a tap when it lifts within the slop", () => {
@@ -76,6 +76,14 @@ describe("the screen's round button: where it sits", () => {
 
   it("starts in the top right corner", () => {
     expect(FAB_DEFAULT).toEqual({ fx: 1, fy: 0 });
+  });
+});
+
+describe("the screen's round button: where a drop settles", () => {
+  it("against the nearer side edge, at the height it was dropped", () => {
+    expect(fabSnap({ fx: 0.3, fy: 0.4 })).toEqual({ fx: 0, fy: 0.4 });
+    expect(fabSnap({ fx: 0.5, fy: 0 })).toEqual({ fx: 1, fy: 0 });
+    expect(fabSnap({ fx: 0.9, fy: 1.4 })).toEqual({ fx: 1, fy: 1 });
   });
 });
 

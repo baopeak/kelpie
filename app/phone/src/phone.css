@@ -492,7 +492,10 @@ a.btn { text-decoration: none; }
 .screen-stage > .screen-canvas { position: absolute; inset: 0; }
 /* The round button: small, draggable anywhere, faded and smaller when left alone (screen-fab.ts). */
 .screen-fab { position: absolute; left: 0; top: 0; z-index: 7; width: 44px; height: 44px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; border: 1px solid rgba(255, 255, 255, .25); background: rgba(24, 28, 39, .82); color: #fff; box-shadow: 0 2px 10px rgba(0, 0, 0, .5); touch-action: none; user-select: none; -webkit-user-select: none; transition: opacity .3s ease, scale .3s ease; }
-.screen-fab.faded { opacity: .35; scale: .82; }
+.screen-fab { border: 2px solid var(--accent); }
+.screen-fab.faded { opacity: .6; scale: .86; }
+/* While the phone's keyboard is up, the menu is in the row over the text field instead. */
+.screen-fab.gone { display: none; }
 .screen-fab.open { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 /* The menu: a compact card over the picture (and over the round button, wherever it was left), its scrim closing it. Kept in the page
    while closed (hidden). */
@@ -502,8 +505,8 @@ a.btn { text-decoration: none; }
 .screen-menu.open { display: flex; }
 .screen-menu-head { display: flex; align-items: center; gap: var(--s2); }
 .screen-menu-head .btn { flex: none; width: var(--tap); padding: 0; }
-.screen-menu-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: var(--s2); }
-.screen-menu-grid .btn { gap: 6px; padding: 0 var(--s2); }
+.screen-menu-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s2); }
+.screen-menu-grid .btn.tile { flex-direction: column; gap: 4px; min-height: 68px; padding: var(--s2) 4px; font-size: var(--fs-xs); line-height: 1.2; text-align: center; white-space: normal; }
 .screen-menu-conn { display: flex; flex-direction: column; gap: 2px; border-top: 1px solid var(--border); padding-top: var(--s2); }
 .screen-menu-conn p { margin: 0; }
 .screen-menu-conn .screen-quality, .screen-menu-conn .screen-details { padding: 2px 0; }
@@ -512,7 +515,21 @@ a.btn { text-decoration: none; }
 /* The keyboard: the key bar and the text field, shown only when asked for (the menu, or three fingers tapped). */
 .screen-keys { display: none; }
 .screen-keys.open { display: flex; }
-.screen-keys-close { flex: none; width: var(--tap); padding: 0; }
+.screen-keys-close, .screen-keys .screen-type { flex: none; width: var(--tap); padding: 0; }
+/* One row over the text field: tabs at its start, then the keys, the quick texts or the text tools (screen-view.tsx). */
+.screen-keys.composer { gap: 6px; padding-top: 6px; }
+.screen-acc { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.screen-deck { flex: none; display: flex; gap: 2px; padding: 2px; border-radius: var(--r-md); background: var(--surface-2); }
+.screen-deck .btn { min-height: 34px; width: 36px; padding: 0; border: 0; background: transparent; color: var(--dim); box-shadow: none; }
+.screen-deck .btn.on { background: var(--surface); color: var(--accent); box-shadow: 0 1px 3px rgba(0, 0, 0, .18); }
+.screen-deck .btn.primary { background: var(--accent); color: var(--on-accent); }
+.screen-acc-row { flex: 1; min-width: 0; }
+.screen-acc-row > * { display: none; }
+.screen-acc-row[data-deck="keys"] > .keybar, .screen-acc-row[data-deck="quick"] > .screen-acc-quick, .screen-acc-row[data-deck="tools"] > .compose-tools { display: flex; }
+.screen-acc-row > .screen-acc-quick { display: none; }
+.screen-acc-row[data-deck="quick"] > .screen-acc-quick { display: block; }
+.screen-acc-quick .quick-chips { margin: 0; padding: 0; }
+.screen-acc .keybar .btn, .screen-acc .compose-tools .btn { min-height: 36px; }
 /* The keyboard's text box grows with its lines (up to 40% of what shows, set from the script); its buttons sit at its foot. Hidden, it is
    masked like a password field while staying the phone's own text field. */
 .screen-keys .takeover-text { align-items: flex-end; }

@@ -568,6 +568,9 @@ def run_phone(d, phone, hwnd):
     box.fill(TYPED)
     check("the text field shows what is typed (not dots)", box.get_attribute("type") == "text", box.get_attribute("type"))
     if phone.has("[data-screen-text-hide]"):
+        # Hide is with the text tools, one of the row's tabs over the field.
+        if phone.has("[data-screen-deck=tools]"):
+            page.click("[data-screen-deck=tools]")
         page.click("[data-screen-text-hide]")
         check("…and Hide masks it, for a password", box.get_attribute("type") == "password")
         page.click("[data-screen-text-hide]")

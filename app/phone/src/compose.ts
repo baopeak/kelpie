@@ -123,7 +123,9 @@ export function readHistory(raw: string | null, max: number): string[] {
 
 // ---------- the box ----------
 
-/** How tall a growing box may get, in CSS pixels: 40% of what the page shows (the keyboard's room left out), and at least three lines. */
-export function growCap(viewportHeight: number): number {
-  return Math.max(72, Math.round(viewportHeight * 0.4));
+/** How tall a growing box may get, in CSS pixels: 40% of what the page shows (the keyboard's room left out), and at least three lines.
+ *  `tight` (the computer's screen above it) stops at five lines: every line more is one less of the picture. */
+export function growCap(viewportHeight: number, tight = false): number {
+  const cap = Math.max(72, Math.round(viewportHeight * 0.4));
+  return tight ? Math.min(cap, 112) : cap;
 }
