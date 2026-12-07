@@ -987,8 +987,8 @@ export function ScreenView() {
                 <div class="actions"><button class="btn" onClick={() => remoteScreens.close()}>{t("Close")}</button></div>
               </div>
             }>
-              {/* Out of <main>, under <body>: in iOS Safari the scrolling <main> is a layer of its own, so a fixed picture inside it, whatever
-                  its z-index, stayed under the header, and the header hid the round button and with it every control. */}
+              {/* Out of the page's main element, under the body: in iOS Safari the scrolling main element is a layer of its own, so a
+                  fixed picture inside it, whatever its z-index, stayed under the header, which hid the round button and every control. */}
               <Portal><Live /></Portal>
             </Show>
           </Show>
