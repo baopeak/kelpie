@@ -240,7 +240,7 @@ function Chip(props: { entry: Entry; onOpen: (kind: string, pin: boolean) => voi
       onClick={(ev) => { ev.stopPropagation(); clearTimeout(timer); props.onOpen(e().kind, true); }}
       onContextMenu={(ev) => isAccountAgent(e().kind) && accountMenu(ev, e().kind as AccountAgent)}
     >
-      <KindGlyph kind={e().kind} size={16} />
+      <KindGlyph kind={e().kind} size={22} />
       <Show
         when={rows().length}
         fallback={
@@ -342,11 +342,11 @@ function AccountPicker(props: { agent: AccountAgent }) {
 
 /** Chip widths for the overflow estimate (px at the default scale, gap included): a chip with window rows, one with what
  *  Kelpie measured, one with only "!" or "–". */
-const ROWS_W = 166;
+const ROWS_W = 172;
 /** The warning or critical mark after the rows. */
 const MARK_W = 16;
-const MEASURED_W = 112;
-const BARE_W = 46;
+const MEASURED_W = 118;
+const BARE_W = 52;
 const MORE_W = 44;
 const chipWidth = (e: Entry) => (chipRows(e.usage?.windows ?? []).length ? ROWS_W + (levelOf(e) === "ok" ? 0 : MARK_W) : !e.usage?.error && hasMeasured(e) ? MEASURED_W : BARE_W);
 
@@ -416,7 +416,8 @@ export function UsageMeters() {
   const [busy, setBusy] = createSignal(false);
   const [open, setOpen] = createSignal<{ kinds: string[]; pinned: boolean } | null>(null);
   const [choosing, setChoosing] = createSignal(false);
-  const [barWidth, setBarWidth] = createSignal(1400);
+  /** What the status bar leaves free (below zero when it is too full) and what the chips take now, in the bar's own pixels; null until measured. */
+  const [space, setSpace] = createSignal<{ free: number; chips: number } | null>(null);
   let last = 0;
   const [tooSoon, setTooSoon] = createSignal(false);
   /** `manual`: the person clicked Refresh (Antigravity's CLI then runs before its 15 minutes are up). */
@@ -461,7 +462,7 @@ export function UsageMeters() {
 
   const candidates = createMemo(quotaCandidates);
   const chips = createMemo(() => quotaChips(candidates()));
-  const fit = () => fitChips(chips().map(chipWidth), chipRoom(barWidth()), MORE_W);
+  const fit = () => fitChips(chips().map(chipWidth), chipRoom(space()?.free ?? null, space()?.chips ?? 0), MORE_W);
   const visible = () => chips().slice(0, fit());
   const hidden = () => chips().slice(fit());
 
@@ -478,12 +479,34 @@ export function UsageMeters() {
     if (open() && !open()!.pinned) leaveTimer = window.setTimeout(() => setOpen(null), 250);
   };
   let root: HTMLSpanElement | undefined;
+  let chipsBox: HTMLSpanElement | undefined;
   onMount(() => {
     const bar = root?.closest(".statusbar") as HTMLElement | null;
-    if (bar) {
-      const ro = new ResizeObserver(() => setBarWidth(bar.clientWidth));
+    const spacer = bar?.querySelector<HTMLElement>(":scope > .spacer");
+    if (bar && spacer && chipsBox) {
+      const box = chipsBox;
+      // Measured a frame later: the chips change with the answer, and changing them inside the observer's callback would loop.
+      let frame = 0;
+      const measure = () => {
+        cancelAnimationFrame(frame);
+        frame = requestAnimationFrame(() => {
+          // Free = the bar's width less every other item and the gaps, not the spacer's width: with the bar too full the spacer is
+          // only 0, while this goes below it and hides chips.
+          const style = getComputedStyle(bar);
+          const items = [...bar.children] as HTMLElement[];
+          const taken = items.reduce((sum, el) => (el === spacer ? sum : sum + el.offsetWidth), 0);
+          const gaps = (parseFloat(style.columnGap) || 0) * Math.max(0, items.length - 1);
+          const inner = bar.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
+          const next = { free: Math.floor(inner - taken - gaps), chips: box.offsetWidth };
+          const cur = space();
+          if (!cur || cur.free !== next.free || cur.chips !== next.chips) setSpace(next);
+        });
+      };
+      const ro = new ResizeObserver(measure);
       ro.observe(bar);
-      onCleanup(() => ro.disconnect());
+      ro.observe(spacer);
+      ro.observe(box);
+      onCleanup(() => { ro.disconnect(); cancelAnimationFrame(frame); });
     }
     const close = (ev: PointerEvent) => { if (!root?.contains(ev.target as Node)) setOpen(null); };
     const onKey = (ev: KeyboardEvent) => {
@@ -507,6 +530,7 @@ export function UsageMeters() {
 
   return (
     <span ref={root} class="meters quota" data-quota>
+      <span ref={chipsBox} class="quota-chips">
       <For each={visible()}>{(e) => <Chip entry={e} onOpen={(k, pin) => openFor([k], pin)} onLeave={leave} />}</For>
       <Show when={hidden().length}>
         <button type="button" class={`quota-chip quota-more ${worstLevel(hidden().map(levelOf))}`} aria-label={t("{n} more agents", { n: hidden().length })}
@@ -520,6 +544,7 @@ export function UsageMeters() {
           <Icon name="clock" size={13} />
         </button>
       </Show>
+      </span>
       <span class="item clickable" title={t("Usage & cost")} onClick={(ev) => { ev.stopPropagation(); store.setOverlay("cost"); }}>{t("Cost")}</span>
       <Show when={open()}>
         <div class="quota-pop" role="dialog" aria-label={t("Agent usage")} onPointerDown={(ev) => ev.stopPropagation()} onClick={(ev) => ev.stopPropagation()}
