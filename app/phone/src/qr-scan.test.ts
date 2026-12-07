@@ -189,31 +189,6 @@ describe("a camera that shows no picture", () => {
     scanner!.stop();
   });
 
-  it("a camera the person picks is opened and kept, even with no picture; Automatic tries again from the first", async () => {
-    const asked: MediaTrackConstraints[] = [];
-    const infos: ScanInfo[] = [];
-    const camera = async (c: MediaTrackConstraints) => {
-      asked.push(c);
-      return { getTracks: () => [{ stop: vi.fn() }] } as unknown as MediaStream;
-    };
-    const scanner = await startScan(fakeVideo(), () => {}, env({
-      camera,
-      cameras: async () => [{ id: "wide", label: "Back Camera" }, { id: "front", label: "Front Camera" }],
-      decoder: async () => () => null,
-      pixels: () => ({ data: new Uint8ClampedArray(64 * 4).fill(255), width: 8, height: 8 }),
-      pictureWithinMs: 0,
-    }), (i) => infos.push(i));
-    await vi.waitFor(() => expect(infos.at(-1)?.cameras.length).toBe(2));
-    await scanner!.choose("front");
-    const picked = asked.length;
-    expect(asked.at(-1)).toEqual({ deviceId: { exact: "front" } });
-    await vi.waitFor(() => expect(infos.at(-1)).toMatchObject({ chosen: "front", picture: "blank" }), { timeout: 3000 });
-    expect(asked.length).toBe(picked);
-    await scanner!.choose(null);
-    expect(asked.at(-1)).toHaveProperty("width");
-    expect(infos.at(-1)?.chosen).toBeNull();
-    scanner!.stop();
-  });
 });
 
 describe("the picture shown while scanning", () => {

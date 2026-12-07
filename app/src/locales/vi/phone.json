@@ -501,9 +501,5 @@
   "stopped": "đã dừng",
   "picture": "có hình",
   "no picture": "không có hình",
-  "waiting for a picture": "đang chờ hình",
-  "This camera shows no picture. Pick another camera above, or paste the pairing link: copy it from Kelpie on your computer.": "Camera này không cho hình. Hãy chọn camera khác ở trên, hoặc dán liên kết ghép đôi: sao chép từ Kelpie trên máy tính.",
-  "Choose a camera": "Chọn camera",
-  "Automatic": "Tự động",
-  "No picture? Pick another camera.": "Không thấy hình? Hãy chọn camera khác."
+  "waiting for a picture": "đang chờ hình"
 }
