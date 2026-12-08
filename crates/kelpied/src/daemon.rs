@@ -330,6 +330,9 @@ struct CreateParams {
     /// among the sub-sessions. Only the user's connections can set it (a program in a session cannot, see `parse_create`).
     #[serde(default)]
     lineage_from: Option<String>,
+    /// Fork of this Kelpie session's conversation (daemon API 63): the new session continues a copy of it.
+    #[serde(default)]
+    fork_from: Option<String>,
 }
 
 /// Where a new session stands among the sub-sessions (parent, depth, last report): the lineage the daemon gives a spawn, else that
@@ -479,6 +482,36 @@ impl Daemon {
         true
     }
 
+    /// Checks that session `from_id`'s conversation can be forked into `spec` and arranges the
+    /// fork: `spec.forked_from`, the copy's own conversation id for Claude, and the parent
+    /// conversation id the fork flags are built from (returned).
+    fn prepare_fork(&self, spec: &mut SessionSpec, chat: bool, from_id: &str) -> Result<String> {
+        anyhow::ensure!(spec.agent_session_id.is_none(), "fork_from cannot be combined with agent_session_id");
+        let parent = self.by_id(from_id).ok_or_else(|| anyhow!("session {from_id} not found"))?;
+        let pspec = parent.spec();
+        anyhow::ensure!(pspec.remote.is_none(), "Forking is not available for sessions on another machine");
+        anyhow::ensure!(pspec.kind == spec.kind, "a fork starts the same agent as its original");
+        let label = agents::preset_for(&spec.kind).map(|pr| pr.label).unwrap_or(spec.kind.as_str());
+        anyhow::ensure!(agents::preset_for(&spec.kind).is_some_and(|pr| pr.fork), "{label} cannot fork a conversation");
+        anyhow::ensure!(!chat || spec.kind == "claude", "Codex forks open in the terminal view");
+        let conv = pspec
+            .agent_session_id
+            .as_deref()
+            .filter(|id| !id.is_empty() && *id != "latest")
+            .ok_or_else(|| anyhow!("{label} has not reported its conversation id yet: finish one turn first"))?;
+        if spec.kind == "claude" {
+            anyhow::ensure!(agents::claude_conversation_saved(conv, &pspec.env), "{label} has not reported its conversation id yet: finish one turn first");
+            anyhow::ensure!(!agents::claude_args_pick_conversation(&spec.args), "this session's own arguments choose its conversation; Kelpie cannot fork it");
+        }
+        let name = pspec.name.clone().filter(|n| !n.is_empty()).or_else(|| Some(label.to_string()));
+        spec.forked_from = Some(crate::session::ForkedFrom { session: pspec.id.clone(), conversation: conv.to_string(), name });
+        if spec.kind == "claude" {
+            // Claude forks continue under an id Kelpie chooses (`--session-id`), known from the start.
+            spec.agent_session_id = Some(uuid::Uuid::new_v4().to_string());
+        }
+        Ok(conv.to_string())
+    }
+
     /// What `restart` resumes: the known conversation, else (agents that report no id) the
     /// folder's most recent one.
     /// The command line of a session: local, or over SSH for a remote one.
@@ -507,9 +540,18 @@ impl Daemon {
             // Claude saves a conversation only with its first turn: `--resume` of one never
             // saved fails, so that session starts it under the same id.
             Some(id) if spec.kind == "claude" && !agents::claude_conversation_saved(id, &spec.env) => {
-                if agents::claude_args_pick_conversation(&spec.args) { Resume::None } else { Resume::New(id) }
+                // A fork that never had a turn forks again from its original: there is no conversation of its own to resume.
+                if let Some(ff) = &spec.forked_from {
+                    Resume::Fork { from: &ff.conversation, new: Some(id) }
+                } else if agents::claude_args_pick_conversation(&spec.args) {
+                    Resume::None
+                } else {
+                    Resume::New(id)
+                }
             }
             Some(id) => Resume::Id(id),
+            // A Codex fork whose new thread id was never reported (no turn yet) forks again from its original.
+            None if spec.kind == "codex" && spec.forked_from.is_some() => Resume::Fork { from: &spec.forked_from.as_ref().unwrap().conversation, new: None },
             None if !matches!(spec.kind.as_str(), "claude" | "codex")
                 && agents::preset_for(&spec.kind).is_some_and(|p| !p.resume_latest.is_empty()) =>
             {
@@ -1613,6 +1655,8 @@ fn agy_trust_settings(mut args: Vec<String>, task: &crate::runs::Task, cwd: &str
     fn create_inner(&self, params: Value, lineage: Option<(String, u8)>) -> Result<SessionInfo> {
         let p: CreateParams = serde_json::from_value(params).context("session.create params")?;
         let model = model_from_args(&p.args);
+        let chat_argv = p.chat_argv;
+        let fork_from = p.fork_from;
         // What the replaced session was among the sub-sessions: the daemon's own lineage for a spawn wins, and an id it does not
         // know carries nothing.
         let replaced = p.lineage_from.as_deref().filter(|_| lineage.is_none()).and_then(|id| self.by_id(id)).map(|e| e.spec());
@@ -1635,6 +1679,7 @@ fn agy_trust_settings(mut args: Vec<String>, task: &crate::runs::Task, cwd: &str
             report: place.2,
             switching: false,
             dispatch_id: p.dispatch_id,
+            forked_from: None,
         };
         if self.by_id(&spec.id).is_some() {
             bail!("session id {} already exists", spec.id);
@@ -1644,10 +1689,29 @@ fn agy_trust_settings(mut args: Vec<String>, task: &crate::runs::Task, cwd: &str
         if self.sessions.read().values().any(|e| e.spec().parent.as_deref() == Some(spec.id.as_str())) {
             bail!("session id {} belongs to the history of a sub-session", spec.id);
         }
+        // A fork of another session's conversation: the original must be a local session of the same agent, one whose
+        // conversation id is known and saved. The copy's own conversation id is arranged here (`resume` below).
+        let mut fork_conv: Option<String> = None;
+        if let Some(from_id) = fork_from.as_deref() {
+            fork_conv = Some(self.prepare_fork(&mut spec, chat_argv.is_some(), from_id)?);
+        }
+        // A session that replaces another (a conversation moved between views) keeps the fork lineage of the replaced one.
+        if spec.forked_from.is_none() {
+            spec.forked_from = replaced.as_ref().and_then(|r| r.forked_from.clone());
+        }
         let handle = self.next_handle.fetch_add(1, Ordering::Relaxed);
-        let entry = if let Some(argv) = p.chat_argv {
+        let entry = if let Some(argv) = chat_argv {
             anyhow::ensure!(!argv.is_empty(), "chat_argv is empty");
             let argv = if spec.kind == "claude" && spec.remote.is_none() { agents::claude_chat_argv(argv, &spec.env) } else { argv };
+            // A fork's chat argv carries no resume flag of the app's own: the daemon adds the fork flags.
+            let argv = match fork_conv.as_deref() {
+                Some(conv) => {
+                    let mut argv = argv;
+                    argv.extend(agents::resume_args(&spec.kind, &Resume::Fork { from: conv, new: spec.agent_session_id.as_deref() }, agents::preset_for(&spec.kind)));
+                    argv
+                }
+                None => argv,
+            };
             // A chat switched to bypass is started again with the flag in this command line, not in `args`.
             let yolo = agents::preset_for(&spec.kind).map_or(&[][..], |p| p.yolo);
             let (skips, bypass) = crate::subs::launch_permissions(&spec.kind, yolo, &argv);
@@ -1669,10 +1733,13 @@ fn agy_trust_settings(mut args: Vec<String>, task: &crate::runs::Task, cwd: &str
             Entry::Chat(chat)
         } else {
             let fresh = Self::preset_conversation(&mut spec);
-            let resume = match spec.agent_session_id.as_deref() {
-                Some(id) if fresh => Resume::New(id),
-                Some(_) => Self::resume_for(&spec),
-                None => Resume::None,
+            let resume = match fork_conv.as_deref() {
+                Some(conv) => Resume::Fork { from: conv, new: spec.agent_session_id.as_deref() },
+                None => match spec.agent_session_id.as_deref() {
+                    Some(id) if fresh => Resume::New(id),
+                    Some(_) => Self::resume_for(&spec),
+                    None => Resume::None,
+                },
             };
             let launch = Self::launch_for(&spec, resume, p.prompt.as_deref(), &self.exe, &self.data_dir, self.agent_tools_on())?;
             let session = Session::new(handle, spec, p.cols, p.rows);
@@ -1709,8 +1776,14 @@ fn agy_trust_settings(mut args: Vec<String>, task: &crate::runs::Task, cwd: &str
                 spec.depth = 0;
                 spec.report = None;
                 spec.switching = false;
-            } else if spec.parent.as_deref() == Some(old) && spec.id != new {
-                spec.parent = Some(new.to_string());
+            } else {
+                if spec.parent.as_deref() == Some(old) && spec.id != new {
+                    spec.parent = Some(new.to_string());
+                }
+                // Forks of the replaced session point at the one that continues its conversation.
+                if spec.id != new && spec.forked_from.as_ref().is_some_and(|ff| ff.session == old) {
+                    spec.forked_from.as_mut().unwrap().session = new.to_string();
+                }
             }
         }
         // Runs the old session made go on with the new one as their creator (their gate looks the creator up).
@@ -2462,6 +2535,7 @@ fn agy_trust_settings(mut args: Vec<String>, task: &crate::runs::Task, cwd: &str
                         "yolo": p.yolo,
                         "resume_latest": !p.resume_latest.is_empty(),
                         "acp": p.acp,
+                        "fork": p.fork,
                         "installed": installed.contains(&p.id),
                         // How this agent fared as a sub-session (null before any finished): routing hints.
                         "outcomes": outcomes.iter().find(|s| s.agent == p.id),
@@ -3374,6 +3448,150 @@ mod tests {
         let t = &runs.list[0].tasks[0];
         assert_eq!(t.status, TaskStatus::Done);
         assert!(t.needs_user.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ---------- conversation forks ----------
+
+    fn fork_parent(d: &Daemon, dir: &std::path::Path, handle: u32, id: &str, kind: &str, conv: Option<&str>, remote: bool) -> Arc<Session> {
+        let mut env = BTreeMap::new();
+        if conv.is_some() {
+            // Claude's transcript is looked for under the session's own config home.
+            let home = dir.join(format!("claude-home-{id}"));
+            let conv = conv.unwrap();
+            let file = home.join("projects").join("proj-x").join(format!("{conv}.jsonl"));
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "{}\n").unwrap();
+            env.insert("CLAUDE_CONFIG_DIR".into(), home.to_string_lossy().into_owned());
+        }
+        let spec = SessionSpec {
+            id: id.into(),
+            kind: kind.into(),
+            cwd: dir.to_string_lossy().into_owned(),
+            env,
+            agent_session_id: conv.map(str::to_string),
+            remote: remote.then(|| crate::session::RemoteSpec { dest: "host".into(), port: None, config: None, tmux: false }),
+            ..Default::default()
+        };
+        let session = Session::new(handle, spec, 80, 24);
+        d.insert_for_test(Entry::Term(session.clone()));
+        session
+    }
+
+    fn child_spec(kind: &str) -> SessionSpec {
+        SessionSpec { id: "child".into(), kind: kind.into(), cwd: "/tmp/x".into(), ..Default::default() }
+    }
+
+    #[test]
+    fn a_fork_records_where_it_came_from_and_names_the_copy() {
+        let (d, dir) = test_daemon("fork-ok");
+        fork_parent(&d, &dir, 1, "parent", "claude", Some("conv-parent"), false);
+        let mut spec = child_spec("claude");
+        let conv = d.prepare_fork(&mut spec, false, "parent").unwrap();
+        assert_eq!(conv, "conv-parent");
+        let ff = spec.forked_from.as_ref().expect("forked_from");
+        assert_eq!(ff.session, "parent");
+        assert_eq!(ff.conversation, "conv-parent");
+        assert_eq!(ff.name.as_deref(), Some("Claude Code"), "no name of its own: the label");
+        let own = spec.agent_session_id.as_deref().expect("a claude fork is named from the start");
+        assert_ne!(own, "conv-parent");
+        assert!(uuid::Uuid::parse_str(own).is_ok(), "{own}");
+        // Codex is not named: its hook reports the forked thread's id after the first turn.
+        fork_parent(&d, &dir, 2, "codex-parent", "codex", Some("thread-1"), false);
+        let mut spec = child_spec("codex");
+        assert_eq!(d.prepare_fork(&mut spec, false, "codex-parent").unwrap(), "thread-1");
+        assert!(spec.agent_session_id.is_none());
+        assert_eq!(spec.forked_from.as_ref().unwrap().conversation, "thread-1");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_fork_is_refused_without_a_conversation_to_copy() {
+        let (d, dir) = test_daemon("fork-refused");
+        // Unknown parent.
+        let err = d.prepare_fork(&mut child_spec("claude"), false, "nobody").unwrap_err().to_string();
+        assert!(err.contains("session nobody not found"), "{err}");
+        // A parent on another machine.
+        fork_parent(&d, &dir, 1, "remote-parent", "claude", Some("conv-1"), true);
+        let err = d.prepare_fork(&mut child_spec("claude"), false, "remote-parent").unwrap_err().to_string();
+        assert!(err.contains("another machine"), "{err}");
+        // An agent that cannot fork.
+        fork_parent(&d, &dir, 2, "omp-parent", "omp", Some("conv-2"), false);
+        let err = d.prepare_fork(&mut child_spec("omp"), false, "omp-parent").unwrap_err().to_string();
+        assert!(err.contains("cannot fork a conversation"), "{err}");
+        // A different agent than its original.
+        fork_parent(&d, &dir, 3, "claude-parent", "claude", Some("conv-3"), false);
+        let err = d.prepare_fork(&mut child_spec("codex"), false, "claude-parent").unwrap_err().to_string();
+        assert!(err.contains("same agent"), "{err}");
+        // No reported conversation id yet (none, or "latest").
+        fork_parent(&d, &dir, 4, "early-parent", "claude", None, false);
+        let err = d.prepare_fork(&mut child_spec("claude"), false, "early-parent").unwrap_err().to_string();
+        assert!(err.contains("finish one turn first"), "{err}");
+        fork_parent(&d, &dir, 5, "latest-parent", "codex", Some("latest"), false);
+        let err = d.prepare_fork(&mut child_spec("codex"), false, "latest-parent").unwrap_err().to_string();
+        assert!(err.contains("finish one turn first"), "{err}");
+        // A claude conversation never saved (no transcript file).
+        let unsaved = {
+            let spec = SessionSpec { id: "unsaved".into(), kind: "claude".into(), cwd: dir.to_string_lossy().into_owned(), agent_session_id: Some("conv-never".into()), ..Default::default() };
+            let session = Session::new(6, spec, 80, 24);
+            d.insert_for_test(Entry::Term(session.clone()));
+            session
+        };
+        drop(unsaved);
+        let err = d.prepare_fork(&mut child_spec("claude"), false, "unsaved").unwrap_err().to_string();
+        assert!(err.contains("finish one turn first"), "{err}");
+        // The child's own arguments picking the conversation.
+        let mut spec = child_spec("claude");
+        spec.args = vec!["--resume".into(), "other".into()];
+        let err = d.prepare_fork(&mut spec, false, "claude-parent").unwrap_err().to_string();
+        assert!(err.contains("own arguments"), "{err}");
+        // A Codex chat fork: terminal only.
+        fork_parent(&d, &dir, 7, "codex-chat-parent", "codex", Some("thread-9"), false);
+        let err = d.prepare_fork(&mut child_spec("codex"), true, "codex-chat-parent").unwrap_err().to_string();
+        assert!(err.contains("terminal view"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_restart_of_a_fork_without_a_turn_forks_again() {
+        // Claude: the copy's id was never saved (no turn yet), so the fork starts over from its original.
+        let ff = || crate::session::ForkedFrom { session: "parent".into(), conversation: "conv-parent".into(), name: None };
+        let spec = SessionSpec { id: "f".into(), kind: "claude".into(), cwd: "/x".into(), agent_session_id: Some("copy-id".into()), forked_from: Some(ff()), ..Default::default() };
+        assert_eq!(Daemon::resume_for(&spec), Resume::Fork { from: "conv-parent", new: Some("copy-id") });
+        // Codex: no thread id reported yet.
+        let spec = SessionSpec { id: "f".into(), kind: "codex".into(), cwd: "/x".into(), forked_from: Some(ff()), ..Default::default() };
+        assert_eq!(Daemon::resume_for(&spec), Resume::Fork { from: "conv-parent", new: None });
+        // A codex fork that reported its thread resumes it plainly.
+        let spec = SessionSpec { agent_session_id: Some("thread-new".into()), ..spec };
+        assert_eq!(Daemon::resume_for(&spec), Resume::Id("thread-new"));
+    }
+
+    #[test]
+    fn the_lineage_handover_points_forks_at_the_continuing_session() {
+        let (d, dir) = test_daemon("fork-lineage");
+        fork_parent(&d, &dir, 1, "old", "claude", Some("conv-1"), false);
+        // A fork of "old".
+        let fork = {
+            let spec = SessionSpec {
+                id: "fork".into(),
+                kind: "claude".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                forked_from: Some(crate::session::ForkedFrom { session: "old".into(), conversation: "conv-1".into(), name: None }),
+                ..Default::default()
+            };
+            let session = Session::new(2, spec, 80, 24);
+            d.insert_for_test(Entry::Term(session.clone()));
+            session
+        };
+        // The session that continues "old"'s conversation (a view switch).
+        let new = {
+            let spec = SessionSpec { id: "new".into(), kind: "claude".into(), cwd: dir.to_string_lossy().into_owned(), ..Default::default() };
+            let session = Session::new(3, spec, 80, 24);
+            d.insert_for_test(Entry::Term(session.clone()));
+            session
+        };
+        d.hand_over_lineage("old", &new.info());
+        assert_eq!(fork.spec.lock().forked_from.as_ref().unwrap().session, "new");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

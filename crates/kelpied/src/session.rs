@@ -88,6 +88,22 @@ pub struct SessionSpec {
     /// environment, and what its reports are matched by.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dispatch_id: Option<String>,
+    /// This session is a fork of another session's conversation (daemon API 63).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forked_from: Option<ForkedFrom>,
+}
+
+/// The conversation a fork was copied from: its Kelpie session, the agent-side conversation id
+/// and the session's label at fork time (for display when the original is gone).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ForkedFrom {
+    /// The parent Kelpie session's id.
+    pub session: String,
+    /// The parent agent conversation id the fork was copied from.
+    pub conversation: String,
+    /// The parent's label at fork time.
+    #[serde(default)]
+    pub name: Option<String>,
 }
 
 fn is_zero(n: &u8) -> bool {
@@ -1740,6 +1756,27 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn forked_from_survives_serde_and_old_specs_without_it_still_load() {
+        let spec = SessionSpec {
+            id: "s".into(),
+            kind: "claude".into(),
+            cwd: "/x".into(),
+            forked_from: Some(ForkedFrom { session: "p".into(), conversation: "c".into(), name: Some("n".into()) }),
+            ..Default::default()
+        };
+        let text = serde_json::to_string(&spec).unwrap();
+        assert!(text.contains("\"forked_from\""), "{text}");
+        let back: SessionSpec = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, spec);
+        // None: the field is absent, and an old spec without it loads.
+        let plain = SessionSpec { forked_from: None, ..spec.clone() };
+        assert!(!serde_json::to_string(&plain).unwrap().contains("forked_from"));
+        let old = serde_json::json!({"id": "s", "kind": "claude", "cwd": "/x"});
+        let loaded: SessionSpec = serde_json::from_value(old).unwrap();
+        assert!(loaded.forked_from.is_none());
+    }
 
     #[test]
     fn a_session_that_proved_itself_ignores_reports_without_the_token() {

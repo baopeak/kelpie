@@ -25,6 +25,7 @@ import { removeFromSidebar, worktreeHealth } from "../lib/worktree-sync";
 import { openWorktreeDialog } from "./worktree-dialog";
 import { openFinish, overlapsOf } from "../lib/review-queue";
 import { openContextMenu, type MenuItem } from "./context-menu";
+import { forkMenuItems } from "../lib/fork";
 import type { Project, SessionInfo } from "../lib/types";
 import { t, msg } from "../lib/i18n";
 import { continueAt, continueTime, continueTimeShort } from "../lib/continue-timers";
@@ -213,6 +214,7 @@ function sessionMenu(s: SessionInfo): MenuItem[] {
   if (s.alive && supportsChat(s.kind) && !s.remote) {
     items.push(s.chat ? { label: t("Continue in terminal (TUI)"), run: () => void inPane(s, switchToTerminal) } : { label: t("Continue in chat view"), run: () => void inPane(s, switchToChat) });
   }
+  if (isAgentKind(s.kind)) items.push(null, ...forkMenuItems(s, true));
   const finished = finishedOf(s);
   if (finished.length) items.push(null, { label: t("Close finished sub-sessions ({n})", { n: finished.length }), run: () => void closeFinishedSubSessions(s) });
   const conv = conversationCommands(s);
