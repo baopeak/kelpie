@@ -25,6 +25,7 @@ import { isLimited } from "../lib/limits";
 import { commandHint } from "../lib/commands";
 import { composerRequest, toggleComposer } from "../lib/composer-state";
 import { SubSessionsBar } from "./sub-sessions-strip";
+import { ForkedFromLine } from "./forked-from";
 import { pulseClass } from "../lib/reveal-pulse";
 import { openContextMenu } from "./context-menu";
 import { pathMenuItems } from "./path-menu";
@@ -130,6 +131,9 @@ export function PaneView(props: { pane: Pane; project: Project; tab: Tab }) {
       {/* The sub-tabs of a sub-session family: the session at the top and every session below it, shown one at a time here. */}
       <Show when={props.pane.kind === "terminal" || props.pane.kind === "chat" ? props.pane.sessionId : undefined}>
         {(id) => <SubSessionsBar sessionId={id()} projectId={props.project.id} tabId={props.tab.id} paneId={props.pane.id} />}
+      </Show>
+      <Show when={session()?.forked_from ? session() : undefined} keyed>
+        {(s) => <ForkedFromLine session={s} project={props.project} />}
       </Show>
       {/* The usage limit stopped this agent (the daemon says so for Claude Code, in a terminal or a chat). */}
       <Show when={props.pane.kind === "terminal" || props.pane.kind === "chat" ? session() : undefined} keyed>

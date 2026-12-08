@@ -2,7 +2,7 @@
 import { For, Show, createEffect, createSignal, onCleanup, onMount } from "solid-js";
 import { setCovering } from "../lib/overlays";
 
-export type MenuItem = { label: string; run: () => void; danger?: boolean; hint?: string } | null;
+export type MenuItem = { label: string; run: () => void; danger?: boolean; hint?: string; disabled?: boolean; title?: string } | null;
 
 const [menu, setMenu] = createSignal<{ x: number; y: number; items: MenuItem[] } | null>(null);
 
@@ -43,7 +43,15 @@ export function ContextMenuHost() {
           <For each={m().items}>
             {(item) =>
               item ? (
-                <div class={`ctx-item${item.danger ? " danger" : ""}`} onClick={() => { setMenu(null); item.run(); }}>
+                <div
+                  class={`ctx-item${item.danger ? " danger" : ""}${item.disabled ? " disabled" : ""}`}
+                  title={item.title}
+                  onClick={() => {
+                    if (item.disabled) return;
+                    setMenu(null);
+                    item.run();
+                  }}
+                >
                   <span>{item.label}</span>
                   <Show when={item.hint}><span class="kbd">{item.hint}</span></Show>
                 </div>

@@ -42,6 +42,8 @@ export interface SessionInfo {
   remote?: { dest: string; port?: number; config?: string; tmux: boolean } | null;
   /** The session whose agent opened this one with Kelpie's sub-session tools (daemon API 30+; absent: nobody's sub-session). */
   parent?: string;
+  /** This session is a fork of another session's conversation (daemon API 63+). */
+  forked_from?: { session: string; conversation: string; name?: string | null };
   /** How many sessions are above it (0 or absent: none). */
   depth?: number;
   /** What it last reported to its parent (absent until it does). */

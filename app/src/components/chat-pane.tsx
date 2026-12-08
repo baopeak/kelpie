@@ -22,6 +22,7 @@ import { ChatComposer } from "./chat-composer";
 import { BookmarkButton, CopyButton, copyText } from "./chat-copy";
 import { openChatFile, openChatLink } from "./chat-open-file";
 import { openContextMenu } from "./context-menu";
+import { forkMenuItems } from "../lib/fork";
 import { fileRefMenuItems, linkMenuItems } from "./path-menu";
 import { clock, type FileChange, fullClock, PermissionCard, ThinkingRow, ToolRow, ToolRun, TurnFiles } from "./chat-rows";
 import { openLightbox } from "./image-lightbox";
@@ -642,7 +643,19 @@ function ChatBody(props: { sessionId: string; project: Project; focused: boolean
                 </Match>
                 <Match when={item.kind === "assistant" && item}>
                   {(it) => (
-                    <div class="msg-reply" classList={{ streaming: !!(it() as any).streaming }} data-item={it().id}>
+                    <div
+                      class="msg-reply"
+                      classList={{ streaming: !!(it() as any).streaming }}
+                      data-item={it().id}
+                      onContextMenu={(e) => {
+                        // Links and file refs inside the markdown open their own menu (it stops propagation).
+                        if (selecting()) return;
+                        const s = session();
+                        if (!s) return;
+                        const lastAssistant = items().findLast((x) => x.kind === "assistant");
+                        openContextMenu(e, forkMenuItems(s, lastAssistant?.id === it().id && !ctrl.state.busy));
+                      }}
+                    >
                       <div class="msg-meta">
                         <Show when={!(it() as any).streaming && (it() as any).text}>
                           <CopyButton text={(it() as any).text} />

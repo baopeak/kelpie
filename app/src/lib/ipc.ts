@@ -64,6 +64,8 @@ export interface CreateSession {
   /** The session this one replaces (a conversation moved between terminal and chat view): it takes over that session's place
    *  among the sub-sessions (its parent, its children, its mail). Daemon API 30+; an older daemon ignores it. */
   lineage_from?: string;
+  /** Fork of this Kelpie session's conversation (daemon API 63+). */
+  fork_from?: string;
 }
 export const createSession = (p: CreateSession) => daemon<SessionInfo>("session.create", p);
 

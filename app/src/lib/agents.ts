@@ -14,6 +14,8 @@ export interface AgentPreset {
   resume_latest: boolean;
   /** Arguments that start it as an ACP agent (plugin agents; daemon API 8+). */
   acp?: string[];
+  /** The CLI can fork a conversation (daemon API 63+; absent on an older daemon). */
+  fork?: boolean;
   installed: boolean;
 }
 

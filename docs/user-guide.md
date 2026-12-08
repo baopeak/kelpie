@@ -99,7 +99,7 @@ their name and shortcut when you hover them.
    *folder missing*; a folder git no longer lists stays, marked *not a worktree*; both have
    *Remove from sidebar* in their menu. Worktrees created outside Kelpie later are not added by
    themselves: use the repository's *Add existing worktrees*. Right-click a session to rename it inline, mark it unread, restart or resume it,
-   continue it in chat view or stop it; right-click a project for worktrees, rename, reorder.
+   fork its conversation, continue it in chat view or stop it; right-click a project for worktrees, rename, reorder.
    Switch projects with a click or `Alt+1…9` (`⌘1…9`); `‹ ›` (or `Alt+Shift+←/→`,
    `⌘⌥←/→`) go back and forward through recently focused panes, across projects.
 4. **Search everything** (`Ctrl+Shift+P` / `⌘⇧P`): recent items, sessions that need you,
@@ -437,6 +437,25 @@ snapshot takes over a second twice in a row (on an otherwise idle machine) is sw
 session daemon restarts, with a notice; turn it on again in the panel. Other git tools can see the
 `refs/kelpie` refs (`git log --all`, graph tools), and a `git push --mirror` would send them. Line endings of
 a restored file follow your git settings and can differ from before; Kelpie says so in the dialog.
+
+### Forking a conversation
+
+A fork is a copy of an agent's conversation that continues on its own: the original keeps running
+untouched, and the fork knows everything that was said up to the conversation's latest turn. Claude
+Code and Codex can be forked; right-click a session of any other agent and the fork entries say why
+they cannot. Right-click a session in the sidebar, a turn in the **Turns** panel, or an answer in
+chat view, and pick **Fork here** (the fork opens in the same folder) or **Fork into a new
+worktree** (it branches from the current commit and opens there, so the copy can try its own
+changes; uncommitted changes are not copied — Kelpie says when there were any). A fork away from
+the conversation's latest turn is not offered, because the copy always takes the whole conversation.
+
+The fork opens in the same view as its original — a terminal fork in the terminal, a chat fork in
+chat view — except a fork of a Codex chat, which opens in the terminal view. It is named after the
+original with *(fork)*, and a line above it says where it was copied from: click the name to jump
+to the original, or **Compare** to see the two side by side — for a fork in its own worktree,
+Compare opens the worktree's diff instead, because what matters there is what the fork changed.
+Forking needs the conversation's id, so a brand-new session asks you to finish one turn first; it
+is not available for sessions on another machine.
 
 ### Review and Finish
 
