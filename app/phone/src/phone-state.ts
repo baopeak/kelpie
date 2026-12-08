@@ -36,7 +36,7 @@ import { TakeoverSession, type FrameMeta, type TakeoverState } from "./takeover"
 import { ScreenSession, type ScreenState } from "./screen";
 import { LOCK_ASK_API, NEW_SESSION_API, PR_API, SCREEN_API, SCREEN_FLOW_API, SCREEN_P2P_API, SCREEN_REMOTE_API, SCREEN_TURN_API, TAKEOVER_API } from "../../src/lib/attention";
 import { challengeOutcome, DEFAULT_METHOD, mergeBlockWords, mergeOutcome, mergeRequestId, mergeRequestOf, type MergeMethod, type MergeRequest } from "./merge";
-import { pullView, type PullInfo, type PullView } from "./pull-line";
+import { pullViewAfterLoad, type PullInfo, type PullView } from "./pull-line";
 import { ScreenPeer, type OfferReply } from "./screen-rtc";
 import { newSessionRequest, optionsOutcome, sendStart, startOutcome, type OptionsResult, type StartResult } from "./start-session";
 
@@ -562,7 +562,7 @@ function scheduleView() {
     const sync = id ? syncs.get(id) : undefined;
     if (!sync) return;
     setScreen(sync.view);
-    saveScreen(sync.id, { at: Date.now(), rows: sync.view.rows, title: sync.view.title });
+    saveScreen(sync.id, { at: Date.now(), rows: sync.view.rows, styles: sync.view.styles, title: sync.view.title });
   };
   const saveData = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData;
   if (document.hidden || saveData) setTimeout(run, 100);
@@ -604,7 +604,7 @@ export function openSession(id: string, push = true) {
   // Until the first frame, the last screen this browser saw.
   if (!sync.view.rows.length) {
     void loadScreen(id).then((c) => {
-      if (c && openId() === id && !syncs.get(id)?.view.rows.length) setScreen({ ...emptyView(), rows: c.rows, title: c.title });
+      if (c && openId() === id && !syncs.get(id)?.view.rows.length) setScreen({ ...emptyView(), rows: c.rows, styles: c.styles ?? [], title: c.title });
     });
   }
   link.follow(id, "term");
@@ -819,7 +819,7 @@ export async function loadPull(project: string): Promise<void> {
   if (!canReadPulls() || !connected() || pullStates()[project]?.busy) return;
   const before = pullStates()[project]?.view;
   setPullStates((all) => ({ ...all, [project]: { view: before ?? { kind: "loading" }, busy: true } }));
-  const view = pullView(await link.prGet(project));
+  const view = pullViewAfterLoad(before, await link.prGet(project));
   setPullStates((all) => ({ ...all, [project]: { view, busy: false } }));
 }
 

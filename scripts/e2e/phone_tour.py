@@ -57,7 +57,8 @@ import sys, time, itertools
 files = ["src/lib/layout.test.ts", "src/chat/chat-model.test.ts", "phone/src/link.test.ts", "phone/src/lock.test.ts", "src/lib/store.test.ts"]
 for i in itertools.count():
     f = files[i % len(files)]
-    print(f" \u2713 {f} ({12 + i % 30} tests) {20 + (i * 7) % 300}ms", flush=True)
+    stamp = " \x1b[1;7m PASS \x1b[0m" if i % 8 == 0 else ""
+    print(f" \x1b[32m\u2713\x1b[0m \x1b[38;5;33m{f}\x1b[0m ({12 + i % 30} tests) \x1b[38;2;255;150;80m{20 + (i * 7) % 300}ms\x1b[0m{stamp}", flush=True)
     time.sleep(0.8)
 '''
 
@@ -69,7 +70,7 @@ def key():
         return msvcrt.getwch()
     except ImportError:
         return sys.stdin.read(1)
-print("Bash(rm -rf node_modules/.vite && pnpm build)")
+print("\x1b[1mBash\x1b[0m(\x1b[31mrm -rf\x1b[0m node_modules/.vite && pnpm build)")
 print(" Do you want to proceed?")
 print(" \u276f 1. Yes")
 print("   2. Yes, and don't ask again for pnpm build")

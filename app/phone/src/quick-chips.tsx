@@ -68,7 +68,7 @@ export function QuickChips(props: { onInsert: (chip: string) => void; onSend?: (
       <div class="quick-chips" role="toolbar" aria-label={t("Quick texts")} data-quick-chips>
         <For each={chips.get()}>
           {(chip) => (
-            <button type="button" class="quick-chip" disabled={props.disabled} title={props.onSend ? t("Tap to put it in the box, hold to send it") : undefined}
+            <button type="button" class="quick-chip" classList={{ slash: chip.startsWith("/") }} disabled={props.disabled} title={props.onSend ? t("Tap to put it in the box, hold to send it") : undefined}
               onPointerDown={(e) => down(e, chip)} onPointerMove={move} onPointerUp={() => up(chip)} onPointerCancel={cancel} onPointerLeave={cancel}
               onContextMenu={(e) => e.preventDefault()}
               onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); props.onInsert(chip); } }} data-chip={chip}>

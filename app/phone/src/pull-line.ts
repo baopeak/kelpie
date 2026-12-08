@@ -55,6 +55,14 @@ export function pullView(o: Outcome): PullView {
   return pr ? { kind: "pr", pr } : { kind: "unavailable", message: t("Your computer's answer about the pull request could not be read.") };
 }
 
+/** The view after asking again: asking too often is not new information, so it never replaces what
+ * was shown. With nothing shown yet, the line stays hidden rather than turning rate limiting into noise. */
+export function pullViewAfterLoad(before: PullView | undefined, outcome: Outcome): PullView {
+  const view = pullView(outcome);
+  if (outcome.t !== "error" || outcome.code !== "rate_limited") return view;
+  return before && before.kind !== "loading" ? before : { kind: "hidden" };
+}
+
 /** The pull request a view holds, if it holds one. */
 export const pullOf = (view: PullView): PullInfo | null => (view.kind === "pr" ? view.pr : null);
 

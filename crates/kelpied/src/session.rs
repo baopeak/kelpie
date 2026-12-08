@@ -230,6 +230,7 @@ pub struct Outgoing {
 /// The end of a session's screen as a remote view shows it (see `Session::screen_view`).
 pub struct ScreenView {
     pub lines: Vec<String>,
+    pub styles: Vec<Vec<crate::vt::Run>>,
     pub cursor: Option<(usize, usize)>,
     pub prompt: Option<crate::choices::Prompt>,
     pub waiting_since: Option<u64>,
@@ -1185,6 +1186,7 @@ impl Session {
             let waiting = g.screen_prompt.is_some() || g.waiting_since.is_some();
             let view = ScreenView {
                 lines: tail.lines,
+                styles: tail.styles,
                 cursor: tail.cursor,
                 prompt: g.screen_prompt.clone(),
                 waiting_since: g.waiting_since,
