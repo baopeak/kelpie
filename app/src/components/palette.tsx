@@ -3,6 +3,7 @@
 // Tab cycles the scope. Keyboard shortcuts open it pre-scoped (Go to File → files, Jump → sessions).
 import { For, Show, createEffect, createMemo, createSignal, on, onMount, type JSX } from "solid-js";
 import { store, sessionLabel } from "../lib/store";
+import { visibleSessions } from "../lib/session-visibility";
 import { chordOf, commands } from "../lib/commands";
 import { basename, chordLabel, relTime } from "../lib/platform";
 import { quickOpen, type QuickOpenHit } from "../lib/ipc";
@@ -178,7 +179,7 @@ export function Palette(props: { scope: SearchScope }) {
         else if (r.kind === "file" && r.projectId === store.state.activeProject) recent.push(fileItem(r.projectId, r.id));
       }
       if (recent.length) out.push({ title: t("Recent"), items: recent });
-      const attention = Object.values(store.sessions).filter((s) => s.alive && (needsYou(s) > 0 || s.unread));
+      const attention = visibleSessions(Object.values(store.sessions)).filter((s) => s.alive && (needsYou(s) > 0 || s.unread));
       if (attention.length) out.push({ title: t("Needs attention"), items: attention.map((s) => sessionItem(s)) });
       out.push({ title: t("Commands"), items: commandItems("").slice(0, 6) });
       return out;
@@ -186,7 +187,7 @@ export function Palette(props: { scope: SearchScope }) {
 
     if (sc === "all" || sc === "sessions") {
       const ranked: (Item & { score: number })[] = [];
-      for (const s of Object.values(store.sessions)) {
+      for (const s of visibleSessions(Object.values(store.sessions))) {
         const proj = projectOf(s.project_id);
         const label = sessionLabel(s);
         const m = fuzzy(q, `${label} ${proj?.name ?? ""} ${s.model ?? ""}`);

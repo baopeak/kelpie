@@ -51,6 +51,8 @@ pub struct Preset {
     pub launch: &'static [&'static str],
     /// Skip-every-permission-prompt flags (Settings → Agents → Permissions: Yolo).
     pub yolo: &'static [&'static str],
+    /// Flags that make the agent read-only, for side questions (empty: it has no read-only mode Kelpie trusts).
+    pub read_only: &'static [&'static str],
     /// Continue the most recent conversation in the folder (restart / hibernation resume).
     pub resume_latest: &'static [&'static str],
     pub prompt: PromptMode,
@@ -62,14 +64,14 @@ pub struct Preset {
 }
 
 const fn preset(id: &'static str, label: &'static str, bin: &'static str) -> Preset {
-    Preset { id, label, bin, launch: &[], yolo: &[], resume_latest: &[], prompt: PromptMode::Typed, acp: &[], fork: false }
+    Preset { id, label, bin, launch: &[], yolo: &[], read_only: &[], resume_latest: &[], prompt: PromptMode::Typed, acp: &[], fork: false }
 }
 
 pub const PRESETS: &[Preset] = &[
-    Preset { yolo: &["--dangerously-skip-permissions"], resume_latest: &["--continue"], prompt: PromptMode::Argv, fork: true, ..preset("claude", "Claude Code", "claude") },
-    Preset { yolo: &["--dangerously-bypass-approvals-and-sandbox"], resume_latest: &["resume", "--last"], prompt: PromptMode::Argv, fork: true, ..preset("codex", "Codex", "codex") },
+    Preset { yolo: &["--dangerously-skip-permissions"], read_only: &["--permission-mode", "plan"], resume_latest: &["--continue"], prompt: PromptMode::Argv, fork: true, ..preset("claude", "Claude Code", "claude") },
+    Preset { yolo: &["--dangerously-bypass-approvals-and-sandbox"], read_only: &["--sandbox", "read-only", "--ask-for-approval", "never"], resume_latest: &["resume", "--last"], prompt: PromptMode::Argv, fork: true, ..preset("codex", "Codex", "codex") },
     Preset { yolo: &["--auto-approve"], resume_latest: &["--continue"], prompt: PromptMode::Argv, ..preset("omp", "OMP", "omp") },
-    Preset { yolo: &["--yolo"], resume_latest: &["--resume", "latest"], prompt: PromptMode::Flag("-i"), ..preset("gemini", "Gemini", "gemini") },
+    Preset { yolo: &["--yolo"], read_only: &["--approval-mode", "plan"], resume_latest: &["--resume", "latest"], prompt: PromptMode::Flag("-i"), ..preset("gemini", "Gemini", "gemini") },
     Preset { yolo: &["--yolo"], resume_latest: &["--continue"], prompt: PromptMode::Argv, ..preset("cursor", "Cursor CLI", "cursor-agent") },
     Preset { resume_latest: &["--continue"], prompt: PromptMode::Flag("--prompt"), ..preset("opencode", "OpenCode", "opencode") },
     Preset { yolo: &["--yolo"], resume_latest: &["--continue"], prompt: PromptMode::Flag("-i"), ..preset("copilot", "GitHub Copilot", "copilot") },
@@ -145,7 +147,7 @@ pub fn set_custom(defs: &[AgentDef]) -> Result<()> {
             p if p.starts_with("flag:") && p.len() > 5 => PromptMode::Flag(leak(&p[5..])),
             _ => PromptMode::Typed,
         };
-        out.push(&*Box::leak(Box::new(Preset { id: leak(&d.id), label: leak(&d.label), bin: leak(&d.bin), launch: leak_all(&d.launch), yolo: leak_all(&d.yolo), resume_latest: leak_all(&d.resume_latest), prompt, acp: leak_all(&d.acp), fork: false })));
+        out.push(&*Box::leak(Box::new(Preset { id: leak(&d.id), label: leak(&d.label), bin: leak(&d.bin), launch: leak_all(&d.launch), yolo: leak_all(&d.yolo), read_only: &[], resume_latest: leak_all(&d.resume_latest), prompt, acp: leak_all(&d.acp), fork: false })));
     }
     *CUSTOM.write() = out;
     Ok(())
@@ -1509,5 +1511,34 @@ mod sub_tool_tests {
         assert_eq!(server["command"], "C:/k/kelpied.exe");
         let env: Vec<(&str, &str)> = server["env"].as_array().unwrap().iter().map(|e| (e["name"].as_str().unwrap(), e["value"].as_str().unwrap())).collect();
         assert_eq!(env, [("KELPIE_SESSION_ID", "sid"), ("KELPIE_SESSION_TOKEN", "tok"), ("KELPIE_SESSION_ENDPOINT", "ep"), ("KELPIE_ENDPOINT", "kelpie-dev")]);
+    }
+    #[test]
+    fn side_question_read_only_args_are_used_with_and_without_a_model() {
+        use crate::subs::args_have_yolo;
+
+        fn has_seq(argv: &[String], seq: &[&str]) -> bool {
+            argv.windows(seq.len()).any(|w| w.iter().zip(seq).all(|(a, b)| a == b))
+        }
+        let dir = data_dir();
+        for (kind, read_only) in [
+            ("claude", &["--permission-mode", "plan"][..]),
+            ("codex", &["--sandbox", "read-only", "--ask-for-approval", "never"][..]),
+            ("gemini", &["--approval-mode", "plan"][..]),
+        ] {
+            let preset = preset_for(kind).unwrap();
+            assert_eq!(preset.read_only, read_only, "{kind}");
+            let args: Vec<String> = read_only.iter().map(|a| a.to_string()).collect();
+            let unmodelled = build_launch_with(kind, &args, Resume::None, Some("answer this"), Path::new("/k/kelpied"), &dir, false, plain).unwrap();
+            assert!(has_seq(&unmodelled.argv, read_only), "{kind}: {:?}", unmodelled.argv);
+            assert!(!unmodelled.argv.iter().any(|a| a == "--model"), "{kind}: {:?}", unmodelled.argv);
+            assert!(!args_have_yolo(preset.yolo, &unmodelled.argv), "{kind}: {:?}", unmodelled.argv);
+
+            let mut with_model = args.clone();
+            with_model.extend(crate::subs::model_args(kind, "haiku").unwrap());
+            let modelled = build_launch_with(kind, &with_model, Resume::None, Some("answer this"), Path::new("/k/kelpied"), &dir, false, plain).unwrap();
+            assert!(has_seq(&modelled.argv, read_only), "{kind}: {:?}", modelled.argv);
+            assert!(has_seq(&modelled.argv, &["--model", "haiku"]), "{kind}: {:?}", modelled.argv);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

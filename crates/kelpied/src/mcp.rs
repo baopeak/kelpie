@@ -736,19 +736,21 @@ async fn spawn<B: Backend>(b: &mut B, args: &Value) -> Result<ToolOut, String> {
 
 /// The sessions to show: `scope` is "children" (the caller's sub-sessions and theirs) or "all". Each row has the fields a model needs.
 pub fn session_rows(list: &[Value], me: &str, scope: &str) -> Result<Vec<Value>, String> {
+    // Side questions are the person's private scratch sessions, never something an agent may address.
+    let list: Vec<&Value> = list.iter().filter(|s| s["side"].as_bool() != Some(true)).collect();
     let mut keep: Vec<&Value> = match scope {
-        "all" => list.iter().collect(),
+        "all" => list.iter().copied().collect(),
         "children" => {
             // Descendants: a session whose parent is the caller, or one of those; the chain is as deep as the cap allows.
             let mut mine: HashSet<&str> = HashSet::from([me]);
             for _ in 0..=subs::MAX_DEPTH {
-                for s in list {
+                for s in list.iter().copied() {
                     if s["parent"].as_str().is_some_and(|p| mine.contains(p)) {
                         mine.insert(str_of(s, "id"));
                     }
                 }
             }
-            list.iter().filter(|s| s["parent"].as_str().is_some() && mine.contains(str_of(s, "id"))).collect()
+            list.iter().copied().filter(|s| s["parent"].as_str().is_some() && mine.contains(str_of(s, "id"))).collect()
         }
         other => return Err(format!("`scope` is children or all, not `{other}`")),
     };
@@ -756,7 +758,7 @@ pub fn session_rows(list: &[Value], me: &str, scope: &str) -> Result<Vec<Value>,
     Ok(keep
         .into_iter()
         .map(|s| {
-            let parent = s["parent"].as_str().and_then(|p| list.iter().find(|x| x["id"].as_str() == Some(p))).map(|p| p["handle"].clone());
+            let parent = s["parent"].as_str().and_then(|p| list.iter().copied().find(|x| x["id"].as_str() == Some(p))).map(|p| p["handle"].clone());
             let name = Some(str_of(s, "name")).filter(|n| !n.is_empty()).unwrap_or(str_of(s, "title"));
             json!({
                 "handle": s["handle"], "id": s["id"], "name": name, "agent": s["kind"], "project_folder": s["cwd"],

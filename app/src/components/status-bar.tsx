@@ -1,5 +1,6 @@
 import { For, Show, createMemo, createSignal, onCleanup, onMount, createEffect, on } from "solid-js";
 import { store } from "../lib/store";
+import { visibleSessions } from "../lib/session-visibility";
 import { Icon } from "./icons";
 import { MemoryMeter, UsageMeters } from "./usage-meter";
 import { InboxPanel } from "./inbox";
@@ -60,7 +61,7 @@ export function StatusBar() {
   });
   const counts = createMemo(() => {
     let alive = 0, working = 0, waiting = 0;
-    for (const s of Object.values(store.sessions)) {
+    for (const s of visibleSessions(Object.values(store.sessions))) {
       if (!s.alive) continue;
       alive++;
       if (s.status === "working") working++;

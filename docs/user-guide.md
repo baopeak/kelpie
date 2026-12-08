@@ -590,6 +590,23 @@ that is still starting, an older shell) takes no multi-line text, since every li
 Paste or drop a picture: a terminal UI gets its path (the picture is saved to a temporary file), a
 chat view gets the picture itself.
 
+### Side questions
+
+`Ctrl+Shift+Q` (`⌘⌥S` on macOS), the **Side question** button in the composer, the `?` in a running agent pane, or
+**Ask a side question…** in the right-click menu of a selection in a terminal, editor or diff asks a question
+beside the session instead of interrupting it. The question opens in a small dialog; a selection is quoted with
+its source, and Settings → Agents → *Side questions* can add the main session's recent output lines to it.
+
+Kelpie starts one temporary side session in the same folder with a read-only agent (Claude Code's plan mode,
+Codex's read-only sandbox, or Gemini's approval plan mode; the setting chooses the same agent when it can, or a
+fixed supporting one and its model). The answer appears in the right panel's **Side question** tab while the
+main agent keeps working. Asking again sends a follow-up to the same side session. Select part of the answer and
+use **Insert into main conversation** to put it into the main session's composer as an unsent draft; nothing else
+is ever typed into the main session. **Close side question** ends it, and closing or ending the main session ends
+it too. Side questions do not appear in ordinary session lists, are not sub-sessions the main agent can see or
+control, and never resume after the session daemon restarts. They are not offered for shells or sessions on
+another machine.
+
 ### Quick commands
 
 Settings → Quick Commands saves commands and prompts. *Terminal* types into the focused shell
@@ -2150,6 +2167,7 @@ App shortcuts use `Ctrl+Shift` on Windows so plain `Ctrl+letter` keys reach the 
 | Open browser | Ctrl+Shift+U | ⌘⇧U |
 | Dictate (start / stop) | Ctrl+Shift+Space | ⌘⇧Space |
 | Composer (write a prompt with @ mentions) | Ctrl+Shift+I | ⌘⇧I |
+| Ask a side question | Ctrl+Shift+Q | ⌘⌥S |
 | Close all editor tabs | Ctrl+Alt+W | ⌘⌥W |
 | Next / previous change (diff) | F7 / Shift+F7 | F7 / ⇧F7 |
 | Previous / next prompt sent (terminal) | Ctrl+Shift+↑ / ↓ | ⌘↑ / ↓ |
@@ -2174,7 +2192,8 @@ a setting.
 - **Agents**: permissions (Manual / Yolo); per agent extra arguments (e.g. `--model opus`),
   permission mode (Claude) or approval policy (Codex) and environment variables (stored in
   plain text) — used by terminal and chat sessions; which agent CLIs launchers show; the agent
-  for AI actions; hibernation; turn snapshots; prioritize visible terminals; keep computer awake;
+  for AI actions; side questions and their agent/model/output context; hibernation; turn snapshots;
+  prioritize visible terminals; keep computer awake;
   *Sub-sessions* (Off / Ask / Allow and how many run at once, see "Sub-sessions"); *Browser panes*
   (Off / Read only / Read and act, scripts, sites and recent agent actions, see "Letting agents use
   browser panes").

@@ -3,6 +3,7 @@
 // in Activity, with who uses the resource most, and, when memory stays short and the person turned on the background tier's
 // `park` switch, puts idle background agents to sleep (they resume when opened, as a slept project's do).
 import { store, sessionLabel } from "./store";
+import { visibleSessions } from "./session-visibility";
 import { getResources, type ResourceUser } from "./resources";
 import { priorities, type Effective, type Tier } from "./priorities";
 import { t } from "./i18n";
@@ -83,7 +84,7 @@ async function card(kind: "cpu" | "ram" | "space", p: Pressure) {
 async function park() {
   const effective = priorities()?.effective;
   if (!effective || !parkOn("background")) return;
-  const ids = parkable(Object.values(store.sessions), effective, { now: Date.now(), visible: store.isSessionVisible, resumable: store.resumable });
+  const ids = parkable(visibleSessions(Object.values(store.sessions)), effective, { now: Date.now(), visible: store.isSessionVisible, resumable: store.resumable });
   if (!ids.length) return;
   const n = await store.hibernateSessions(ids);
   if (n > 0) {

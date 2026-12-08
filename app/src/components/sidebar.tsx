@@ -28,6 +28,7 @@ import { openContextMenu, type MenuItem } from "./context-menu";
 import { forkMenuItems } from "../lib/fork";
 import type { Project, SessionInfo } from "../lib/types";
 import { t, msg } from "../lib/i18n";
+import { visibleSessions } from "../lib/session-visibility";
 import { continueAt, continueTime, continueTimeShort } from "../lib/continue-timers";
 import { openHosts } from "./hosts-page";
 import { confirmDialog } from "../lib/confirm-dialog";
@@ -137,7 +138,7 @@ export const shortModel = (m: string | null | undefined) =>
  *  over the conversation) in the place of the one it replaced (`store.sessionSince`). The rows follow the screen on top of it
  *  (`projectRows`); this order breaks their ties and orders the sessions on screen nowhere. */
 function projectSessions(projectId: string): SessionInfo[] {
-  return Object.values(store.sessions)
+  return visibleSessions(Object.values(store.sessions))
     .filter((s) => s.project_id === projectId)
     .sort((a, b) => store.sessionSince(a) - store.sessionSince(b) || a.handle - b.handle);
 }
@@ -478,7 +479,7 @@ function ProjectRow(props: { project: Project }) {
     // Checked here as well as in foldWorktrees so that a small repository's rows do not track every session.
     if (kids.length <= WORKTREE_FOLD_LIMIT) return { shown: kids, hidden: [] as Project[] };
     const watched = new Set<string>();
-    for (const s of Object.values(store.sessions)) if (s.project_id && (s.alive || asksForUser(s))) watched.add(s.project_id);
+    for (const s of Object.values(store.sessions)) if (!s.side && s.project_id && (s.alive || asksForUser(s))) watched.add(s.project_id);
     // A marked worktree (folder missing, not a worktree) stays in view: the mark is there to be seen.
     return foldWorktrees(kids, (c) => !!worktreeHealth(c.id) || isNotableWorktree({ active: store.state.activeProject === c.id, sessions: watched.has(c.id), info: store.projectInfo[c.id] }));
   });
@@ -707,7 +708,7 @@ export function Sidebar(props: { inert?: boolean }) {
   const orphans = createMemo<SessionInfo[]>((prev) => {
     const known = new Set(store.state.projects.map((p) => p.id));
     const floating = new Set(store.state.floating?.sessions ?? []);
-    const list = Object.values(store.sessions).filter((s) => (!s.project_id || !known.has(s.project_id)) && !floating.has(s.id) && !isNested(s)).sort((a, b) => store.sessionSince(a) - store.sessionSince(b) || a.handle - b.handle);
+    const list = visibleSessions(Object.values(store.sessions)).filter((s) => (!s.project_id || !known.has(s.project_id)) && !floating.has(s.id) && !isNested(s)).sort((a, b) => store.sessionSince(a) - store.sessionSince(b) || a.handle - b.handle);
     return sameList(prev, list);
   });
   const cycleFilter = () => {

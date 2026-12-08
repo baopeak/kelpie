@@ -11,6 +11,7 @@ import kipNeeds from "../assets/brand/kip-needs.svg?raw";
 import kipDone from "../assets/brand/kip-done.svg?raw";
 import kipSleep from "../assets/brand/kip-sleep.svg?raw";
 import { store } from "../lib/store";
+import { visibleSessions } from "../lib/session-visibility";
 import { t } from "../lib/i18n";
 import "./kip.css";
 
@@ -139,7 +140,7 @@ export function KipCompanion() {
   const summary = createMemo(() => {
     let working = 0, waiting = 0, done = 0;
     let firstWaiting: string | null = null, firstDone: string | null = null;
-    for (const s of Object.values(store.sessions)) {
+    for (const s of visibleSessions(Object.values(store.sessions))) {
       if (!s.alive) continue;
       if (s.status === "waiting") {
         waiting++;

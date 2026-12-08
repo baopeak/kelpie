@@ -1,6 +1,7 @@
 // Sending a prepared prompt (review notes, a hand-off, a failed commit) to an agent: one of
 // the project's running agents, or a new session that starts with it.
 import { store, sessionLabel } from "./store";
+import { visibleSessions } from "./session-visibility";
 import { t } from "./i18n";
 import { focusedSession, typeInto } from "./quick-commands";
 import { openComposer } from "./composer-state";
@@ -13,7 +14,7 @@ import type { SessionInfo } from "./types";
 
 /** Running agent sessions of a project, most recently active first. */
 export function agentSessions(projectId: string): SessionInfo[] {
-  return Object.values(store.sessions)
+  return visibleSessions(Object.values(store.sessions))
     .filter((s) => s.project_id === projectId && s.alive && isAgentKind(s.kind))
     .sort((a, b) => b.last_activity - a.last_activity);
 }

@@ -45,7 +45,7 @@ const switching = new Set<string>();
 /** Another live session of this agent in the same folder makes "newest conversation" ambiguous. */
 function ambiguous(s: SessionInfo): boolean {
   const norm = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
-  return Object.values(store.sessions).some((o) => o.id !== s.id && o.alive && o.kind === s.kind && norm(o.cwd) === norm(s.cwd));
+  return Object.values(store.sessions).some((o) => !o.side && o.id !== s.id && o.alive && o.kind === s.kind && norm(o.cwd) === norm(s.cwd));
 }
 
 async function stopProcess(s: SessionInfo, polite: () => Promise<void>): Promise<boolean> {

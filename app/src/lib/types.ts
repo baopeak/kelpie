@@ -48,6 +48,8 @@ export interface SessionInfo {
   depth?: number;
   /** What it last reported to its parent (absent until it does). */
   report?: SubReport;
+  /** Temporary read-only side question of `parent` (daemon API addition); hidden from ordinary session lists. */
+  side?: boolean;
 }
 
 /** A sub-session's last report: what its row shows. `auto`: Kelpie worked it out from the session's state (waiting for the user,
@@ -182,7 +184,7 @@ export interface Tab {
   name?: string;
 }
 
-export type RightPanel = "files" | "git" | "search" | "history" | "issues" | "turns" | "review" | "plan" | "saved" | "processes" | null;
+export type RightPanel = "files" | "git" | "search" | "history" | "issues" | "turns" | "review" | "plan" | "saved" | "processes" | "side" | null;
 
 export interface Workspace {
   tabs: Tab[];
@@ -252,6 +254,11 @@ export interface Settings {
   agentPermissions: "manual" | "yolo";
   /** Agent kinds left out of launchers. */
   hiddenAgents: string[];
+  /** Side questions: which agent answers ("same" = the focused session's agent when it can), per-agent model, and how many
+   *  recent output lines of the main session the question includes (0 = none, at most 200). */
+  sideQuestionAgent?: string;
+  sideQuestionModels?: Record<string, string>;
+  sideQuestionLines?: number;
   /** Agents saved from the ACP registry (Settings → Agent setup → Find more agents); sent to the daemon with the plugin agents. */
   registryAgents?: SavedRegistryAgent[];
   /** Stop finished background agents after `hibernateMinutes` idle; resume when shown again. */

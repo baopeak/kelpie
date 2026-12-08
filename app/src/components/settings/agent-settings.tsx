@@ -105,6 +105,43 @@ function AgentList() {
   );
 }
 
+
+/** Which agent answers side questions, at which model, and how much main-session output goes with one. */
+function SideQuestionSettings() {
+  const capable = (kind: string) => (agentPresets().find((p) => p.id === kind)?.read_only?.length ?? 0) > 0;
+  const agents = () => agentPresets();
+  const models = () => s().sideQuestionModels ?? {};
+  const setModel = (kind: string, model: string) => store.setSettings({ sideQuestionModels: { ...models(), [kind]: model.trim() } });
+  return (
+    <SettingRow id="side-questions" wide>
+      <div class="inline-fields" style={{ "align-items": "center", "flex-wrap": "wrap" }}>
+        <label class="field" style={{ "min-width": "190px" }}>
+          <span>{t("Agent")}</span>
+          <select class="text-input" value={s().sideQuestionAgent ?? "same"} onChange={(e) => store.setSettings({ sideQuestionAgent: e.currentTarget.value })}>
+            <option value="same">{t("Same as the session")}</option>
+            <For each={agents()}>
+              {(p) => <option value={p.id} disabled={!capable(p.id) || !p.installed} title={!capable(p.id) ? t("This agent has no read-only mode") : !p.installed ? t("not installed") : undefined}>{p.label}</option>}
+            </For>
+          </select>
+        </label>
+        <For each={agents().filter((p) => capable(p.id))}>
+          {(p) => (
+            <label class="field" style={{ "min-width": "130px" }}>
+              <span>{t("{agent} model", { agent: p.label })}</span>
+              <input class="text-input" value={models()[p.id] ?? (p.id === "claude" ? "haiku" : "")} placeholder={t("agent default")} onChange={(e) => setModel(p.id, e.currentTarget.value)} />
+            </label>
+          )}
+        </For>
+        <label class="field" style={{ width: "130px" }}>
+          <span>{t("Output lines")}</span>
+          <input class="text-input" type="number" min="0" max="200" value={s().sideQuestionLines ?? 0}
+            onChange={(e) => store.setSettings({ sideQuestionLines: Math.max(0, Math.min(200, Math.round(+e.currentTarget.value || 0))) })} />
+        </label>
+      </div>
+    </SettingRow>
+  );
+}
+
 /** The daemon's sub-session policy (it keeps it in policy.json, so it holds with the window closed). Every change is sent, then
  *  shown as the daemon answers. On a daemon below the API gate there is nothing to set: the note offers the restart. */
 function DefaultRosterSettings() {
@@ -359,6 +396,7 @@ export function AgentSettings() {
       <SettingRow id="agent-list" wide>
         <AgentList />
       </SettingRow>
+      <SideQuestionSettings />
       <SubSessionSettings />
       <DefaultRosterSettings />
       <BrowserAgentSettings />

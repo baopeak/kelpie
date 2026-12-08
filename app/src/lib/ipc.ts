@@ -68,6 +68,8 @@ export interface CreateSession {
   fork_from?: string;
 }
 export const createSession = (p: CreateSession) => daemon<SessionInfo>("session.create", p);
+/** Starts the focused session's temporary read-only side-question agent. */
+export const sideQuestion = (p: { parent_id: string; kind: string; model?: string; prompt: string; env?: Record<string, string> }) => daemon<SessionInfo>("session.side_question", p);
 
 export function attachTerminal(handle: number, since: number | null, onData: (seq: number, data: Uint8Array) => void) {
   const channel = new Channel<ArrayBuffer>();

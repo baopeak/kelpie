@@ -290,7 +290,7 @@ impl Daemon {
 
     /// The gate every way a program opens a session passes: the policy and every cap, checked and held (a place in them) until
     /// the returned slot is dropped. `sub.spawn` and `session.create` from a session both go through it.
-    fn reserve_slot(&self, caller: &str, spec: &SessionSpec) -> Result<subs::Slot<'_>> {
+    pub(super) fn reserve_slot(&self, caller: &str, spec: &SessionSpec) -> Result<subs::Slot<'_>> {
         self.reserve_slot_with(caller, spec, &self.finished_task_sessions())
     }
 
@@ -609,7 +609,7 @@ impl Daemon {
         let heartbeat = self.subs.policy.read().heartbeat_minutes;
         let (mut params, depth) = child_params(&plan, &caller_spec, bypasses_permissions(&caller), &self.session_tag(&caller.info()), &cwd, name.as_deref(), heartbeat);
         params["dispatch_id"] = json!(crate::runs::new_dispatch_id());
-        let info = match self.create_inner(params, Some((caller_id.to_string(), depth))) {
+        let info = match self.create_inner(params, Some((caller_id.to_string(), depth)), false) {
             Ok(info) => info,
             Err(e) => {
                 // The worktree was made for this session only and nothing is in it: it goes, or the error says it stayed.
@@ -875,7 +875,7 @@ impl Daemon {
     /// a session no one opened is not a sub-session. `judged`: the work itself gave a verdict (a report of done or failed, a run
     /// task's end). Its time is what the daemon watched it work; a restart's downtime is not in it.
     pub(super) fn record_sub_outcome(&self, spec: &SessionSpec, status: &str, judged: bool) {
-        if spec.parent.is_some() {
+        if spec.parent.is_some() && !spec.side {
             let minutes = self.subs.births.lock().get(&spec.id).map(|born| born.elapsed().as_secs_f64() / 60.0);
             let (role, model) = self.subs.seats.lock().get(&spec.id).cloned().unwrap_or_default();
             let t = self.usage.session_totals(&spec.id);

@@ -298,7 +298,7 @@ pub fn filter_reply(d: &Daemon, role: &Role, method: &str, result: &mut Value) {
                 list.iter_mut().for_each(strip);
             }
         }
-        "session.create" => strip(result),
+        "session.create" | "session.side_question" => strip(result),
         _ => {}
     }
 }
@@ -311,16 +311,27 @@ pub(crate) enum EventVisibility {
     WithoutEnv,
 }
 
-pub(crate) fn event_visibility(d: &Daemon, role: &Role, event: &str, params: &Value, closed_session: Option<&str>) -> EventVisibility {
+pub(crate) fn event_visibility(d: &Daemon, role: &Role, event: &str, params: &Value, closed_session: Option<(&str, bool)>) -> EventVisibility {
     use EventVisibility::{Full, Hidden, WithoutEnv};
     let id = match role {
         Role::User | Role::App => return Full,
         Role::Session(id) => id,
         Role::Anonymous | Role::Claimed(_) => return Hidden,
     };
+    // Side questions are the person's scratch sessions. A program in a session never learns
+    // that one appeared, had a turn or went away, however much scripting it may do.
+    let side = match event {
+        "session.updated" => params.get("side").and_then(Value::as_bool) == Some(true),
+        "session.turn" => params.get("session").and_then(Value::as_str).is_some_and(|sid| d.session_is_side(sid)),
+        "session.closed" => closed_session.is_some_and(|(_, side)| side),
+        _ => false,
+    };
+    if side {
+        return Hidden;
+    }
     // Closing removes the session before publishing. Its authenticated owner must still
     // receive that last event, without adding an identity field to the wire payload.
-    if event == "session.closed" && closed_session == Some(id.as_str()) {
+    if event == "session.closed" && closed_session.is_some_and(|(subject, _)| subject == id) {
         return Full;
     }
     let Ok(Some((_, scripting, cwd))) = reach(d, role) else { return Hidden };
@@ -337,7 +348,7 @@ pub(crate) fn event_visibility(d: &Daemon, role: &Role, event: &str, params: &Va
             if scripting {
                 return Full;
             }
-            let own = closed_session.map(|subject| subject == id).unwrap_or_else(|| {
+            let own = closed_session.map(|(subject, _)| subject == id).unwrap_or_else(|| {
                 params.get("handle").and_then(Value::as_u64).and_then(|h| u32::try_from(h).ok()).and_then(|h| d.session_id_of(h)).as_deref() == Some(id.as_str())
             });
             if own { Full } else { Hidden }
@@ -543,6 +554,10 @@ mod tests {
         }
         assert!(!allowed(&s, false, "session.create"));
         assert!(!allowed(&s, false, "run.create"));
+        // Side questions are the person's scratch agents: a program in a session never opens one,
+        // however much scripting it may do; the app and the user token may.
+        assert!(allowed(&user, false, "session.side_question") && allowed(&Role::App, false, "session.side_question"));
+        assert!(!allowed(&s, true, "session.side_question") && !allowed(&s, false, "session.side_question") && !allowed(&claimed, true, "session.side_question"));
         // Checks owed: the user and the app call all three. A session that proved itself lists and opens (the daemon holds it to its own
         // project), restricted ones too, and never closes: an agent does not close what it owes.
         for m in ["owed.list", "owed.open", "owed.close"] {

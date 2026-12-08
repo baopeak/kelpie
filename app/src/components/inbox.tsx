@@ -9,6 +9,7 @@ import type { InboxItem } from "../lib/types";
 import { waitedFor, waitingSessions } from "../lib/attention";
 import { priorities, weightOf } from "../lib/priorities";
 import { t } from "../lib/i18n";
+import { visibleSessions } from "../lib/session-visibility";
 import { subRequests } from "../lib/sub-sessions";
 import { SubRequestCard } from "./sub-request-card";
 import { OwedGroups, anyOwed } from "./owed-group";
@@ -23,9 +24,9 @@ export function InboxPanel(props: { onClose: () => void }) {
     return (store.state.inbox ?? []).filter((i) => !store.pendingEntries().includes(i.id) && (filter() === "all" || !i.read) && (!q || `${i.title} ${i.body}`.toLowerCase().includes(q)));
   });
   // Working agents stay on top: the feed is for catching up on everything else.
-  const working = createMemo(() => Object.values(store.sessions).filter((s) => s.alive && s.status === "working" && s.kind !== "shell"));
+  const working = createMemo(() => visibleSessions(Object.values(store.sessions)).filter((s) => s.alive && s.status === "working" && s.kind !== "shell"));
   // Those waiting on the user first, the longest wait on top: answered right here.
-  const waiting = createMemo(() => waitingSessions(Object.values(store.sessions), (id) => weightOf(priorities(), id)));
+  const waiting = createMemo(() => waitingSessions(visibleSessions(Object.values(store.sessions)), (id) => weightOf(priorities(), id)));
 
   const open = (i: InboxItem) => {
     store.markInbox(i.id);
