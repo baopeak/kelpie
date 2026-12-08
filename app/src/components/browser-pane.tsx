@@ -7,10 +7,10 @@ import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { store } from "../lib/store";
 import { uid } from "../lib/platform";
 import { anyCovering } from "../lib/overlays";
-import { chooseAgentAndSend } from "../lib/send-to-agent";
+import { chooseAgentAndSend, sendSelectionToAgent } from "../lib/send-to-agent";
 import {
   annotationPrompt, browserBounds, browserDesign, browserDevtools, browserGo, browserLabel, browserNavigate, browserOpen, browserScreenshot, browserVisible, browserState as state, markPageSeen, onBrowserEvent, setBrowserState as setState,
-  type Annotation, type Rect,
+  type Annotation, type PageSelection, type Pick, type Rect,
 } from "../lib/browser";
 import { held, stopTakeover } from "../lib/takeover";
 import { agentLeases, browserAgentsOn, paneShares, privateForAgents, sharePane, stopAgentsInPane, unsharePane } from "../lib/agent-browser";
@@ -19,6 +19,7 @@ import { Icon } from "./icons";
 import { LoadBar } from "./load-bar";
 import type { Pane, Project, Tab } from "../lib/types";
 import { t, errorText } from "../lib/i18n";
+import { openContextMenu } from "./context-menu";
 
 export function BrowserPane(props: { pane: Pane; project: Project; tab: Tab; focused: boolean }) {
   const label = browserLabel(props.pane.id);
@@ -59,7 +60,8 @@ export function BrowserPane(props: { pane: Pane; project: Project; tab: Tab; foc
     if (e.kind === "title") setState(props.pane.id, "title", e.title ?? "");
     if (e.kind === "popup" && e.url) void go(e.url);
     if (e.kind === "cancel") setState(props.pane.id, "design", false);
-    if (e.kind === "pick" && e.data) void addPick(e.data);
+    if (e.kind === "pick" && e.data) void addPick(e.data as Pick);
+    if (e.kind === "selection" && e.data) selectionMenu(e.data as PageSelection);
   });
 
   const go = async (url: string) => {
@@ -77,7 +79,7 @@ export function BrowserPane(props: { pane: Pane; project: Project; tab: Tab; foc
     }
   };
 
-  const addPick = async (pick: NonNullable<import("../lib/browser").BrowserEvent["data"]>) => {
+  const addPick = async (pick: Pick) => {
     const pad = 8;
     const clip = {
       x: pick.rect.x + pick.page.scrollX - pad,
@@ -109,6 +111,27 @@ export function BrowserPane(props: { pane: Pane; project: Project; tab: Tab; foc
   const toggleShare = () => (shared() ? unsharePane(props.pane.id) : sharePane(props.pane.id));
 
   const removeNote = (id: string) => setState(props.pane.id, "notes", (n) => n.filter((x) => x.id !== id));
+
+  /** The page reported a right-click on selected text: the menu belongs to the app window,
+   *  at the same point over the pane's native webview. */
+  const selectionMenu = (sel: PageSelection) => {
+    const r = host.getBoundingClientRect();
+    const at = new MouseEvent("contextmenu", { clientX: r.left + (sel.x ?? 0), clientY: r.top + (sel.y ?? 0) });
+    const selection = { text: sel.text, source: "page" as const, url: sel.url, title: sel.title };
+    openContextMenu(at, [
+      { label: t("Send to agent…"), run: () => sendSelectionToAgent(at, props.project.id, selection) },
+      {
+        label: t("Add comment"),
+        run: () => {
+          const id = uid();
+          setState(props.pane.id, "notes", (n) => [...n, { id, pick: null, pageUrl: sel.url, pageTitle: sel.title, shot: null, comment: "", quote: sel.text }]);
+          queueMicrotask(() => document.querySelector<HTMLTextAreaElement>(`[data-note="${id}"] textarea`)?.focus());
+        },
+      },
+      null,
+      { label: t("Copy"), run: () => void writeText(sel.text) },
+    ]);
+  };
   const send = (e: MouseEvent, items: Annotation[]) =>
     chooseAgentAndSend(e, props.project.id, annotationPrompt(items), () => setState(props.pane.id, "notes", (n) => n.filter((x) => !items.includes(x))));
 
