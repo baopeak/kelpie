@@ -1,9 +1,9 @@
 // Session Daemon and About sections.
-import { Show, Suspense, createResource, lazy } from "solid-js";
+import { Show, Suspense, createResource, createSignal, lazy, onMount } from "solid-js";
 import { getVersion } from "@tauri-apps/api/app";
 import { store } from "../../lib/store";
-import { t } from "../../lib/i18n";
-import { daemon, platformInfo, revealEntry } from "../../lib/ipc";
+import { errorText, t } from "../../lib/i18n";
+import { autostartGet, autostartSet, daemon, platformInfo, revealEntry } from "../../lib/ipc";
 import { Choice, SettingRow, Toggle } from "./setting-row";
 import { BrandMark, BrandWordmark, Kip } from "../brand";
 import { confirmDialog } from "../../lib/confirm-dialog";
@@ -27,6 +27,25 @@ const ConfigTransfer = lazy(() => import("./config-transfer"));
 export function DaemonSettings() {
   const [info, { refetch }] = createResource(() => store.connected(), () => daemon<DaemonInfo>("daemon.info").catch(() => null));
   const onClose = () => store.state.settings.daemonOnClose ?? "stop";
+  const [autostartEnabled, setAutostartEnabled] = createSignal<boolean | null>(null);
+  const [autostartProblem, setAutostartProblem] = createSignal("");
+  const startMinimized = () => store.state.settings.startMinimized ?? false;
+  onMount(() => {
+    void autostartGet().then(
+      (enabled) => setAutostartEnabled(enabled),
+      (e) => setAutostartProblem(t("Could not read automatic startup: {error}", { error: errorText(e) })),
+    );
+  });
+  const writeAutostart = async (enabled: boolean, minimized: boolean) => {
+    setAutostartProblem("");
+    try {
+      await autostartSet(enabled, minimized);
+      setAutostartEnabled(enabled);
+      if (enabled) store.setSettings({ startMinimized: minimized });
+    } catch (e) {
+      setAutostartProblem(t("Could not change automatic startup: {error}", { error: errorText(e) }));
+    }
+  };
   const stopAll = async () => {
     if (!(await confirmDialog(t("Stop the session daemon and every running session?")))) return;
     await daemon("daemon.shutdown", { kill_sessions: true }).catch(() => {});
@@ -55,6 +74,13 @@ export function DaemonSettings() {
             </label>
           </Show>
         </div>
+      </SettingRow>
+      <SettingRow id="start-at-login">
+        <Toggle on={autostartEnabled() ?? false} disabled={autostartEnabled() === null} label={t("Start Kelpie when you sign in")} onChange={(on) => void writeAutostart(on, startMinimized())} />
+        <Show when={autostartProblem()}><div class="form-note error">{autostartProblem()}</div></Show>
+      </SettingRow>
+      <SettingRow id="start-minimized">
+        <Toggle on={startMinimized()} disabled={!autostartEnabled()} label={t("Start minimized")} onChange={(on) => void writeAutostart(true, on)} />
       </SettingRow>
       <SettingRow id="daemon-data" wide>
         <div class="kv">

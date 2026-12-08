@@ -54,6 +54,8 @@ and transfers show Interrupted, with Resume. To keep everything going with the w
 runs, phone and Telegram access, file copies), set Settings → Session Daemon → *When Kelpie closes* to **Keep it
 running in the background**. Updates never stop the daemon, whichever you choose.
 
+**Starting when you sign in.** Settings → Session Daemon → *Start Kelpie when you sign in* opens Kelpie after you log in; it starts or attaches to the session daemon as usual. *Start minimized* makes that window open minimized instead of coming to the front. Kelpie refreshes the registration each time it starts, so an update or a moved install keeps pointing at the right executable: a current-user Startup entry on Windows, a Launch Agent on macOS, or an autostart entry on Linux. There is no background-only startup mode because Kelpie has no tray icon to make a hidden app visible again.
+
 ## First start, Kip and tips
 
 With no project open, Kelpie shows its welcome screen: Kip, the mascot, above *Add project folder*, *Add remote

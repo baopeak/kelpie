@@ -105,6 +105,10 @@ export const quitSeen = () => invoke<void>("quit_seen");
 /** Exits the app; `stopDaemon` stops the session daemon gracefully first. */
 export const quitApp = (stopDaemon: boolean) => invoke<void>("quit_app", { stopDaemon });
 export const platformInfo = () => invoke<{ os: string; home: string; data_dir: string; api: number; version: string; security: number; e2e: boolean }>("platform_info");
+/** Whether the operating system starts Kelpie at sign-in (its current truth, not app state). */
+export const autostartGet = () => invoke<boolean>("autostart_get");
+/** Writes or removes the sign-in registration; enabling rewrites the executable path and arguments. */
+export const autostartSet = (enabled: boolean, minimized: boolean) => invoke<void>("autostart_set", { enabled, minimized });
 
 export const canonicalPath = (path: string) => invoke<string>("fs_canonical", { path });
 export const isDir = (path: string) => invoke<boolean>("fs_is_dir", { path });
