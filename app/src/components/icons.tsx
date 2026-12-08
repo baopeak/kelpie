@@ -78,8 +78,9 @@ export function Icon(props: { name: keyof typeof paths | string; size?: number }
   );
 }
 
-/** An agent's official mark, unaltered, on a neutral tile; kinds without one get a lettered colour tile. */
-export function KindGlyph(props: { kind: string; size?: number }) {
+/** An agent's official mark, unaltered, on a neutral tile; kinds without one get a lettered colour tile.
+ *  `chip` (status bar) uses a mark's single-colour chip style when it has one. */
+export function KindGlyph(props: { kind: string; size?: number; chip?: boolean }) {
   const meta = () => kindInfo(props.kind);
   const logo = () => AGENT_LOGOS[props.kind];
   const size = () => props.size ?? 18;
@@ -95,15 +96,28 @@ export function KindGlyph(props: { kind: string; size?: number }) {
         </span>
       }
     >
-      {(l) => (
-        <span class="kind-glyph logo" role="img" aria-label={l().title} style={{ width: `${size()}px`, height: `${size()}px` }}>
-          <svg viewBox="0 0 24 24" width="66%" height="66%" fill={l().fill ?? "currentColor"} fill-rule="evenodd" aria-hidden="true">
-            <Show when={l().gemini} fallback={<path d={l().path} />}>
-              <GeminiMark path={l().path} />
-            </Show>
-          </svg>
-        </span>
-      )}
+      {(l) => {
+        const solid = () => (props.chip ? l().chip : undefined);
+        return (
+          <span
+            class="kind-glyph logo"
+            classList={{ solid: !!solid() }}
+            role="img"
+            aria-label={l().title}
+            style={{ width: `${size()}px`, height: `${size()}px`, background: solid()?.bg }}
+          >
+            <svg viewBox="0 0 24 24" width="66%" height="66%" fill={solid()?.fg ?? l().fill ?? "currentColor"} fill-rule="evenodd" aria-hidden="true">
+              <Show when={!solid()} fallback={<path d={l().path} />}>
+                <Show when={!l().gemini} fallback={<GeminiMark path={l().path} />}>
+                  <Show when={l().parts} fallback={<path d={l().path} />}>
+                    {(parts) => <For each={parts()}>{(part) => <path d={part.d} fill={part.fill} />}</For>}
+                  </Show>
+                </Show>
+              </Show>
+            </svg>
+          </span>
+        );
+      }}
     </Show>
   );
 }

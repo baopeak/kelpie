@@ -240,7 +240,7 @@ function Chip(props: { entry: Entry; onOpen: (kind: string, pin: boolean) => voi
       onClick={(ev) => { ev.stopPropagation(); clearTimeout(timer); props.onOpen(e().kind, true); }}
       onContextMenu={(ev) => isAccountAgent(e().kind) && accountMenu(ev, e().kind as AccountAgent)}
     >
-      <KindGlyph kind={e().kind} size={22} />
+      <KindGlyph kind={e().kind} size={22} chip />
       <Show
         when={rows().length}
         fallback={

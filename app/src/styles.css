@@ -616,6 +616,8 @@ textarea.text-input { height: auto; min-height: 56px; padding: 6px 9px; line-hei
 .quota-chip { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 7px 0 4px; border: 0; border-radius: 6px; background: transparent; color: var(--text-dim); font: inherit; font-variant-numeric: tabular-nums; cursor: pointer; flex: none; }
 .quota-chip:hover, .quota-chip:focus-visible { background: var(--bg-hover); color: var(--text); }
 .quota-chip .kind-glyph { box-shadow: none; }
+/* A solid chip tile (Gemini: white mark on black) carries its own background in both themes. */
+.kind-glyph.logo.solid { box-shadow: none; }
 .statusbar .quota-chips { display: flex; align-items: center; gap: 4px; flex: none; }
 /* The mark fills more of its tile here: at the status bar's size the usual margin leaves it too small to tell apart. */
 .quota-chip .kind-glyph.logo svg { width: 78%; height: 78%; }
