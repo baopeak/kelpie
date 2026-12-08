@@ -27,6 +27,7 @@ export const defaultSettings: Settings = {
   theme: "dark",
   density: "comfortable",
   uiScale: 1,
+  hideIdentity: false,
   tips: true,
   tipsSeen: [],
   agentPermissions: "manual",

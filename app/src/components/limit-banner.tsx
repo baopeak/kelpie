@@ -16,6 +16,7 @@ import { openContextMenu, type MenuItem } from "./context-menu";
 import { Icon } from "./icons";
 import { t } from "../lib/i18n";
 import type { SessionInfo } from "../lib/types";
+import { shownName } from "../lib/identity-mask";
 import "./limit-banner.css";
 
 export default function LimitBanner(props: { s: SessionInfo }) {
@@ -50,7 +51,7 @@ export default function LimitBanner(props: { s: SessionInfo }) {
     const items: MenuItem[] = [];
     if (isAccountAgent(s.kind)) {
       if (current !== null) items.push({ label: t("Default"), run: () => void switchSessionAccount(s, null) });
-      for (const a of accountsOf(s.kind).filter((x) => x.id !== current)) items.push({ label: a.label, run: () => void switchSessionAccount(s, a) });
+      for (const a of accountsOf(s.kind).filter((x) => x.id !== current)) items.push({ label: shownName(a.label), run: () => void switchSessionAccount(s, a) });
     }
     if (!items.length) items.push({ label: t("No other account: add one in Settings → Accounts"), run: () => store.openSettings("accounts") });
     openContextMenu(e, items);

@@ -11,6 +11,7 @@ import { STATUS_LABEL, broughtText, cancelRun, createRun, deleteRun, finishedTas
 import { priorities } from "../lib/priorities";
 import { Icon, KindGlyph } from "./icons";
 import { confirmDialog } from "../lib/confirm-dialog";
+import { shownSshTarget } from "../lib/identity-mask";
 
 // Loaded when a run's candidates are compared.
 const RunCompare = lazy(() => import("./run-compare"));
@@ -59,7 +60,7 @@ function TaskCard(props: { run: Run; task: RunTask }) {
         <Show when={tk().branch}><span class="mono" title={tk().cwd ?? ""}><Icon name="branch" size={11} /> {tk().branch}</span></Show>
         <Show when={tk().approve}><span>{t("approval")}</span></Show>
         <Show when={(tk().attempts ?? 0) > 1}><span title={t("Every retry is a new attempt; a report of an earlier one changes nothing")}>{t("attempt {n}", { n: String(tk().attempts) })}</span></Show>
-        <Show when={tk().host}><span class="mono" title={`${tk().host!.dest}:${tk().host!.path}`}>{t("on {host}", { host: tk().host!.dest })}</span></Show>
+        <Show when={tk().host}><span class="mono" title={`${shownSshTarget(tk().host!.dest)}:${tk().host!.path}`}>{t("on {host}", { host: shownSshTarget(tk().host!.dest) })}</span></Show>
         <Show when={tk().brought}><span title={broughtText(tk().brought!).full}>{broughtText(tk().brought!).short}</span></Show>
       </div>
       <Show when={tk().error}><div class="run-task-summary error">{tk().error}</div></Show>

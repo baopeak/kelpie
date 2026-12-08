@@ -2,7 +2,7 @@
   "exported": [
     "fontFamily", "fontSize", "lineHeight", "scrollback", "cursorBlink", "cursorStyle", "webgl", "shellArgs", "rightPanelWidth", "sidebarWidth",
     "sidebarCollapsed", "notifications", "notifyFinished", "shortcutHints", "projectFilter", "projectSort", "usageMeters", "quotaAgents", "memoryMeter", "costCap",
-    "costCapEsc", "theme", "density", "uiScale", "tips", "tipsSeen", "agentPermissions", "hiddenAgents", "sideQuestionAgent", "sideQuestionModels",
+    "costCapEsc", "theme", "density", "uiScale", "hideIdentity", "tips", "tipsSeen", "agentPermissions", "hiddenAgents", "sideQuestionAgent", "sideQuestionModels",
     "sideQuestionLines", "hibernate", "hibernateMinutes", "keepAwake", "prioritizeVisible", "checkpoints", "agentsScripting", "autoContinue", "notificationSound", "updateChecks",
     "terminalTheme", "customThemes", "wordWrap", "aiAgent", "autoWorktree", "floatingTerminal", "mascot", "mascotMotion", "resumeSessions", "daemonOnClose", "askBeforeStop", "startMinimized",
     "integrations", "localhostInBrowser", "agentWebTabs", "voice", "language", "screenStopHotkey", "screenCrispText"

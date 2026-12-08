@@ -1029,6 +1029,7 @@ textarea.text-input { height: auto; min-height: 56px; padding: 6px 9px; line-hei
 .setting-row.wide .setting-control .text-input { width: 100%; }
 .setting-control .inline-fields .text-input.num { width: 80px; flex: none; }
 .inline-fields > .muted-inline { flex: none; }
+html[data-hide-identity="1"] input.identity-mask:not(:focus) { -webkit-text-security: disc; }
 .setting-row.wide .setting-control > .link-btn { align-self: flex-start; }
 /* A wide row with its switch beside the label (SettingRow `aside`); the body spans below, or is gone when empty. */
 .setting-row.wide.has-aside { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 24px; row-gap: 10px; }

@@ -209,6 +209,7 @@ export const commands: Command[] = [
   { id: "project.sleep", label: msg("Sleep Project (stop agents, resume on open)"), when: hasProject, run: () => void store.sleepProject(pid()!) },
   { id: "automations", label: msg("Automations…"), run: () => store.openSettings("automations") },
   { id: "accounts", label: msg("Claude / Codex Accounts…"), run: () => store.openSettings("accounts") },
+  { id: "identity.hide", label: msg("Toggle Hide Names and Emails"), run: () => store.setSettings({ hideIdentity: !store.state.settings.hideIdentity }) },
   { id: "agent-setup", label: msg("Agent Setup (MCP, instructions, skills)…"), run: () => store.openSettings("agent-setup") },
   { id: "usage.cost", label: msg("Usage & Cost…"), run: () => store.setOverlay("cost") },
   { id: "priorities", label: msg("Priorities…"), when: () => store.daemonApi() >= PRIORITY_API, run: () => store.setOverlay("priorities") },

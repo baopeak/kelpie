@@ -9,6 +9,7 @@ import { confirmDialog } from "./confirm-dialog";
 import { errorText, t } from "./i18n";
 import { uid } from "./platform";
 import type { AgentAccount, SessionInfo } from "./types";
+import { shownName } from "./identity-mask";
 
 export type AccountAgent = "claude" | "codex";
 export const ACCOUNT_AGENTS: AccountAgent[] = ["claude", "codex"];
@@ -58,7 +59,8 @@ export function accountHomes(): { claude: string[]; codex: string[] } {
 
 export function accountLabel(agent: AccountAgent, dir: string | null | undefined): string {
   if (!dir) return t("Default");
-  return accountsOf(agent).find((a) => samePath(a.dir, dir))?.label ?? t("Other account");
+  const label = accountsOf(agent).find((a) => samePath(a.dir, dir))?.label;
+  return label ? shownName(label) : t("Other account");
 }
 
 const samePath = (a: string, b: string) => a.replace(/\\/g, "/").toLowerCase() === b.replace(/\\/g, "/").toLowerCase();

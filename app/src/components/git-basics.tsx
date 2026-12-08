@@ -9,6 +9,7 @@ import { confirmDialog } from "../lib/confirm-dialog";
 import { normPath } from "../lib/platform";
 import { errorText, formatDateTime, formatRelative, t } from "../lib/i18n";
 import { Icon } from "./icons";
+import { shownEmail } from "../lib/identity-mask";
 import type { Project } from "../lib/types";
 import "./git-basics.css";
 
@@ -129,10 +130,10 @@ export function CommitLog(props: { project: Project }) {
       <Show when={!log.error} fallback={<div class="muted">{errorText(log.error)}</div>}>
         <For each={log()} fallback={<div class="muted">{log.loading ? t("Loading…") : t("No commits yet.")}</div>}>
           {(c) => (
-            <div class="list-row commit-row" title={`${c.hash}\n${c.author} · ${formatDateTime(c.time * 1000)}\n\n${c.subject}`}>
+            <div class="list-row commit-row" title={`${c.hash}\n${shownEmail(c.author)} · ${formatDateTime(c.time * 1000)}\n\n${c.subject}`}>
               <span class="hash">{c.short}</span>
               <span class="subject">{c.subject}</span>
-              <span class="meta">{c.author} · {formatRelative(c.time * 1000)}</span>
+              <span class="meta">{shownEmail(c.author)} · {formatRelative(c.time * 1000)}</span>
             </div>
           )}
         </For>

@@ -179,6 +179,7 @@ export function App() {
       /* storage unavailable: the theme still applies once the state is loaded */
     }
     root.dataset.density = s.density ?? "comfortable";
+    root.dataset.hideIdentity = s.hideIdentity ? "1" : "";
     root.style.setProperty("--ui-scale", String(s.uiScale ?? 1));
     // The terminal area takes the terminal colour theme's background.
     const custom = findTerminalTheme(s.terminalTheme);

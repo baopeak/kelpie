@@ -508,5 +508,7 @@
   "Start minimized": "Khởi động thu nhỏ",
   "When Kelpie starts because you signed in, its window opens minimized instead of coming to the front.": "Khi Kelpie khởi động sau lần đăng nhập của bạn, cửa sổ sẽ mở ở trạng thái thu nhỏ thay vì hiện lên phía trước.",
   "Could not read automatic startup: {error}": "Không đọc được cài đặt khởi động cùng hệ thống: {error}",
-  "Could not change automatic startup: {error}": "Không thay đổi được cài đặt khởi động cùng hệ thống: {error}"
+  "Could not change automatic startup: {error}": "Không thay đổi được cài đặt khởi động cùng hệ thống: {error}",
+  "Hide account names and emails": "Ẩn tên tài khoản và email",
+  "Mask account names, sign-in e-mail addresses, integration user names and SSH user names in the interface. Stored data and copy actions keep the real values.": "Che tên tài khoản, địa chỉ email đăng nhập, tên người dùng của dịch vụ tích hợp và tên người dùng SSH trong giao diện. Dữ liệu đã lưu và hành động sao chép vẫn giữ giá trị thật."
 }

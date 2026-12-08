@@ -80,6 +80,9 @@ export function AppearanceSettings() {
       <SettingRow id="ui-scale">
         <Choice value={s().uiScale} options={[[0.9, "90%"], [1, "100%"], [1.1, "110%"], [1.2, "120%"]]} onChange={(v) => store.setSettings({ uiScale: v })} />
       </SettingRow>
+      <SettingRow id="hide-identity">
+        <Toggle on={s().hideIdentity === true} onChange={(on) => store.setSettings({ hideIdentity: on })} />
+      </SettingRow>
       <SettingRow id="word-wrap">
         <Toggle on={s().wordWrap} onChange={(on) => store.setSettings({ wordWrap: on })} />
       </SettingRow>

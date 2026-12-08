@@ -13,6 +13,7 @@ import { RUN_HOST_API, STATUS_LABEL, createSpecRun, finishedTask, specTaskRuns }
 import { MAX_BYTES, SpecError, createSpecIndex, groupSpecs, specFileMention, specSlug, stripControls, taskInstructions, taskRunTitle, type SpecDoc, type SpecGroup, type SpecIo, type SpecTask } from "../lib/spec-index";
 import { parseSpecAsync } from "../lib/spec-parse-client";
 import { newSpecAsked, setNewSpecAsked } from "../lib/quick-commands";
+import { shownSshTarget } from "../lib/identity-mask";
 import { planBringing } from "../lib/try-agents";
 import { projectTarget } from "../lib/remote";
 import { projectHosts } from "../lib/ssh-hosts";
@@ -227,7 +228,7 @@ export default function PlanPanel(props: { project: Project }) {
               <Index each={agents()}>{(k) => <option value={k()}>{kindInfo(k()).label}</option>}</Index>
             </select>
             <select class="text-input" value={choice()} onChange={(e) => { setWhere(e.currentTarget.value); prefetchHost(e.currentTarget.value.startsWith("host:") ? e.currentTarget.value.slice(5) : null); }}>
-              <option value="here">{project.remote ? t("On {host}", { host: project.remote.dest }) : t("Here (this folder)")}</option>
+              <option value="here">{project.remote ? t("On {host}", { host: shownSshTarget(project.remote.dest) }) : t("Here (this folder)")}</option>
               <Show when={!project.remote}>
                 <option value="worktree" disabled={!canWorktree()}>{t("In a worktree of its own")}</option>
                 <Show when={hostsKnown()}>
@@ -283,7 +284,7 @@ export default function PlanPanel(props: { project: Project }) {
           <Progress done={totals().done} total={totals().total} />
         </Show>
         <span style={{ flex: 1 }} />
-        <Show when={project.remote}><span class="muted-inline" title={t("Changes on the host are not watched: use Refresh")}>{t("on {host}", { host: project.remote!.dest })}</span></Show>
+        <Show when={project.remote}><span class="muted-inline" title={t("Changes on the host are not watched: use Refresh")}>{t("on {host}", { host: shownSshTarget(project.remote!.dest) })}</span></Show>
         <button class="icon-btn" title={t("Read the specs again")} aria-label={t("Read the specs again")} onClick={() => void index.refresh()}><Icon name="refresh" size={13} /></button>
         <button class="btn" data-new-spec onClick={() => { setCreating(!creating()); queueMicrotask(() => nameInput?.focus()); }}><Icon name="plus" size={12} /> {t("New spec")}</button>
       </div>

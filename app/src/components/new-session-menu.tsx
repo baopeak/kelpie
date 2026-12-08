@@ -16,6 +16,7 @@ import { branchFromPrompt, createAgentWorktree } from "../lib/worktrees";
 import { openTryAgents } from "../lib/review-queue";
 import type { SessionKind } from "../lib/types";
 import { t } from "../lib/i18n";
+import { shownName } from "../lib/identity-mask";
 
 /** The empty pane the dialog was opened for ("More…" in a pane's launcher), and the machine
  *  chosen there. */
@@ -161,7 +162,7 @@ export function NewSessionMenu() {
             <div class="toggles">
               <button class={`toggle${chosenAccount() === "default" ? " on" : ""}`} onClick={() => setAccount("default")}>{t("Default")}</button>
               <For each={accountsOf(kind() as "claude" | "codex")}>
-                {(a) => <button class={`toggle${chosenAccount() === a.id ? " on" : ""}`} onClick={() => setAccount(a.id)}>{a.label}</button>}
+                {(a) => <button class={`toggle${chosenAccount() === a.id ? " on" : ""}`} onClick={() => setAccount(a.id)}>{shownName(a.label)}</button>}
               </For>
             </div>
           </div>
