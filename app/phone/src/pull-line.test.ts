@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Outcome, PullStatus } from "./link";
-import { pullHeadline, pullLineShown, pullOf, pullSubline, pullView, pullViewWords, reasonWords, type PullInfo } from "./pull-line";
+import { pullHeadline, pullLineShown, pullOf, pullSubline, pullView, pullViewAfterLoad, pullViewWords, reasonWords, type PullInfo } from "./pull-line";
 
 vi.mock("./i18n", () => ({ t: (s: string, vars?: Record<string, string | number>) => (vars ? s.replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m)) : s) }));
 
@@ -70,6 +70,20 @@ describe("a project's pull request on the phone", () => {
     expect(said({ t: "error", code: "pr_unavailable", message: "`gh` is not signed in to GitHub: run `gh auth login` on the computer." })).toContain("gh auth login");
     expect(pullViewWords(pullView({ t: "error", code: "pr_unavailable", message: "gh is missing" }))).toBe("Could not read the pull request: gh is missing");
     expect(pullViewWords({ kind: "pr", pr: info(status({ can: true, reason: null, detail: "" })) })).toBeNull();
+  });
+
+  it("asking too often keeps the line it already had, or keeps it hidden when there was none", () => {
+    const limited: Outcome = { t: "error", code: "rate_limited", message: "wait" };
+    const existing = pullView({ t: "ack", pr: { none: true } });
+    expect(pullViewAfterLoad(existing, limited)).toBe(existing);
+    const unavailable = pullView({ t: "error", code: "pr_unavailable", message: "gh is missing" });
+    expect(pullViewAfterLoad(unavailable, limited)).toBe(unavailable);
+    for (const before of [undefined, { kind: "loading" } as const]) {
+      const view = pullViewAfterLoad(before, limited);
+      expect(view).toEqual({ kind: "hidden" });
+      expect(pullLineShown(view)).toBe(false);
+    }
+    expect(pullViewAfterLoad(existing, { t: "ack", pr: { none: true, github: false } })).toEqual({ kind: "hidden" });
   });
 
   it("shows no line at all for a project that is not on GitHub, and still says what failed for one that is", () => {

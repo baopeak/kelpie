@@ -151,6 +151,7 @@ impl Github {
     fn answer(&self, program: &str, args: &[String]) -> Answer {
         let at = |i: usize| args.get(i).map(String::as_str).unwrap_or_default();
         match (program, at(0), at(1)) {
+            ("git", _, _) if args.iter().any(|a| a == "--is-inside-work-tree") => Answer::out("true\n"),
             ("git", _, _) if args.last().is_some_and(|a| a == "remote") => Answer::out("upstream\norigin\n"),
             ("git", _, _) if args.iter().any(|a| a == "get-url") => Answer::out("https://github.com/o/n.git\n"),
             ("git", _, _) if args.iter().any(|a| a == "--abbrev-ref") => Answer::out("feature\n"),
@@ -367,6 +368,7 @@ async fn the_connection_goes_on_while_gh_is_asked_and_a_repeated_merge_waits_for
 /// Answers `git` in the project's folder with `remotes` for `git remote` and `url` for `origin`'s, and counts every `gh` run in the daemon's data folder.
 fn not_on_github(r: &Rig, project: &str, remotes: &'static str, url: &'static str) -> Arc<AtomicUsize> {
     fake::answer_in(std::path::Path::new(project), move |program, args| match program {
+        "git" if args.iter().any(|a| a == "--is-inside-work-tree") => Answer::out("true\n"),
         "git" if args.last().is_some_and(|a| a == "remote") => Answer::out(remotes),
         "git" if args.iter().any(|a| a == "get-url") => Answer::out(url),
         "git" if args.iter().any(|a| a == "--abbrev-ref") => Answer::out("feature\n"),
@@ -394,6 +396,27 @@ async fn a_project_without_an_origin_has_no_pull_request_to_read_and_is_not_an_e
         assert_eq!(reply["pr"], json!({"none": true, "github": false}), "{remotes:?}: {reply}");
         assert_eq!(gh.load(Ordering::SeqCst), 0, "gh is never asked");
     }
+    let _ = std::fs::remove_dir_all(path);
+}
+
+#[tokio::test]
+async fn a_project_folder_that_is_not_a_git_worktree_has_no_pull_request_to_read_and_is_not_an_error() {
+    let mut r = rig();
+    let path = folder("not-a-repo");
+    set_launch(&r.daemon, json!({"projects": [{"id": "p1", "name": "Shop", "path": path}], "agents": []}));
+    // No `git init`: git is asked enough to learn that, and GitHub is never asked.
+    let gh = Arc::new(AtomicUsize::new(0));
+    let counting = gh.clone();
+    fake::answer_in(&r.daemon.data_dir, move |program, _args| {
+        if program == "gh" {
+            counting.fetch_add(1, Ordering::SeqCst);
+        }
+        Answer::failed("unexpected")
+    });
+    let reply = r.ask(Permission::Read, json!({"type": "pr_get", "project": "p1"})).await;
+    assert_eq!((reply["type"].as_str(), reply["result"].as_str()), (Some("ack"), Some("ok")), "{reply}");
+    assert_eq!(reply["pr"], json!({"none": true, "github": false}), "{reply}");
+    assert_eq!(gh.load(Ordering::SeqCst), 0, "gh is never asked");
     let _ = std::fs::remove_dir_all(path);
 }
 

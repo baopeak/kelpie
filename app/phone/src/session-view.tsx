@@ -49,28 +49,30 @@ export function SessionView(props: { id: string }) {
           fallback={<><TakeOverButton project={s().project_id} /><PullLine project={s().project_id} /><ChatView row={s()} dim={stale()} /></>}
         >
           <div class="session" data-id={props.id} classList={{ dim: stale() }}>
-            <AgeChip />
-            <TakeOverButton project={s().project_id} />
-            <PullLine project={s().project_id} />
-            {/* The banner says it already, when it shows. */}
-            <Show when={stale() && !stateBannerShown() && (paintedFrom() ?? lastLiveAt())}>
-              <div class="asof">{t("As of {time} ({ago})", { time: clock((paintedFrom() ?? lastLiveAt())!, true), ago: ago((paintedFrom() ?? lastLiveAt())!, now()) })}</div>
-            </Show>
-            <Show when={sessionNotice()?.session === props.id ? sessionNotice() : null}>
-              {(n) => (
-                <div class="notice-bar" role="status">
-                  <span>{n().text}</span>
-                  <button class="icon" aria-label={t("Dismiss")} onClick={dismissNotice}><Icon name="close" size={18} /></button>
-                </div>
-              )}
-            </Show>
+            <div class="session-top">
+              <AgeChip />
+              <TakeOverButton project={s().project_id} />
+              <PullLine project={s().project_id} />
+              {/* The banner says it already, when it shows. */}
+              <Show when={stale() && !stateBannerShown() && (paintedFrom() ?? lastLiveAt())}>
+                <div class="asof">{t("As of {time} ({ago})", { time: clock((paintedFrom() ?? lastLiveAt())!, true), ago: ago((paintedFrom() ?? lastLiveAt())!, now()) })}</div>
+              </Show>
+              <Show when={sessionNotice()?.session === props.id ? sessionNotice() : null}>
+                {(n) => (
+                  <div class="notice-bar" role="status">
+                    <span>{n().text}</span>
+                    <button class="icon" aria-label={t("Dismiss")} onClick={dismissNotice}><Icon name="close" size={18} /></button>
+                  </div>
+                )}
+              </Show>
+            </div>
             <Show when={waiting() && screen().prompt} fallback={<Show when={waiting()}><div class="needs"><Icon name="needs" size={18} />{t("This agent is waiting for you.")}</div><Show when={screen().wait?.command}><CommandBlock command={screen().wait?.command} risk={screen().wait?.risk} /></Show></Show>}>
               {/* Keyed by the question: the next prompt gets a fresh card, not the last one's "Sent". */}
               <Show when={promptKey(screen().prompt!, screen().waitingSince ?? s().waiting_since)} keyed>
                 {(_key) => <PromptCard id={props.id} prompt={screen().prompt!} waitingSince={screen().waitingSince ?? s().waiting_since} canType={canType()} wait={screen().wait} />}
               </Show>
             </Show>
-            <TerminalText rows={screen().rows.length ? screen().rows : ["…"]} dim={stale()} />
+            <TerminalText rows={screen().rows.length ? screen().rows : ["…"]} styles={screen().rows.length ? screen().styles : []} dim={stale()} />
             <Show
               when={canType() && s().alive}
               fallback={

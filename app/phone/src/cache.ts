@@ -2,6 +2,7 @@
 // computer off) paints the session list and the last screen at once, dimmed and marked "as of …", before
 // the connection says anything. Everything here fails soft: no storage means no cache.
 import type { SessionRow } from "./link";
+import type { Run } from "./screen-sync";
 
 export interface CachedList {
   at: number;
@@ -13,6 +14,7 @@ export interface CachedList {
 export interface CachedScreen {
   at: number;
   rows: string[];
+  styles?: (Run[] | null)[];
   title: string | null;
 }
 
