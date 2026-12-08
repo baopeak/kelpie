@@ -493,5 +493,8 @@
   "{window}: {percent} used, resets in {time}": "{window}: đã dùng {percent}, đặt lại sau {time}",
   "{window}: {percent} used": "{window}: đã dùng {percent}",
   "faster than even pace": "nhanh hơn mức đều",
-  "Even pace now: {pace} · you: {used}": "Nếu dùng đều thì lúc này ở mức {pace} · bạn đang ở {used}"
+  "Even pace now: {pace} · you: {used}": "Nếu dùng đều thì lúc này ở mức {pace} · bạn đang ở {used}",
+  "Board": "Bảng chia sẻ",
+  "Shared board": "Bảng chia sẻ",
+  "Show this session": "Hiện phiên này"
 }

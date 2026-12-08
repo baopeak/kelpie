@@ -89,7 +89,7 @@ fn a_program_cannot_speak_for_another_session_or_for_the_user() {
     let (d, dir) = daemon("sub-auth");
     add(&d, 1, "c", "codex", Some(("p", 1)));
     let me = Role::Session("c".into());
-    for method in ["sub.spawn", "sub.message", "sub.report", "sub.inbox", "sub.close"] {
+    for method in ["sub.spawn", "sub.message", "sub.report", "sub.inbox", "sub.close", "sub.board_post", "sub.board_read"] {
         let mut forged = json!({"session_id": "someone-else", "status": "done"});
         crate::auth::authorize(&d, &me, method, &mut forged).unwrap();
         assert_eq!(forged["session_id"], "c", "{method}");
@@ -107,13 +107,79 @@ fn a_program_cannot_speak_for_another_session_or_for_the_user() {
     for method in ["sub.spawn", "sub.message", "sub.close"] {
         assert!(crate::auth::authorize(&d, &me, method, &mut json!({})).is_err(), "{method}");
     }
+    // Board posts and reads are own-session calls, but the app-only board view and its change event are not.
+    for method in ["sub.board_post", "sub.board_read"] {
+        assert!(crate::auth::authorize(&d, &me, method, &mut json!({})).is_ok(), "restricted {method}");
+    }
+    for role in [Role::Session("c".into()), Role::Claimed("c".into()), Role::Anonymous] {
+        assert!(crate::auth::authorize(&d, &role, "sub.board", &mut json!({"lead_id": "p"})).is_err(), "sub.board {role:?}");
+    }
+    assert!(crate::auth::authorize(&d, &Role::User, "sub.board", &mut json!({"lead_id": "p"})).is_ok());
     // The events about requests are the user's alone.
-    for event in ["sub.request", "sub.request_done"] {
+    for event in ["sub.request", "sub.request_done", "sub.board_changed"] {
         for role in [Role::Session("c".into()), Role::Claimed("c".into()), Role::Anonymous] {
             assert!(matches!(crate::auth::event_visibility(&d, &role, event, &json!({}), None), crate::auth::EventVisibility::Hidden), "{event} {role:?}");
         }
         assert!(matches!(crate::auth::event_visibility(&d, &Role::User, event, &json!({}), None), crate::auth::EventVisibility::Full));
     }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn children_share_a_board_overlaps_are_live_and_cleanup_follows_the_family() {
+    let (d, dir) = daemon("sub-board-rpc");
+    add(&d, 1, "lead", "claude", None);
+    let (c1_session, _) = add(&d, 2, "c1", "codex", Some(("lead", 1)));
+    add(&d, 3, "c2", "claude", Some(("lead", 1)));
+
+    let first = d.sub_rpc("sub.board_post", &json!({"session_id": "c1", "text": "editing parser", "paths": ["src/parser.rs"]})).unwrap();
+    assert_eq!((first["seq"].clone(), first["overlaps"].as_array().unwrap().len()), (json!(1), 0));
+    let read = d.sub_rpc("sub.board_read", &json!({"session_id": "c2"})).unwrap();
+    assert_eq!(read["posts"].as_array().unwrap().len(), 1);
+    assert_eq!(read["posts"][0]["mine"], false);
+    assert_eq!(read["cursor"], 1);
+
+    let second = d.sub_rpc("sub.board_post", &json!({"session_id": "c2", "text": "touching parser too", "paths": ["src"]})).unwrap();
+    let overlaps = second["overlaps"].as_array().unwrap();
+    assert_eq!(overlaps.len(), 1, "{second}");
+    assert_eq!((overlaps[0]["from_id"].clone(), overlaps[0]["seq"].clone()), (json!("c1"), json!(1)));
+    assert_eq!(overlaps[0]["from_label"], "sub-session \"c1\" (Codex, #2)");
+
+    fake::exit(&c1_session);
+    let third = d.sub_rpc("sub.board_post", &json!({"session_id": "c2", "text": "still touching parser", "paths": ["src/parser.rs"]})).unwrap();
+    assert!(third["overlaps"].as_array().unwrap().is_empty(), "an exited sender is not a live overlapping claim: {third}");
+    // The exited row still exists until it is closed; the board itself lives while c2 does.
+
+    let own = d.sub_rpc("sub.board_read", &json!({"session_id": "lead", "board": "own"})).unwrap();
+    assert_eq!(own["posts"].as_array().unwrap().len(), 3);
+    let app_view = d.sub_rpc("sub.board", &json!({"lead_id": "lead"})).unwrap();
+    assert_eq!(app_view["posts"].as_array().unwrap().len(), 3);
+
+    d.close(2).unwrap();
+    let still = d.sub_rpc("sub.board", &json!({"lead_id": "lead"})).unwrap();
+    assert_eq!(still["posts"].as_array().unwrap().len(), 3, "one live child keeps the board");
+    d.close(3).unwrap();
+    let gone = d.sub_rpc("sub.board", &json!({"lead_id": "lead"})).unwrap();
+    assert!(gone["posts"].as_array().unwrap().is_empty(), "the last live child closing drops the board");
+    assert!(d.sub_rpc("sub.board_read", &json!({"session_id": "lead", "board": "own"})).unwrap_err().to_string().contains("no sub-sessions"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn board_selection_errors_and_lead_close_are_explicit() {
+    let (d, dir) = daemon("sub-board-errors");
+    add(&d, 1, "solo", "claude", None);
+    assert!(d.sub_rpc("sub.board_post", &json!({"session_id": "solo", "text": "x", "board": "parent"})).unwrap_err().to_string().contains("no lead"));
+    assert!(d.sub_rpc("sub.board_post", &json!({"session_id": "solo", "text": "x"})).unwrap_err().to_string().contains("no sub-sessions"));
+    assert!(d.sub_rpc("sub.board_read", &json!({"session_id": "solo", "board": "elsewhere"})).unwrap_err().to_string().contains("parent or own"));
+
+    add(&d, 2, "lead", "claude", None);
+    add(&d, 3, "child", "codex", Some(("lead", 1)));
+    d.sub_rpc("sub.board_post", &json!({"session_id": "child", "text": "note"})).unwrap();
+    d.close(2).unwrap();
+    let gone = d.sub_rpc("sub.board", &json!({"lead_id": "lead"})).unwrap();
+    assert!(gone["posts"].as_array().unwrap().is_empty(), "closing the lead drops its board even while a child remains");
+    assert!(d.sub_rpc("sub.board_post", &json!({"session_id": "child", "text": "late"})).unwrap_err().to_string().contains("no longer exists"));
     let _ = std::fs::remove_dir_all(dir);
 }
 

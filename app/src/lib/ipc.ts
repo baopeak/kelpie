@@ -2,7 +2,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { locale } from "./i18n";
-import type { AttachReply, BranchInfo, MacPermissionId, MacPermissions, Worktree, DirEntry, FileContent, GitStatus, HistoryItem, MemoryStats, RemoteEntry, RemoteMeta, SessionInfo, SessionUsage, UsageReport, UsageTotals, XferChoice, XferJob, XferStart } from "./types";
+import type { AttachReply, BranchInfo, MacPermissionId, MacPermissions, Worktree, DirEntry, FileContent, GitStatus, HistoryItem, MemoryStats, RemoteEntry, RemoteMeta, SessionInfo, SessionUsage, SubBoard, UsageReport, UsageTotals, XferChoice, XferJob, XferStart } from "./types";
 
 export const daemon = <T = unknown>(method: string, params: object = {}) =>
   invoke<T>("daemon_call", { method, params });
@@ -18,6 +18,8 @@ export const mobileSecure = <T = unknown>(method: "mobile.approve" | "mobile.set
 export const subAnswer = (id: string, decision: "once" | "session" | "always" | "deny") => daemon<unknown>("sub.answer", { id, decision });
 /** Requests still waiting for the user (the daemon keeps them for 5 minutes). */
 export const subPending = () => daemon<unknown[]>("sub.pending");
+/** The shared notes of the sub-sessions below `leadId` (read-only for the person). */
+export const subBoard = (leadId: string) => daemon<SubBoard>("sub.board", { lead_id: leadId });
 /** The record of checks a change still owes (API 47): every project's entries, open ones first. */
 export const owedList = (project?: string) => daemon<unknown[]>("owed.list", project ? { project } : {});
 /** Records a check someone still has to make; `closes_by` says what proves it. */

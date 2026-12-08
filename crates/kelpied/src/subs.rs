@@ -959,12 +959,128 @@ pub fn auto_text(auto: &Auto, detail: &str, exit_code: Option<i32>) -> String {
     }
 }
 
+// ---------- shared boards ----------
+
+/// One board post's text, after cleaning.
+pub const MAX_BOARD_TEXT: usize = 1000;
+/// Paths one post may claim.
+pub const MAX_BOARD_PATHS: usize = 10;
+/// One claimed path's length.
+pub const MAX_BOARD_PATH: usize = 300;
+/// Posts kept on one board; older ones are dropped but sequence numbers are not reused.
+pub const MAX_BOARD_POSTS: usize = 200;
+/// Posts one sender may add to one board in a minute.
+pub const MAX_BOARD_POSTS_PER_MINUTE: usize = 20;
+/// Posts one read returns at most.
+pub const MAX_BOARD_READ: usize = 50;
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct Post {
+    pub seq: u64,
+    pub from_id: String,
+    pub from_label: String,
+    pub text: String,
+    pub paths: Vec<String>,
+    pub at: u64,
+}
+
+#[derive(Default)]
+pub struct Board {
+    pub posts: VecDeque<Post>,
+    next_seq: u64,
+    recent: HashMap<String, VecDeque<Instant>>,
+}
+
+#[derive(Default)]
+pub struct Boards {
+    boards: HashMap<String, Board>,
+}
+
+/// A path claim as claims are compared: separators and spelling, not the filesystem (claims are advisory).
+pub fn board_path(path: &str) -> String {
+    let p = path.trim().replace('\\', "/");
+    let p = p.trim_start_matches("./").trim_end_matches('/');
+    if cfg!(windows) { p.to_lowercase() } else { p.to_string() }
+}
+
+/// Whether two claims overlap: equal, or one names a folder containing the other (`src/a` does not overlap `src/ab.rs`).
+pub fn paths_overlap(a: &str, b: &str) -> bool {
+    let (a, b) = (board_path(a), board_path(b));
+    !a.is_empty() && !b.is_empty() && (a == b || a.strip_prefix(&(b.clone() + "/")).is_some() || b.strip_prefix(&(a.clone() + "/")).is_some())
+}
+
+pub fn claims_overlap(a: &[String], b: &[String]) -> bool {
+    a.iter().any(|x| b.iter().any(|y| paths_overlap(x, y)))
+}
+
+impl Boards {
+    /// Adds a post, or refuses it empty or over the sender's rate. Returns the post and the overlapping claims of other senders.
+    pub fn post(&mut self, lead: &str, from_id: &str, from_label: &str, text: &str, paths: Vec<String>, now: Instant, at: u64) -> Result<(Post, Vec<Post>), String> {
+        let text = clean_text(text, MAX_BOARD_TEXT);
+        if text.trim().is_empty() {
+            return Err("the board post is empty".into());
+        }
+        let paths: Vec<String> = paths.into_iter().map(|p| board_path(&p)).filter(|p| !p.is_empty()).take(MAX_BOARD_PATHS).collect();
+        if paths.iter().any(|p| p.chars().count() > MAX_BOARD_PATH) {
+            return Err(format!("a board path is longer than {MAX_BOARD_PATH} characters"));
+        }
+        let board = self.boards.entry(lead.to_string()).or_default();
+        let sent = board.recent.entry(from_id.to_string()).or_default();
+        while sent.front().is_some_and(|t| now.duration_since(*t) >= Duration::from_secs(60)) {
+            sent.pop_front();
+        }
+        if sent.len() >= MAX_BOARD_POSTS_PER_MINUTE {
+            return Err(format!("too many board posts from this session ({MAX_BOARD_POSTS_PER_MINUTE} a minute); wait a moment"));
+        }
+        sent.push_back(now);
+        let overlaps: Vec<Post> = board.posts.iter().rev().filter(|p| p.from_id != from_id && claims_overlap(&p.paths, &paths)).take(10).cloned().collect();
+        board.next_seq += 1;
+        let post = Post { seq: board.next_seq, from_id: from_id.to_string(), from_label: cut(&crate::session::typed_text(from_label).replace('\n', " "), 80), text, paths, at };
+        board.posts.push_back(post.clone());
+        while board.posts.len() > MAX_BOARD_POSTS {
+            board.posts.pop_front();
+        }
+        Ok((post, overlaps))
+    }
+
+    /// Reads posts after `since` (0 for the oldest kept). `dropped` says posts after `since` may already have been pushed out.
+    pub fn read(&self, lead: &str, since: u64) -> (Vec<Post>, u64, bool, bool) {
+        let Some(board) = self.boards.get(lead) else { return (vec![], since, false, false) };
+        let all: Vec<Post> = board.posts.iter().filter(|p| p.seq > since).cloned().collect();
+        let dropped = since > 0 && board.posts.front().is_some_and(|oldest| since < oldest.seq);
+        let more = all.len() > MAX_BOARD_READ;
+        let posts: Vec<Post> = all.into_iter().take(MAX_BOARD_READ).collect();
+        let cursor = posts.last().map(|p| p.seq).unwrap_or(since);
+        (posts, cursor, more, dropped)
+    }
+
+    pub fn posts(&self, lead: &str) -> Vec<Post> {
+        self.boards.get(lead).map(|b| b.posts.iter().cloned().collect()).unwrap_or_default()
+    }
+
+    pub fn has_board(&self, lead: &str) -> bool {
+        self.boards.get(lead).is_some_and(|b| !b.posts.is_empty())
+    }
+
+    pub fn drop_board(&mut self, lead: &str) {
+        self.boards.remove(lead);
+    }
+
+    /// The sender is gone: its rate record goes. Posts stay as history while the board lives.
+    pub fn forget_sender(&mut self, sender: &str) {
+        for board in self.boards.values_mut() {
+            board.recent.remove(sender);
+        }
+    }
+}
+
 // ---------- the daemon's state ----------
 
 /// Everything the daemon remembers about sub-sessions.
 pub struct Subs {
     pub policy: RwLock<SubPolicy>,
     pub mail: Mutex<Mailboxes>,
+    pub boards: Mutex<Boards>,
     pub pending: Mutex<Pending>,
     pub watch: Mutex<ChildWatch>,
     /// How finished sub-sessions ended, per agent (`kelpie_agents`' routing hints).
@@ -1006,6 +1122,7 @@ impl Subs {
         Subs {
             policy: RwLock::new(policy),
             mail: Mutex::new(Mailboxes::default()),
+            boards: Mutex::new(Boards::default()),
             pending: Mutex::new(Pending::default()),
             watch: Mutex::new(ChildWatch::default()),
             stats: Default::default(),
@@ -1100,6 +1217,7 @@ impl Subs {
     /// A session was closed: everything held for it goes. Returns the ids of its requests that were cancelled.
     pub fn forget(&self, session: &str) -> Vec<String> {
         self.mail.lock().forget(session);
+        self.boards.lock().forget_sender(session);
         self.watch.lock().forget(session);
         self.granted.lock().remove(session);
         self.births.lock().remove(session);
@@ -1682,6 +1800,57 @@ mod tests {
         assert_eq!(Auto::NeedsUser.status(), "needs_user");
         assert_eq!(tail_lines("a\n\n  \nb  \nc\nd\n", 2), "c\nd");
         assert_eq!(tail_lines("", 5), "");
+    }
+
+    #[test]
+    fn board_posts_read_cursors_limits_and_dropped() {
+        let mut boards = Boards::default();
+        let t0 = Instant::now();
+        assert!(boards.post("lead", "a", "A", "   ", vec![], t0, 1).is_err());
+        let (p1, overlaps) = boards.post("lead", "a", "A", "first", vec!["src".into()], t0, 1).unwrap();
+        assert_eq!((p1.seq, overlaps.len()), (1, 0));
+        let (p2, _) = boards.post("lead", "b", "B", "second", vec!["src/a.rs".into()], t0, 2).unwrap();
+        assert_eq!(p2.seq, 2);
+        let (posts, cursor, more, dropped) = boards.read("lead", 0);
+        assert_eq!((posts.len(), cursor, more, dropped), (2, 2, false, false));
+        let (posts, cursor, _, _) = boards.read("lead", 1);
+        assert_eq!((posts[0].seq, cursor), (2, 2));
+        assert!(boards.read("missing", 0).0.is_empty());
+        for i in 0..MAX_BOARD_POSTS {
+            boards.post("lead", &format!("c{i}"), "C", &format!("post {i}"), vec![], t0 + Duration::from_secs(61), 10 + i as u64).unwrap();
+        }
+        let (posts, _, _, dropped) = boards.read("lead", 1);
+        assert!(dropped, "a cursor before the oldest kept post is told so");
+        assert!(posts.len() <= MAX_BOARD_READ);
+    }
+
+    #[test]
+    fn board_text_paths_rate_and_overlap_rules() {
+        let mut boards = Boards::default();
+        let t0 = Instant::now();
+        let long = "x".repeat(MAX_BOARD_TEXT + 20);
+        let (post, _) = boards.post("lead", "a", "A", &long, vec![" ./SRC/ ".into(), "".into()], t0, 1).unwrap();
+        assert!(post.text.chars().count() <= MAX_BOARD_TEXT);
+        let want = if cfg!(windows) { "src" } else { "SRC" };
+        assert_eq!(post.paths, vec![want]);
+        for i in 0..MAX_BOARD_POSTS_PER_MINUTE - 1 {
+            boards.post("lead", "a", "A", &format!("ok {i}"), vec![], t0, 2 + i as u64).unwrap();
+        }
+        assert!(boards.post("lead", "a", "A", "too fast", vec![], t0, 99).unwrap_err().contains("too many board posts"));
+        assert!(boards.post("lead", "a", "A", "later", vec![], t0 + Duration::from_secs(60), 100).is_ok());
+
+        assert!(paths_overlap("src", "src/a.rs"));
+        assert!(paths_overlap("src/a.rs", "src"));
+        assert!(!paths_overlap("src/a", "src/ab.rs"));
+        if cfg!(windows) {
+            assert!(paths_overlap("SRC", "src/a.rs"));
+        }
+        let mut boards = Boards::default();
+        boards.post("lead", "a", "A", "mine", vec!["src".into()], t0, 1).unwrap();
+        let (_, overlaps) = boards.post("lead", "a", "A", "mine again", vec!["src/a.rs".into()], t0, 2).unwrap();
+        assert!(overlaps.is_empty(), "the poster's own claims are not reported back");
+        let (_, overlaps) = boards.post("lead", "b", "B", "sibling", vec!["src/a.rs".into()], t0, 3).unwrap();
+        assert_eq!(overlaps.len(), 2, "both earlier claims by the other sender");
     }
 
     #[test]

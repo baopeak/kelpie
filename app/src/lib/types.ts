@@ -59,6 +59,23 @@ export interface SubReport {
   auto?: boolean;
 }
 
+/** A note on a sub-session family's shared board (`sub.board`). Paths are advisory claims, not locks. */
+export interface SubBoardPost {
+  seq: number;
+  from_id: string;
+  from_label: string;
+  text: string;
+  paths: string[];
+  /** Wall-clock ms. */
+  at: number;
+}
+
+/** The app/user view of one lead's shared board. */
+export interface SubBoard {
+  lead_id: string;
+  posts: SubBoardPost[];
+}
+
 /** The daemon's `page.open` event (API 35): an agent session asks this window to show a web page in its project. The daemon checked
  *  the address (http/https, no credentials); the window parses it again. */
 export interface OpenPageRequest {

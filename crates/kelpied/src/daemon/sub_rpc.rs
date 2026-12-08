@@ -646,6 +646,9 @@ impl Daemon {
             "sub.close" => self.sub_close(params),
             "sub.pair" => self.sub_pair(params),
             "sub.roster" => self.sub_roster(params),
+            "sub.board_post" => self.sub_board_post(params),
+            "sub.board_read" => self.sub_board_read(params),
+            "sub.board" => self.sub_board(params),
             // The person's: what waits for a session idle past its cache goes now.
             "sub.deliver_now" => {
                 let to = param(params, "to")?.as_str().unwrap_or_default().to_string();
@@ -785,6 +788,70 @@ impl Daemon {
         }
         let (mails, dropped) = mail.peek(&sid);
         Ok(json!({"mails": mails, "dropped": dropped}))
+    }
+
+    /// Which board the caller means: its lead's (`parent`) or the one its own children share (`own`). The default is
+    /// the lead's for a child, else the caller's own.
+    fn board_lead(&self, sid: &str, params: &Value) -> Result<String> {
+        let caller = self.by_id(sid).ok_or_else(|| anyhow!("the calling session no longer exists"))?;
+        let spec = caller.spec();
+        let which = params.get("board").and_then(Value::as_str).unwrap_or(if spec.parent.is_some() { "parent" } else { "own" });
+        match which {
+            "parent" => {
+                let parent = spec.parent.clone().ok_or_else(|| anyhow!("this session has no lead"))?;
+                if self.by_id(&parent).is_none() {
+                    bail!("the lead session no longer exists");
+                }
+                Ok(parent)
+            }
+            "own" => {
+                let has_children = self.sessions.read().values().any(|e| e.info().alive && e.spec().parent.as_deref() == Some(sid));
+                if !has_children && !self.subs.boards.lock().has_board(sid) {
+                    bail!("this session has no sub-sessions, so it has no board");
+                }
+                Ok(sid.to_string())
+            }
+            _ => bail!("board must be parent or own"),
+        }
+    }
+
+    fn board_post_json(post: &crate::subs::Post, mine: bool) -> Value {
+        let mut v = serde_json::to_value(post).unwrap_or_else(|_| json!({}));
+        v["mine"] = json!(mine);
+        v
+    }
+
+    /// `sub.board_post {text, paths?, board?}`: an advisory note and path claim for the sessions sharing a board.
+    fn sub_board_post(&self, params: &Value) -> Result<Value> {
+        let sid = caller_of("sub.board_post", params)?;
+        let lead = self.board_lead(&sid, params)?;
+        let entry = self.by_id(&sid).ok_or_else(|| anyhow!("the calling session no longer exists"))?;
+        let label = self.session_tag(&entry.info());
+        let text = params.get("text").and_then(Value::as_str).unwrap_or_default();
+        let paths = params.get("paths").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+        let (post, overlaps) = self.subs.boards.lock().post(&lead, &sid, &label, text, paths, Instant::now(), now_millis()).map_err(|e| anyhow!(e))?;
+        let live: std::collections::HashSet<String> = self.sessions.read().values().filter(|e| e.info().alive).map(|e| e.spec().id).collect();
+        let overlaps: Vec<Value> = overlaps.into_iter().filter(|p| live.contains(&p.from_id)).map(|p| Self::board_post_json(&p, false)).collect();
+        self.broadcast("sub.board_changed", json!({"lead_id": lead}));
+        Ok(json!({"seq": post.seq, "overlaps": overlaps}))
+    }
+
+    /// `sub.board_read {since?, board?}`: posts after the cursor, oldest first.
+    fn sub_board_read(&self, params: &Value) -> Result<Value> {
+        let sid = caller_of("sub.board_read", params)?;
+        let lead = self.board_lead(&sid, params)?;
+        let since = params.get("since").and_then(Value::as_u64).unwrap_or(0);
+        let (posts, cursor, more, dropped) = self.subs.boards.lock().read(&lead, since);
+        let posts: Vec<Value> = posts.iter().map(|p| Self::board_post_json(p, p.from_id == sid)).collect();
+        Ok(json!({"posts": posts, "cursor": cursor, "more": more, "dropped": dropped}))
+    }
+
+    /// `sub.board {lead_id}`: the app's read-only view of a lead's board.
+    fn sub_board(&self, params: &Value) -> Result<Value> {
+        let lead = params.get("lead_id").and_then(Value::as_str).unwrap_or_default();
+        anyhow::ensure!(!lead.is_empty(), "missing param `lead_id`");
+        let posts = self.subs.boards.lock().posts(lead);
+        Ok(json!({"lead_id": lead, "posts": posts}))
     }
 
     /// `sub.close {session}`: a session closes its own descendants, nobody else's.
