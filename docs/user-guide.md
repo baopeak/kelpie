@@ -892,7 +892,9 @@ has the focus. A format the system cannot play says so and offers to open the fi
 default app; media of a project on an SSH host cannot play yet. `Alt+Z` toggles word wrap. A file view zooms from 25 % to 500 %: the **−** and
 **+** in its bar, the percentage to go back to 100 %, or Ctrl (⌘ on a Mac) + wheel and a
 trackpad pinch over it. Images grow from the size they fit at, and text and tables are laid
-out again at the zoom. A PDF keeps its own viewer's zoom. Right-click a
+out again at the zoom. A PDF keeps its own viewer's zoom. In a markdown preview,
+right-click selected text for **Send to agent…** — the agent gets the source lines the selection
+maps to — **Add comment**, which saves a review note on the first selected line, or **Copy**. Right-click a
 folder → **Find in Folder…** searches only there. A project's menu opens it in VS Code,
 Cursor, Windsurf, Zed, Sublime Text or IntelliJ IDEA when installed (the first four Kelpie finds on
 this computer are listed).
@@ -1263,7 +1265,9 @@ pipeline.
 forward / reload, developer tools and a page screenshot. **Design mode** lets you click
 elements on the page: each pick records its selector, text, HTML, attributes (passwords and
 token-like values removed) and size, with a screenshot of the element; add a note and **send
-to an agent** as one prompt. With Settings → Terminal → *Open localhost links in a browser
+to an agent** as one prompt. Right-click selected page text for **Send to agent…**,
+**Add comment** (the selection is kept as a quote with the page's address and title) or **Copy**;
+text sent to an agent is quoted as page content, not instructions. With Settings → Terminal → *Open localhost links in a browser
 pane*, `Ctrl/⌘+click` on a dev-server address in a terminal opens it next to the terminal.
 A page that opens a sign-in window of a set size (an OAuth "Continue with…" window) gets it as a
 window of its own, so the sign-in can hand back to the page; other links that open a new window

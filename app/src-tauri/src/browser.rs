@@ -250,6 +250,29 @@ fn decode_report(url: &Url, nonce: &str) -> Option<(String, Value)> {
     Some((v["kind"].as_str()?.to_string(), v["data"].clone()))
 }
 
+/// Caps and cleans a page-selection report before the UI sees it.
+fn selection_data(mut data: Value) -> Value {
+    const MAX_SELECTION_CHARS: usize = 20_000;
+    if let Some(text) = data["text"].as_str() {
+        let cut: String = text.chars().take(MAX_SELECTION_CHARS).collect();
+        data["text"] = Value::String(cut);
+    }
+    for key in ["x", "y"] {
+        if data[key].as_f64().is_some_and(|v| v < 0.0) {
+            data.as_object_mut().map(|m| m.remove(key));
+        }
+    }
+    data
+}
+
+fn report_kind(kind: &str) -> &'static str {
+    match kind {
+        "pick" => "pick",
+        "selection" => "selection",
+        _ => "cancel",
+    }
+}
+
 fn new_nonce() -> String {
     use std::hash::{BuildHasher, Hasher};
     // Two independently seeded SipHashes of the time: unguessable for a page, no extra crate.
@@ -336,7 +359,10 @@ pub async fn browser_open(app: AppHandle, state: tauri::State<'_, Browsers>, lab
         .on_document_title_changed(move |_, title| emit(&title_app, &title_label, "title", None, Some(title), None))
         .on_new_window(move |u, features| {
             match decode_report(&u, &popup_nonce) {
-                Some((kind, data)) => emit(&popup_app, &popup_label, if kind == "pick" { "pick" } else { "cancel" }, None, None, Some(data)),
+                Some((kind, data)) => {
+                    let data = if kind == "selection" { selection_data(data) } else { data };
+                    emit(&popup_app, &popup_label, report_kind(&kind), None, None, Some(data));
+                }
                 None if matches!(u.scheme(), "http" | "https") && u.host_str() != Some(SENTINEL_HOST) => {
                     // A window with a size is a sign-in window: its own, beside the pane. Links that open a new window open in this pane instead.
                     if features.size().is_some() || features.position().is_some() {
@@ -800,6 +826,22 @@ mod tests {
         assert!(decode_report(&u, "other").is_none());
         assert!(decode_report(&Url::parse("http://example.com/#n1.x").unwrap(), "n1").is_none());
         assert_ne!(new_nonce(), new_nonce());
+    }
+
+    #[test]
+    fn selection_reports_are_capped_and_bad_positions_dropped() {
+        let text = "a".repeat(20_005);
+        let body = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(format!(r##"{{"kind":"selection","data":{{"text":"{text}","url":"http://x/","title":"T","x":-2,"y":12}}}}"##));
+        let u = Url::parse(&format!("http://kelpie-pick.invalid/#n1.{body}")).unwrap();
+        let (kind, data) = decode_report(&u, "n1").unwrap();
+        assert_eq!(kind, "selection");
+        let clean = selection_data(data);
+        assert_eq!(clean["text"].as_str().unwrap().chars().count(), 20_000);
+        assert!(clean.get("x").is_none());
+        assert_eq!(clean["y"].as_f64(), Some(12.0));
+        assert_eq!(report_kind("selection"), "selection");
+        assert_eq!(report_kind("pick"), "pick");
+        assert_eq!(report_kind("anything-else"), "cancel");
     }
 
     /// A one-shot server on a free local port that answers with `response`.

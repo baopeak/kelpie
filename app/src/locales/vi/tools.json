@@ -150,6 +150,7 @@
   "Note on removed line {line}": "Ghi chú cho dòng đã xóa {line}",
   "Note on line {line}": "Ghi chú cho dòng {line}",
   "Add note": "Thêm ghi chú",
+  "Add comment": "Thêm bình luận",
   "New File…": "Tệp mới…",
   "New Folder…": "Thư mục mới…",
   "Insert Path into Terminal": "Chèn đường dẫn vào terminal",
