@@ -199,29 +199,42 @@ pub async fn list_dir(root: &str, rel: &str) -> CmdResult<Vec<(String, bool, boo
     Ok(entries)
 }
 
-/// Which of the project-relative paths exist, and whether each is a folder: one ssh call for the
-/// batch. `None` for a path that is not there. Lines are NUL-terminated like `list_dir`'s.
-pub async fn stat_many(root: &str, rels: &[String]) -> CmdResult<Vec<Option<bool>>> {
-    let r = parse_root(root).ok_or("invalid remote root")?;
-    let mut script = format!("cd {} || exit 3; ", q(&r.path));
+/// The script `stat_many` runs in the project folder `path`: a `d`, `f` or `x` record per path,
+/// each ended by a NUL that the remote `printf` writes. The `\\0` must stay two characters, as in
+/// `list_dir`: a NUL byte in the command line fails the spawn before ssh even starts.
+fn stat_script(root: &str, path: &str, rels: &[String]) -> CmdResult<String> {
+    let mut script = format!("cd {} || exit 3; ", q(path));
     for rel in rels {
         // A lexical escape is refused here, before the shell ever sees it.
         let g = guard(root, rel)?;
         let full = parse_root(&g.to_string_lossy()).ok_or("invalid path")?.path;
-        script.push_str(&format!("if [ -d {} ]; then printf 'd\0'; elif [ -e {} ]; then printf 'f\0'; else printf 'x\0'; fi; ", q(&full), q(&full)));
+        script.push_str(&format!("if [ -d {} ]; then printf 'd\\0'; elif [ -e {} ]; then printf 'f\\0'; else printf 'x\\0'; fi; ", q(&full), q(&full)));
     }
+    Ok(script)
+}
+
+/// Which of the project-relative paths exist, and whether each is a folder: one ssh call for the
+/// batch. `None` for a path that is not there. Lines are NUL-terminated like `list_dir`'s.
+pub async fn stat_many(root: &str, rels: &[String]) -> CmdResult<Vec<Option<bool>>> {
+    let r = parse_root(root).ok_or("invalid remote root")?;
+    let script = stat_script(root, &r.path, rels)?;
     let out = exec(&r, &script, None, Duration::from_secs(30)).await?;
     if !out.ok && out.code == Some(3) {
         return Err(format!("{} is not a folder", r.path));
     }
-    let text = String::from_utf8_lossy(&out.stdout);
+    Ok(parse_stat(&out.stdout, rels.len()))
+}
+
+/// `stat_script`'s output: one answer per path asked, `None` for a missing one or a short answer.
+fn parse_stat(stdout: &[u8], n: usize) -> Vec<Option<bool>> {
+    let text = String::from_utf8_lossy(stdout);
     let mut found: Vec<Option<bool>> = text.split(' ').filter(|rec| !rec.is_empty()).map(|rec| match rec {
         "d" => Some(true),
         "f" => Some(false),
         _ => None,
     }).collect();
-    found.resize(rels.len(), None);
-    Ok(found)
+    found.resize(n, None);
+    found
 }
 
 /// Content (up to `max` bytes), size and mtime (seconds) of a remote file.
@@ -793,5 +806,41 @@ mod tests {
         let script = write_script(&format!("{project}/real.md"), "/", b"root\n", None, None, true).unwrap();
         assert!(write_outcome(&run(&script, b"root\n")).unwrap().0);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A Windows scratch path as the Git Bash shell names it (`C:/x` → `/c/x`); unchanged elsewhere.
+    fn posix(path: &str) -> String {
+        match path.as_bytes() {
+            [d, b':', b'/', ..] if d.is_ascii_alphabetic() => format!("/{}{}", (*d as char).to_ascii_lowercase(), &path[2..]),
+            _ => path.to_string(),
+        }
+    }
+
+    #[test]
+    fn the_stat_script_has_no_nul_byte_and_tells_folders_files_and_missing_paths_apart() {
+        let rels: Vec<String> = ["output/build", "notes.md", "missing/there"].map(String::from).to_vec();
+        let script = stat_script("ssh://box/home/me/app", "/home/me/app", &rels).unwrap();
+        // A NUL in an argument makes the spawn fail before ssh runs.
+        assert!(!script.contains('\0'), "{script:?}");
+        assert!(script.contains(r"printf 'd\0'") && script.contains(r"printf 'f\0'") && script.contains(r"printf 'x\0'"), "{script}");
+        assert!(stat_script("ssh://box/home/me/app", "/home/me/app", &["../etc/passwd".to_string()]).is_err());
+        let Some(shell) = shell() else { return };
+        let dir = posix(&scratch("stat"));
+        sh(&shell, &format!("mkdir -p {d}/output/build && printf 'x' > {d}/notes.md", d = q(&dir)), b"");
+        let script = stat_script(&format!("ssh://box{dir}"), &dir, &rels).unwrap();
+        let out = sh(&shell, &script, b"");
+        assert!(out.ok, "{}", out.stderr);
+        assert_eq!(parse_stat(&out.stdout, rels.len()), [Some(true), Some(false), None]);
+        assert_eq!(parse_stat(b"d\0", 3), [Some(true), None, None], "a short answer leaves the rest unknown");
+    }
+
+    /// Through real ssh: `KELPIE_TEST_SSH_ROOT=ssh://<host>/<project>` (its `output/build` a git-ignored folder there,
+    /// `notes.md` a file), with `KELPIE_DATA_DIR` holding the `ssh/config` that reaches the host. Run with `--ignored`.
+    #[tokio::test]
+    #[ignore]
+    async fn stat_many_over_ssh() {
+        let root = std::env::var("KELPIE_TEST_SSH_ROOT").expect("set KELPIE_TEST_SSH_ROOT");
+        let rels: Vec<String> = ["output/build", "notes.md", "no/such/folder"].map(String::from).to_vec();
+        assert_eq!(stat_many(&root, &rels).await.unwrap(), [Some(true), Some(false), None]);
     }
 }
