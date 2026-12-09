@@ -22,7 +22,7 @@ mod agy;
 mod claude;
 mod copilot;
 mod cursor;
-mod devin;
+pub(crate) mod devin;
 mod kimi;
 
 #[derive(Serialize, Default, Clone, Debug, PartialEq)]

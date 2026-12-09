@@ -11,7 +11,7 @@ use super::{env_dir, home, num, read_json, read_json_file, reset_ms, window_labe
 
 /// Where the Devin CLI keeps its sign-in: `%APPDATA%\devin` on Windows, `$XDG_DATA_HOME/devin` (else
 /// `~/.local/share/devin`) elsewhere.
-fn credentials_file() -> PathBuf {
+pub(crate) fn credentials_file() -> PathBuf {
     if cfg!(windows) {
         env_dir("APPDATA").unwrap_or_default().join("devin").join("credentials.toml")
     } else {
@@ -20,7 +20,7 @@ fn credentials_file() -> PathBuf {
 }
 
 /// Its user settings, which name the organization (`devin.org_id`); as `gate_hooks` finds them.
-fn config_file() -> PathBuf {
+pub(crate) fn config_file() -> PathBuf {
     if cfg!(windows) {
         env_dir("APPDATA").unwrap_or_default().join("devin").join("config.json")
     } else {

@@ -7,12 +7,12 @@ import { visibleSessions } from "../lib/session-visibility";
 import { agentHistoryList, isDir, onEvent } from "../lib/ipc";
 import { isMac, relTimeShort } from "../lib/platform";
 import { newChat, supportsChat } from "../chat/mode-switch";
-import { HOME_VAR, accountHomes, accountLabel, isAccountAgent } from "../lib/accounts";
+import { accountHomes, accountLabel, homeEnv, isAccountAgent } from "../lib/accounts";
 
 /** A conversation resumes on the account it was made on. */
 function historyAccount(it: HistoryItem): { account?: string; env?: Record<string, string> } {
   if (!isAccountAgent(it.agent)) return {};
-  return it.home ? { env: { [HOME_VAR[it.agent]]: it.home } } : { account: "default" };
+  return it.home ? { env: homeEnv(it.agent, it.home) } : { account: "default" };
 }
 
 export const historyAccountLabel = (it: HistoryItem) => (isAccountAgent(it.agent) && it.home ? accountLabel(it.agent, it.home) : null);
@@ -63,7 +63,14 @@ function resumeCommand(it: HistoryItem): string {
   // Single quotes: no `$`, backtick or wildcard expansion of folder names.
   const q = (p: string) => (posix ? `'${p.replace(/'/g, "'\\''")}'` : `'${p.replace(/'/g, "''")}'`);
   // A conversation of another account resumes with that account's config home.
-  if (it.home && isAccountAgent(it.agent)) run = posix ? `${HOME_VAR[it.agent]}=${q(it.home)} ${run}` : `$env:${HOME_VAR[it.agent]}=${q(it.home)}; ${run}`;
+  if (it.home && isAccountAgent(it.agent)) {
+    const pairs = Object.entries(homeEnv(it.agent, it.home) ?? {});
+    if (pairs.length) {
+      const posixPrefix = pairs.map(([k, v]) => `${k}=${q(v)}`).join(" ");
+      const winPrefix = pairs.map(([k, v]) => `$env:${k}=${q(v)};`).join(" ");
+      run = posix ? `${posixPrefix} ${run}` : `${winPrefix} ${run}`;
+    }
+  }
   if (!it.cwd) return run;
   return posix ? `cd ${q(it.cwd)} && ${run}` : `Set-Location -LiteralPath ${q(it.cwd)}; ${run}`;
 }

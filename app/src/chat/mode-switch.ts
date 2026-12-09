@@ -20,7 +20,7 @@ import { SUB_SESSIONS_API } from "../lib/sub-sessions";
 import { store, type PaneTarget } from "../lib/store";
 import { disposeView } from "../lib/terminal-host";
 import { uid } from "../lib/platform";
-import { HOME_VAR, isAccountAgent, sessionHome } from "../lib/accounts";
+import { homeEnv, isAccountAgent, sessionHome } from "../lib/accounts";
 import { t } from "../lib/i18n";
 import type { Pane, Project, SessionInfo, SessionKind, Tab } from "../lib/types";
 import { confirmDialog } from "../lib/confirm-dialog";
@@ -72,7 +72,7 @@ export const ownEnv = (s: SessionInfo) => (Object.keys(s.env ?? {}).length ? s.e
 /** Environment of a new chat: an explicit account, a history item's home, else the active account. */
 function chatEnv(kind: SessionKind, opts: { account?: string; home?: string | null }): Record<string, string> | undefined {
   const env = store.profileLaunch(kind, { account: opts.home === null ? "default" : opts.account }).env ?? {};
-  if (opts.home && isAccountAgent(kind)) env[HOME_VAR[kind]] = opts.home;
+  if (opts.home && isAccountAgent(kind)) Object.assign(env, homeEnv(kind, opts.home) ?? {});
   return Object.keys(env).length ? env : undefined;
 }
 

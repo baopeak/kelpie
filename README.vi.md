@@ -461,7 +461,7 @@ Các liên kết dẫn tới [hướng dẫn tiếng Anh](docs/user-guide.md), n
 **Agent**
 - Kelpie nhận diện [24 CLI agent](docs/user-guide.md#agents), trong đó có Claude Code, Codex, OMP, Gemini, Cursor, OpenCode, Antigravity và GitHub Copilot, và có thể thêm agent từ registry Agent Client Protocol.
 - [Chat view](docs/user-guide.md#everyday-use) tiếp tục cùng cuộc hội thoại với thẻ công cụ, phê duyệt, bản đồ agent, câu trả lời đã lưu và hình ảnh.
-- Bạn có thể dùng song song [nhiều tài khoản](docs/user-guide.md#several-claude-code--codex-accounts) Claude Code hoặc Codex, và một phiên có thể chuyển sang tài khoản khác khi chạm giới hạn sử dụng.
+- Bạn có thể dùng song song [nhiều tài khoản](docs/user-guide.md#several-accounts-per-agent) của mỗi agent — Antigravity và Devin chuyển ở đăng nhập chung của cả máy — và một phiên có thể chuyển sang tài khoản khác khi chạm giới hạn sử dụng.
 - [Sub-session](docs/user-guide.md#sub-sessions) cho phép một agent mở phiên agent khác khi được bạn đồng ý và trong giới hạn bạn đặt, và báo cáo của agent có thể liệt kê những bước kiểm tra mà nó còn nợ bạn.
 - [Câu hỏi phụ](docs/user-guide.md#side-questions) hỏi một agent tạm thời chỉ đọc bên cạnh phiên đang chạy; chỉ phần bạn chèn mới tới được cuộc trò chuyện chính.
 - Các thao tác [hand-off, hibernation, compact và restart](docs/user-guide.md#agents) giúp những cuộc hội thoại dài vẫn chạy ổn định.

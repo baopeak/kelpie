@@ -9,7 +9,7 @@ import { formatDateTime, formatRelative, msg, t } from "../../lib/i18n";
 import { KindGlyph } from "../icons";
 import { SettingRow, Toggle } from "./setting-row";
 import type { Automation, AutomationEventKind } from "../../lib/types";
-import { HOME_VAR, accountsOf, activeAccount, isAccountAgent, type AccountAgent } from "../../lib/accounts";
+import { accountsOf, activeAccount, envHome, isAccountAgent, type AccountAgent } from "../../lib/accounts";
 import { confirmDialog } from "../../lib/confirm-dialog";
 import { REVIEW_API } from "../../lib/review-queue";
 import { AUTOMATION_API, automationEvents } from "../../lib/automation-events";
@@ -64,7 +64,7 @@ function Editor(props: { initial: Automation; onDone: () => void }) {
   const events = () => store.daemonApi() >= AUTOMATION_API;
   const action = () => a().action ?? "agent";
   const [account, setAccount] = createSignal<string>(
-    (isAccountAgent(props.initial.kind) && accountsOf(props.initial.kind).find((x) => props.initial.env?.[HOME_VAR[props.initial.kind as AccountAgent]] === x.dir)?.id) || (props.initial.id ? "default" : activeAccount(props.initial.kind as AccountAgent)?.id ?? "default"),
+    (isAccountAgent(props.initial.kind) && accountsOf(props.initial.kind).find((x) => envHome(props.initial.kind, props.initial.env) === x.dir)?.id) || (props.initial.id ? "default" : activeAccount(props.initial.kind as AccountAgent)?.id ?? "default"),
   );
   const quickChoices = () => (store.state.settings.quickCommands ?? []).filter((c) => c.action === "agent" && c.text.trim());
   const ready = () => {
