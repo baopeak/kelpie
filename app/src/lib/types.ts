@@ -247,6 +247,8 @@ export interface Settings {
   density: "comfortable" | "compact";
   /** Interface (not terminal) text scale, 0.9 – 1.2. */
   uiScale: number;
+  /** Display masking for account names and e-mail addresses (screen sharing, demos). */
+  hideIdentity: boolean;
   /** First-run tips; `tipsSeen` holds the ids already dismissed. */
   tips: boolean;
   tipsSeen: string[];

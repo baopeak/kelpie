@@ -2205,7 +2205,7 @@ a setting.
 - **Terminal**: font, size, line height, scrollback, renderer (WebGL / DOM), cursor style and
   blink, default shell, colour theme and your own themes, floating terminal.
 - **Appearance**: language, dark or light theme, compact density, interface text size, editor
-  word wrap.
+  word wrap, and *Hide account names and emails*.
 - **Notifications**: desktop notifications and their sound, ntfy / Telegram / webhook messages
   with the window closed (events, turn length, away-only, screen text), notes about shortcuts kept
   from the terminal, first-run tips.
@@ -2213,6 +2213,11 @@ a setting.
 - **Session Daemon**: status, *When Kelpie closes* (stop the session daemon and its sessions, the default, or
   keep it running in the background; *Ask first when something still runs* undoes *Don't ask again*), data folder
   and log, *Export and import settings*, *Stop daemon & all sessions*.
+
+*Hide account names and emails* masks account labels, sign-in e-mail addresses, integration
+user names, SSH user names and commit authors as they are displayed, for screen sharing, streaming
+and demos. It changes nothing on disk, and copy actions keep the real value; fields you edit show
+their value again while focused. The command palette also has *Toggle Hide Names and Emails*.
 
 Settings and layouts live in `app-state.json` in the data folder; when its format changes the
 old file is first copied to `app-state.v<N>.bak.json`. If the computer loses power and the file is damaged,

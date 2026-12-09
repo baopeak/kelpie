@@ -198,5 +198,6 @@
   "What the fork changed in its worktree": "Những gì fork đã thay đổi trong worktree của nó",
   "Show the original session": "Hiện phiên gốc",
   "Show the fork and the original side by side": "Hiện fork và phiên gốc cạnh nhau",
-  "the original": "phiên gốc"
+  "the original": "phiên gốc",
+  "Toggle Hide Names and Emails": "Bật/tắt ẩn tên và email"
 }

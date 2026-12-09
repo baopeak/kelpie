@@ -9,6 +9,7 @@ import { openContextMenu, type MenuItem } from "./context-menu";
 import { openHosts } from "./hosts-page";
 import { t, errorText } from "../lib/i18n";
 import type { Project, SessionTarget } from "../lib/types";
+import { shownSshTarget } from "../lib/identity-mask";
 
 /** The machine chosen for a new pane: `hostId` null is the project's own (this computer for a
  *  local project); `path` overrides the folder on the host. */
@@ -83,9 +84,9 @@ export function OsBadge(props: { os: string; size?: number }) {
 export function HostChip(props: { target: SessionTarget; path?: boolean }) {
   const host = () => hostOf(props.target);
   return (
-    <span class="host-chip" title={`${t("Runs on {host} over SSH", { host: host()?.label ?? props.target.dest })}${props.target.path ? ` · ${props.target.path}` : ""}`} style={{ "--host-color": host()?.color || "var(--text-dim)" }}>
+    <span class="host-chip" title={`${t("Runs on {host} over SSH", { host: host()?.label ?? shownSshTarget(props.target.dest) })}${props.target.path ? ` · ${props.target.path}` : ""}`} style={{ "--host-color": host()?.color || "var(--text-dim)" }}>
       <span class="host-dot" />
-      <span class="host-chip-name">{host()?.label ?? props.target.dest}</span>
+      <span class="host-chip-name">{host()?.label ?? shownSshTarget(props.target.dest)}</span>
       <Show when={props.path}><span class="host-chip-path">{props.target.path}</span></Show>
     </span>
   );

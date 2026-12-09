@@ -9,6 +9,7 @@ import type { AgentAccount } from "../../lib/types";
 import { Icon, KindGlyph } from "../icons";
 import { SettingRow } from "./setting-row";
 import { confirmDialog } from "../../lib/confirm-dialog";
+import { shownEmail } from "../../lib/identity-mask";
 
 /** Re-reads sign-in state every few seconds while the page is open (a sign-in may be running
  *  in the floating terminal). */
@@ -23,7 +24,7 @@ function AccountRow(props: { agent: AccountAgent; account: AgentAccount | null }
       <div class="account-main">
         <div class="account-name">
           <Show when={props.account} fallback={<span>{t("Default")}</span>}>
-            {(a) => <input class="text-input" value={a().label} onChange={(e) => renameAccount(a().id, e.currentTarget.value)} />}
+            {(a) => <input class="text-input identity-mask" value={a().label} onChange={(e) => renameAccount(a().id, e.currentTarget.value)} />}
           </Show>
           <Show when={active()}><span class="badge account-active">{t("Active")}</span></Show>
         </div>
@@ -31,7 +32,7 @@ function AccountRow(props: { agent: AccountAgent; account: AgentAccount | null }
           <Show when={status()} fallback={<span>{t("Checking…")}</span>}>
             {(st) => (
               <Show when={st().signed_in} fallback={<span class="account-out">{t("Not signed in")}</span>}>
-                <span class="account-in">{st().email ? t("Signed in as {email}", { email: st().email! }) : t("Signed in")}{st().plan ? ` · ${st().plan}` : ""}</span>
+                <span class="account-in">{st().email ? t("Signed in as {email}", { email: shownEmail(st().email!) }) : t("Signed in")}{st().plan ? ` · ${st().plan}` : ""}</span>
               </Show>
             )}
           </Show>

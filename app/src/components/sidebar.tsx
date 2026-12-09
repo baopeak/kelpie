@@ -30,6 +30,7 @@ import type { Project, SessionInfo } from "../lib/types";
 import { t, msg } from "../lib/i18n";
 import { visibleSessions } from "../lib/session-visibility";
 import { continueAt, continueTime, continueTimeShort } from "../lib/continue-timers";
+import { shownName } from "../lib/identity-mask";
 import { openHosts } from "./hosts-page";
 import { confirmDialog } from "../lib/confirm-dialog";
 import { ancestorsOf, childrenOfSession, foldedParents, subtreeSummary, toggleParentFold } from "../lib/sub-sessions";
@@ -407,7 +408,7 @@ function SessionNode(props: { s: SessionInfo; nested?: boolean }) {
 function SessionRow(props: { s: SessionInfo; kids: number }) {
   const state = () => reportedState(props.s);
   const hasKids = () => props.kids > 0;
-  const modelLine = () => [props.s.model && shortModel(props.s.model), sessionAccount(props.s)?.label].filter(Boolean).join(" · ");
+  const modelLine = () => [props.s.model && shortModel(props.s.model), shownName(sessionAccount(props.s)?.label ?? "")].filter(Boolean).join(" · ");
   const selected = () => store.focusedSession() === props.s.id;
   /** Folded, with the session on screen somewhere below it: the row stands in for the hidden one. */
   const holdsSelected = () => {

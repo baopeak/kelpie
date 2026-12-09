@@ -9,6 +9,7 @@ import { LoadBar } from "../load-bar";
 import { gitlabKey, gitlabUser, jiraKey, jiraMyself, linearViewer, secretClear, secretHas, secretSet } from "../../lib/integrations";
 import { Icon } from "../icons";
 import { SettingRow } from "./setting-row";
+import { shownEmail } from "../../lib/identity-mask";
 
 const integrations = () => store.state.settings.integrations ?? { linear: false, jira: null, gitlabHosts: [] };
 const setIntegrations = (patch: Partial<ReturnType<typeof integrations>>) => store.setSettings({ integrations: { ...integrations(), ...patch } });
@@ -62,7 +63,7 @@ function TokenField(props: { secretKey: string; placeholder: string; check: () =
           <button class="btn" onClick={() => void clear()}>{t("Remove")}</button>
         </Show>
       </div>
-      <Show when={who()}><div class="form-note ok">{t("Connected as {name}", { name: who()! })}</div></Show>
+      <Show when={who()}><div class="form-note ok">{t("Connected as {name}", { name: shownEmail(who()!) })}</div></Show>
       <Show when={error()}><div class="form-note error">{errorText(error())}</div></Show>
     </div>
   );
@@ -85,7 +86,7 @@ export function IntegrationSettings() {
       <SettingRow id="integration-jira" wide>
         <div class="inline-fields">
           <input class="text-input" style={{ flex: 2 }} placeholder="https://your-team.atlassian.net" value={jiraUrl()} onInput={(e) => setJiraUrl(e.currentTarget.value)} onChange={saveJiraSite} />
-          <input class="text-input" style={{ flex: 1.4 }} placeholder={t("E-mail (Cloud; empty for Server / Data Center)")} value={jiraEmail()} onInput={(e) => setJiraEmail(e.currentTarget.value)} onChange={saveJiraSite} />
+          <input class="text-input identity-mask" style={{ flex: 1.4 }} placeholder={t("E-mail (Cloud; empty for Server / Data Center)")} value={jiraEmail()} onInput={(e) => setJiraEmail(e.currentTarget.value)} onChange={saveJiraSite} />
         </div>
         <Show when={jiraSite().url}>
           <TokenField secretKey={jiraKey(jiraSite())} placeholder={jiraSite().email ? t("Atlassian API token") : t("Personal access token")} check={() => jiraMyself(jiraSite())} onSaved={saveJiraSite} />
