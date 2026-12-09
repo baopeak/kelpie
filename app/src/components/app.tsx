@@ -44,9 +44,10 @@ import { initSessionUsage } from "../lib/session-usage";
 import { initReviewWatch } from "../lib/review-queue";
 import { initWorktreeSync } from "../lib/worktree-sync";
 import { setCovering } from "../lib/overlays";
-import { allViews, setFileLinkOpener, setLinkOpener } from "../lib/terminal-host";
+import { allViews, setFileLinkOpener, setFileLinkProber, setLinkOpener } from "../lib/terminal-host";
 import { openChatFile } from "./chat-open-file";
 import { sessionFiles } from "./path-menu";
+import { resolvePaths } from "../lib/path-resolve";
 import { isLocalUrl, openBrowser } from "../lib/browser";
 import "../lib/agent-web-pages";
 import "../lib/resource-pressure";
@@ -204,6 +205,12 @@ export function App() {
     setFileLinkOpener((sessionId, ref, e) => {
       const files = sessionFiles(sessionId);
       if (files) void openChatFile(files.project, ref, undefined, files.cwd, e);
+    });
+    // Folder candidates in terminal text become links only when they exist in the project.
+    setFileLinkProber((sessionId, candidates) => {
+      const files = sessionFiles(sessionId);
+      if (!files) return Promise.resolve(candidates.map(() => null));
+      return resolvePaths(files.project.path, files.cwd, candidates);
     });
     // Files dropped from Explorer/Finder onto a terminal paste their (quoted) paths.
     void getCurrentWebview().onDragDropEvent((event) => {

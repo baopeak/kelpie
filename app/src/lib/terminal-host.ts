@@ -61,6 +61,10 @@ export const openTerminalLink = (uri: string) => openLink(uri);
 /** Opens a Ctrl/Cmd-clicked file path in the session's project (the app resolves it against the session's folder). */
 let openFileLink: (sessionId: string, ref: FileRef, e?: MouseEvent) => void = () => {};
 export const setFileLinkOpener = (fn: (sessionId: string, ref: FileRef, e?: MouseEvent) => void) => (openFileLink = fn);
+/** Says which folder candidates of a terminal line exist in the session's project (the app batches
+ *  them through the path resolver). */
+let probeFileLinks: (sessionId: string, candidates: string[]) => Promise<(unknown | null)[]> = (_id, cs) => Promise.resolve(cs.map(() => null));
+export const setFileLinkProber = (fn: (sessionId: string, candidates: string[]) => Promise<(unknown | null)[]>) => (probeFileLinks = fn);
 /** Other sessions that receive what is typed into a session (a tab with broadcast input on). */
 let inputFanout: (sessionId: string) => number[] = () => [];
 export const setInputFanout = (fn: (sessionId: string) => number[]) => (inputFanout = fn);
@@ -154,6 +158,7 @@ export class TermView {
     this.term.registerLinkProvider(fileLinkProvider(this.term, {
       activate: (e, ref) => modified(e) && openFileLink(this.sessionId, ref, e),
       hover: (ref) => this.hoverLink({ file: ref }),
+      probe: (candidates) => probeFileLinks(this.sessionId, candidates),
     }));
     this.term.onData((d) => this.input(d));
     this.term.onBinary((d) => this.input(d, true));

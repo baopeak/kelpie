@@ -123,3 +123,145 @@ fn fuzzy_p95_on_fifty_thousand_files() {
         assert!(p95 <= 30.0, "p95 {p95:.1} ms");
     }
 }
+
+fn write(root: &std::path::Path, rel: &str) {
+    let full = root.join(rel);
+    std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+    std::fs::write(full, "x").unwrap();
+}
+
+fn fixture(name: &str) -> std::path::PathBuf {
+    let root = scratch(name);
+    std::fs::create_dir_all(root.join("content/items/261208-x/output/listen")).unwrap();
+    write(&root, "src/parser.rs");
+    write(&root, "content/items/261208-x/output/listen/ep1.mp3");
+    root
+}
+
+#[test]
+fn resolve_order_abs_cwd_root_suffix_and_never_outside() {
+    let root = fixture("order");
+    let root_s = root.to_string_lossy().replace('\\', "/");
+    let index = FileIndex::default();
+    let abs_dir = format!("{root_s}/content/items/261208-x/output/listen");
+    let out = resolve_local(&index, &root_s, Some(&format!("{root_s}/src")), &[
+        abs_dir.clone(),                 // absolute inside the project
+        "parser.rs".into(),              // under cwd first
+        "content/items/261208-x".into(), // under the root
+        "output/listen".into(),          // suffix in the index (and on disk through the root? no: only via cwd or root)
+    ]);
+    assert_eq!(out[0], Some(Resolved { rel: "content/items/261208-x/output/listen".into(), is_dir: true }), "absolute inside");
+    assert_eq!(out[1], Some(Resolved { rel: "src/parser.rs".into(), is_dir: false }), "cwd first: parser.rs is in src, not the root");
+    assert_eq!(out[2], Some(Resolved { rel: "content/items/261208-x".into(), is_dir: true }), "root join");
+    // `output/listen` exists neither at the root nor in src: the index suffix finds it.
+    assert_eq!(out[3], Some(Resolved { rel: "content/items/261208-x/output/listen".into(), is_dir: true }), "index suffix");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn resolve_refuses_outside_and_dotdot_and_strips_line_numbers() {
+    let root = fixture("refuse");
+    let root_s = root.to_string_lossy().replace('\\', "/");
+    let index = FileIndex::default();
+    let out = resolve_local(&index, &root_s, None, &[
+        "../outside".into(),
+        "src/../../etc/passwd".into(),
+        "src/parser.rs:42".into(),
+        "src/parser.rs:42:7".into(),
+        "\"src/parser.rs\"".into(),
+        "`src/parser.rs`".into(),
+        "./src/parser.rs".into(),
+    ]);
+    assert_eq!(out[0], None, ".. leaves the project");
+    assert_eq!(out[1], None, "embedded .. leaves the project");
+    assert_eq!(out[2], Some(Resolved { rel: "src/parser.rs".into(), is_dir: false }), ":line stripped");
+    assert_eq!(out[3], Some(Resolved { rel: "src/parser.rs".into(), is_dir: false }), ":line:col stripped");
+    assert_eq!(out[4].as_ref().map(|r| r.rel.as_str()), Some("src/parser.rs"), "quotes stripped");
+    assert_eq!(out[5].as_ref().map(|r| r.rel.as_str()), Some("src/parser.rs"), "backticks stripped");
+    assert_eq!(out[6].as_ref().map(|r| r.rel.as_str()), Some("src/parser.rs"), "./ stripped");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn resolve_finds_git_ignored_folders_by_stat_and_windows_backslashes() {
+    let root = fixture("ignored");
+    std::fs::create_dir_all(root.join(".git")).unwrap();
+    std::fs::write(root.join(".gitignore"), "output/\n").unwrap();
+    std::fs::create_dir_all(root.join("output/build")).unwrap();
+    let root_s = root.to_string_lossy().replace('\\', "/");
+    let index = FileIndex::default();
+    // `output/` is git-ignored: not in the index, but the stat steps reach it.
+    let files = walk_index(&root);
+    assert!(!files.iter().any(|p| p.starts_with("output")), "ignored folders stay out of the index: {files:?}");
+    let backslashed = "output\\build".to_string();
+    let out = resolve_local(&index, &root_s, None, &["output/build".into(), backslashed, "output/build/".into()]);
+    assert_eq!(out[0], Some(Resolved { rel: "output/build".into(), is_dir: true }), "ignored dir by stat");
+    assert_eq!(out[1].as_ref().map(|r| r.rel.as_str()), Some("output/build"), "backslashes as separators");
+    assert_eq!(out[2].as_ref().map(|r| r.rel.as_str()), Some("output/build"), "trailing separator off");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn suffix_match_unique_shortest_and_ambiguous() {
+    let index: Vec<String> = ["a/x/", "a/x/deep/", "b/x/", "a/x/file.rs", "top.rs"].map(String::from).to_vec();
+    assert_eq!(suffix_match(&index, "x"), None, "two shortest folders at the same length: ambiguous");
+    assert_eq!(suffix_match(&index, "deep"), Some(Resolved { rel: "a/x/deep".into(), is_dir: true }), "one match");
+    assert_eq!(suffix_match(&index, "x/deep"), Some(Resolved { rel: "a/x/deep".into(), is_dir: true }));
+    assert_eq!(suffix_match(&index, "file.rs"), Some(Resolved { rel: "a/x/file.rs".into(), is_dir: false }));
+    assert_eq!(suffix_match(&index, "gone"), None);
+}
+
+#[test]
+fn the_index_skips_venvs_node_modules_and_pycache() {
+    let root = scratch("noise");
+    write(&root, "src/main.rs");
+    write(&root, "node_modules/pkg/index.js");
+    write(&root, "pkg/__pycache__/mod.pyc");
+    write(&root, ".venv/pyvenv.cfg");
+    write(&root, ".venv/lib/python/site.py");
+    write(&root, ".cache/vi-venv/pyvenv.cfg");
+    write(&root, ".cache/vi-venv/lib/x.py");
+    let files = walk_index(&root);
+    assert!(files.iter().any(|p| p == "src/main.rs"), "{files:?}");
+    for noise in ["node_modules", "__pycache__", ".venv", "vi-venv"] {
+        assert!(!files.iter().any(|p| p.contains(noise)), "{noise} stays out of the index: {files:?}");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn the_segment_bonus_ranks_a_path_query_like_a_path() {
+    let files: Vec<String> = [
+        "content/items/261208-ram-ai-gia-laptop-en/output/listen/",
+        "content/items/261208-ram-ai-gia-laptop-en/output/listen/ep1.mp3",
+        "content/items/261208-ram-ai-gia-laptop/output/listen/",
+        "src/items/listen.rs",
+        "x/listen",
+    ].map(String::from).to_vec();
+    let hits = rank(&files, "items/261208/listen", 10, true);
+    // Segments in order, the last in the last segment: both deep `output/listen` folders beat the
+    // paths that merely scatter the query's letters, whichever of the two ties first.
+    assert!(hits[0].path.ends_with("output/listen/"), "segments in order, the last in the last segment: {hits:?}");
+    assert!(hits[1].path.ends_with("output/listen/"), "{hits:?}");
+    // A file inside such a folder matches the letters, but its last segment is not `listen`: no path bonus.
+    assert!(hits.iter().position(|h| h.path.ends_with("ep1.mp3")).unwrap() > 1, "{hits:?}");
+    // A folder-only query (trailing slash) lists no files.
+    let dirs_only = rank(&files, "output/listen/", 10, true);
+    assert!(dirs_only.iter().all(|h| h.is_dir), "{dirs_only:?}");
+    assert!(dirs_only.iter().any(|h| h.path == "content/items/261208-ram-ai-gia-laptop-en/output/listen/"));
+    // Folders after files at an otherwise equal score.
+    let flat: Vec<String> = ["util/", "util.rs", "src/util.rs"].map(String::from).to_vec();
+    let ranked = rank(&flat, "util", 10, true);
+    assert!(ranked[0].path.ends_with("util.rs"), "a file before the folder: {ranked:?}");
+}
+
+#[test]
+fn clean_candidate_shapes() {
+    assert_eq!(clean_candidate("src/a.rs:12"), Some("src/a.rs".into()));
+    assert_eq!(clean_candidate("src/a.rs:12:3"), Some("src/a.rs".into()));
+    assert_eq!(clean_candidate("`src/a.rs`"), Some("src/a.rs".into()));
+    assert_eq!(clean_candidate("./src/a.rs"), Some("src/a.rs".into()));
+    assert_eq!(clean_candidate("a/b/"), Some("a/b".into()));
+    assert_eq!(clean_candidate("D:/x/y"), Some("D:/x/y".into()), "a drive keeps its colon");
+    assert_eq!(clean_candidate(""), None);
+}

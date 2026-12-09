@@ -199,6 +199,31 @@ pub async fn list_dir(root: &str, rel: &str) -> CmdResult<Vec<(String, bool, boo
     Ok(entries)
 }
 
+/// Which of the project-relative paths exist, and whether each is a folder: one ssh call for the
+/// batch. `None` for a path that is not there. Lines are NUL-terminated like `list_dir`'s.
+pub async fn stat_many(root: &str, rels: &[String]) -> CmdResult<Vec<Option<bool>>> {
+    let r = parse_root(root).ok_or("invalid remote root")?;
+    let mut script = format!("cd {} || exit 3; ", q(&r.path));
+    for rel in rels {
+        // A lexical escape is refused here, before the shell ever sees it.
+        let g = guard(root, rel)?;
+        let full = parse_root(&g.to_string_lossy()).ok_or("invalid path")?.path;
+        script.push_str(&format!("if [ -d {} ]; then printf 'd\0'; elif [ -e {} ]; then printf 'f\0'; else printf 'x\0'; fi; ", q(&full), q(&full)));
+    }
+    let out = exec(&r, &script, None, Duration::from_secs(30)).await?;
+    if !out.ok && out.code == Some(3) {
+        return Err(format!("{} is not a folder", r.path));
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut found: Vec<Option<bool>> = text.split(' ').filter(|rec| !rec.is_empty()).map(|rec| match rec {
+        "d" => Some(true),
+        "f" => Some(false),
+        _ => None,
+    }).collect();
+    found.resize(rels.len(), None);
+    Ok(found)
+}
+
 /// Content (up to `max` bytes), size and mtime (seconds) of a remote file.
 pub async fn read_file(root: &str, rel: &str, max: u64) -> CmdResult<(Vec<u8>, u64, u64)> {
     let f = parse_root(&guard(root, rel)?.to_string_lossy()).ok_or("invalid path")?;

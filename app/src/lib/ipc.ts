@@ -139,6 +139,14 @@ export interface QuickOpenHit { path: string; score: number; indices: number[]; 
 /** Fuzzy file search; `dirs` also returns folders (their path ends in `/`). */
 export const quickOpen = (root: string, query: string, limit = 60, dirs = false) => invoke<QuickOpenHit[]>("quick_open", { root, query, limit, dirs });
 
+export interface ResolvedPath { rel: string; is_dir: boolean }
+/** Where each candidate path is in the project (absolute inside it, under `cwd`, under the root,
+ *  or by index suffix), or null. At most 16 candidates; never outside the project. */
+export const pathResolve = (root: string, cwd: string | undefined, candidates: string[]) =>
+  invoke<(ResolvedPath | null)[]>("path_resolve", { root, cwd: cwd ?? null, candidates });
+/** Opens the item itself in the OS file manager (a folder opens; unlike `revealEntry`'s select-in-parent). */
+export const openEntry = (root: string, path: string) => invoke<void>("fs_open", { root, path });
+
 /** Saves bytes (base64) in the temp folder under a known extension; the path of the file. */
 export const writeTempFile = (label: string, ext: string, base64: string) => invoke<string>("fs_write_temp", { label, ext, base64 });
 /** A picture file (dropped on the composer) as base64 with its type. */

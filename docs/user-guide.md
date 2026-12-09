@@ -700,7 +700,7 @@ prompt**; for a terminal it is a startup command.
 
 Right-click a terminal for copy / paste / select all / clear, **Copy Context** (the last 400
 lines as text), **Appearance…**, splits, your quick commands and hand-offs. `Ctrl/⌘+click` on an address opens it; on a file path
-(`src/a.ts:42`, `D:\w\x.py`, or a bare `name.py`) it opens the file in Kelpie's viewer at that line, looked for from session's folder, then the project's, then by its name in the project. Resting the pointer on a link shows a reminder of the key. Right-click a path for *Open*, *Copy Relative*, *Copy Path*, *Copy Name* and *Reveal in Explorer*, or an address for *Open Link* and *Copy Link*. Settings → Terminal → *Colour
+(`src/a.ts:42`, `D:\w\x.py`, or a bare `name.py`) it opens the file in Kelpie's viewer at that line, looked for from session's folder, then the project's, then by its name in the project. A folder path (`output/build/`) becomes a link once Kelpie has confirmed it exists on disk — a plain `and/or` or `km/h` never does — and clicking it reveals the folder in the file tree; hold `Shift` for the OS file manager instead. Git-ignored paths are found too: the lookup asks the disk before the index. Resting the pointer on a link shows a reminder of the key. Right-click a path for *Open*, *Copy Relative*, *Copy Path*, *Copy Name* and *Reveal in Explorer*, or an address for *Open Link* and *Copy Link*. Settings → Terminal → *Colour
 theme* offers Dracula, Nord, One Dark, Tokyo Night, Catppuccin, Gruvbox, Solarized, GitHub
 Light, Monokai, Material Dark, Ayu Dark and Light, Rosé Pine and Rosé Pine Dawn, Everforest Dark,
 Kanagawa and Night Owl (agents are told the same colours when they ask); *Cursor style* is block,
@@ -895,7 +895,7 @@ trackpad pinch over it. Images grow from the size they fit at, and text and tabl
 out again at the zoom. A PDF keeps its own viewer's zoom. In a markdown preview,
 right-click selected text for **Send to agent…** — the agent gets the source lines the selection
 maps to — **Add comment**, which saves a review note on the first selected line, or **Copy**. Right-click a
-folder → **Find in Folder…** searches only there. A project's menu opens it in VS Code,
+folder for **Find in Folder…** (searches only there), **Open in Explorer**/**Finder** (a local project), **Send Path to Agent…** (the agent gets the folder as an `@`-mention) and the path copies. The explorer filter and **Go to file** (Ctrl+Shift+O, ⌘P on a Mac) list folders along with files — a folder reveals in the tree — and a query written as a path matches like one: `items/261208/listen` finds that folder first, a trailing `/` lists folders only, and a pasted path (even a git-ignored or absolute one inside the project) is resolved on disk and pinned first as *Exact path* when it exists. The search index skips `node_modules`, `__pycache__` and Python virtualenvs; a file inside them is still found by its exact path. A project's menu opens it in VS Code,
 Cursor, Windsurf, Zed, Sublime Text or IntelliJ IDEA when installed (the first four Kelpie finds on
 this computer are listed).
 

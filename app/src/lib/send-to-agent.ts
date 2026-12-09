@@ -5,7 +5,7 @@ import { visibleSessions } from "./session-visibility";
 import { t } from "./i18n";
 import { focusedSession, typeInto } from "./quick-commands";
 import { openComposer } from "./composer-state";
-import type { Selection } from "./mentions";
+import { pathMention, type Selection } from "./mentions";
 import { redact } from "./ipc";
 import { getController } from "../chat/mode-switch";
 import { isAgentKind, kindInfo, launchableAgents } from "./agents";
@@ -56,6 +56,21 @@ export function sendSelectionToAgent(e: MouseEvent, projectId: string, selection
   const fresh: MenuItem[] = launchableAgents(store.state.settings.hiddenAgents).map((kind) => ({
     label: t("New {agent} session", { agent: kindInfo(kind).label }),
     run: () => void store.newSession(projectId, kind).then((s) => s && openComposer(s.id, { draft, selection })),
+  }));
+  openContextMenu(e, running.length ? [...running, null, ...fresh] : fresh);
+}
+
+/** The same menu for a path of the project (a folder in the tree): the composer opens with
+ *  `@path ` ready for the instruction. */
+export function sendPathToAgent(e: MouseEvent, projectId: string, rel: string) {
+  const draft = `${pathMention(rel)} `;
+  const running: MenuItem[] = agentSessions(projectId).map((s) => ({
+    label: t("Send to {name}", { name: sessionLabel(s) }),
+    run: () => openComposer(s.id, { draft }),
+  }));
+  const fresh: MenuItem[] = launchableAgents(store.state.settings.hiddenAgents).map((kind) => ({
+    label: t("New {agent} session", { agent: kindInfo(kind).label }),
+    run: () => void store.newSession(projectId, kind).then((s) => s && openComposer(s.id, { draft })),
   }));
   openContextMenu(e, running.length ? [...running, null, ...fresh] : fresh);
 }
