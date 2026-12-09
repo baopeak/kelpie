@@ -554,7 +554,12 @@ mod tests {
 
     impl Fixture {
         fn new() -> Fixture {
-            let root = std::env::temp_dir().join(format!("kelpie-swap-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+            // A counter, not the clock: macOS clocks tick in microseconds, so parallel tests
+            // could share a root (and its live.json).
+            static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let root = std::env::temp_dir().join(format!("kelpie-swap-{}-{n}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
             std::fs::create_dir_all(&root).unwrap();
             AGY_RUNNING_OVERRIDE.with(|c| c.set(Some(false)));
             Fixture { root, store: MemStore::default() }
