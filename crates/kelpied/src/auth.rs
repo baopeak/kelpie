@@ -132,12 +132,12 @@ const SCRIPTING: &[&str] = &[
     "daemon.info", "agent.presets", "session.list", "session.read", "session.input", "session.create",
     "meta.list", "meta.get", "meta.set", "run.list", "run.get", "run.create", "run.retry",
     "run.task_done", "run.task_skip", "run.cancel", "run.report", "hook.report", "gate.acquire", "gate.release", "note.add", "note.list", "owed.open", "owed.list",
-    "sub.spawn", "sub.message", "sub.report", "sub.inbox", "sub.close", "sub.pair", "sub.roster", "task.list", "task.add", "page.open", "browser.call", "browser.policy", "window.call", "window.policy",
+    "sub.spawn", "sub.message", "sub.report", "sub.inbox", "sub.close", "sub.pair", "sub.roster", "sub.board_post", "sub.board_read", "task.list", "task.add", "page.open", "browser.call", "browser.policy", "window.call", "window.policy",
 ];
 /// Methods a restricted session's programs may call, on their own session only. `page.open` shows a page in the session's own project;
 /// `browser.call` uses the panes the window lets this session use, under the same policy as any other session.
 /// `window.call` and `window.policy` are left out on purpose: the window tools add power to a limited session, so it does not get them.
-const OWN: &[&str] = &["daemon.info", "agent.presets", "session.list", "session.read", "session.input", "meta.get", "meta.set", "run.report", "hook.report", "gate.acquire", "gate.release", "note.add", "note.list", "owed.open", "owed.list", "sub.report", "sub.inbox", "page.open", "browser.call", "browser.policy"];
+const OWN: &[&str] = &["daemon.info", "agent.presets", "session.list", "session.read", "session.input", "meta.get", "meta.set", "run.report", "hook.report", "gate.acquire", "gate.release", "note.add", "note.list", "owed.open", "owed.list", "sub.report", "sub.inbox", "sub.board_post", "sub.board_read", "page.open", "browser.call", "browser.policy"];
 /// Methods of a session whose token went missing.
 const CLAIMED: &[&str] = &["daemon.info", "hook.report"];
 
@@ -190,7 +190,7 @@ pub fn authorize(d: &Daemon, role: &Role, method: &str, params: &mut Value) -> R
     // the sub-sessions of, or message as another session. `sub.answer` and `sub.pending` are the user's. A page is opened in the
     // caller's own project, and browser panes are used as the caller.
     // The command gate is asked for the caller's own commands only.
-    if matches!(method, "hook.report" | "run.report" | "owed.open" | "owed.list" | "sub.spawn" | "sub.message" | "sub.report" | "sub.inbox" | "sub.close" | "sub.pair" | "sub.roster" | "task.add" | "page.open" | "browser.call" | "window.call" | "gate.acquire" | "gate.release") {
+    if matches!(method, "hook.report" | "run.report" | "owed.open" | "owed.list" | "sub.spawn" | "sub.message" | "sub.report" | "sub.inbox" | "sub.close" | "sub.pair" | "sub.roster" | "sub.board_post" | "sub.board_read" | "task.add" | "page.open" | "browser.call" | "window.call" | "gate.acquire" | "gate.release") {
         if let Some(obj) = params.as_object_mut() {
             obj.insert("session_id".into(), Value::String(id.clone()));
             // Whether the caller proved it is that session (a claimed id proves nothing).
@@ -358,7 +358,7 @@ pub(crate) fn event_visibility(d: &Daemon, role: &Role, event: &str, params: &Va
         }
         "run.updated" | "run.deleted" if scripting => Full,
         // A spawn waiting for the user's decision is for the user's eyes: a program must not learn it is asked, or by whom.
-        "sub.request" | "sub.request_done" => Hidden,
+        "sub.request" | "sub.request_done" | "sub.board_changed" => Hidden,
         _ => Hidden,
     }
 }

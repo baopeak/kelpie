@@ -1130,6 +1130,14 @@ also message a child, or a session in another project (delivered when that sessi
 into a prompt waiting on you). A message from another session is never you: it cannot approve
 anything.
 
+**The shared board.** A parent and its children also share one small memory-only board. Agents post
+short notes there and can claim the paths they are editing; claims are advisory, not locks. When a
+post overlaps another live session's claim, the answer says so. The board appears read-only under the
+family's sub-session strip once it has posts: who wrote each note, when, the text and the paths. It
+forgets nothing on disk because there is nothing on disk: closing the parent or the last child drops
+it, and a daemon restart starts empty. Notes on the board are not from you and cannot approve
+anything.
+
 **A parent that crashes.** When the agent of a session that still has sub-sessions running stops with
 an error (not a stop you asked for), Kelpie resumes it in the same conversation after 5 s, then 30 s,
 then 2 min, three times at most in ten minutes, and the reports waiting for it arrive once it is idle.
@@ -1188,7 +1196,7 @@ automatically. Other agents see a short brief in the child's prompt and `$KELPIE
 environment; the same operations are a command, in bash `"$KELPIE_CLI" sub spawn codex "fix #1"
 --worktree` and in PowerShell `& $env:KELPIE_CLI sub spawn codex "fix #1" --worktree`.
 `kelpied sub --help` lists them (`agents`, `spawn`, `list`, `send`, `read`, `wait`, `report`,
-`inbox`, `close`, and `open`, which shows you a web page: see "Processes, ports and preview"). `--worktree` gives the child its own branch `kelpie/sub-<name>-<tag>` (`<tag>` is four
+`inbox`, `close`, `board` and `open`, which shows you a web page: see "Processes, ports and preview"). `--worktree` gives the child its own branch `kelpie/sub-<name>-<tag>` (`<tag>` is four
 random characters, so two children with the same task never share a branch), which closing
 never removes (Finish and Review do). Switching a parent between terminal and chat keeps its
 children.
@@ -2298,7 +2306,7 @@ The `kelpied` command groups, described in their sections above:
 | `kelpied worktree get\|set` | Reads or sets a folder's comment and board status ([Worktrees](#worktrees-and-the-workspace-board)). |
 | `kelpied review add\|list` | Leaves or lists notes on the worktree's diff ([Review with another agent](#review-with-another-agent-and-best-of-several)). |
 | `kelpied run create\|list\|show\|approve\|retry\|done\|skip\|cancel\|delete\|report\|wait` | Creates and drives orchestration runs ([Orchestration runs](#orchestration-runs)). |
-| `kelpied sub agents\|spawn\|list\|send\|read\|wait\|report\|inbox\|close\|open` | Opens and steers sub-sessions ([Sub-sessions](#sub-sessions)); `open` shows you a web page ([Processes, ports and preview](#processes-ports-and-preview)). |
+| `kelpied sub agents\|spawn\|list\|send\|read\|wait\|report\|inbox\|close\|board\|open` | Opens and steers sub-sessions ([Sub-sessions](#sub-sessions)); `open` shows you a web page ([Processes, ports and preview](#processes-ports-and-preview)). |
 | `kelpied browser tabs\|snapshot\|click\|type\|press\|navigate\|wait\|screenshot\|console\|network\|eval` | Lets an agent read and use the browser panes it may use ([Letting agents use browser panes](#letting-agents-use-browser-panes)). |
 | `kelpied ping` | Prints the running daemon's version and API level. |
 | `kelpied stop [--kill-sessions] [--wait [--timeout-ms N]]` | Asks the daemon to exit; with `--kill-sessions` its sessions end too, and `--wait` waits until the process is gone. |

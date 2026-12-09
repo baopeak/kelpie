@@ -1967,6 +1967,18 @@ fn agy_trust_settings(mut args: Vec<String>, task: &crate::runs::Task, cwd: &str
         let entry = self.sessions.write().remove(&handle).ok_or_else(|| anyhow!("no session {handle}"))?;
         self.notifier.forget(handle);
         self.record_sub_close(&entry);
+        // Boards are memory only: a lead's own board goes with it, and a parent board goes once its last live child closes.
+        let closed = entry.spec();
+        {
+            let mut boards = self.subs.boards.lock();
+            boards.drop_board(&closed.id);
+            if let Some(parent) = closed.parent.as_deref() {
+                let has_live_child = self.sessions.read().values().any(|e| e.info().alive && e.spec().parent.as_deref() == Some(parent));
+                if !has_live_child {
+                    boards.drop_board(parent);
+                }
+            }
+        }
         // Its mail, grants and the requests it was waiting on go; its children stay (they keep `parent` as history).
         for request in self.subs.forget(&entry.spec().id) {
             self.broadcast("sub.request_done", json!({"id": request, "decision": "cancelled"}));
