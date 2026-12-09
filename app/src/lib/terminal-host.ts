@@ -18,6 +18,7 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { isCtrlLeftClickReport } from "./terminal-mouse";
 import { attachTerminal, b64ToBytes, daemon, detachTerminal, sendInput } from "./ipc";
 import { isMac } from "./platform";
 import { resolveAppearance, type Appearance, type AppearanceOverrides } from "./terminal-appearance";
@@ -231,6 +232,9 @@ export class TermView {
     // While a raw replay is written, xterm re-answers old queries; drop only those replies,
     // never the user's keystrokes.
     if (this.suppressReplies > 0 && isTerminalReply(data)) return;
+    // Ctrl+click on a link Kelpie opens: a program reading the mouse (Claude Code's fullscreen
+    // mode) would open it a second time, so it does not get that click.
+    if (!isMac && (this.hoveredUrl || this.hoveredFile) && isCtrlLeftClickReport(data)) return;
     void sendInput(this.handle, data, binary);
     // Keystrokes and pastes only: a terminal's own replies belong to that terminal.
     if (!isTerminalReply(data)) {
