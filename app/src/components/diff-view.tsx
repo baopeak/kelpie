@@ -7,6 +7,7 @@ import { turnBlob } from "../lib/checkpoints";
 import { baseExtensions, languageFor } from "../lib/codemirror";
 import { store } from "../lib/store";
 import { chooseAgentAndSend, sendSelectionToAgent } from "../lib/send-to-agent";
+import { openSideQuestion, sideQuestionTarget } from "../lib/side-questions";
 import { selectionSource } from "../lib/composer-state";
 import { openContextMenu } from "./context-menu";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
@@ -115,6 +116,7 @@ export function DiffView(props: { project: Project; path: string; staged: boolea
       { label: t("Copy"), hint: isMac ? "⌘C" : "Ctrl+C", run: () => void writeText(sel.text) },
       null,
       { label: t("Send Selection to Agent…"), run: () => sendSelectionToAgent(new MouseEvent("contextmenu", { clientX: e.clientX, clientY: e.clientY }), props.project.id, sel) },
+      ...(sideQuestionTarget(props.project.id) ? [{ label: t("Ask a side question…"), run: () => openSideQuestion(sideQuestionTarget(props.project.id)!.id, sel) }] : []),
     ]);
   };
 

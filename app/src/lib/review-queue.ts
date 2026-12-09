@@ -97,7 +97,7 @@ export async function refreshChanges(projects: Project[], force = false) {
   }
 }
 
-const hasLiveAgent = (projectId: string) => Object.values(store.sessions).some((s) => s.project_id === projectId && s.alive && isAgentKind(s.kind));
+const hasLiveAgent = (projectId: string) => Object.values(store.sessions).some((s) => !s.side && s.project_id === projectId && s.alive && isAgentKind(s.kind));
 
 /** The repository and its worktrees that have an agent running; fewer than two means nothing to compare. */
 export function activeMembers(repo: Project): Project[] {

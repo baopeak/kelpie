@@ -3,6 +3,7 @@
 import { For, Show, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { store } from "../lib/store";
+import { visibleSessions } from "../lib/session-visibility";
 import { agentHistoryList, isDir, onEvent } from "../lib/ipc";
 import { isMac, relTimeShort } from "../lib/platform";
 import { newChat, supportsChat } from "../chat/mode-switch";
@@ -95,7 +96,7 @@ export function HistoryPanel(props: { project: Project }) {
 
   const live = createMemo(() => {
     const m = new Map<string, string>();
-    for (const s of Object.values(store.sessions)) if (s.alive && s.agent_session_id) m.set(s.agent_session_id, s.id);
+    for (const s of visibleSessions(Object.values(store.sessions))) if (s.alive && s.agent_session_id) m.set(s.agent_session_id, s.id);
     return m;
   });
 

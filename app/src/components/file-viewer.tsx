@@ -27,6 +27,7 @@ import { LoadBar } from "./load-bar";
 import { ZOOM_MAX, ZOOM_MIN, zoomByWheel, zoomStep } from "../lib/viewer-zoom";
 import { selectionSource } from "../lib/composer-state";
 import { sendSelectionToAgent } from "../lib/send-to-agent";
+import { openSideQuestion, sideQuestionTarget } from "../lib/side-questions";
 
 const EDIT_LIMIT = 5 << 20; // larger files open read-only (first 5 MiB)
 const RECHECK_MS = 5000;
@@ -365,6 +366,7 @@ function TextEditor(props: { project: Project; path: string; line?: number; focu
       ]),
       null,
       { label: t("Send Selection to Agent…"), run: () => sendSelectionToAgent(at(), props.project.id, sel) },
+      ...(sideQuestionTarget(props.project.id) ? [{ label: t("Ask a side question…"), run: () => openSideQuestion(sideQuestionTarget(props.project.id)!.id, sel) }] : []),
     ]);
   };
 

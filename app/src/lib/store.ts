@@ -76,7 +76,7 @@ function chime() {
   }
 }
 
-export type Overlay = null | "cost" | "priorities" | "palette" | "quickopen" | "jump" | "dashboard" | "settings" | "newsession" | "board" | "worktree" | "runs" | "tasks" | "remote" | "hosts" | "update" | "answer" | "finish" | "review" | "try";
+export type Overlay = null | "cost" | "priorities" | "palette" | "quickopen" | "jump" | "dashboard" | "settings" | "newsession" | "board" | "worktree" | "runs" | "tasks" | "remote" | "hosts" | "update" | "answer" | "finish" | "review" | "try" | "sidequestion";
 
 /** A pane of a tab (an empty pane a new session takes the place of). */
 export type PaneTarget = { tabId: string; paneId: string };
@@ -362,7 +362,7 @@ function createAppStore() {
   // ---------- sub-sessions ----------
   /** Which sessions nest under which, children in their stable order. Read only through `parent`, the ids and the order, so a
    *  status tick re-runs nothing here. */
-  const sessionTree = createMemo(() => buildSessionTree(Object.values(sessions), sessionSince));
+  const sessionTree = createMemo(() => buildSessionTree(Object.values(sessions).filter((s) => !s.side), sessionSince));
 
   /** Inbox entry of each open request, to mark it read when the request is gone. */
   const requestInbox = new Map<string, string>();
@@ -512,7 +512,7 @@ function createAppStore() {
   const legacyNotify = () => daemonApi() > 0 && daemonApi() < NOTIFY_API;
 
   async function maybeNotify(prev: SessionInfo | undefined, next: SessionInfo) {
-    if (!prev) return;
+    if (!prev || next.side) return;
     // A turn that ended (or a process that died) in an error, reported once when it happens.
     const failed = !!next.failed && !prev.failed;
     if (!failed) {
@@ -535,6 +535,7 @@ function createAppStore() {
    *  What a focused window already shows never arrives (the daemon knows through `ui.focus`). */
   function onNotifyEvent(ev: NotifyEvent) {
     const s = ev.session ? sessions[ev.session] : undefined;
+    if (s?.side) return;
     const projectId = ev.project_id ?? s?.project_id ?? undefined;
     const project = state.projects.find((p) => p.id === projectId);
     const d = describeNotify(ev, { label: s ? sessionLabel(s) : undefined, host: s?.remote?.dest, projectName: project?.name });
@@ -1792,7 +1793,7 @@ function createAppStore() {
   // ---------- hibernation & sleeping worktrees ----------
   /** Agents that can be stopped and later resumed into the same conversation. */
   function resumable(s: SessionInfo) {
-    if (s.chat || !isAgentKind(s.kind)) return false;
+    if (s.side || s.chat || !isAgentKind(s.kind)) return false;
     if (s.agent_session_id) return true;
     return !CORE_AGENTS.includes(s.kind) && !!presetFor(s.kind)?.resume_latest;
   }
@@ -1931,7 +1932,7 @@ function createAppStore() {
    *  resume them when shown, all now, or leave them for the Resume button. */
   function resumeInterrupted() {
     const mode = state.settings.resumeSessions ?? "shown";
-    const ids = Object.values(sessions).filter((s) => s.interrupted && !s.alive).map((s) => s.id);
+    const ids = Object.values(sessions).filter((s) => s.interrupted && !s.alive && !s.side).map((s) => s.id);
     if (!ids.length || mode === "off") return;
     if (mode === "all") {
       // Staggered: twenty agents starting in the same instant fight over disk and CPU.

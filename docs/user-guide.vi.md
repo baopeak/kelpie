@@ -169,6 +169,8 @@ Chi tiết nằm ở các phần [Specs and tasks](user-guide.md#specs-and-tasks
 
 **Composer (`Ctrl+Shift+I`).** Composer là ô soạn nhiều dòng nằm trên phiên đang chọn. Trong ô này, bạn gõ `@` để nhắc tới tệp, thư mục, `@selection`, `@diff`, `@note`, `@terminal:<phiên>` hoặc `@issue:<mã>`. Trước khi gửi, Kelpie che các bí mật có trong nội dung.
 
+**Câu hỏi phụ (`Ctrl+Shift+Q`, `⌘⌥S` trên macOS).** Khi một agent đang chạy, bạn có thể hỏi một câu hỏi phụ mà không chen vào công việc của nó. Kelpie mở một phiên tạm thời chỉ đọc trong cùng thư mục và hiển thị câu trả lời ở tab *Side question* của panel bên phải. Bạn có thể hỏi tiếp trong cùng phiên đó, chọn một phần câu trả lời để chèn thành nháp chưa gửi trong composer của phiên chính, rồi đóng câu hỏi phụ khi xong. Phiên phụ không xuất hiện trong các danh sách phiên thường, không phải sub-session của agent chính và không được khôi phục sau khi daemon khởi động lại.
+
 **Trình duyệt (`Ctrl+Shift+U`).** Khung trình duyệt có thanh địa chỉ, công cụ nhà phát triển và chức năng chụp màn hình trang. Ở chế độ *Design mode*, bạn nhấp các phần tử trên trang, thêm ghi chú rồi gửi tất cả cho agent trong một yêu cầu. Khi bạn cho phép, agent cũng tự đọc và thao tác được trên các trang này, như mô tả ở phần [Cho agent dùng khung trình duyệt](#cho-agent-dùng-khung-trình-duyệt).
 
 **Tiến trình.** Nếu bạn bật Settings → Terminal → *Mở trang web của agent trong một tab* (khi mới cài thì mục này tắt), mỗi khi một agent trên màn hình khởi động một trang web (dev server, bảng điều khiển…), Kelpie mở trang đó trong một tab nền và báo ngắn cho bạn. Tab *Processes* trong panel bên phải liệt kê những gì mỗi phiên đang chạy dưới dạng cây, kèm PID, bộ nhớ, CPU và cổng. Bạn nhấp một cổng để mở trang tương ứng trong tab trình duyệt. Nút *Kill* dừng một chương trình cùng những gì nó đã khởi động, còn *Kill children* dừng những gì một phiên đã khởi động nhưng vẫn giữ phiên đó. Cả hai nút đều hỏi trước và nói rõ cổng nào sẽ được giải phóng.
@@ -320,6 +322,7 @@ Trên Windows, phím tắt của Kelpie dùng `Ctrl+Shift` để các tổ hợp
 | Run | Ctrl+Shift+R | ⌘⇧R |
 | Mở trình duyệt | Ctrl+Shift+U | ⌘⇧U |
 | Composer | Ctrl+Shift+I | ⌘⇧I |
+| Đặt câu hỏi phụ | Ctrl+Shift+Q | ⌘⌥S |
 | Đọc chính tả | Ctrl+Shift+Space | ⌘⇧Space |
 | Terminal nổi | Ctrl+Shift+` | ⌘⌥A |
 | Máy chủ SSH | Ctrl+Alt+H | ⌘⌥H |

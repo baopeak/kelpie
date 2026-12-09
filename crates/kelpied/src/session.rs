@@ -91,6 +91,9 @@ pub struct SessionSpec {
     /// This session is a fork of another session's conversation (daemon API 63).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forked_from: Option<ForkedFrom>,
+    /// A temporary read-only side-question session of `parent`; hidden from session lists and never resumed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub side: bool,
 }
 
 /// The conversation a fork was copied from: its Kelpie session, the agent-side conversation id
@@ -2357,4 +2360,19 @@ mod tests {
         assert!(!is_injected_env("PATH"));
     }
 
+    #[test]
+    fn the_side_flag_defaults_off_and_round_trips_only_when_on() {
+        let spec = SessionSpec { id: "s".into(), kind: "claude".into(), cwd: ".".into(), ..Default::default() };
+        assert!(!spec.side);
+        let plain = serde_json::to_value(&spec).unwrap();
+        assert!(plain.get("side").is_none(), "the wire shape is unchanged for ordinary sessions");
+        let mut side = spec.clone();
+        side.side = true;
+        let wire = serde_json::to_value(&side).unwrap();
+        assert_eq!(wire["side"], true);
+        let back: SessionSpec = serde_json::from_value(wire).unwrap();
+        assert!(back.side);
+        let missing: SessionSpec = serde_json::from_value(plain).unwrap();
+        assert!(!missing.side, "old state and old clients mean an ordinary session");
+    }
 }

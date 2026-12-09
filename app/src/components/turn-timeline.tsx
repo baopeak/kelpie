@@ -2,6 +2,7 @@
 // produced, and a previewed undo. Loaded only when the panel is opened.
 import { For, Match, Show, Switch, createEffect, createMemo, createResource, createSignal, onCleanup, onMount } from "solid-js";
 import { store, sessionLabel } from "../lib/store";
+import { visibleSessions } from "../lib/session-visibility";
 import { isAgentKind } from "../lib/agents";
 import { findPane } from "../lib/layout";
 import { relTimeShort } from "../lib/platform";
@@ -28,7 +29,7 @@ export default function TurnTimeline(props: { project: Project }) {
   const [undoing, setUndoing] = createSignal<{ session: string; name: string; n: number } | null>(null);
 
   const sessions = createMemo(() =>
-    Object.values(store.sessions)
+    visibleSessions(Object.values(store.sessions))
       .filter((s) => s.project_id === props.project.id && isAgentKind(s.kind) && !s.remote)
       .sort((a, b) => b.last_activity - a.last_activity),
   );

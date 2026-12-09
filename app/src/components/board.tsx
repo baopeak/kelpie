@@ -10,6 +10,7 @@ import { ReviewBody } from "./review-card";
 import { moveToStatus } from "../lib/review-queue";
 import type { Project, WorkStatus } from "../lib/types";
 import { t, msg } from "../lib/i18n";
+import { visibleSessions } from "../lib/session-visibility";
 import { needsYou } from "../lib/session-state";
 
 const COLUMNS: { id: WorkStatus; label: string }[] = [
@@ -39,7 +40,7 @@ function cardMenu(p: Project, open: () => void): MenuItem[] {
 }
 
 function Card(props: { project: Project; ghost?: boolean; onPointerDown?: (e: PointerEvent) => void; onOpen?: () => void }) {
-  const sessions = createMemo(() => Object.values(store.sessions).filter((s) => s.project_id === props.project.id && s.alive));
+  const sessions = createMemo(() => visibleSessions(Object.values(store.sessions)).filter((s) => s.project_id === props.project.id && s.alive));
   const parent = () => store.state.projects.find((p) => p.id === props.project.parentId);
   const info = () => store.projectInfo[props.project.id];
   const attention = () => sessions().filter((s) => needsYou(s) > 0 || s.unread).length;

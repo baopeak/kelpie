@@ -3,6 +3,7 @@
 // keeps strict order, so nothing behind that message goes out until the chat is open here again or someone skips the message.
 import { For, Show } from "solid-js";
 import { sessionLabel, store } from "../lib/store";
+import { visibleSessions } from "../lib/session-visibility";
 import { t } from "../lib/i18n";
 import type { SessionInfo } from "../lib/types";
 
@@ -10,7 +11,7 @@ import type { SessionInfo } from "../lib/types";
 type Info = SessionInfo & { waits_for_window?: boolean };
 
 export function ChatWaitNotice() {
-  const waiting = () => (Object.values(store.sessions) as Info[]).filter((s) => s?.waits_for_window && !store.isSessionVisible(s.id));
+  const waiting = () => (visibleSessions(Object.values(store.sessions)) as Info[]).filter((s) => s?.waits_for_window && !store.isSessionVisible(s.id));
   return (
     <Show when={waiting().length}>
       <div style={{ position: "fixed", bottom: "76px", left: "50%", transform: "translateX(-50%)", "z-index": 119, display: "flex", "flex-direction": "column", gap: "6px", "max-width": "70vw" }}>

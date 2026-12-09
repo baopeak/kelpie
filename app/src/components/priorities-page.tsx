@@ -4,6 +4,7 @@
 // free for them. Sessions waiting for the person still come first everywhere; this decides the order among the rest.
 import { For, Show, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { store, sessionLabel } from "../lib/store";
+import { visibleSessions } from "../lib/session-visibility";
 import { t } from "../lib/i18n";
 import { boostLeft, orderTier, priorities, projectsByTier, setProjectPolicy, setTierModel, setTierSwitch, reorder, loadRoster, TIERS, type Reserve, type RosterInfo, type Tier, type TierSwitch } from "../lib/priorities";
 import { USAGE_API, refreshUsage, usage } from "../lib/usage-ledger";
@@ -88,7 +89,7 @@ function SessionLine(props: { s: SessionInfo; now: number }) {
 }
 
 function ProjectCard(props: { p: Project; tier: Tier; ids: string[]; now: number; dragging: () => string | null; setDragging: (id: string | null) => void }) {
-  const sessions = createMemo(() => Object.values(store.sessions).filter((s) => s.project_id === props.p.id && (s.alive || (store.state.hibernated ?? []).includes(s.id))));
+  const sessions = createMemo(() => visibleSessions(Object.values(store.sessions)).filter((s) => s.project_id === props.p.id && (s.alive || (store.state.hibernated ?? []).includes(s.id))));
   const policy = () => priorities()?.policy.projects[props.p.id];
   const save = (change: Parameters<typeof setProjectPolicy>[1]) => applied(setProjectPolicy(props.p.id, change));
   const [rosterInfo, setRosterInfo] = createSignal<RosterInfo | null>(null);

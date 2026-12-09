@@ -24,6 +24,7 @@ import { confirmDialog } from "../lib/confirm-dialog";
 import { isLimited } from "../lib/limits";
 import { commandHint } from "../lib/commands";
 import { composerRequest, toggleComposer } from "../lib/composer-state";
+import { canAskSideQuestion, openSideQuestion } from "../lib/side-questions";
 import { SubSessionsBar } from "./sub-sessions-strip";
 import { ForkedFromLine } from "./forked-from";
 import { pulseClass } from "../lib/reveal-pulse";
@@ -71,6 +72,9 @@ export function PaneView(props: { pane: Pane; project: Project; tab: Tab }) {
       </Show>
       <Show when={(props.pane.kind === "terminal" || props.pane.kind === "chat") && session()?.alive}>
         <button class={`icon-btn${composing() ? " active" : ""}`} title={t("Compose") + commandHint("composer.open")} data-compose onClick={() => toggleComposer(session()!.id)}><Icon name="compose" size={16} /></button>
+      </Show>
+      <Show when={(props.pane.kind === "terminal" || props.pane.kind === "chat") && canAskSideQuestion(session())}>
+        <button class="icon-btn side-question-open" title={t("Ask a side question") + commandHint("sidequestion.ask")} onClick={() => openSideQuestion(session()!.id)}><span style={{ "font-weight": 700 }}>?</span></button>
       </Show>
       <Show when={props.pane.kind === "terminal" && session()?.alive}>
         <MicButton sessionId={props.pane.sessionId} size={16} />

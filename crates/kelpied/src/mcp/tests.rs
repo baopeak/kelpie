@@ -211,6 +211,13 @@ fn session_rows_follow_the_family_or_show_everything() {
     let rows = session_rows(&list, "me", "children").unwrap();
     assert_eq!((rows[0]["parent"].as_u64(), rows[1]["parent"].as_u64()), (Some(1), Some(2)));
     assert!(session_rows(&list, "me", "some").unwrap_err().contains("children or all"));
+
+    // A side question has a parent for its lifetime, but it is never a sub-session an agent may see.
+    let mut side = session(6, "side", Some("me"), "working");
+    side["side"] = json!(true);
+    let list = [list.as_slice(), &[side]].concat();
+    assert_eq!(handles(&session_rows(&list, "me", "children").unwrap()), vec![2, 3]);
+    assert_eq!(handles(&session_rows(&list, "me", "all").unwrap()), vec![1, 2, 3, 4, 5]);
 }
 
 #[tokio::test]
