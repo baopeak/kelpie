@@ -2,18 +2,19 @@
 // named file is looked for only when an item needs it.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { notify, openFile, readFile, quickOpen, writeText, revealEntry, state, sessions } = vi.hoisted(() => ({
+const { notify, openFile, readFile, quickOpen, pathResolve, writeText, revealEntry, state, sessions } = vi.hoisted(() => ({
   notify: vi.fn(),
   openFile: vi.fn(),
   readFile: vi.fn(),
   quickOpen: vi.fn(),
+  pathResolve: vi.fn(),
   writeText: vi.fn(async () => {}),
   revealEntry: vi.fn(async () => {}),
   state: { projects: [] as any[], settings: {} },
   sessions: {} as Record<string, any>,
 }));
 vi.mock("../lib/store", () => ({ store: { notify, openFile, state, sessions } }));
-vi.mock("../lib/ipc", () => ({ readFile, quickOpen, revealEntry }));
+vi.mock("../lib/ipc", () => ({ readFile, quickOpen, pathResolve, revealEntry }));
 vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
 vi.mock("./context-menu", () => ({ openContextMenu: vi.fn() }));
@@ -35,6 +36,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   readFile.mockResolvedValue({ size: 1 });
   quickOpen.mockResolvedValue([]);
+  pathResolve.mockResolvedValue([null]);
   state.projects = [local, remote];
   for (const k of Object.keys(sessions)) delete sessions[k];
 });
@@ -110,6 +112,7 @@ describe("fileRefMenuItems", () => {
   });
 
   it("opens at the line, from the folder the text was written in", async () => {
+    pathResolve.mockResolvedValue([{ rel: "sub/a.ts", is_dir: false }]);
     run(fileRefMenuItems(local, { path: "a.ts", line: 7 }, undefined, "D:\\proj\\sub"), "Open");
     await settled();
     expect(openFile).toHaveBeenCalledWith("p1", "sub/a.ts", { line: 7 });

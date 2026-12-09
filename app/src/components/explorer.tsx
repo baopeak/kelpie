@@ -3,6 +3,7 @@
 import { For, Match, Show, Switch, createEffect, createMemo, createSignal, on } from "solid-js";
 import { store } from "../lib/store";
 import { quickOpen, type QuickOpenHit } from "../lib/ipc";
+import { revealInTree } from "../lib/tree-reveal";
 import { gitState } from "../lib/git-state";
 import { FileTree, type FileTreeApi } from "./file-tree";
 import { SearchPanel } from "./search-panel";
@@ -25,7 +26,7 @@ export function Explorer(props: { project: Project }) {
     const mine = ++seq;
     setFinding(!!q.trim());
     if (!q.trim()) return setHits([]);
-    void quickOpen(props.project.path, q, 200)
+    void quickOpen(props.project.path, q, 200, true)
       .then((h) => mine === seq && setHits(h))
       .catch(() => mine === seq && setHits([]))
       .finally(() => mine === seq && setFinding(false));
@@ -33,6 +34,9 @@ export function Explorer(props: { project: Project }) {
 
   const deco = createMemo(() => gitState.decorations());
   const filtering = () => !!filter().trim();
+
+  // A folder hit reveals in the tree below; a file opens in the viewer as before.
+  const openHit = (h: QuickOpenHit) => (h.is_dir ? void revealInTree(props.project.id, h.path) : store.openFile(props.project.id, h.path));
 
   return (
     <div class="explorer">
@@ -47,7 +51,7 @@ export function Explorer(props: { project: Project }) {
           <input class="text-input" placeholder={t("Filter files by name")} value={filter()} onInput={(e) => setFilter(e.currentTarget.value)}
             onKeyDown={(e) => {
               if (e.key === "Escape") setFilter("");
-              if (e.key === "Enter" && hits()[0]) store.openFile(props.project.id, hits()[0].path);
+              if (e.key === "Enter" && hits()[0]) openHit(hits()[0]);
             }} />
         </Show>
         <div class="seg">
@@ -65,11 +69,11 @@ export function Explorer(props: { project: Project }) {
           <div class="list">
             <For each={hits()} fallback={<div class="muted">{t("No matching files")}</div>}>
               {(h) => {
-                const name = h.path.split("/").pop()!;
+                const name = h.is_dir ? h.path.replace(/\/+$/, "").split("/").pop()! : h.path.split("/").pop()!;
                 const dir = h.path.slice(0, h.path.length - name.length - 1);
                 const st = () => deco().get(h.path);
                 return (
-                  <div class={`list-row${st() ? ` g-${st()}` : ""}`} onClick={() => store.openFile(props.project.id, h.path)} title={h.path}>
+                  <div class={`list-row${st() ? ` g-${st()}` : ""}`} onClick={() => openHit(h)} title={h.path}>
                     <span class="name">{name}</span>
                     <span class="dir">{dir}</span>
                   </div>

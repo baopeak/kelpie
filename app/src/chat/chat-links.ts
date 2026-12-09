@@ -64,10 +64,11 @@ export function parseChatLink(href: string): ChatLink {
 }
 
 /** The file inline code names, if it looks like one: a single word with a folder in it, an
- *  extension or the shape of a dotfile (`.gitignore`), plus `:line[:col]`. It is taken literally (no
- *  percent decoding). A false positive costs one toast on click, since nothing is checked until then. */
+ *  extension or the shape of a dotfile (`.gitignore`), plus `:line[:col]`. A trailing `/` names a
+ *  folder. It is taken literally (no percent decoding). A false positive costs one toast on click,
+ *  since nothing is checked until then. */
 export function fileRefInCode(text: string): FileRef | null {
-  if (text.length > 260 || /[\s*?"'<>|#]/.test(text) || /^(-|@|\\|file:)/i.test(text) || /[\\/)]$/.test(text)) return null;
+  if (text.length > 260 || /[\s*?"'<>|#]/.test(text) || /^(-|@|\\|file:)/i.test(text) || /[\\)]$/.test(text)) return null;
   if (parseChatLink(text).kind !== "file") return null;
   const ref = splitLine(text);
   return /[\\/]/.test(ref.path) || /\.[a-zA-Z][a-zA-Z0-9]{0,7}$/.test(ref.path) || /^\.[a-z][a-z0-9_]{0,15}$/.test(ref.path) ? ref : null;
@@ -80,11 +81,38 @@ const PROSE_EXTENSIONS = new Set(
     "lock sh bash zsh fish ps1 psm1 psd1 bat cmd sql graphql gql proto tf hcl nix gradle ipynb png jpg jpeg gif svg webp ico pdf").split(" "),
 );
 
-export interface FoundFileRef extends FileRef { start: number; end: number; text: string }
+export interface FoundFileRef extends FileRef { start: number; end: number; text: string; maybeDir?: boolean }
+
+/** Ranges `text` spends inside `http(s)` addresses: nothing in them is a path on this computer. */
+function urlRanges(text: string): [number, number][] {
+  return [...text.matchAll(/\bhttps?:\/\/[^\s<>"'`\x00-\x1f\x7f]+/gi)].map((m) => [m.index, m.index + m[0].length]);
+}
+
+const overlap = (start: number, end: number, ranges: [number, number][]) => ranges.some(([a, b]) => start < b && end > a);
+
+/** A path-ish token without a known file extension, when it reads as a folder: it ends in a
+ *  separator, or has at least two. Numbers and dates (`1/2`, `12/08/2026`), `and/or` pairs (one
+ *  separator, so never matched), segments of only punctuation and anything over the path limit are
+ *  not folders. This is a candidate only: the caller checks it exists before making it a link. */
+function dirCandidate(raw: string): boolean {
+  if (raw.length > 260 || /^[\\/]{2}/.test(raw)) return false;
+  const endsWithSep = /[\\/]$/.test(raw);
+  const body = raw.replace(/[\\/]+$/, "");
+  const seps = (body.match(/[\\/]/g) ?? []).length;
+  if (!endsWithSep && seps < 2) return false;
+  const parts = body.split(/[\\/]/).filter((p) => p !== "." && p !== "..");
+  if (!parts.length) return false;
+  if (parts.some((p) => /^[.,;:!?*_~+@%-]+$/.test(p))) return false;
+  if (parts.every((p) => /^\d+$/.test(p))) return false;
+  const last = parts[parts.length - 1];
+  const ext = /\.([A-Za-z][A-Za-z0-9]{0,7})$/.exec(last)?.[1]?.toLowerCase();
+  return !ext || !PROSE_EXTENSIONS.has(ext);
+}
 
 /** File paths named in plain text (an agent's prose, a terminal line): `a/b.py`, `src\x.ts:42:7`, `D:\w\y.rs`, `/abs/z.go`, or a bare
  *  `name.ext` with a known extension. Never part of an address or of a longer word, and a sentence's closing `.`, `,` or `)` is not
- *  taken. Like `fileRefInCode`, nothing is checked here: a word that only looks like a file costs one toast on click. */
+ *  taken. Tokens that read as folders (`a/b/c`, `a/b/`) come out marked `maybeDir` — the caller checks they exist before linking them.
+ *  Like `fileRefInCode`, a file candidate is not checked here: a word that only looks like a file costs one toast on click. */
 export function findFileRefs(text: string): FoundFileRef[] {
   const found: FoundFileRef[] = [];
   const re = /(?<![\w.\\/:@%~+-])((?:[A-Za-z]:[\\/]|\.{1,2}[\\/]|[\\/])?(?:[\w@+~-][\w.@+~-]*[\\/])*[\w@+~-][\w.@+~-]*\.([A-Za-z][A-Za-z0-9]{0,7}))(?::(\d+)(?::\d+)?)?(?![\w\\/@-]|\.\w)/g;
@@ -99,7 +127,17 @@ export function findFileRefs(text: string): FoundFileRef[] {
     const line = lineNumber(m[3]);
     found.push({ start: m.index, end: m.index + m[0].length, text: m[0], path, ...(line ? { line } : {}) });
   }
-  return found;
+  const urls = urlRanges(text);
+  const dirRe = /(?<![\w.\\/:@%~+-])((?:[A-Za-z]:[\\/]|\.{1,2}[\\/]|[\\/])?[\w@+~-][\w.@+~-]*(?:[\\/][\w@+~-][\w.@+~-]*)+[\\/]?)/g;
+  for (const m of text.matchAll(dirRe)) {
+    const start = m.index;
+    const end = m.index + m[0].length;
+    if (overlap(start, end, urls)) continue;
+    if (found.some((f) => start < f.end && end > f.start)) continue;
+    if (!dirCandidate(m[1])) continue;
+    found.push({ start, end, text: m[0], path: m[1], maybeDir: true });
+  }
+  return found.sort((a, b) => a.start - b.start);
 }
 
 /** `path` relative to the project folder, or null when it lies outside. A remote project's root
