@@ -344,7 +344,7 @@ export interface Settings {
   /** Extra Claude Code / Codex sign-ins (lib/accounts.ts). */
   accounts: AgentAccount[];
   /** Account new sessions use, by agent; absent = the agent's default sign-in. */
-  activeAccounts: Partial<Record<"claude" | "codex", string>>;
+  activeAccounts: Partial<Record<"claude" | "codex" | "omp" | "agy" | "devin", string>>;
   /** `ssh -F` file for remote projects (empty: ssh's default, ~/.ssh/config). */
   sshConfig: string;
   /** Saved hosts logged in as root where starting Claude Code in Yolo mode (it then asks for
@@ -362,13 +362,16 @@ export interface Settings {
   integrations: { linear: boolean; jira: { url: string; email: string } | null; gitlabHosts: string[] };
 }
 
-/** A Claude Code or Codex sign-in kept in its own config home. */
+/** An agent sign-in Kelpie can start sessions on (lib/accounts.ts). */
 export interface AgentAccount {
   id: string;
-  agent: "claude" | "codex";
+  agent: "claude" | "codex" | "omp" | "agy" | "devin";
   label: string;
-  /** `CLAUDE_CONFIG_DIR` / `CODEX_HOME` for its sessions. */
+  /** The account's home (`CLAUDE_CONFIG_DIR` / `CODEX_HOME` / the omp profile dir) or, for the
+   *  machine-wide agents (agy/devin), its metadata folder. */
   dir: string;
+  /** Attached from an existing folder/profile: never created, seeded or deleted by Kelpie. */
+  external?: boolean;
 }
 
 export interface QuickCommand {

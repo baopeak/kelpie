@@ -2,6 +2,7 @@
 //! live in `kelpied`; this crate relays them to the webview and serves file/git/search
 //! commands for the workbench.
 
+mod account_swap;
 mod accounts;
 mod agent_config;
 mod agent_history;
@@ -746,7 +747,11 @@ pub fn run() {
             usage::usage_fetch,
             session_usage::session_usage,
             usage_report::usage_report,
+            accounts::account_activate,
+            accounts::account_attach,
             accounts::account_create,
+            accounts::account_live,
+            accounts::account_prepare_sign_in,
             accounts::account_remove,
             accounts::account_status,
             accounts::account_transcript,

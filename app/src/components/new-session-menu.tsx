@@ -11,7 +11,7 @@ import { QuickCommandList, quickCommandKey } from "./quick-commands";
 import { newChat, supportsChat } from "../chat/mode-switch";
 import { GRID_PRESETS, cellCount, gridLabel, type GridSpec } from "../lib/layout";
 import { GridThumb, parseCounts } from "./layout-menu";
-import { accountsOf, activeAccount, isAccountAgent } from "../lib/accounts";
+import { accountsOf, activeAccount, isAccountAgent, type AccountAgent } from "../lib/accounts";
 import { branchFromPrompt, createAgentWorktree } from "../lib/worktrees";
 import { openTryAgents } from "../lib/review-queue";
 import type { SessionKind } from "../lib/types";
@@ -51,7 +51,7 @@ export function NewSessionMenu() {
   const [grid, setGrid] = createSignal<GridSpec>({ mode: "rows", counts: [2, 2] });
   /** Account for Claude / Codex ("default" = the agent's own sign-in); starts at the active one. */
   const [account, setAccount] = createSignal<string | null>(null);
-  const chosenAccount = () => (isAccountAgent(kind()) ? account() ?? activeAccount(kind() as "claude" | "codex")?.id ?? "default" : undefined);
+  const chosenAccount = () => (isAccountAgent(kind()) ? account() ?? activeAccount(kind() as AccountAgent)?.id ?? "default" : undefined);
   const [args, setArgs] = createSignal("");
   const [name, setName] = createSignal("");
   const [prompt, setPrompt] = createSignal("");
@@ -156,12 +156,12 @@ export function NewSessionMenu() {
           <label>{t("Name (optional)")}</label>
           <input class="text-input" value={name()} onInput={(e) => setName(e.currentTarget.value)} />
         </div>
-        <Show when={isAccountAgent(kind()) && accountsOf(kind() as "claude" | "codex").length}>
+        <Show when={isAccountAgent(kind()) && accountsOf(kind() as AccountAgent).length}>
           <div class="form-row">
             <label>{t("Account")}</label>
             <div class="toggles">
               <button class={`toggle${chosenAccount() === "default" ? " on" : ""}`} onClick={() => setAccount("default")}>{t("Default")}</button>
-              <For each={accountsOf(kind() as "claude" | "codex")}>
+              <For each={accountsOf(kind() as AccountAgent)}>
                 {(a) => <button class={`toggle${chosenAccount() === a.id ? " on" : ""}`} onClick={() => setAccount(a.id)}>{shownName(a.label)}</button>}
               </For>
             </div>

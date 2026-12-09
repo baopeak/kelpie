@@ -1007,14 +1007,35 @@ or only with its **Resume** button. Agents continue the same conversation (Claud
 again below their old output. Kelpie names each new Claude Code conversation itself, so even two
 Claude sessions in one folder — or on an SSH host — each come back to their own conversation.
 
-### Several Claude Code / Codex accounts
+### Several accounts per agent
 
-Settings → Accounts adds sign-ins: each account gets its own config folder
-(`<data>/accounts/<agent>/<id>`, used as `CLAUDE_CONFIG_DIR` / `CODEX_HOME`) and you sign in
-once in a terminal Kelpie opens there. The *active* account per agent is used by new sessions,
-chat view, automations and AI actions; running sessions keep theirs. Right-click a usage meter
-to switch; each account has its own meter. The new-session dialog can pick an account, and the
-Sessions panel lists the conversations of every account and resumes each with its own.
+Settings → Accounts adds sign-ins for all five agents, in two ways. Claude Code, Codex and OMP
+carry their account **per session**: each account gets its own config folder
+(`<data>/accounts/<agent>/<id>`, used as `CLAUDE_CONFIG_DIR` / `CODEX_HOME`, or for OMP as the
+profile name in `OMP_PROFILE`) and you sign in once in a terminal Kelpie opens there. Two
+sessions of the same agent can sit side by side on different accounts, each keeping its own.
+Antigravity and Devin instead keep **one sign-in for the whole computer** — the CLI, the IDE
+and every other app share it — so Kelpie switches it before a session starts: it saves the
+current sign-in into the OS credential store under the account it belongs to, writes the target
+account's in its place, and switches back the same way. Only one of their accounts is in use at
+a time, the change is machine-wide, and a running session of the same agent may pick the new
+account up — Kelpie warns before switching while sessions are live. Because a running
+Antigravity can write the old sign-in back over a switch, close agy sessions, the app and the
+IDE first; Kelpie refuses rather than touching it, and never kills anything. Devin sessions run
+with `--process-model in-process` so the CLI does not outlive the session. Inactive
+Antigravity/Devin sign-ins stay in the OS credential store (Windows Credential Manager,
+macOS Keychain), never in Kelpie's own files.
+
+The *active* account per agent is the one new sessions, chat view, automations and AI actions
+use; right-click a usage meter to switch, and each account has its own meter. The new-session
+dialog can pick an account, and the Sessions panel lists the conversations of every account and
+resumes each with its own. On a remote SSH target there is no switching: the agent runs with
+whatever the host is signed into.
+
+Already have a sign-in somewhere — a `CLAUDE_CONFIG_DIR` folder, a Codex home, an OMP profile
+you keep by hand? *Use an existing folder…* / *Use an existing profile…* attaches it as an
+account instead of adding a fresh one. Removing such an account only forgets it; the folder
+stays exactly as it is.
 
 A running Claude Code or Codex session can move to another account (*Switch account…* in the
 usage-limit strip): Kelpie copies the conversation into that account's folder, stops the agent and

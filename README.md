@@ -459,7 +459,7 @@ Every picture below comes from the real app with demo projects. A picture marked
 **Agents**
 - Kelpie knows [24 agent CLIs](docs/user-guide.md#agents), including Claude Code, Codex, OMP, Gemini, Cursor, OpenCode, Antigravity and GitHub Copilot, and it can add agents from the Agent Client Protocol registry.
 - [Chat view](docs/user-guide.md#everyday-use) continues the same conversation with tool cards, approvals, an agent map, saved replies and pictures.
-- [Several accounts](docs/user-guide.md#several-claude-code--codex-accounts) of Claude Code or Codex can be used side by side, and a session can move to another account when it reaches its usage limit.
+- [Several accounts](docs/user-guide.md#several-accounts-per-agent) of each agent can be used side by side, with Antigravity and Devin switched at the machine-wide sign-in, and a session can move to another account when it reaches its usage limit.
 - [Sub-sessions](docs/user-guide.md#sub-sessions) let an agent open other agent sessions, with your approval and within limits you set, and its report can list the checks it still owes you.
 - [Side questions](docs/user-guide.md#side-questions) ask a temporary read-only agent beside a running session; only the part you insert reaches the main conversation.
 - [Hand-off, hibernation, compact and restart](docs/user-guide.md#agents) keep long conversations healthy.

@@ -16,7 +16,7 @@ import { projectColors } from "./theme";
 import { disposeView, peekView, resetStreams, setInputFanout } from "./terminal-host";
 import { CORE_AGENTS, isAgentKind, kindInfo, kindShortName, loadAgentPresets, presetFor } from "./agents";
 import type { SettingsSection } from "./settings-catalog";
-import { accountEnv, accountHomes, sessionHome } from "./accounts";
+import { accountArgs, accountEnv, accountHomes, activateForSession, activeAccount, isSwapAgent, sessionHome } from "./accounts";
 import { profileLaunchOf } from "./phone-launch";
 import { closeBrowser } from "./browser";
 import { projectTarget, sessionTarget, targetEnv, targetRemote } from "./remote";
@@ -1127,6 +1127,16 @@ function createAppStore() {
     }
     const launch = profileLaunch(kind, { account: opts.account });
     const target = opts.target ?? projectTarget(project);
+    // Machine-wide accounts (agy/devin): the sign-in is swapped before launch on this machine,
+    // never for a session that runs elsewhere.
+    if (isSwapAgent(kind)) {
+      if (target) {
+        delete launch.env?.KELPIE_ACCOUNT;
+      } else if ((store.state.settings.accounts ?? []).some((a) => a.agent === kind)) {
+        const id = opts.account === "default" ? null : opts.account ?? activeAccount(kind)?.id ?? null;
+        if (!(await activateForSession(kind, id))) return;
+      }
+    }
     // Saved passwords / passphrases are looked up by the session's own host, not the project's.
     const remoteEnv = target ? await targetEnv(target.dest) : {};
     const env = opts.env || Object.keys(remoteEnv).length ? { ...(launch.env ?? {}), ...remoteEnv, ...(opts.env ?? {}) } : launch.env;
@@ -1777,7 +1787,9 @@ function createAppStore() {
   /** `yolo: false`: without the Yolo flags (chat view asks Allow / Deny itself). */
   function profileLaunch(kind: SessionKind, opts: { yolo?: boolean; account?: string | null } = {}): { args: string[]; env?: Record<string, string> } {
     // Yolo applies to agents without an explicit per-agent permission choice.
-    return profileLaunchOf(state.settings, kind, presetFor(kind)?.yolo ?? [], accountEnv(kind, opts.account), opts.yolo !== false);
+    const launch = profileLaunchOf(state.settings, kind, presetFor(kind)?.yolo ?? [], accountEnv(kind, opts.account), opts.yolo !== false);
+    const pre = accountArgs(kind).filter((a) => !launch.args.includes(a));
+    return { args: [...pre, ...launch.args], env: launch.env };
   }
 
   /** Edits an agent profile in place (rows bound to it stay mounted); preset agents get one

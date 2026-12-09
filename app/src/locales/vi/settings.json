@@ -510,5 +510,21 @@
   "Could not read automatic startup: {error}": "Không đọc được cài đặt khởi động cùng hệ thống: {error}",
   "Could not change automatic startup: {error}": "Không thay đổi được cài đặt khởi động cùng hệ thống: {error}",
   "Hide account names and emails": "Ẩn tên tài khoản và email",
-  "Mask account names, sign-in e-mail addresses, integration user names and SSH user names in the interface. Stored data and copy actions keep the real values.": "Che tên tài khoản, địa chỉ email đăng nhập, tên người dùng của dịch vụ tích hợp và tên người dùng SSH trong giao diện. Dữ liệu đã lưu và hành động sao chép vẫn giữ giá trị thật."
+  "Mask account names, sign-in e-mail addresses, integration user names and SSH user names in the interface. Stored data and copy actions keep the real values.": "Che tên tài khoản, địa chỉ email đăng nhập, tên người dùng của dịch vụ tích hợp và tên người dùng SSH trong giao diện. Dữ liệu đã lưu và hành động sao chép vẫn giữ giá trị thật.",
+  "Signed in now": "Đang đăng nhập",
+  "Sign-in kept by OMP": "OMP tự giữ đăng nhập",
+  "Switch to this account": "Chuyển sang tài khoản này",
+  "Forget this account (nothing is deleted)": "Quên tài khoản này (không xóa gì)",
+  "Forget the {agent} account “{name}”? The folder stays exactly as it is: nothing is deleted.": "Quên tài khoản {agent} “{name}”? Thư mục giữ nguyên y hệt: không có gì bị xóa.",
+  "Could not attach the profile: {error}": "Không thể dùng hồ sơ này: {error}",
+  "Use an existing folder": "Dùng một thư mục có sẵn",
+  "Could not attach the folder: {error}": "Không thể dùng thư mục này: {error}",
+  "{agent} keeps one sign-in for the whole computer (CLI, app and IDE): switching changes it everywhere, and only one account can be in use at a time.": "{agent} giữ một đăng nhập cho cả máy (CLI, app và IDE): chuyển tài khoản là đổi ở mọi nơi, và tại một thời điểm chỉ một tài khoản được dùng.",
+  "Devin keeps one sign-in for the whole computer (the CLI and Devin's other apps on it): switching changes it everywhere, and only one account can be in use at a time.": "Devin giữ một đăng nhập cho cả máy (CLI và các app khác của Devin trên đó): chuyển tài khoản là đổi ở mọi nơi, và tại một thời điểm chỉ một tài khoản được dùng.",
+  "Use an existing folder…": "Dùng một thư mục có sẵn…",
+  "Use an existing profile…": "Dùng một hồ sơ có sẵn…",
+  "Profile name, e.g. work": "Tên hồ sơ, ví dụ work",
+  "Attach": "Dùng",
+  "Agent accounts": "Tài khoản agent",
+  "Sign in with several accounts per agent. Claude, Codex and OMP carry theirs per session; Antigravity and Devin keep one sign-in for the whole computer, switched before a session starts. New sessions use the active account; running ones keep theirs.": "Đăng nhập nhiều tài khoản cho mỗi agent. Claude, Codex và OMP mang đăng nhập theo từng phiên; Antigravity và Devin giữ một đăng nhập cho cả máy, được chuyển trước khi phiên bắt đầu. Phiên mới dùng tài khoản đang chọn; phiên đang chạy giữ nguyên của nó."
 }
