@@ -320,6 +320,8 @@ export interface Settings {
   daemonOnClose: "stop" | "keep";
   /** Ask before that stop when something still runs ("Don't ask again" turns it off). */
   askBeforeStop: boolean;
+  /** With automatic startup on, the window opens minimized at sign-in. The registration itself is the operating system's. */
+  startMinimized: boolean;
   /** Extra Claude Code / Codex sign-ins (lib/accounts.ts). */
   accounts: AgentAccount[];
   /** Account new sessions use, by agent; absent = the agent's default sign-in. */

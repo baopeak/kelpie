@@ -5,6 +5,7 @@
 mod accounts;
 mod agent_config;
 mod agent_history;
+mod autostart;
 mod browser;
 mod config_transfer;
 mod daemon_client;
@@ -628,6 +629,13 @@ pub fn run() {
         .manage(quit::QuitGate::default())
         .on_window_event(quit::on_window_event)
         .setup(|app| {
+            if autostart::starts_minimized() {
+                if let Some(window) = app.get_webview_window("main") {
+                    if let Err(e) = window.minimize() {
+                        eprintln!("kelpie: could not minimize the window: {e}");
+                    }
+                }
+            }
             fs_ops::sweep_temp();
             let index = Arc::new(search::FileIndex::default());
             daemon_runtime::name_app_folder(&daemon_client::daemon_exe());
@@ -659,6 +667,8 @@ pub fn run() {
             bookmarks_apply,
             platform_info,
             redact_batch,
+            autostart::autostart_get,
+            autostart::autostart_set,
             config_transfer::config_export,
             config_transfer::config_import_read,
             config_transfer::config_backup,

@@ -502,5 +502,11 @@
   "Agent usage meters": "Đồng hồ mức dùng của agent",
   "One chip per agent in the status bar: how much of its plan's tightest window is used (5-hour, weekly, daily, monthly), read where the agent's own tools get it (its sign-in, Claude Code's status line, Antigravity's CLI), or what Kelpie measured when no limit can be read. Hover or click a chip for every window, the account and where the numbers come from.": "Mỗi agent có một ô trên thanh trạng thái, cho biết khung hạn mức sát nhất của gói (5 giờ, tuần, ngày, tháng) đã dùng bao nhiêu. Kelpie đọc số liệu ở chính nơi công cụ của agent lấy nó, tức là phiên đăng nhập của agent, dòng trạng thái của Claude Code hoặc CLI của Antigravity; khi không đọc được hạn mức nào, ô hiện số Kelpie tự đo. Bạn rê chuột hoặc nhấp vào ô để xem mọi khung, tài khoản đang dùng và nguồn của số liệu.",
   "Agents in the status bar": "Agent trên thanh trạng thái",
-  "Which agents have a usage chip. An agent you have not chosen for has one while it has data.": "Chọn những agent có ô mức dùng. Agent nào bạn chưa chọn thì sẽ có ô khi nó có dữ liệu."
+  "Which agents have a usage chip. An agent you have not chosen for has one while it has data.": "Chọn những agent có ô mức dùng. Agent nào bạn chưa chọn thì sẽ có ô khi nó có dữ liệu.",
+  "Start Kelpie when you sign in": "Khởi động Kelpie khi bạn đăng nhập",
+  "Opens Kelpie after you sign in; it starts or attaches to its session daemon as usual. The registration is rewritten when Kelpie starts, so an update or move keeps pointing at the right app.": "Mở Kelpie sau khi bạn đăng nhập; ứng dụng khởi động hoặc kết nối vào daemon phiên như thường lệ. Kelpie ghi lại đăng ký này mỗi khi mở, nên sau khi cập nhật hoặc di chuyển, đăng ký vẫn trỏ đúng ứng dụng.",
+  "Start minimized": "Khởi động thu nhỏ",
+  "When Kelpie starts because you signed in, its window opens minimized instead of coming to the front.": "Khi Kelpie khởi động sau lần đăng nhập của bạn, cửa sổ sẽ mở ở trạng thái thu nhỏ thay vì hiện lên phía trước.",
+  "Could not read automatic startup: {error}": "Không đọc được cài đặt khởi động cùng hệ thống: {error}",
+  "Could not change automatic startup: {error}": "Không thay đổi được cài đặt khởi động cùng hệ thống: {error}"
 }

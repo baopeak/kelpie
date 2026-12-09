@@ -22,6 +22,8 @@ Kelpie không kèm sẵn agent nào, vì vậy bạn cài các CLI mình dùng (
 
 **Đóng Kelpie.** Theo mặc định, khi bạn đóng Kelpie thì daemon cũng dừng, kéo theo mọi phiên, automation và việc truyền tệp. Nếu vẫn còn việc đang chạy, Kelpie liệt kê các việc đó và hỏi bạn chọn *Close and stop* hay *Cancel*. Ở lần mở sau, các phiên hiện lại với trạng thái *interrupted* và agent tiếp tục đúng cuộc hội thoại cũ. Nếu bạn muốn automation, run theo lịch, truy cập từ điện thoại hoặc việc sao chép tệp vẫn tiếp tục khi cửa sổ đã đóng, hãy đặt Settings → Session Daemon → *When Kelpie closes* thành *Keep it running in the background*.
 
+**Mở khi đăng nhập.** Mục Settings → Session Daemon → *Start Kelpie when you sign in* cho phép Kelpie mở sau khi bạn đăng nhập; ứng dụng vẫn khởi động hoặc kết nối vào daemon phiên như thường lệ. Khi bật thêm *Start minimized*, cửa sổ mở ở trạng thái thu nhỏ thay vì hiện lên phía trước. Kelpie ghi lại đăng ký này mỗi lần khởi động để bản cập nhật hoặc thư mục cài đặt mới vẫn được trỏ đúng. Kelpie không có chế độ chỉ chạy nền lúc đăng nhập, vì ứng dụng không có biểu tượng khay để bạn mở lại cửa sổ khi cần.
+
 Chi tiết nằm ở các phần [Install](user-guide.md#install) và [Resuming after a restart](user-guide.md#resuming-after-a-restart).
 
 ## Bắt đầu nhanh

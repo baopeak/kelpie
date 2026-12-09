@@ -58,6 +58,7 @@ export const defaultSettings: Settings = {
   resumeSessions: "shown",
   daemonOnClose: "stop",
   askBeforeStop: true,
+  startMinimized: false,
   accounts: [],
   activeAccounts: {},
   integrations: { linear: false, jira: null, gitlabHosts: [] },
