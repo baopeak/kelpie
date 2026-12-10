@@ -101,13 +101,24 @@ async function openIfWebPage(sessionId: string, port: Port) {
   }
 }
 
+/** Ports held by the agent binary itself (e.g. Antigravity's local HTTPS/HTTP language server) are internal
+ *  plumbing, never a web server the agent started for the user. Sending plain HTTP probes to an agent's own
+ *  HTTPS port makes it log TLS errors onto its terminal and corrupt its TUI cursor. */
+function isOwnAgentPort(sessionId: string, port: Port): boolean {
+  if (port.own) return true;
+  const pid = store.sessions[sessionId]?.pid;
+  return pid != null && port.pid != null && port.pid === pid;
+}
+
 function sync() {
   for (const [sessionId, held] of Object.entries(sessionPorts)) {
     const kind = store.sessions[sessionId]?.kind;
     if (held.stale || !kind || !isAgentKind(kind)) continue;
     for (const port of uniquePorts(held.ports)) {
+      if (isOwnAgentPort(sessionId, port)) continue;
       if (considered.has(key(sessionId, port.port))) continue;
       considered.add(key(sessionId, port.port));
+      if (store.state.settings.agentWebTabs === false) continue;
       void openIfWebPage(sessionId, port);
     }
   }

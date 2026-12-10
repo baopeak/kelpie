@@ -7,7 +7,7 @@ import type { Port } from "./processes";
 vi.stubGlobal("window", new EventTarget());
 
 const h = vi.hoisted(() => ({
-  sessions: {} as Record<string, { id: string; kind: string; project_id: string | null }>,
+  sessions: {} as Record<string, { id: string; kind: string; project_id: string | null; pid?: number | null }>,
   settings: { agentWebTabs: true as boolean },
   projects: [{ id: "p" }] as { id: string }[],
   tabs: [] as { id: string; root: { paneId: string } }[],
@@ -57,13 +57,13 @@ vi.mock("./browser", () => ({
 
 await import("./agent-web-pages");
 
-const port = (n: number): Port => ({ port: n, host: "localhost", addr: "127.0.0.1" });
+const port = (n: number, extra: Partial<Port> = {}): Port => ({ port: n, host: "localhost", addr: "127.0.0.1", ...extra });
 const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r)); };
 let sessionNo = 0;
 /** A new session each time: ports already considered stay considered for the module's life. */
-const session = (kind = "claude", project: string | null = "p") => {
+const session = (kind = "claude", project: string | null = "p", pid: number | null = null) => {
   const id = `s${++sessionNo}`;
-  h.sessions[id] = { id, kind, project_id: project };
+  h.sessions[id] = { id, kind, project_id: project, pid };
   return id;
 };
 
@@ -135,7 +135,27 @@ describe("web pages an agent starts", () => {
     h.probe.mockResolvedValue({ title: "x" });
     setPorts(session(), { children: 1, ports: [port(8001)] });
     await settle();
+    expect(h.probe).not.toHaveBeenCalled();
     expect(h.addTab).not.toHaveBeenCalled();
+  });
+
+  it("never probes ports owned by the agent process itself, while still opening child servers", async () => {
+    h.probe.mockResolvedValue({ title: "Dev" });
+    const s = session("agy", "p", 32020);
+    setPorts(s, {
+      children: 1,
+      ports: [
+        port(63381, { pid: 32020, name: "agy.exe", own: true }),
+        port(63382, { pid: 32020, name: "agy.exe" }),
+        port(63383, { pid: 32021, name: "agy.exe", own: true }),
+        port(5173, { pid: 40000, name: "node.exe" }),
+      ],
+    });
+    await settle();
+    expect(h.probe).toHaveBeenCalledTimes(1);
+    expect(h.probe).toHaveBeenCalledWith("localhost", 5173);
+    expect(h.addTab).toHaveBeenCalledTimes(1);
+    expect(h.addTab.mock.calls[0][1]).toMatchObject({ url: "http://localhost:5173/" });
   });
 
   it("does not open a second tab for a port that already has one", async () => {
