@@ -20,6 +20,8 @@ export interface Port {
   addr: string;
   pid?: number;
   name?: string;
+  /** True when the port belongs to the session's own process (or its launched agent), not a child server it started. */
+  own?: boolean;
 }
 
 export interface ProcInfo {

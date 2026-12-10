@@ -24,7 +24,30 @@ fn proc_json(p: &Proc, ports: &HashMap<u32, Vec<&Listener>>, orphan: bool) -> Va
     v
 }
 
-fn session_ports(scan: &TreeScan, ports: &HashMap<u32, Vec<&Listener>>) -> Vec<Value> {
+/// PIDs belonging to the session's own process — and, under a wrapper/launcher (`cmd.exe` for a `.cmd` shim,
+/// `node` for a JS wrapper, or an agent launcher spawning its own worker binary), the launched agent binary itself.
+/// Ports held by these processes are internal to the agent (such as Antigravity's local HTTPS/HTTP language server),
+/// never a web server the agent started for the user.
+fn own_pids(target: &Target, scan: &TreeScan) -> HashSet<u32> {
+    let Some(root) = scan.root.as_ref() else { return HashSet::new() };
+    let mut own = HashSet::from([root.pid]);
+    let Some(agent) = target.agent.as_deref() else { return own };
+    let stem = |name: &str| {
+        let name = name.rsplit(['/', '\\']).next().unwrap_or(name).to_ascii_lowercase();
+        name.strip_suffix(".exe").map(str::to_string).unwrap_or(name)
+    };
+    let agent = agent.to_ascii_lowercase();
+    let batch = stem(&root.name) == "cmd";
+    for c in &scan.children {
+        if c.ppid == Some(root.pid) && (batch || stem(&c.name) == agent) {
+            own.insert(c.pid);
+        }
+    }
+    own
+}
+
+fn session_ports(target: &Target, scan: &TreeScan, ports: &HashMap<u32, Vec<&Listener>>) -> Vec<Value> {
+    let own = own_pids(target, scan);
     let mut out: Vec<Value> = Vec::new();
     for p in scan.root.iter().chain(&scan.children).chain(&scan.orphans) {
         for l in ports.get(&p.pid).into_iter().flatten() {
@@ -32,6 +55,9 @@ fn session_ports(scan: &TreeScan, ports: &HashMap<u32, Vec<&Listener>>) -> Vec<V
                 let mut v = port_json(l);
                 v["pid"] = json!(p.pid);
                 v["name"] = json!(p.name);
+                if own.contains(&p.pid) {
+                    v["own"] = json!(true);
+                }
                 out.push(v);
             }
         }
@@ -115,8 +141,8 @@ impl Daemon {
                 let listeners = if wants_ports(&targets, &scans, cfg!(target_os = "macos")) { ports::listeners(Some(&pids_of(&scans))) } else { Vec::new() };
                 let ports = by_owner(&listeners);
                 let mut sessions = serde_json::Map::new();
-                for s in &scans {
-                    sessions.insert(s.id.clone(), json!({"children": s.children.len(), "orphans": s.orphans.len(), "ports": session_ports(s, &ports)}));
+                for (t, s) in targets.iter().zip(&scans) {
+                    sessions.insert(s.id.clone(), json!({"children": s.children.len(), "orphans": s.orphans.len(), "ports": session_ports(t, s, &ports)}));
                 }
                 json!({"sessions": sessions, "took_us": started.elapsed().as_micros() as u64})
             }
@@ -197,5 +223,48 @@ mod tests {
         // Nothing running at all: nothing to ask about.
         assert!(!wants(vec![look(true, false, 0)], false));
         assert!(!wants(vec![], false));
+    }
+
+    fn named(pid: u32, ppid: Option<u32>, name: &str) -> Proc {
+        Proc { pid, ppid, name: name.into(), start_time: 1, exe: None, mem: 0, cpu: 0.0, private: 0, io: 0 }
+    }
+
+    #[test]
+    fn session_ports_marks_only_the_agents_own_process_and_launcher_child_as_own() {
+        let listeners = vec![
+            Listener { pid: 100, port: 63381, addr: "127.0.0.1".into() },
+            Listener { pid: 101, port: 63382, addr: "127.0.0.1".into() },
+            Listener { pid: 200, port: 5173, addr: "127.0.0.1".into() },
+            Listener { pid: 300, port: 8000, addr: "127.0.0.1".into() },
+        ];
+        let ports = by_owner(&listeners);
+
+        // Direct agent binary (`agy.exe` root) with a child dev server (`node.exe`) and grandchild (`python.exe`).
+        let target = Target { id: "s".into(), root: Some(100), root_start: None, tree: None, agent: Some("agy".into()), custom: false };
+        let scan = TreeScan {
+            id: "s".into(),
+            root: Some(named(100, None, "agy.exe")),
+            children: vec![named(200, Some(100), "node.exe"), named(300, Some(200), "python.exe")],
+            orphans: Vec::new(),
+            dropped: 0,
+            keep: HashSet::new(),
+        };
+        let got = session_ports(&target, &scan, &ports);
+        assert_eq!(got.iter().find(|p| p["port"] == 63381).unwrap()["own"], json!(true));
+        assert!(got.iter().find(|p| p["port"] == 5173).unwrap().get("own").is_none());
+        assert!(got.iter().find(|p| p["port"] == 8000).unwrap().get("own").is_none());
+
+        // Agent launched via a wrapper (`cmd.exe` -> `agy.exe`, or `devin.exe` -> `devin.exe`).
+        let wrapped = TreeScan {
+            id: "s".into(),
+            root: Some(named(100, None, "cmd.exe")),
+            children: vec![named(101, Some(100), "agy.exe"), named(200, Some(101), "node.exe")],
+            orphans: Vec::new(),
+            dropped: 0,
+            keep: HashSet::new(),
+        };
+        let got_wrapped = session_ports(&target, &wrapped, &ports);
+        assert_eq!(got_wrapped.iter().find(|p| p["port"] == 63382).unwrap()["own"], json!(true));
+        assert!(got_wrapped.iter().find(|p| p["port"] == 5173).unwrap().get("own").is_none());
     }
 }
