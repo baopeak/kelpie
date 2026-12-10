@@ -432,6 +432,80 @@ export function keyOp(k: string, mods: Mod[]): ScOp {
   return k === "Spotlight" ? { k: "key", key: "Space", mods: [...new Set<Mod>([...mods, "meta"])] } : { k: "key", key: k, mods };
 }
 
+// The English text is the translation key (i18n-check reads this use); kept here so the pure shortcut table can be tested without the browser bundle.
+const msg = (text: string) => text;
+
+export type ShortcutId = "Enter" | "Backspace" | "Delete" | "Escape" | "Tab" | "copy" | "paste" | "cut" | "undo" | "redo" | "selectAll" | "save" | "find" | "switchApp" | "desktop" | "snip" | "taskManager" | "newTab" | "closeTab" | "refresh";
+export interface Shortcut {
+  id: ShortcutId;
+  label: string;
+  title: string;
+  op: ScOp;
+}
+
+/** One tap for the shortcuts and editing keys a remote screen needs most, in the order they are reached for first. */
+export function shortcutsFor(os: HostOs): Shortcut[] {
+  const mac = os === "mac";
+  const mod: Mod = mac ? "meta" : "ctrl";
+  const single = (id: "Enter" | "Backspace" | "Delete" | "Escape" | "Tab", title: string): Shortcut => ({ id, label: keyLabel(id), title, op: { k: "key", key: id, mods: [] } });
+  const named = (id: ShortcutId, key: string, mods: Mod[], label: string, title: string): Shortcut => ({ id, label, title, op: { k: "key", key, mods } });
+  const out: Shortcut[] = [
+    named("copy", "C", [mod], mac ? "⌘C" : "Ctrl+C", msg("Copy")),
+    named("paste", "V", [mod], mac ? "⌘V" : "Ctrl+V", msg("Paste")),
+    single("Enter", msg("Enter")),
+    single("Backspace", msg("Backspace")),
+    named("undo", "Z", [mod], mac ? "⌘Z" : "Ctrl+Z", msg("Undo")),
+    named("selectAll", "A", [mod], mac ? "⌘A" : "Ctrl+A", msg("Select all")),
+    named("cut", "X", [mod], mac ? "⌘X" : "Ctrl+X", msg("Cut")),
+    single("Delete", msg("Delete")),
+    single("Escape", msg("Escape")),
+    single("Tab", msg("Tab")),
+    mac ? named("redo", "Z", ["meta", "shift"], "⌘⇧Z", msg("Redo")) : named("redo", "Y", ["ctrl"], "Ctrl+Y", msg("Redo")),
+    named("save", "S", [mod], mac ? "⌘S" : "Ctrl+S", msg("Save")),
+    named("find", "F", [mod], mac ? "⌘F" : "Ctrl+F", msg("Find")),
+    mac ? named("switchApp", "Tab", ["meta"], "⌘Tab", msg("Switch window")) : named("switchApp", "Tab", ["alt"], "Alt+Tab", msg("Switch window")),
+  ];
+  if (!mac) out.push(named("desktop", "D", ["meta"], "Win+D", msg("Show desktop")));
+  out.push(
+    mac ? named("snip", "4", ["meta", "shift"], "⌘⇧4", msg("Screenshot of an area")) : named("snip", "S", ["meta", "shift"], "Win+Shift+S", msg("Screenshot of an area")),
+    named("newTab", "T", [mod], mac ? "⌘T" : "Ctrl+T", msg("New tab")),
+    named("closeTab", "W", [mod], mac ? "⌘W" : "Ctrl+W", msg("Close tab")),
+    mac ? named("refresh", "R", ["meta"], "⌘R", msg("Reload")) : named("refresh", "F5", [], "F5", msg("Reload")),
+    mac ? named("taskManager", "Escape", ["meta", "alt"], "⌘⌥Esc", msg("Force quit")) : named("taskManager", "Escape", ["ctrl", "shift"], "Ctrl+Shift+Esc", msg("Task manager")),
+  );
+  return out;
+}
+
+export type ModHold = "armed" | "locked";
+export type ModState = Partial<Record<Mod, ModHold>>;
+
+/** One tap arms a modifier for the next key, a tap while armed locks it held, and a tap while locked lets it go. */
+export function tapMod(state: ModState, mod: Mod): ModState {
+  const next = { ...state };
+  if (!next[mod]) next[mod] = "armed";
+  else if (next[mod] === "armed") next[mod] = "locked";
+  else delete next[mod];
+  return next;
+}
+
+/** Every modifier currently held, armed or locked, in the wire's fixed order. */
+export const heldMods = (state: ModState): Mod[] => MODS.filter((m) => !!state[m]);
+
+/** After a key: armed modifiers are spent, locked ones stay held. */
+export function afterKey(state: ModState): ModState {
+  const next: ModState = {};
+  for (const m of MODS) if (state[m] === "locked") next[m] = "locked";
+  return next;
+}
+
+/** A letter or digit typed while a modifier is held is the shortcut itself, whatever else the draft holds. */
+export function modChar(data: string | null, mods: Mod[]): ScOp | null {
+  return mods.length > 0 && data !== null && /^[A-Za-z0-9]$/.test(data) ? keyOp(data.toUpperCase(), mods) : null;
+}
+
+/** Two modifier sets as one, once each, in the wire's fixed order. */
+export const mergeMods = (a: Mod[], b: Mod[]): Mod[] => MODS.filter((m) => a.includes(m) || b.includes(m));
+
 /** Merges what waits to be sent: of moves in a row only the last, wheels in a row added up. Presses, releases, clicks and keys stay in order. */
 export function coalesce(ops: ScOp[]): ScOp[] {
   const out: ScOp[] = [];
