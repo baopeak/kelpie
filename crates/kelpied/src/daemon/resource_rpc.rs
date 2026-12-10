@@ -25,7 +25,7 @@ const SAVE_EVERY: Duration = Duration::from_secs(30);
 
 /// The volume a folder is on, as its free space is read. Windows: the drive's root (`C:\`); a UNC path (a network share,
 /// `\\wsl$`) is left out, as asking one can stall. Unix: the folder itself (`statvfs` answers for its volume).
-fn volume_of(path: &Path) -> Option<PathBuf> {
+pub(super) fn volume_of(path: &Path) -> Option<PathBuf> {
     #[cfg(windows)]
     {
         use std::path::{Component, Prefix};

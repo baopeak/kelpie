@@ -144,6 +144,17 @@ fn pick(saturated: bool, busy: bool) -> State {
     }
 }
 
+/// Free-space state of one volume: saturated under 2 GiB (and under 20% so tiny volumes that are mostly free
+/// are not flagged), busy under 5 GiB (and under 25%). Percentage alone misfires on modern large drives:
+/// 4.7% of a 240 GiB drive is still over 11 GiB free.
+pub fn volume_state(v: &VolumeReading) -> Option<State> {
+    if v.total_mb == 0 {
+        return None;
+    }
+    let free = v.free_mb as f64 * 100.0 / v.total_mb as f64;
+    Some(pick(v.free_mb < 2048 && free < 20.0, v.free_mb < 5120 && free < 25.0))
+}
+
 /// The state each resource asks for in this reading (in `KINDS` order).
 pub fn wants(r: &MachineReading) -> [Option<State>; 5] {
     let cores = f64::from(r.cores.max(1));
@@ -174,15 +185,7 @@ pub fn wants(r: &MachineReading) -> [Option<State>; 5] {
         })
         .chain(r.pressure.io.map(|psi| pick(psi >= 30.0, psi >= 10.0)))
         .collect();
-    let space = r
-        .volumes
-        .iter()
-        .filter(|v| v.total_mb > 0)
-        .map(|v| {
-            let free = v.free_mb as f64 * 100.0 / v.total_mb as f64;
-            pick(free < 5.0 || v.free_mb < 2048, free < 10.0 || v.free_mb < 5120)
-        })
-        .max();
+    let space = r.volumes.iter().filter_map(volume_state).max();
     let gpu = r.gpus.iter().filter_map(|g| g.util_pct).reduce(f64::max).map(|u| pick(u >= 95.0, u >= 80.0));
     [cpu, ram, disks.into_iter().max(), space, gpu]
 }
@@ -521,6 +524,11 @@ impl Resources {
     pub fn saturated(&self) -> [bool; 5] {
         let g = self.inner.lock();
         std::array::from_fn(|i| g.gauges[i].state == Some(State::Saturated))
+    }
+
+    /// Latest measured volumes, for per-volume checks (e.g. admission checking a candidate's own volume).
+    pub fn volumes(&self) -> Vec<VolumeReading> {
+        self.inner.lock().reading.volumes.clone()
     }
 
     pub fn samples(&self) -> u64 {

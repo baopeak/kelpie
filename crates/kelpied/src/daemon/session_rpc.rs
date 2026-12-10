@@ -147,7 +147,7 @@ impl Daemon {
         );
         // The same machine/run admission and the same sub-session caps as a child, although a side
         // question is not a sub-session the parent can see or control.
-        self.admit_sub_session(parent_id, &parent_spec, Some(kind))?;
+        self.admit_sub_session(parent_id, &parent_spec, &parent_spec.cwd, Some(kind))?;
         let _slot = self.reserve_slot(parent_id, &parent_spec)?;
         let mut args: Vec<String> = preset.read_only.iter().map(|a| (*a).to_string()).collect();
         if let Some(model) = params.get("model").and_then(Value::as_str).filter(|m| !m.trim().is_empty()) {

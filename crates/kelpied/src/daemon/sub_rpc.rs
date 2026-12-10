@@ -502,10 +502,10 @@ impl Daemon {
         // Refused before the user is asked about something that cannot happen.
         self.budget_refusal(&caller_spec)?;
         drop(self.reserve_slot(&caller_id, &caller_spec)?);
-        self.admit_sub_session(&caller_id, &caller_spec, None)?;
         let installed = agents::installed_presets();
         let known: Vec<&str> = agents::all_presets().into_iter().map(|p| p.id).collect();
         let plan = self.parse_spawn(params, &caller_spec, &known, &installed)?;
+        self.admit_sub_session(&caller_id, &caller_spec, &plan.cwd, Some(&plan.agent))?;
         self.open_child(tx, id, &caller_id, &caller, plan)
     }
 
@@ -516,10 +516,10 @@ impl Daemon {
         let caller_spec = caller.spec();
         self.budget_refusal(&caller_spec)?;
         drop(self.reserve_slot(caller_id, &caller_spec)?);
-        self.admit_sub_session(caller_id, &caller_spec, None)?;
         let installed = agents::installed_presets();
         let known: Vec<&str> = agents::all_presets().into_iter().map(|p| p.id).collect();
         let plan = self.parse_create(params, &caller_spec, &known, &installed)?;
+        self.admit_sub_session(caller_id, &caller_spec, &plan.cwd, Some(&plan.agent))?;
         self.open_child(tx, id, caller_id, &caller, plan)
     }
 
@@ -583,7 +583,7 @@ impl Daemon {
         let caller_spec = caller.spec();
         // The machine again, now that the agent is known: the world moved while the user decided. Asked before this spawn
         // claims its place, which would count it twice.
-        self.admit_sub_session(caller_id, &caller_spec, Some(&plan.agent))?;
+        self.admit_sub_session(caller_id, &caller_spec, &plan.cwd, Some(&plan.agent))?;
         let _slot = self.reserve_slot(caller_id, &caller_spec)?;
         let name = plan.name.clone().or_else(|| (!plan.task.is_empty()).then(|| name_from_task(&plan.task)));
         let worktree = if plan.worktree {

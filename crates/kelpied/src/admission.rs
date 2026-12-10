@@ -74,6 +74,8 @@ pub struct Candidate {
     pub waiting_since: u64,
     /// What its agent takes when it starts, MiB.
     pub cost_mb: f64,
+    /// True when the volume holding this candidate's working folder is saturated.
+    pub space_saturated: bool,
 }
 
 impl Candidate {
@@ -149,6 +151,9 @@ fn check(c: &Candidate, cap: &Capacity, running: usize, per_project: &HashMap<St
             };
             return Some(format!("{what} is saturated"));
         }
+        if c.space_saturated {
+            return Some("disk space is saturated".to_string());
+        }
     }
     // A computer that cannot tell its memory is checked on the counts alone.
     let avail = avail?;
@@ -169,7 +174,7 @@ mod tests {
     use super::*;
 
     fn cand(key: &str, tier: Tier, weight: f64, since: u64) -> Candidate {
-        Candidate { key: key.into(), project: Some("p".into()), tier, weight, boosted: false, owners: vec!["p".into()], waiting_since: since, cost_mb: 400.0 }
+        Candidate { key: key.into(), project: Some("p".into()), tier, weight, boosted: false, owners: vec!["p".into()], waiting_since: since, cost_mb: 400.0, space_saturated: false }
     }
 
     fn roomy() -> Capacity {

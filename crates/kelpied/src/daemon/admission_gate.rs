@@ -15,6 +15,9 @@ struct Room {
     kinds: HashMap<String, String>,
     private: HashMap<String, f64>,
     effective: HashMap<String, Effective>,
+    /// Whether the global `space` gauge is currently saturated, and the latest per-volume readings.
+    space_saturated: bool,
+    volumes: Vec<crate::resources::VolumeReading>,
 }
 
 impl Room {
@@ -27,6 +30,36 @@ impl Room {
         } else {
             seen.iter().sum::<f64>() / seen.len() as f64
         }
+    }
+
+    /// True when the volume holding `cwd` is saturated. A full `C:\` (or another project's drive) must not block
+    /// work starting on a roomy `D:\`.
+    fn space_saturated_for(&self, cwd: &str) -> bool {
+        if !self.space_saturated {
+            return false;
+        }
+        if self.volumes.is_empty() || cwd.is_empty() {
+            return true;
+        }
+        let target = super::resource_rpc::volume_of(std::path::Path::new(cwd));
+        let matched = target.as_deref().and_then(|vol| {
+            let vol_str = vol.to_string_lossy();
+            self.volumes
+                .iter()
+                .find(|v| if cfg!(windows) { v.path.eq_ignore_ascii_case(&vol_str) } else { v.path == vol_str })
+                .or_else(|| {
+                    // On Unix, volumes are recorded by session folder path rather than drive letter.
+                    let cwd_path = std::path::Path::new(cwd);
+                    self.volumes
+                        .iter()
+                        .filter(|v| {
+                            let vp = std::path::Path::new(&v.path);
+                            cwd_path.starts_with(vp) || vp.starts_with(cwd_path)
+                        })
+                        .max_by_key(|v| v.path.len())
+                })
+        });
+        matched.is_some_and(|v| crate::resources::volume_state(v) == Some(crate::resources::State::Saturated))
     }
 }
 
@@ -107,12 +140,15 @@ impl Daemon {
         drop(policy);
         let budget = budgeted.into_iter().filter_map(|p| self.budget_hold(&p).map(|why| (p, why))).collect();
         let gauges = &snap["gauges"];
-        let saturated: Vec<&'static str> = ["cpu", "ram", "disk", "space"].into_iter().filter(|k| gauges[*k] == "saturated").collect();
+        let saturated: Vec<&'static str> = ["cpu", "ram", "disk"].into_iter().filter(|k| gauges[*k] == "saturated").collect();
+        let volumes = self.resources.volumes();
         let mut room = Room {
             cap: Capacity { running: 0, per_project, max_agents, max_per_project, avail_mb: snap["machine"]["mem_avail_mb"].as_f64(), floor_mb: floor, reserved, saturated, budget },
             kinds,
             private,
             effective: self.effective_map(),
+            space_saturated: gauges["space"] == "saturated",
+            volumes,
         };
         // Spawns under way hold a place in the sub-session caps until their session exists; tasks starting are among them
         // when a program made the run. Counted once: the larger of the two.
@@ -125,11 +161,21 @@ impl Daemon {
 
     /// A candidate for work in `project` that `parent` (the session whose program asks, if any) opens: its priority is its
     /// project's, never above `parent`'s; it may use its project's reservation and its parent's.
-    fn admission_candidate(&self, room: &Room, key: String, project: Option<String>, parent: Option<&str>, kind: &str, waiting_since: u64) -> Candidate {
+    fn admission_candidate(&self, room: &Room, key: String, project: Option<String>, cwd: &str, parent: Option<&str>, kind: &str, waiting_since: u64) -> Candidate {
         let above = parent.and_then(|p| room.effective.get(p));
         let effective = self.priorities.lock().effective(&Who { id: key.clone(), project: project.clone() }, now_millis(), above);
         let owners = project.iter().cloned().chain(parent.map(str::to_string)).collect();
-        Candidate { key, project, tier: effective.tier, weight: effective.weight, boosted: effective.boosted, owners, waiting_since, cost_mb: room.agent_cost(kind) }
+        Candidate {
+            key,
+            project,
+            tier: effective.tier,
+            weight: effective.weight,
+            boosted: effective.boosted,
+            owners,
+            waiting_since,
+            cost_mb: room.agent_cost(kind),
+            space_saturated: room.space_saturated_for(cwd),
+        }
     }
 
     /// The ready run tasks as candidates, and the gates already decided without the queue: a task on another computer is not
@@ -153,7 +199,7 @@ impl Daemon {
                 continue;
             }
             let since = if t.waiting_since == 0 { now } else { t.waiting_since };
-            candidates.push(self.admission_candidate(room, key, t.project.or(Some(t.cwd)), t.creator.as_deref(), &t.kind, since));
+            candidates.push(self.admission_candidate(room, key, t.project.or_else(|| Some(t.cwd.clone())), &t.cwd, t.creator.as_deref(), &t.kind, since));
         }
         (candidates, decided)
     }
@@ -176,15 +222,16 @@ impl Daemon {
         gates
     }
 
-    /// Whether a program in session `caller` may open an agent (`kind`, when known) now, in line with the run tasks that
-    /// wait; why not, in words it can act on.
-    pub(super) fn admit_sub_session(&self, caller: &str, spec: &SessionSpec, kind: Option<&str>) -> Result<()> {
+    /// Whether a program in session `caller` may open an agent (`kind`, when known) in `target_cwd` now,
+    /// in line with the run tasks that wait; why not, in words it can act on. Keeps `caller_spec`'s project
+    /// and priority while checking free disk space against `target_cwd`'s volume.
+    pub(super) fn admit_sub_session(&self, caller: &str, caller_spec: &SessionSpec, target_cwd: &str, kind: Option<&str>) -> Result<()> {
         let room = self.admission_room();
         let finished = self.finished_task_sessions();
         let (mut candidates, _) = self.task_candidates(&room, &finished);
         let key = format!("sub:{caller}");
-        let project = spec.project_id.clone().or(Some(spec.cwd.clone()));
-        candidates.push(self.admission_candidate(&room, key.clone(), project, Some(caller), kind.unwrap_or(&spec.kind), now_millis()));
+        let project = caller_spec.project_id.clone().or(Some(caller_spec.cwd.clone()));
+        candidates.push(self.admission_candidate(&room, key.clone(), project, target_cwd, Some(caller), kind.unwrap_or(&caller_spec.kind), now_millis()));
         match admission::plan(candidates, &room.cap, now_millis()).into_iter().find(|(c, _)| c.key == key).map(|(_, r)| r) {
             Some(Err(why)) => bail!("{why}; wait with kelpie_wait, or close a session"),
             _ => Ok(()),
@@ -273,6 +320,48 @@ mod tests {
         assert_eq!(d.busy_for_background(Some("docs")), Some("the CPU"));
         assert_eq!(d.busy_for_background(Some("web")), None, "a normal project goes ahead");
         assert_eq!(d.busy_for_background(None), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_full_other_volume_does_not_block_work_on_a_roomy_volume() {
+        let (d, dir) = daemon("per-volume");
+        let (vol_a, cwd_a, vol_b, cwd_b) = if cfg!(windows) {
+            ("C:\\", "C:\\Users\\me\\proj", "D:\\", "D:\\Works\\proj")
+        } else {
+            ("/var/kelpie", "/var/kelpie/proj", "/mnt/work", "/mnt/work/proj")
+        };
+        let record_space = |free_a: u64, free_b: u64, t0: u64| {
+            let reading = crate::resources::MachineReading {
+                cores: 8,
+                cpu_pct: Some(15.0),
+                mem_total_mb: Some(16_000),
+                mem_avail_mb: Some(8_000),
+                volumes: vec![
+                    crate::resources::VolumeReading { path: vol_a.into(), free_mb: free_a, total_mb: 240_000 },
+                    crate::resources::VolumeReading { path: vol_b.into(), free_mb: free_b, total_mb: 480_000 },
+                ],
+                ..Default::default()
+            };
+            d.resources.record(t0, reading.clone(), &[], vec![], 2.0);
+            d.resources.record(t0 + 2_000, reading, &[], vec![], 2.0);
+        };
+
+        // Same parent session (on vol_a): check both directions as vol_a and vol_b swap fullness.
+        let parent_spec = SessionSpec { id: "lead".into(), kind: "claude".into(), project_id: Some("p".into()), cwd: cwd_a.into(), ..Default::default() };
+
+        // vol_a (parent's drive) is full, vol_b (child's target) is roomy: child on vol_b is admitted, child on vol_a is blocked.
+        record_space(1000, 32_000, 0);
+        assert!(d.admit_sub_session("lead", &parent_spec, cwd_b, Some("claude")).is_ok(), "child on roomy volume is admitted even when parent is on full volume");
+        let err = d.admit_sub_session("lead", &parent_spec, cwd_a, Some("claude")).unwrap_err().to_string();
+        assert!(err.contains("disk space is saturated"), "{err}");
+
+        // Flipped: vol_a (parent's drive) is roomy, vol_b (child's target) is full: child on vol_b is blocked, child on vol_a is admitted.
+        record_space(32_000, 1000, 20_000);
+        let err = d.admit_sub_session("lead", &parent_spec, cwd_b, Some("claude")).unwrap_err().to_string();
+        assert!(err.contains("disk space is saturated"), "{err}");
+        assert!(d.admit_sub_session("lead", &parent_spec, cwd_a, Some("claude")).is_ok(), "child on roomy parent volume is admitted");
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
