@@ -222,15 +222,16 @@ impl Daemon {
         gates
     }
 
-    /// Whether a program in session `caller` may open an agent (`kind`, when known) now, in line with the run tasks that
-    /// wait; why not, in words it can act on.
-    pub(super) fn admit_sub_session(&self, caller: &str, spec: &SessionSpec, kind: Option<&str>) -> Result<()> {
+    /// Whether a program in session `caller` may open an agent (`kind`, when known) in `target_cwd` now,
+    /// in line with the run tasks that wait; why not, in words it can act on. Keeps `caller_spec`'s project
+    /// and priority while checking free disk space against `target_cwd`'s volume.
+    pub(super) fn admit_sub_session(&self, caller: &str, caller_spec: &SessionSpec, target_cwd: &str, kind: Option<&str>) -> Result<()> {
         let room = self.admission_room();
         let finished = self.finished_task_sessions();
         let (mut candidates, _) = self.task_candidates(&room, &finished);
         let key = format!("sub:{caller}");
-        let project = spec.project_id.clone().or(Some(spec.cwd.clone()));
-        candidates.push(self.admission_candidate(&room, key.clone(), project, &spec.cwd, Some(caller), kind.unwrap_or(&spec.kind), now_millis()));
+        let project = caller_spec.project_id.clone().or(Some(caller_spec.cwd.clone()));
+        candidates.push(self.admission_candidate(&room, key.clone(), project, target_cwd, Some(caller), kind.unwrap_or(&caller_spec.kind), now_millis()));
         match admission::plan(candidates, &room.cap, now_millis()).into_iter().find(|(c, _)| c.key == key).map(|(_, r)| r) {
             Some(Err(why)) => bail!("{why}; wait with kelpie_wait, or close a session"),
             _ => Ok(()),
@@ -325,31 +326,41 @@ mod tests {
     #[test]
     fn a_full_other_volume_does_not_block_work_on_a_roomy_volume() {
         let (d, dir) = daemon("per-volume");
-        let (full_vol, full_cwd, roomy_vol, roomy_cwd) = if cfg!(windows) {
+        let (vol_a, cwd_a, vol_b, cwd_b) = if cfg!(windows) {
             ("C:\\", "C:\\Users\\me\\proj", "D:\\", "D:\\Works\\proj")
         } else {
             ("/var/kelpie", "/var/kelpie/proj", "/mnt/work", "/mnt/work/proj")
         };
-        let reading = crate::resources::MachineReading {
-            cores: 8,
-            cpu_pct: Some(15.0),
-            mem_total_mb: Some(16_000),
-            mem_avail_mb: Some(8_000),
-            volumes: vec![
-                crate::resources::VolumeReading { path: full_vol.into(), free_mb: 1000, total_mb: 240_000 },
-                crate::resources::VolumeReading { path: roomy_vol.into(), free_mb: 32_000, total_mb: 480_000 },
-            ],
-            ..Default::default()
+        let record_space = |free_a: u64, free_b: u64, t0: u64| {
+            let reading = crate::resources::MachineReading {
+                cores: 8,
+                cpu_pct: Some(15.0),
+                mem_total_mb: Some(16_000),
+                mem_avail_mb: Some(8_000),
+                volumes: vec![
+                    crate::resources::VolumeReading { path: vol_a.into(), free_mb: free_a, total_mb: 240_000 },
+                    crate::resources::VolumeReading { path: vol_b.into(), free_mb: free_b, total_mb: 480_000 },
+                ],
+                ..Default::default()
+            };
+            d.resources.record(t0, reading.clone(), &[], vec![], 2.0);
+            d.resources.record(t0 + 2_000, reading, &[], vec![], 2.0);
         };
-        d.resources.record(0, reading.clone(), &[], vec![], 2.0);
-        d.resources.record(2_000, reading, &[], vec![], 2.0);
 
-        let roomy_spec = SessionSpec { id: "s-d".into(), kind: "claude".into(), cwd: roomy_cwd.into(), ..Default::default() };
-        assert!(d.admit_sub_session("lead", &roomy_spec, Some("claude")).is_ok(), "roomy volume is admitted");
+        // Same parent session (on vol_a): check both directions as vol_a and vol_b swap fullness.
+        let parent_spec = SessionSpec { id: "lead".into(), kind: "claude".into(), project_id: Some("p".into()), cwd: cwd_a.into(), ..Default::default() };
 
-        let full_spec = SessionSpec { id: "s-c".into(), kind: "claude".into(), cwd: full_cwd.into(), ..Default::default() };
-        let err = d.admit_sub_session("lead", &full_spec, Some("claude")).unwrap_err().to_string();
+        // vol_a (parent's drive) is full, vol_b (child's target) is roomy: child on vol_b is admitted, child on vol_a is blocked.
+        record_space(1000, 32_000, 0);
+        assert!(d.admit_sub_session("lead", &parent_spec, cwd_b, Some("claude")).is_ok(), "child on roomy volume is admitted even when parent is on full volume");
+        let err = d.admit_sub_session("lead", &parent_spec, cwd_a, Some("claude")).unwrap_err().to_string();
         assert!(err.contains("disk space is saturated"), "{err}");
+
+        // Flipped: vol_a (parent's drive) is roomy, vol_b (child's target) is full: child on vol_b is blocked, child on vol_a is admitted.
+        record_space(32_000, 1000, 20_000);
+        let err = d.admit_sub_session("lead", &parent_spec, cwd_b, Some("claude")).unwrap_err().to_string();
+        assert!(err.contains("disk space is saturated"), "{err}");
+        assert!(d.admit_sub_session("lead", &parent_spec, cwd_a, Some("claude")).is_ok(), "child on roomy parent volume is admitted");
 
         let _ = std::fs::remove_dir_all(&dir);
     }
