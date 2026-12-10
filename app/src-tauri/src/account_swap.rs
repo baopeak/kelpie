@@ -478,7 +478,8 @@ fn run_devin_status() -> Option<String> {
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt as _;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        use kelpie_proto::command::CREATE_NO_WINDOW;
+        cmd.creation_flags(CREATE_NO_WINDOW);
     }
     let mut child = cmd.spawn().ok()?;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
