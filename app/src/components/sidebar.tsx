@@ -3,6 +3,7 @@
 // fields, so status ticks from 20 agents re-render single rows, not the list.
 import { For, Show, createEffect, createMemo, createResource, createSignal, on } from "solid-js";
 import { store, sessionLabel } from "../lib/store";
+import { defaultSettings } from "../lib/default-settings";
 import { pickProjectFolder, chordOf, commandHint, commands } from "../lib/commands";
 import { chordLabel, isMac, relTimeShort } from "../lib/platform";
 import { editorOpen, editorsList, gitBranchDelete, revealEntry } from "../lib/ipc";
@@ -718,6 +719,25 @@ export function Sidebar(props: { inert?: boolean }) {
     store.setSettings({ projectFilter: order[(order.indexOf(cur) + 1) % order.length] });
   };
 
+  const startResize = (e: PointerEvent) => {
+    const el = e.currentTarget as HTMLElement;
+    el.setPointerCapture(e.pointerId);
+    el.classList.add("dragging");
+    const startX = e.clientX;
+    const startW = store.state.settings.sidebarWidth;
+    const scale = store.state.settings.uiScale || 1;
+    const move = (ev: PointerEvent) => store.setSettings({ sidebarWidth: Math.min(600, Math.max(160, startW + (ev.clientX - startX) / scale)) });
+    const end = () => {
+      el.classList.remove("dragging");
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", end);
+      el.removeEventListener("lostpointercapture", end);
+    };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", end);
+    el.addEventListener("lostpointercapture", end);
+  };
+
   return (
     <aside class={`sidebar${collapsed() ? " collapsed" : ""}`} inert={props.inert}>
       <div class="brand">
@@ -765,6 +785,9 @@ export function Sidebar(props: { inert?: boolean }) {
         <Show when={kipShown()}><KipCompanion /></Show>
         <button class="icon-btn" title={t("Toggle sidebar")} onClick={() => store.setSettings({ sidebarCollapsed: !collapsed() })}><Icon name="sidebar" /></button>
       </div>
+      <Show when={!collapsed()}>
+        <div class="sidebar-resizer" onPointerDown={startResize} onDblClick={() => store.setSettings({ sidebarWidth: defaultSettings.sidebarWidth })} />
+      </Show>
     </aside>
   );
 }
