@@ -577,6 +577,7 @@ pub async fn account_transcript(agent: String, from: Option<String>, to: Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
 
     #[test]
     fn codex_config_keeps_settings_and_stores_login_in_a_file() {
@@ -658,6 +659,9 @@ mod tests {
         static N: AtomicU32 = AtomicU32::new(0);
         format!("{}-{}", N.fetch_add(1, Ordering::Relaxed), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos())
     }
+
+    /// The process-wide home variable is serialized while a test redirects it.
+    static HOME_LOCK: Mutex<()> = Mutex::new(());
 
     const CLAUDE_ID: &str = "0b9f2c1e-5d4a-4c0e-9a36-7d1e8f2a3b4c";
     const CODEX_ID: &str = "019f0a3c-1b2d-7c4e-8a90-123456789abc";
@@ -812,8 +816,9 @@ mod tests {
     #[test]
     fn omp_create_writes_into_a_profile_dir_and_refuses_bad_names() {
         // Redirect the home so the test never touches the real ~/.omp.
-        let root = std::env::temp_dir().join(format!("kelpie-omp-home-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("kelpie-omp-create-home-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
+        let _home = HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let key = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
         let prev = std::env::var_os(key);
         std::env::set_var(key, &root);
@@ -836,8 +841,9 @@ mod tests {
 
     #[test]
     fn omp_attach_accepts_a_profile_name_without_creating_anything() {
-        let root = std::env::temp_dir().join(format!("kelpie-omp-home-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("kelpie-omp-attach-home-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
+        let _home = HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let key = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
         let prev = std::env::var_os(key);
         std::env::set_var(key, &root);

@@ -8,7 +8,7 @@ import { basename, normPath, sleep } from "./platform";
 import { disposeView } from "./terminal-host";
 import { markWorktreeRemoved } from "./runs";
 import { markWorktreeBusy, syncRepoSoon } from "./worktree-sync";
-import type { Project, SessionKind } from "./types";
+import type { Project, SessionInfo, SessionKind } from "./types";
 
 /** `.kelpie.yaml` in a repository root. */
 export interface KelpieConfig {
@@ -235,6 +235,19 @@ export async function stopSessions(wt: Project, timeoutMs = 10_000) {
     await sleep(200);
   }
   return false;
+}
+
+/** Sessions belonging to any of these projects, by project id alone. */
+export function sessionsOfProjects(ids: ReadonlySet<string>): SessionInfo[] {
+  return Object.values(store.sessions).filter((s) => !!s.project_id && ids.has(s.project_id));
+}
+
+/** Closes the sessions of projects being removed; unlike `stopSessions`, nothing inside their folders is matched. */
+export async function closeProjectSessions(ids: ReadonlySet<string>) {
+  for (const s of sessionsOfProjects(ids)) {
+    disposeView(s.id);
+    await ipc.daemon("session.close", { handle: s.handle }).catch(() => {});
+  }
 }
 
 /**

@@ -19,7 +19,7 @@ import { sessionAccount } from "../lib/accounts";
 import { isAgentKind } from "../lib/agents";
 import { hostLabel } from "../lib/remote";
 import { canGoBack, canGoForward, navBack, navForward } from "../lib/nav-history";
-import { addExistingWorktrees, checkRemoval, removeWorktree } from "../lib/worktrees";
+import { addExistingWorktrees, checkRemoval, closeProjectSessions, removeWorktree, sessionsOfProjects } from "../lib/worktrees";
 import { WORKTREE_FOLD_LIMIT, foldWorktrees, isNotableWorktree } from "../lib/worktree-fold";
 import { removeFromSidebar, worktreeHealth } from "../lib/worktree-sync";
 import { openWorktreeDialog } from "./worktree-dialog";
@@ -296,6 +296,11 @@ function projectMenu(p: Project): MenuItem[] {
   const repo = !p.parentId && store.projectInfo[p.id]?.is_repo;
   const worktree = !!p.parentId;
   const health = worktree ? worktreeHealth(p.id) : undefined;
+  const closeTail = (count: number) => count === 0
+    ? t("Files are not touched.")
+    : count === 1
+      ? t("Its session will be closed, stopping it if it is running. Files are not touched.")
+      : t("Its {n} sessions will be closed, stopping any that are running. Files are not touched.", { n: count });
   return [
     ...(repo
       ? [
@@ -326,10 +331,16 @@ function projectMenu(p: Project): MenuItem[] {
       ? [{
           label: t("Remove from sidebar"),
           run: async () => {
-            const text = health === "missing"
-              ? t("Remove {name} from the sidebar? Its folder no longer exists. Its sessions are not stopped.", { name: p.name })
-              : t("Remove {name} from the sidebar? Its folder and files are not touched.", { name: p.name });
-            if (await confirmDialog(text)) await removeFromSidebar(p);
+            const ids = new Set([p.id]);
+            const count = sessionsOfProjects(ids).length;
+            const tail = closeTail(count);
+            const base = health === "missing"
+              ? t("Remove {name} from the sidebar? Its folder no longer exists.", { name: p.name })
+              : t("Remove {name} from the sidebar?", { name: p.name });
+            if (await confirmDialog(`${base} ${tail}`)) {
+              await closeProjectSessions(ids);
+              await removeFromSidebar(p);
+            }
           },
         }]
       : []),
@@ -338,12 +349,18 @@ function projectMenu(p: Project): MenuItem[] {
       label: t("Remove from Kelpie"), danger: true,
       run: async () => {
         const kids = store.childrenOf(p.id).length;
-        const text = !kids
-          ? t("Remove {name} from the sidebar? Files and running sessions are not touched.", { name: p.name })
+        const ids = new Set([p.id, ...store.childrenOf(p.id).map((x) => x.id)]);
+        const count = sessionsOfProjects(ids).length;
+        const base = !kids
+          ? t("Remove {name} from the sidebar?", { name: p.name })
           : kids === 1
-            ? t("Remove {name} and its {n} worktree from the sidebar? Files and running sessions are not touched.", { name: p.name, n: kids })
-            : t("Remove {name} and its {n} worktrees from the sidebar? Files and running sessions are not touched.", { name: p.name, n: kids });
-        if (await confirmDialog(text)) store.removeProject(p.id);
+            ? t("Remove {name} and its {n} worktree from the sidebar?", { name: p.name, n: kids })
+            : t("Remove {name} and its {n} worktrees from the sidebar?", { name: p.name, n: kids });
+        const tail = closeTail(count);
+        if (await confirmDialog(`${base} ${tail}`)) {
+          await closeProjectSessions(ids);
+          store.removeProject(p.id);
+        }
       },
     }]),
   ];
