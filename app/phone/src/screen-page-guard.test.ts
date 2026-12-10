@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { holdPageStill } from "./screen-page-guard";
+import { holdPageStill, keyboardRoom, watchKeyboard } from "./screen-page-guard";
 
 /** An event target that keeps what is added and removed, with the options given. */
 function target() {
@@ -81,5 +81,45 @@ describe("the page held still while the screen is open", () => {
     const late = event(1, false);
     fire(box, "touchmove", late);
     expect(late.prevented, "a move the browser already scrolls with cannot be cancelled").toBe(false);
+  });
+});
+
+describe("fitting the screen above the phone's keyboard", () => {
+  it("reads the room only when the viewport is genuinely keyboard-shrunk", () => {
+    expect(keyboardRoom({ height: 498, offsetTop: 12, scale: 1 }, 844)).toEqual({ top: 12, height: 498 });
+    expect(keyboardRoom({ height: 844, offsetTop: 0, scale: 1 }, 844)).toBeNull();
+    expect(keyboardRoom({ height: 800, offsetTop: 0, scale: 1 }, 844), "a small browser chrome change is not the keyboard").toBeNull();
+    expect(keyboardRoom({ height: 420, offsetTop: 120, scale: 2 }, 844), "pinch zoom is not the keyboard").toBeNull();
+  });
+
+  it("keeps the room through a focus change, and resets the page scroll iOS leaves when the keyboard closes", () => {
+    const vv = Object.assign(target(), { height: 844, offsetTop: 0, scale: 1 });
+    let scrollX = 0;
+    let scrollY = 0;
+    let scrolls = 0;
+    const win = {
+      get scrollX() { return scrollX; },
+      get scrollY() { return scrollY; },
+      scrollTo(x: number, y: number) { scrollX = x; scrollY = y; scrolls++; },
+    };
+    const doc = Object.assign(target(), { documentElement: { clientHeight: 844 } });
+    const states: ({ top: number; height: number } | null)[] = [];
+    const undo = watchKeyboard(vv, win, doc, (room) => states.push(room));
+
+    vv.height = 498;
+    fire(vv, "resize", event(0));
+    expect(states.at(-1)).toEqual({ top: 0, height: 498 });
+    fire(doc, "focusout", event(0));
+    expect(states.at(-1), "still shrunk: the layout does not jump mid-tap").toEqual({ top: 0, height: 498 });
+
+    scrollY = 312;
+    vv.height = 844;
+    fire(vv, "resize", event(0));
+    expect(states.at(-1)).toBeNull();
+    expect([scrollY, scrolls]).toEqual([0, 1]);
+
+    undo();
+    expect(vv.removed.sort()).toEqual(["resize", "scroll"]);
+    expect(doc.removed.sort()).toEqual(["focusin", "focusout"]);
   });
 });

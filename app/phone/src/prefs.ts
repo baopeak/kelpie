@@ -41,6 +41,8 @@ export function flag(key: string, fallback: boolean): Pref<boolean> {
 export const screenGesturesSeen = flag("kelpie-screen-gestures-seen", false);
 /** The computer's screen shows the on-screen mouse buttons under the picture. */
 export const screenMouseBar = flag("kelpie-screen-mouse-bar", false);
+/** The computer's screen opens with its key and shortcut bar shown; closing it is remembered. */
+export const screenBarOpen = flag("kelpie-screen-bar", true);
 
 /** How long the app may stay out of sight before coming back asks for the passkey again, in seconds. 0 is "Immediately". */
 export const LOCK_GRACE_CHOICES = [0, 60, 300, 900] as const;
@@ -62,9 +64,9 @@ export const confirmCtrlC = flag("kelpie-confirm-ctrl-c", true);
 export const vibrate = flag("kelpie-vibrate", true);
 
 /** The inbox lists sessions by what they ask of the person, or by the workspace they run in. */
-export const INBOX_VIEWS = ["status", "workspace"] as const;
+export const INBOX_VIEWS = ["workspace", "status"] as const;
 export type InboxView = (typeof INBOX_VIEWS)[number];
-export const inboxView = choice<InboxView>("kelpie-inbox-view", INBOX_VIEWS, "status");
+export const inboxView = choice<InboxView>("kelpie-inbox-view", INBOX_VIEWS, "workspace");
 
 /** Stopped sessions are listed; off, the inbox leaves them out and says how many. */
 export const showStopped = flag("kelpie-show-stopped", true);

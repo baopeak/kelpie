@@ -6,7 +6,7 @@ import { store } from "./storage";
 
 /** The button's size and the gap it keeps from the edges, in CSS pixels. 44 px is the smallest touch target. */
 export const FAB_SIZE = 44;
-export const FAB_MARGIN = 8;
+export const FAB_MARGIN = 4;
 /** A finger that moves farther than this from where it landed is moving the button, not tapping it. */
 export const FAB_DRAG_SLOP = 8;
 /** Left alone this long, the button fades and shrinks so the picture shows through. */
@@ -27,6 +27,8 @@ interface Area {
 export const FAB_DEFAULT: FabPos = { fx: 1, fy: 0 };
 
 export const orientationOf = (a: Area): Orientation => (a.w > a.h ? "landscape" : "portrait");
+/** The device's own orientation where the browser says it; otherwise the area's shape. The keyboard shrinking the screen's stage never turns the phone. */
+export const deviceOrientation = (type: string | undefined, fallback: Area): Orientation => (type?.startsWith("landscape") ? "landscape" : type?.startsWith("portrait") ? "portrait" : orientationOf(fallback));
 
 const unit = (v: number) => Math.min(1, Math.max(0, v));
 
@@ -102,5 +104,8 @@ export const fabFaded = (lastTouched: number, now: number, open: boolean): boole
 
 const key = (o: Orientation) => `kelpie-screen-fab-${o}`;
 /** Where the button was left in this orientation, or the default. */
-export const keptFabPos = (o: Orientation): FabPos => readFabPos(store.get(key(o))) ?? FAB_DEFAULT;
+export const keptFabPos = (o: Orientation): FabPos => {
+  const read = readFabPos(store.get(key(o)));
+  return read ? fabSnap(read) : FAB_DEFAULT;
+};
 export const keepFabPos = (o: Orientation, pos: FabPos) => store.set(key(o), JSON.stringify({ fx: unit(pos.fx), fy: unit(pos.fy) }));

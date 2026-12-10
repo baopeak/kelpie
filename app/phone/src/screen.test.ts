@@ -22,17 +22,21 @@ import {
   FREEZE_MS,
   Gestures,
   hostOs,
+  heldMods,
   keyLabel,
   keyOp,
   KEYS,
   keysFor,
   KICK_EVERY_MS,
   LONG_PRESS_MS,
+  modChar,
   modLabel,
   MODS,
   modsFor,
   pickerHint,
   shortcutHint,
+  shortcutsFor,
+  tapMod,
   nalType,
   nalUnits,
   Overlay,
@@ -56,6 +60,7 @@ import {
   type ScreenPort,
   type ScreenState,
   accel,
+  afterKey,
   DOUBLE_TAP_MS,
   DOUBLE_TAP_PX,
   cursorIntoView,
@@ -1671,5 +1676,57 @@ describe("the screen through the relay's TURN", () => {
     expect(row).toMatchObject({ label: "Kelpie's relay (TURN)", ok: false });
     expect(row.why).toMatch(/TURN allowance is used up/);
     expect(detailsText({ kbps: 300, turn_mb: 120 }, null, null, (x, v) => (v ? x.replace(/\{(\w+)\}/g, (_m, k: string) => String(v[k])) : x), null, { path: "turn", local: "relay", remote: "srflx", relayProtocol: "udp", rttMs: 80, bytesReceived: 0 })).toBe("TURN · 80 ms round trip · 300 kbps · 120 MB through TURN");
+  });
+});
+
+describe("the remote screen's shortcut deck and lockable modifiers", () => {
+  const ids = (os: "windows" | "mac") => shortcutsFor(os).map((shortcut) => shortcut.id);
+  const op = (os: "windows" | "mac", id: string) => shortcutsFor(os).find((shortcut) => shortcut.id === id)?.op;
+
+  it("puts the common shortcuts first on Windows, in the settled order", () => {
+    expect(ids("windows")).toEqual(["copy", "paste", "Enter", "Backspace", "undo", "selectAll", "cut", "Delete", "Escape", "Tab", "redo", "save", "find", "switchApp", "desktop", "snip", "newTab", "closeTab", "refresh", "taskManager"]);
+    expect(op("windows", "copy")).toEqual({ k: "key", key: "C", mods: ["ctrl"] });
+    expect(op("windows", "redo")).toEqual({ k: "key", key: "Y", mods: ["ctrl"] });
+    expect(op("windows", "switchApp")).toEqual({ k: "key", key: "Tab", mods: ["alt"] });
+    expect(op("windows", "snip")).toEqual({ k: "key", key: "S", mods: ["meta", "shift"] });
+    expect(op("windows", "taskManager")).toEqual({ k: "key", key: "Escape", mods: ["ctrl", "shift"] });
+    expect(op("windows", "refresh")).toEqual({ k: "key", key: "F5", mods: [] });
+  });
+
+  it("uses Command on a Mac and omits Show desktop", () => {
+    expect(ids("mac")).toEqual(["copy", "paste", "Enter", "Backspace", "undo", "selectAll", "cut", "Delete", "Escape", "Tab", "redo", "save", "find", "switchApp", "snip", "newTab", "closeTab", "refresh", "taskManager"]);
+    expect(ids("mac")).not.toContain("desktop");
+    expect(op("mac", "copy")).toEqual({ k: "key", key: "C", mods: ["meta"] });
+    expect(op("mac", "redo")).toEqual({ k: "key", key: "Z", mods: ["meta", "shift"] });
+    expect(op("mac", "switchApp")).toEqual({ k: "key", key: "Tab", mods: ["meta"] });
+    expect(op("mac", "snip")).toEqual({ k: "key", key: "4", mods: ["meta", "shift"] });
+    expect(op("mac", "taskManager")).toEqual({ k: "key", key: "Escape", mods: ["meta", "alt"] });
+    expect(op("mac", "refresh")).toEqual({ k: "key", key: "R", mods: ["meta"] });
+  });
+
+  it("arms a modifier for one key, locks it on a second tap, and releases it on the next", () => {
+    let state = tapMod({}, "shift");
+    expect(state).toEqual({ shift: "armed" });
+    expect(heldMods(state)).toEqual(["shift"]);
+    expect(afterKey(state)).toEqual({});
+
+    state = tapMod(state, "shift");
+    expect(state).toEqual({ shift: "locked" });
+    expect(afterKey(state)).toEqual({ shift: "locked" });
+    expect(tapMod(state, "shift")).toEqual({});
+
+    state = tapMod(tapMod({ shift: "locked" }, "ctrl"), "alt");
+    expect(state).toEqual({ shift: "locked", ctrl: "armed", alt: "armed" });
+    expect(heldMods(state)).toEqual(["ctrl", "shift", "alt"]);
+    expect(afterKey(state)).toEqual({ shift: "locked" });
+  });
+
+  it("turns a modifier plus one ASCII letter or digit into a key operation, never other text", () => {
+    expect(modChar("s", ["ctrl"])).toEqual({ k: "key", key: "S", mods: ["ctrl"] });
+    expect(modChar("7", ["meta", "shift"])).toEqual({ k: "key", key: "7", mods: ["meta", "shift"] });
+    expect(modChar("c", [])).toBeNull();
+    expect(modChar("ab", ["ctrl"])).toBeNull();
+    expect(modChar("é", ["ctrl"])).toBeNull();
+    expect(modChar(null, ["ctrl"])).toBeNull();
   });
 });
