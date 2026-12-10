@@ -1,0 +1,117 @@
+## 0x0800_0000
+app/src-tauri/src\daemon_client.rs:1
+app/src-tauri/src\github.rs:1
+app/src-tauri/src\git.rs:1
+app/src-tauri/src\external_editor.rs:1
+app/src-tauri/src\integrations.rs:1
+app/src-tauri/src\git_sync.rs:1
+app/src-tauri/src\git_finish.rs:1
+app/src-tauri/src\plugins.rs:2
+crates\kelpied\src\automations.rs:1
+crates\kelpie-proto\src\worktree_lock.rs:1
+crates\kelpie-proto\src\ssh.rs:1
+crates\kelpie-proto\src\materialize.rs:1
+crates\kelpied\src\files\route.rs:1
+crates\kelpied\src\files\pool.rs:1
+crates\kelpied\src\daemon.rs:1
+app/src-tauri/src\voice.rs:1
+app/src-tauri/src\ssh_hosts.rs:1
+app/src-tauri/src\screen.rs:1
+app/src-tauri/src\remote.rs:2
+crates\kelpied\src\checkpoints.rs:1
+crates\kelpied\src\chat.rs:1
+crates\kelpied\src\daemon\automation.rs:1
+crates\kelpied\src\daemon\automation\tests.rs:2
+crates\kelpied\src\mobile\tailscale.rs:1
+crates\kelpied\src\oneshot.rs:1
+crates\kelpied\src\pulls.rs:1
+crates\kelpied\src\window_agent.rs:1
+TOTAL 30
+
+## UNIX_EPOCH
+app/src-tauri/src\ssh_hosts.rs:2
+app/src-tauri/src\sftp_edit.rs:1
+app/src-tauri/src\lib.rs:1
+app/src-tauri/src\git_finish.rs:3
+app/src-tauri/src\fs_ops.rs:3
+app/src-tauri/src\daemon_runtime.rs:1
+app/src-tauri/src\config_transfer.rs:1
+app/src-tauri/src\browser.rs:2
+app/src-tauri/src\browser\takeover.rs:1
+app/src-tauri/src\agent_history.rs:2
+crates\kelpied\src\usage_ledger.rs:1
+crates\kelpied\src\session.rs:2
+app/src-tauri/src\agent_config\backup.rs:1
+app/src-tauri/src\accounts.rs:1
+crates\kelpied\src\procs.rs:1
+crates\kelpied\src\files\queue.rs:2
+crates\kelpied\src\files\local_fs.rs:3
+crates\kelpied\src\checkpoints.rs:4
+crates\kelpied\src\checkpoints\tests.rs:4
+crates\kelpied\src\automations.rs:1
+crates\kelpie-screen\src\stream_core.rs:2
+crates\kelpie-rtc\src\peer.rs:1
+crates\kelpie-proto\src\durable.rs:3
+TOTAL 43
+
+## fn home()
+app/src-tauri/src\usage.rs:1
+app/src-tauri/src\ssh_hosts.rs:1
+app/src-tauri/src\agent_history.rs:1
+app/src-tauri/src\accounts.rs:1
+TOTAL 4
+
+## const sleep
+app/src\main.tsx:1
+app/src\lib\worktrees.ts:1
+app/src\lib\takeover.ts:1
+app/phone/src\phone-state.ts:1
+app/src\lib\quick-commands.ts:1
+app/src\lib\agent-browser-panes.ts:1
+app/src\lib\agent-actions.ts:1
+app/src\chat\mode-switch.ts:1
+TOTAL 8
+
+## class="overlay"
+app/src\components\bookmarks-panel.tsx:1
+app/src\components\agent-map.tsx:1
+app/src\components\palette.tsx:1
+app/src\components\new-session-menu.tsx:1
+app/src\components\finish-dialog.tsx:1
+app/src\components\worktree-dialog.tsx:1
+app/src\components\files\conflict-dialog.tsx:1
+app/src\components\update-dialog.tsx:1
+app/src\components\turn-timeline.tsx:1
+app/src\components\try-dialog.tsx:1
+app/src\components\remote-dialog.tsx:1
+app/src\components\review-with-dialog.tsx:1
+app/src\components\quick-answer.tsx:1
+app/src\components\files\permissions-dialog.tsx:1
+app/src\components\settings\mobile-settings.tsx:2
+TOTAL 16
+
+## map_err(|e| e.to_string())
+crates\kelpied\src\window_agent\tests.rs:1
+app/src-tauri/src\user_presence.rs:1
+crates\kelpied\src\mobile\relay.rs:1
+app/src-tauri/src\lib.rs:4
+app/src-tauri/src\github.rs:1
+app/src-tauri/src\browser.rs:2
+app/src-tauri/src\browser\native_shot.rs:4
+app/src-tauri/src\browser\agent.rs:7
+app/src-tauri/src\agent_config\backup.rs:1
+crates\kelpie-window\src\win\shot.rs:2
+crates\kelpie-window\src\main.rs:1
+crates\kelpie-screen\src\win\stream.rs:7
+crates\kelpie-screen\src\win\capture_dxgi.rs:1
+crates\kelpie-rtc\src\peer.rs:1
+crates\kelpie-proto\src\materialize.rs:3
+TOTAL 37
+
+## type Res<T>
+app/src-tauri/src\agent_config.rs:1
+app/src-tauri/src\agent_config\guides.rs:1
+app/src-tauri/src\agent_config\formats.rs:1
+app/src-tauri/src\agent_config\backup.rs:1
+TOTAL 4
+

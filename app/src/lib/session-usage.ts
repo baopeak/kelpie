@@ -13,7 +13,7 @@ import { DANGER_AT, overCap, ringFraction } from "./usage-format";
 import type { SessionInfo, SessionUsage } from "./types";
 
 /** First daemon API level that sends `session.turn`. */
-export const TURN_API = 9;
+const TURN_API = 9;
 /** A read follows the event by this long, and several events share one. */
 const DEBOUNCE_MS = 1000;
 /** A visible session is read again when it comes into view and its reading is older than this. */
@@ -168,7 +168,7 @@ async function load(id: string, attempt = 0) {
 }
 
 /** Reads session `id` soon; calls within the delay share one read. */
-export function refreshUsage(id: string, delay = DEBOUNCE_MS) {
+function refreshUsage(id: string, delay = DEBOUNCE_MS) {
   if (timers.has(id)) return;
   timers.set(
     id,

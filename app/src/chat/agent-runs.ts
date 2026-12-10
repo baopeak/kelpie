@@ -25,7 +25,7 @@ import { claudeCategory, describeTool } from "./tool-view";
 export type RunStatus = "running" | "done" | "error" | "stopped";
 
 /** One tool call of a subagent. Its output is not kept. */
-export interface RunActivity {
+interface RunActivity {
   id: string;
   name: string;
   target: string;
@@ -303,7 +303,7 @@ export function formatTokens(n: number): string {
 }
 
 /** "59s", "3m 49s", "99m 3s". */
-export function formatDuration(ms: number): string {
+export function formatElapsed(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000));
   return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
 }

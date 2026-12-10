@@ -12,7 +12,7 @@ import { gitFileVersions } from "../lib/ipc";
 import { baseExtensions, languageFor } from "../lib/codemirror";
 import { confirmDialog } from "../lib/confirm-dialog";
 import { formatCost } from "../lib/usage-format";
-import { buildCandidates, bestOf, changedFiles, discardCandidate, formatDuration, readFacts, useCandidate, type Candidate, type Facts } from "../lib/run-compare";
+import { buildCandidates, bestOf, changedFiles, discardCandidate, formatElapsedPadded, readFacts, useCandidate, type Candidate, type Facts } from "../lib/run-compare";
 import { STATUS_LABEL, type Run } from "../lib/runs";
 import { KindGlyph } from "./icons";
 import { t } from "../lib/i18n";
@@ -78,7 +78,7 @@ export default function RunCompare(props: { run: Run }) {
   });
 
   const metrics: { key: string; label: () => string; value: (r: Candidate) => string; title?: (r: Candidate) => string; best?: "fastest" | "cheapest" | "smallest" }[] = [
-    { key: "duration", label: () => t("Time"), value: (r) => formatDuration(r.durationMs), best: "fastest" },
+    { key: "duration", label: () => t("Time"), value: (r) => formatElapsedPadded(r.durationMs), best: "fastest" },
     { key: "cost", label: () => t("Cost"), value: (r) => (r.cost ? formatCost(r.cost, false) : "–"), best: "cheapest" },
     { key: "files", label: () => t("Files"), value: (r) => (r.files ? String(r.files.length) : "–"), title: (r) => (r.uncommitted ? t("{n} uncommitted", { n: r.uncommitted }) : "") },
     { key: "lines", label: () => "+ / −", value: (r) => (r.added == null ? "–" : `+${r.added} −${r.deleted}`), best: "smallest" },

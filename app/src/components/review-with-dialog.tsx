@@ -12,6 +12,7 @@ import { KeyHints } from "./key-hints";
 import { t } from "../lib/i18n";
 import { LoadBar } from "./load-bar";
 import "./review.css";
+import { Modal } from "./modal";
 
 export default function ReviewWithDialog() {
   const project = () => store.state.projects.find((p) => p.id === reviewing());
@@ -35,11 +36,9 @@ export default function ReviewWithDialog() {
   }
 
   return (
-    <div class="overlay" onPointerDown={(e) => e.target === e.currentTarget && close()}>
-      <div class="modal review-with" onKeyDown={(e) => {
-        if (e.key === "Escape") close();
-        if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) void start();
-      }}>
+    <Modal class="review-with" onClose={close} box={{ onKeyDown: (e) => {
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) void start();
+    } }}>
         <LoadBar when={busy()} />
         <Show when={project()} fallback={<p>{t("This worktree is not available.")}</p>}>
           <h2>{t("Review {name} with…", { name: project()!.name })}</h2>
@@ -72,7 +71,6 @@ export default function ReviewWithDialog() {
             <button class="btn primary" disabled={!kind() || !prompt().trim() || busy()} onClick={() => void start()}>{t("Start review")}</button>
           </div>
         </Show>
-      </div>
-    </div>
+    </Modal>
   );
 }

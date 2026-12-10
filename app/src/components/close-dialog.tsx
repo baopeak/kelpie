@@ -1,11 +1,11 @@
 // Closing Kelpie: listens for the native side's `quit-requested` (src-tauri/src/quit.rs), runs the close flow
 // (lib/close-daemon.ts) and, when something still runs, asks before the session daemon stops.
-import { For, Show, createEffect, createSignal, onMount } from "solid-js";
+import { For, Show, createSignal, onMount } from "solid-js";
 import { store, sessionLabel } from "../lib/store";
 import { t } from "../lib/i18n";
 import { daemon, listSessions, onEvent, quitApp, quitGuard, quitSeen } from "../lib/ipc";
-import { setCovering } from "../lib/overlays";
 import { createCloseFlow, runningWork, workLines, type CloseOutcome, type RunningWork } from "../lib/close-daemon";
+import { Modal } from "./modal";
 
 /** The names shown; the rest are counted. */
 const MAX_NAMES = 6;
@@ -70,7 +70,6 @@ export function CloseDialogHost() {
       void onQuitRequested();
     }).then(() => quitGuard().catch(() => {}));
   });
-  createEffect(() => setCovering("close-daemon", !!prompt()));
   return <Show when={prompt()} keyed>{(p) => <CloseDialog prompt={p} />}</Show>;
 }
 
@@ -87,8 +86,7 @@ function CloseDialog(props: { prompt: Prompt }) {
   const names = () => props.prompt.work.sessions.slice(0, MAX_NAMES);
   const more = () => props.prompt.work.sessions.length - names().length;
   return (
-    <div class="overlay close-daemon-overlay" onPointerDown={(e) => e.target === e.currentTarget && cancel()}>
-      <div class="modal close-daemon" data-close-dialog onKeyDown={(e) => e.key === "Escape" && cancel()}>
+    <Modal class="close-daemon" overlayClass="close-daemon-overlay" onClose={cancel} box={{ "data-close-dialog": true }}>
         <h2>{t("Stop the session daemon and close Kelpie?")}</h2>
         <ul class="close-daemon-work">
           <For each={workLines(props.prompt.work)}>{(line) => <li>{line}</li>}</For>
@@ -113,7 +111,6 @@ function CloseDialog(props: { prompt: Prompt }) {
             {stopping() ? t("Stopping…") : t("Close and stop")}
           </button>
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }

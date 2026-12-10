@@ -5,6 +5,7 @@
 //! The user's work is only ever added to: nothing here uses `--force` or `reset`, user hooks do not
 //! run for this plumbing, and every ref moves with an expected old value.
 
+use kelpie_proto::command::{which_in, NoWindow as _};
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -829,25 +830,8 @@ fn resolve_program(name: &str, cwd: &Path) -> Option<PathBuf> {
         let p = cwd.join(name);
         return p.is_file().then_some(p);
     }
-    let exts: Vec<String> = if cfg!(windows) {
-        let pathext = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
-        let mut v: Vec<String> = pathext.split(';').filter(|e| !e.is_empty()).map(str::to_string).collect();
-        if Path::new(name).extension().is_some() {
-            v.insert(0, String::new());
-        }
-        v
-    } else {
-        vec![String::new()]
-    };
-    for dir in std::env::split_paths(&std::env::var_os("PATH")?) {
-        for ext in &exts {
-            let cand = dir.join(format!("{name}{ext}"));
-            if cand.is_file() {
-                return Some(cand);
-            }
-        }
-    }
-    None
+    let dirs: Vec<PathBuf> = std::env::split_paths(&std::env::var_os("PATH")?).collect();
+    which_in(name, &dirs)
 }
 
 /// The last `OUTPUT_TAIL` characters of a stream, without keeping the rest in memory.
@@ -890,8 +874,7 @@ async fn run_check(dir: &Path, line: &str, timeout: Duration, stop: impl std::fu
         .stderr(std::process::Stdio::piped())
         .env("NoDefaultCurrentDirectoryInExePath", "1") // cmd.exe would look in the candidate's folder first
         .kill_on_drop(true);
-    #[cfg(windows)]
-    cmd.creation_flags(0x0800_0000);
+    cmd.no_window();
     #[cfg(unix)]
     cmd.process_group(0);
     let tree = Tree::new();

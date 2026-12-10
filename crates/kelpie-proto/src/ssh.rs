@@ -2,6 +2,7 @@
 //! which program, the generated `-F` config, the askpass environment that answers saved passwords, and the
 //! one rule for what may be handed to ssh as a destination.
 
+use crate::command::NoWindow as _;
 use std::path::{Path, PathBuf};
 
 /// An OpenSSH program. On Windows, the system's own (`System32\OpenSSH`) when present: a Git Bash one
@@ -57,11 +58,7 @@ fn config_user(alias: &str) -> Option<String> {
     }
     let mut cmd = std::process::Command::new(program("ssh"));
     cmd.arg("-F").arg(config_path()).arg("-G").arg(alias).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
+    cmd.no_window(); // CREATE_NO_WINDOW
     let out = cmd.output().ok().filter(|o| o.status.success())?;
     String::from_utf8_lossy(&out.stdout).lines().find_map(|l| l.strip_prefix("user ").map(|u| u.trim().to_string()))
 }

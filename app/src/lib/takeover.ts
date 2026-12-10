@@ -8,6 +8,7 @@ import { onEvent } from "./ipc";
 import { browserState } from "./browser";
 import { store } from "./store";
 import { t } from "./i18n";
+import { sleep } from "./platform";
 import { browserLabelOf, findPane, listPanes, paneToBringBack, type HeldPane } from "./takeover-panes";
 
 /** A pane a phone holds now, by pane id: the daemon's takeover id and the device's name. */
@@ -28,8 +29,6 @@ interface ProviderRequest {
 
 const answer = (preq: number, result: unknown) => invoke("provider_reply", { preq, result, error: null });
 const refuse = (preq: number, error: string) => invoke("provider_reply", { preq, result: null, error });
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Starts streaming once the pane's page is open: a pane brought to the front from another tab opens it in about half a second. It tries for 3 s at
  *  most, well inside the 10 s the daemon waits: past that the daemon gives up and tells Rust to refuse the start. */

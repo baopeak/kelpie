@@ -7,6 +7,7 @@ import { t, errorText } from "../../lib/i18n";
 import * as ipc from "../../lib/ipc";
 import { changedBits, joinPath, modeBits, bitsMode, octal, parseOctal, sharedBits, withChange } from "../../lib/file-pane";
 import type { RemoteEntry } from "../../lib/types";
+import { Modal } from "../modal";
 
 export function PermissionsDialog(props: { dest: string; dir: string; entries: RemoteEntry[]; onClose: () => void; onDone: () => void }) {
   const first = props.entries[0];
@@ -53,8 +54,7 @@ export function PermissionsDialog(props: { dest: string; dir: string; entries: R
   const who = [t("Owner"), t("Group"), t("Others")];
   const what = [t("Read"), t("Write"), t("Run / open")];
   return (
-    <div class="overlay" onPointerDown={(e) => e.target === e.currentTarget && props.onClose()}>
-      <div class="modal permissions-dialog" role="dialog" aria-modal="true" aria-label={t("Permissions")} data-permissions>
+    <Modal class="permissions-dialog" onClose={props.onClose} escapeCloses={false} box={{ role: "dialog", "aria-modal": true, "aria-label": t("Permissions"), "data-permissions": true }}>
         <h3>{props.entries.length === 1 ? t("Permissions of {name}", { name: first?.name ?? "" }) : t("Permissions of {n} items", { n: props.entries.length })}</h3>
         <Show when={first?.owner || first?.group}>
           <div class="muted-inline">{t("Owner {owner}, group {group} (changing them needs root on most servers)", { owner: first?.owner ?? "?", group: first?.group ?? "?" })}</div>
@@ -87,7 +87,6 @@ export function PermissionsDialog(props: { dest: string; dir: string; entries: R
           <button class="btn primary" data-action="apply-permissions" disabled={parseOctal(text()) == null} onClick={() => void apply()}>{t("Apply")}</button>
           <button class="btn" onClick={props.onClose}>{t("Cancel")}</button>
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }

@@ -431,8 +431,10 @@ pub fn standing(b: &Budget, today: &Totals, window: &Window, now: u64, next_day:
 fn advance(agent: UsageAgent, file: &Path, prev: Option<&FileUsage>) -> Option<FileUsage> {
     let meta = std::fs::metadata(file).ok()?;
     let len = meta.len();
-    let mtime = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64);
+    let mtime = meta.modified().ok().map_or(0, kelpie_proto::time::epoch_ms);
     // Where it stopped must still be the end of a line: a file written anew (shorter, or other lines) is counted afresh.
+    // The old buckets are dropped on purpose: keeping them would count a file rewritten with its earlier lines twice,
+    // which is worse than under-counting a rare in-place rewrite.
     let at_line_end = |offset: u64| {
         offset == 0
             || std::fs::File::open(file).ok().and_then(|mut f| {

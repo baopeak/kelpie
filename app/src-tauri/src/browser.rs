@@ -687,7 +687,7 @@ pub(crate) async fn devtools_when(wv: &tauri::Webview, method: &'static str, par
         let send = std::sync::Arc::new(send);
         let done = send.clone();
         let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |res, json| {
-            done(res.map(|_| json).map_err(|e| e.to_string()));
+            done(res.map(|_| json).map_err(err));
             Ok(())
         }));
         if let Err(e) = core.CallDevToolsProtocolMethod(&HSTRING::from(method), &HSTRING::from(params.as_str()), &handler) {
@@ -722,7 +722,7 @@ pub(crate) async fn devtools_subscribe(wv: &tauri::Webview, event: &'static str,
             receiver.add_DevToolsProtocolEventReceived(&handler, &mut token)?;
             Ok(token)
         })();
-        let _ = tx.send(attached.map_err(|e| e.to_string()));
+        let _ = tx.send(attached.map_err(err));
     })
     .map_err(err)?;
     tokio::time::timeout(std::time::Duration::from_secs(5), rx).await.map_err(|_| "the page did not answer".to_string())?.map_err(|_| "cancelled".to_string())?

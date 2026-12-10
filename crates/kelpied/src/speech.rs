@@ -245,7 +245,10 @@ impl Helper {
         let mut cmd = tokio::process::Command::new(&self.exe);
         cmd.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).kill_on_drop(true);
         #[cfg(windows)]
-        cmd.creation_flags(0x0800_0000);
+        {
+            use kelpie_proto::command::CREATE_NO_WINDOW;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
         let mut child = cmd.spawn().with_context(|| format!("start {}", self.exe.display()))?;
         let stdin = child.stdin.take().ok_or_else(|| anyhow!("the speech helper has no stdin"))?;
         let stdout = child.stdout.take().ok_or_else(|| anyhow!("the speech helper has no stdout"))?;

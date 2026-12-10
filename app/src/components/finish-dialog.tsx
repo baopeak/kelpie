@@ -11,6 +11,7 @@ import type { Project } from "../lib/types";
 import { t } from "../lib/i18n";
 import { LoadBar } from "./load-bar";
 import "./review.css";
+import { Modal } from "./modal";
 
 const STRATEGIES: { id: FinishStrategy; label: () => string; hint: () => string }[] = [
   { id: "squash", label: () => t("Squash"), hint: () => t("One commit on the base with all the changes.") },
@@ -179,8 +180,7 @@ export default function FinishDialog() {
   const retryable = (p: Problem) => ["base_moved", "checkout_dirty", "sessions", "error", "cancelled", "files_changed", "not_on_branch"].includes(p.why);
 
   return (
-    <div class="overlay" onPointerDown={(e) => e.target === e.currentTarget && !step() && close()}>
-      <div class="modal finish-dialog" onKeyDown={(e) => e.key === "Escape" && !step() && close()}>
+    <Modal class="finish-dialog" onClose={close} canClose={() => !step()}>
         <LoadBar when={step() || seen.loading || plan.loading} />
         <Show when={target()} fallback={<p>{liveWt() && !baseOf(liveWt()!) ? t("The repository has no current branch to merge into; switch it to a branch first.") : t("This worktree is not available.")}</p>}>
           <h2>{t("Finish {name}", { name: wt()!.name })}</h2>
@@ -340,7 +340,6 @@ export default function FinishDialog() {
             )}
           </Show>
         </Show>
-      </div>
-    </div>
+    </Modal>
   );
 }

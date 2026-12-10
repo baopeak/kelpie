@@ -58,14 +58,14 @@ export interface Credentials {
   get(options: GetOptions): Promise<Asserted>;
 }
 
-export interface CreateOptions {
+interface CreateOptions {
   rpId: string;
   userId: Uint8Array;
   name: string;
   challenge: Uint8Array;
 }
 
-export interface GetOptions {
+interface GetOptions {
   rpId: string;
   credentialId: Uint8Array;
   challenge: Uint8Array;

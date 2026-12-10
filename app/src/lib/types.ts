@@ -1,6 +1,6 @@
 import type { SavedRegistryAgent } from "./agent-setup";
 /** Mirrors `SessionInfo` from kelpied (crates/kelpied/src/session.rs). */
-export type SessionStatus = "idle" | "working" | "waiting" | "exited";
+type SessionStatus = "idle" | "working" | "waiting" | "exited";
 /** shell | custom | claude | codex | omp, or a preset agent id from `agent.presets` (gemini, cursor…). */
 export type SessionKind = string;
 
@@ -201,7 +201,7 @@ export interface Tab {
   name?: string;
 }
 
-export type RightPanel = "files" | "git" | "search" | "history" | "issues" | "turns" | "review" | "plan" | "saved" | "processes" | "side" | null;
+type RightPanel = "files" | "git" | "search" | "history" | "issues" | "turns" | "review" | "plan" | "saved" | "processes" | "side" | null;
 
 export interface Workspace {
   tabs: Tab[];
@@ -220,7 +220,7 @@ export interface AgentProfile {
 }
 
 /** A terminal colour theme the person made or imported (see `TerminalTheme` in lib/terminal-themes.ts). */
-export interface CustomTerminalTheme {
+interface CustomTerminalTheme {
   id: string;
   label: string;
   dark: boolean;
@@ -541,7 +541,7 @@ export interface Automation {
 
 export type AutomationEventKind = "file" | "turn" | "commit" | "pr_checks_failed" | "finished";
 
-export interface AutomationTrigger {
+interface AutomationTrigger {
   event: AutomationEventKind;
   /** file: comma-separated patterns relative to the folder. */
   glob: string;
@@ -693,14 +693,14 @@ export interface RemoteEntry {
 export type RemoteMeta = Omit<RemoteEntry, "name" | "owner" | "group" | "link_target" | "readable_name" | "hidden">;
 
 /** One end of a transfer: this computer (no `dest`) or a host. */
-export interface XferEnd {
+interface XferEnd {
   dest?: string;
 }
 
-export type XferState = "queued" | "scanning" | "running" | "waiting" | "paused" | "reconnecting" | "interrupted" | "failed" | "done" | "cancelled";
+type XferState = "queued" | "scanning" | "running" | "waiting" | "paused" | "reconnecting" | "interrupted" | "failed" | "done" | "cancelled";
 /** Host to host: direct when the first host logs in to the second by itself, else through this computer ("relay"). */
 export type XferRoute = "auto" | "relay";
-export type XferPolicy = "ask" | "replace" | "skip" | "keep_both" | "newer" | "skip_identical";
+type XferPolicy = "ask" | "replace" | "skip" | "keep_both" | "newer" | "skip_identical";
 export type XferChoice = "replace" | "skip" | "keep_both" | "newer" | "skip_identical" | "overwrite" | "save_copy" | "discard";
 
 /** A file waiting for the person's answer (`files::queue::Question`). */
@@ -785,7 +785,7 @@ export interface MobilePairRequest {
 }
 
 /** The app the relay hosts at its own origin, as `relay.hosted` in `mobile.status` says (absent below `HOSTED_API`). */
-export interface MobileHostedStatus {
+interface MobileHostedStatus {
   /** A phone can pair on it now. */
   available: boolean;
   /** `https://<relay host>`; null for a relay that is not `wss://`. */

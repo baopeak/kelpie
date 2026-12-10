@@ -140,8 +140,7 @@ export function parentPath(end: PaneEnd, path: string): string {
   return path.replace(/\/[^/]*\/?$/, "") || "/";
 }
 
-/** The last part of a path on either end. */
-export const baseName = (path: string): string => path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? path;
+export { basename as baseName } from "./platform";
 
 // ---- text ----
 

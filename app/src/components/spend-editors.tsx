@@ -14,20 +14,20 @@ const num = (s: string) => {
 };
 
 /** The budget typed in: dollars per day and per window; null when both are empty. */
-export function readBudget(day: string, window: string): Budget | null {
+function readBudget(day: string, window: string): Budget | null {
   const b: Budget = { day_usd: num(day), window_usd: num(window) };
   return b.day_usd || b.window_usd ? b : null;
 }
 
 /** The budget saved, with the dollar limits typed in and the token limits it had (set another way) kept. */
-export function mergeBudget(typed: Budget | null, had: Budget | null | undefined): Budget | null {
+function mergeBudget(typed: Budget | null, had: Budget | null | undefined): Budget | null {
   const tokens: Budget = { day_tokens: had?.day_tokens, window_tokens: had?.window_tokens };
   const merged: Budget = { ...tokens, ...(typed ?? {}) };
   return merged.day_usd || merged.window_usd || merged.day_tokens || merged.window_tokens ? merged : null;
 }
 
 /** "Today $1.20 · window $0.40" from the ledger, with the budget's share when one is set. */
-export function spentText(u: ProjectUsage | undefined): string | null {
+function spentText(u: ProjectUsage | undefined): string | null {
   if (!u || (!u.today.usd && !u.window.usd && !u.today.tokens)) return null;
   const parts = [t("today {usd}", { usd: usd(u.today.usd) })];
   if (u.window.start) parts.push(t("this window {usd}", { usd: usd(u.window.usd) }));

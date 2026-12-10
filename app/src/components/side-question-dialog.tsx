@@ -12,6 +12,7 @@ import { mentionContext } from "./composer";
 import { accountEnv } from "../lib/accounts";
 import { KeyHints } from "./key-hints";
 import { kindInfo } from "../lib/agents";
+import { Modal } from "./modal";
 
 const windows = /Win/.test(navigator.platform);
 
@@ -87,12 +88,10 @@ ${r.selection!.text.trimEnd()}
   }
 
   return (
-    <div class="overlay" onPointerDown={(e) => e.target === e.currentTarget && close()}>
-      <div class="modal side-question-dialog" style={{ width: "min(620px, 92vw)" }} onKeyDown={(e) => {
-        if (e.key === "Escape") close();
-        if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) void send();
-      }}>
-        <Show when={session() && project()} fallback={<p>{t("Focus a running local agent session first.")}</p>}>
+    <Modal class="side-question-dialog" onClose={close} box={{ style: { width: "min(620px, 92vw)" }, onKeyDown: (e) => {
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) void send();
+    } }}>
+      <Show when={session() && project()} fallback={<p>{t("Focus a running local agent session first.")}</p>}>
           <h2>{existing() ? t("Ask the side question again") : t("Ask a side question")}</h2>
           <p class="muted-inline">
             {existing()
@@ -109,8 +108,7 @@ ${r.selection!.text.trimEnd()}
             <button class="btn" onClick={close}>{t("Cancel")}</button>
             <button class="btn primary" disabled={!question().trim() || busy()} onClick={() => void send()}>{existing() ? t("Ask follow-up") : t("Ask")}</button>
           </div>
-        </Show>
-      </div>
-    </div>
+      </Show>
+    </Modal>
   );
 }

@@ -1,0 +1,7 @@
+bundle: vite build
+bundle: entry 310.85 KB gzip, 269 lazy chunks (2009.15 KB)
+metric                   current    baseline  limit                   verdict
+entry_gz_kb               310.85       323.6  <= 338.60 KB            ok
+report: plans/reports/refactor-baseline-261129/perf-refactor-baseline.json
+
+[exit status: 0]

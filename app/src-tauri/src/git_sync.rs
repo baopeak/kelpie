@@ -2,6 +2,7 @@
 //! force-with-lease, aborting a merge or rebase, deleting a branch, listing refs for the
 //! worktree start-from picker, and diff text for AI actions.
 
+use kelpie_proto::command::NoWindow as _;
 use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
@@ -28,8 +29,7 @@ async fn git_net(cwd: &Path, args: &[&str]) -> CmdResult<String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    #[cfg(windows)]
-    cmd.creation_flags(0x0800_0000);
+    cmd.no_window();
     let out = tokio::time::timeout(Duration::from_secs(180), cmd.output())
         .await
         .map_err(|_| format!("git {} timed out", args.first().unwrap_or(&"")))?

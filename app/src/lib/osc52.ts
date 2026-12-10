@@ -13,8 +13,8 @@ export function osc52Text(data: string): string | null {
   const payload = data.slice(sep + 1);
   if (!payload || payload === "?" || payload.length > (MAX_BYTES * 4) / 3 + 4) return null;
   try {
-    const bytes = Uint8Array.from(atob(payload), (c) => c.charCodeAt(0));
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    const dataBytes = Uint8Array.from(atob(payload), (c) => c.charCodeAt(0));
+    return new TextDecoder("utf-8", { fatal: true }).decode(dataBytes);
   } catch {
     return null;
   }

@@ -20,6 +20,7 @@
 //!
 //! Nothing the phone types is logged here or anywhere: it is in the helper's stdin and nowhere else.
 
+use kelpie_proto::command::NoWindow as _;
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -144,8 +145,7 @@ fn spawn(app: &AppHandle) -> Result<Arc<Helper>, String> {
     let exe = helper_path().filter(|p| p.is_file()).ok_or("the screen helper (kelpie-screen) is not installed with this build")?;
     let mut cmd = tokio::process::Command::new(exe);
     cmd.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).kill_on_drop(true);
-    #[cfg(windows)]
-    cmd.creation_flags(0x0800_0000);
+    cmd.no_window();
     let mut child = cmd.spawn().map_err(|e| format!("start the screen helper: {e}"))?;
     let mut stdin = child.stdin.take().ok_or("no stdin")?;
     let mut stdout = child.stdout.take().ok_or("no stdout")?;

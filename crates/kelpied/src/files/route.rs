@@ -16,6 +16,7 @@
 //!   there. Names that would need more than plain double quotes in a batch line go through this computer instead.
 //! - Probe results are cached per (A, B) for 10 minutes.
 
+use kelpie_proto::command::NoWindow as _;
 use std::collections::{BTreeSet, HashMap};
 use std::process::Stdio;
 use std::sync::Arc;
@@ -237,8 +238,7 @@ fn ssh_tool(exe: &std::path::Path, dest: &str, tool: &str) -> Command {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    #[cfg(windows)]
-    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    cmd.no_window(); // CREATE_NO_WINDOW
     cmd
 }
 

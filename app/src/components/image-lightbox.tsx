@@ -85,6 +85,7 @@ export function ImageLightbox() {
         const current = () => b().images[b().index];
         return (
           <Portal>
+            {/* Not the shared Modal: the stage, caption and close button sit directly on the overlay, and any click outside the caption closes it. */}
             <div class="overlay image-lightbox" role="dialog" aria-modal="true" aria-label={current().name} onClick={onClick}>
               <div class="image-lightbox-stage">
                 <img class="image-lightbox-img" classList={{ actual: actual() }} src={current().url} alt={current().name} title={actual() ? t("Fit to the window") : t("Actual size")} />

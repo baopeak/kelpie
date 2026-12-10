@@ -7,7 +7,7 @@
 export const DEFAULT_HOSTED_ORIGIN = "https://kelpie-link-relay.baopeak.workers.dev";
 
 /** The daemon's `ONLY_SELF`, directive by directive: the page loads only from itself and connects only to itself. */
-export const CSP_DIRECTIVES: readonly (readonly [string, string])[] = [
+const CSP_DIRECTIVES: readonly (readonly [string, string])[] = [
   ["default-src", "'self'"],
   ["connect-src", "'self'"],
   ["img-src", "'self' data:"],
@@ -24,7 +24,7 @@ export function csp(connect: readonly string[] = []): string {
 }
 
 /** Sent with every file besides the policy. */
-export const COMMON_HEADERS: Readonly<Record<string, string>> = {
+const COMMON_HEADERS: Readonly<Record<string, string>> = {
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "no-referrer",
   "X-Frame-Options": "DENY",

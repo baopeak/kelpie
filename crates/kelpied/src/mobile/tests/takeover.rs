@@ -96,7 +96,7 @@ async fn a_phone_takes_a_pane_over_through_its_connection_and_nothing_it_types_i
     assert_eq!(sent["result"], "sent", "{sent}");
     assert_eq!(told(&notes, "browser.takeover_input").await[0]["w"], 3);
     assert_eq!(r.ask(Permission::Control, json!({"type": "tk_stop", "tk": tk})).await["type"], "ack");
-    let audit = r.daemon.mobile.audit_entries(50).to_string();
+    let audit = r.daemon.mobile.audit_of(50, None).to_string();
     assert!(audit.contains("takeover_start") && audit.contains("takeover_stop"), "{audit}");
     assert!(!audit.contains("hunter2") && !audit.contains("tk_input") && !audit.contains("tk_text"), "nothing typed, nor that it was: {audit}");
 }

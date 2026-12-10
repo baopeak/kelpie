@@ -11,14 +11,14 @@ export function groupOf(s: SessionRow): GroupKey {
   return s.unread ? "done" : "idle";
 }
 
-export const GROUP_ORDER: GroupKey[] = ["needs", "working", "done", "idle", "stopped"];
+const GROUP_ORDER: GroupKey[] = ["needs", "working", "done", "idle", "stopped"];
 
 /** How sessions are ordered inside a group: the most recent activity first, or by name A–Z. */
 export type InboxOrder = "recent" | "name";
 
 /** Needs-you sessions: the longest wait first, unknown start last, whatever the order. Everything else: the most recent activity
  *  first, or by name in the alphabetical order of `locale` (the phone's language), the most recent first among equal names. */
-export function compare(group: GroupKey, order: InboxOrder = "recent", locale?: string): (a: SessionRow, b: SessionRow) => number {
+function compare(group: GroupKey, order: InboxOrder = "recent", locale?: string): (a: SessionRow, b: SessionRow) => number {
   const recent = (a: SessionRow, b: SessionRow) => b.last_activity - a.last_activity;
   if (group === "needs") {
     return (a, b) => (a.waiting_since ?? Number.MAX_SAFE_INTEGER) - (b.waiting_since ?? Number.MAX_SAFE_INTEGER) || recent(a, b);

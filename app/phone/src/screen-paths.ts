@@ -5,7 +5,7 @@ import { screenReasonText } from "./conn-path";
 
 type Translate = (text: string, vars?: Record<string, string | number>) => string;
 
-export const VIA_IDS = ["auto", "tailscale", "p2p", "relay_turn", "relay"] as const;
+const VIA_IDS = ["auto", "tailscale", "p2p", "relay_turn", "relay"] as const;
 /** `auto`: Tailscale while the link is direct, else the relay, moving peer to peer once that opens (the computer decides the start). `p2p`: peer
  *  to peer only (WebRTC data channels straight to the computer). `relay_turn`: the same through the relay's TURN server, on the relay's connection
  *  until it opens. */
@@ -69,7 +69,7 @@ export function upgradesToP2p(chosen: ViaId, usedVia: string | null | undefined,
 }
 
 /** The relay's TURN chosen: a peer through TURN alone, opened beside the relay's connection (or waited for, when the computer started it that way). */
-export function upgradesToTurn(chosen: ViaId, usedVia: string | null | undefined, rows: readonly PathRow[]): boolean {
+function upgradesToTurn(chosen: ViaId, usedVia: string | null | undefined, rows: readonly PathRow[]): boolean {
   return chosen === "relay_turn" && (usedVia === "relay" || usedVia === "relay_turn") && !!rows.find((r) => r.id === "relay_turn" && r.ok);
 }
 

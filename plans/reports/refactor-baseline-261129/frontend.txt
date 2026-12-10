@@ -1,0 +1,49 @@
+## pnpm install --frozen-lockfile --offline
+
+✓ Lockfile passes supply-chain policies (verified 2d ago)
+Lockfile is up to date, resolution step is skipped
+Done in 535ms using pnpm v12.21.0
+
+[exit status: 0]
+
+## pnpm typecheck
+
+$ tsc --noEmit
+
+[exit status: 0]
+
+## pnpm test
+
+$ vitest run
+
+ RUN  v5.0.5 D:/Works/Kelpie-worktrees/refactor-plan/app
+
+(node:1816) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+ Test Files  134 passed (134)
+      Tests  2354 passed (2354)
+   Start at  23:42:40
+   Duration  102.13s (import 41%, tests 38%, transform 13%, worker 7%)
+
+     Import  333 modules were evaluated 974 times · 42.41s total, 41% of tracked time
+             ~7.78s faster with isolate: false — shared modules are evaluated once per worker instead of once per file
+             learn more: https://vitest.dev/guide/improving-performance#test-isolation
+
+
+[exit status: 0]
+
+## pnpm i18n:check
+
+$ node scripts/i18n-check.mjs
+note: "Review" translated differently in shell.json
+note: "Plan" translated differently in tools.json
+note: "Model" translated differently in tools.json
+note: "it is a draft" translated differently in tools.json
+note: "it is not open" translated differently in tools.json
+note: "GitHub has not said yet" translated differently in tools.json
+
+3710 keys used · 4012 translated · 0 missing · 0 problems · 0 untranslated-looking
+
+[exit status: 0]
+

@@ -19,7 +19,6 @@ export function openLayoutMenu(e: MouseEvent, project: Project, tab: Tab | undef
   setOpenFor((cur) => (cur?.tabId === tab.id ? null : { projectId: project.id, tabId: tab.id, x: r.right, y: r.bottom + 4 }));
 }
 
-export const closeLayoutMenu = () => setOpenFor(null);
 
 /** Panes that hold something (empty launcher cells do not count). */
 const realPanes = (tab: Tab) => allPanes(tab.root).filter((p) => p.kind !== "empty").length;
@@ -65,7 +64,7 @@ export function parseCounts(text: string): number[] | null {
 }
 
 /** Hover a rows × columns picker (like a table-size picker); click applies. */
-export function GridPicker(props: { onPick: (spec: GridSpec) => void }) {
+function GridPicker(props: { onPick: (spec: GridSpec) => void }) {
   const [hover, setHover] = createSignal<[number, number]>([0, 0]);
   return (
     <div class="grid-picker" onPointerLeave={() => setHover([0, 0])}>

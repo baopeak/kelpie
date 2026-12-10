@@ -77,7 +77,7 @@ const PHRASES = [
   msg("regexp"), msg("by word"), msg("replace"), msg("replace all"), msg("close"), msg("Go to line"), msg("go"),
   msg("Folded lines"), msg("Unfolded lines"), msg("folded code"), msg("unfold"), msg("Fold line"), msg("Unfold line"),
 ];
-export const editorPhrases = () => EditorState.phrases.of(Object.fromEntries(PHRASES.map((p) => [p, tr(p)])));
+const editorPhrases = () => EditorState.phrases.of(Object.fromEntries(PHRASES.map((p) => [p, tr(p)])));
 
 /** A press inside the selected text starts a new selection there, as anywhere else. CodeMirror leaves such a press to the browser, which
  *  begins dragging the selected text away and cancels the press a few pixels later: in Kelpie, where a file is read to pick text out of

@@ -474,6 +474,7 @@
   "No agent has acted in a browser pane yet.": "Chưa có agent nào thao tác trong khung trình duyệt.",
   "Not done: {error}": "Không thực hiện được: {error}",
   "Not done": "Không thực hiện được",
+  "Memory used by Kelpie, its session daemon and the sessions, and the memory free in the status bar.": "Bộ nhớ Kelpie, daemon phiên và các phiên đang dùng, cùng bộ nhớ còn trống trên thanh trạng thái.",
   "How often a sub-session or run-task agent reports progress on long work, in minutes (0 = never)": "Tần suất agent phiên phụ hoặc task run báo cáo tiến độ khi làm việc dài, tính bằng phút (0 = không bao giờ)",
   "minutes between progress reports (0 = none)": "phút giữa các báo cáo tiến độ (0 = không có)",
   "Progress reports": "Báo cáo tiến độ",

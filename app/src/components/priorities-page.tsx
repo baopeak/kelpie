@@ -68,6 +68,7 @@ function SessionLine(props: { s: SessionInfo; now: number }) {
         <For each={TIERS}>{(tier) => <option value={tier}>{tierName(tier)}</option>}</For>
       </select>
       <Show when={eff()?.source === "parent"}><span class="muted-inline">{t("capped by the session that opened it")}</span></Show>
+      <Show when={props.s.alive}>
       <Show when={eff()?.boosted} fallback={
         <span class="boosts">
           <span class="muted-inline">{t("Boost:")}</span>
@@ -83,6 +84,7 @@ function SessionLine(props: { s: SessionInfo; now: number }) {
         </span>
       </Show>
       <ReserveEditor value={own()?.reserve} onSave={(r) => setSessionReserve(props.s, r)} />
+      </Show>
       <SessionResources s={props.s} />
     </div>
   );

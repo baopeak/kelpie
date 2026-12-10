@@ -75,7 +75,7 @@ export function orderCameras(devices: readonly { kind: string; deviceId: string;
 /** The back cameras of a list from `orderCameras`, for trying by themselves. */
 export const backOnly = (cams: readonly CameraChoice[]) => cams.filter((c) => !FRONT.test(c.label)).map((c) => c.id);
 
-export function browserScanEnv(): ScanEnv {
+function browserScanEnv(): ScanEnv {
   const media = navigator.mediaDevices;
   return {
     camera: media?.getUserMedia ? (video) => media.getUserMedia({ audio: false, video }) : undefined,

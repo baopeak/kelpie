@@ -1,5 +1,6 @@
 //! Coordinates Kelpie's local worktree operations across the daemon and desktop processes.
 
+use crate::command::NoWindow as _;
 use std::fs::{File, OpenOptions};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -14,11 +15,7 @@ use fs2::FileExt;
 pub fn acquire(repo: &Path) -> Result<File> {
     let mut git = Command::new("git");
     git.args(["rev-parse", "--git-common-dir"]).current_dir(repo).stdin(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        git.creation_flags(0x0800_0000);
-    }
+    git.no_window();
     let output = git.output().context("find common Git directory for worktree operation")?;
     if !output.status.success() {
         bail!("find common Git directory: {}", String::from_utf8_lossy(&output.stderr).trim());

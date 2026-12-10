@@ -13,7 +13,7 @@ import { openContextMenu, type MenuItem } from "../components/context-menu";
 import type { SessionInfo } from "./types";
 
 /** Running agent sessions of a project, most recently active first. */
-export function agentSessions(projectId: string): SessionInfo[] {
+function agentSessions(projectId: string): SessionInfo[] {
   return visibleSessions(Object.values(store.sessions))
     .filter((s) => s.project_id === projectId && s.alive && isAgentKind(s.kind))
     .sort((a, b) => b.last_activity - a.last_activity);

@@ -14,7 +14,7 @@ import { USAGE_API, refreshUsage, usage, type AgentSpend } from "../lib/usage-le
 import { formatCost, formatTokens } from "../lib/usage-format";
 import { aheadOfPace, chipRoom, chipRows, chipWindow, countdown, evenPace, fitChips, quotaLevel, runsOutEarly, shownAgents, worstLevel, type QuotaLevel } from "../lib/quota";
 import type { MemoryStats, ProviderUsage, UsageReport, UsageWindow } from "../lib/types";
-import { t, msg, formatDateTime, formatDuration, formatRelative, formatTime } from "../lib/i18n";
+import { t, msg, formatDateTime, formatTimeLeft, formatRelative, formatTime } from "../lib/i18n";
 import { shownName } from "../lib/identity-mask";
 
 const USAGE_EVERY = 5 * 60_000;
@@ -38,7 +38,7 @@ const [now, setNow] = createSignal(Date.now());
 
 function resetText(at: number | null): string {
   if (!at) return "";
-  return t("resets in {rel} ({when})", { rel: formatDuration(at - now()), when: formatDateTime(at, { weekday: "short", hour: "2-digit", minute: "2-digit" }) });
+  return t("resets in {rel} ({when})", { rel: formatTimeLeft(at - now()), when: formatDateTime(at, { weekday: "short", hour: "2-digit", minute: "2-digit" }) });
 }
 
 /** Compact time left until a window resets, for a chip row: "45m", "2h10", "4d21h". */
@@ -188,7 +188,7 @@ function PaceBar(props: { window: UsageWindow; class: string }) {
 function aheadText(w: UsageWindow): string {
   if (!aheadOfPace(w, now())) return "";
   const early = runsOutEarly(w, now());
-  return early ? t("Faster than even pace: at this rate it runs out about {time} before the reset.", { time: formatDuration(early) }) : t("Faster than even pace.");
+  return early ? t("Faster than even pace: at this rate it runs out about {time} before the reset.", { time: formatTimeLeft(early) }) : t("Faster than even pace.");
 }
 
 /** Warning: a triangle with "!"; critical: a filled octagon with "!". Shapes, so the level does not rest on colour alone. */
@@ -211,7 +211,7 @@ const LEVEL_WORD: Record<QuotaLevel, string> = { ok: "", warn: msg("nearly used 
 function rowSpoken(w: UsageWindow): string {
   const percent = `${Math.round(w.used_percent)}%`;
   const base = w.resets_at && w.resets_at > now()
-    ? t("{window}: {percent} used, resets in {time}", { window: windowName(w), percent, time: formatDuration(w.resets_at - now()) })
+    ? t("{window}: {percent} used, resets in {time}", { window: windowName(w), percent, time: formatTimeLeft(w.resets_at - now()) })
     : t("{window}: {percent} used", { window: windowName(w), percent });
   return aheadOfPace(w, now()) ? `${base} (${t("faster than even pace")})` : base;
 }

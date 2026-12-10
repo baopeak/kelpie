@@ -632,11 +632,7 @@ impl Daemon {
         anyhow::ensure!(plan.found, "{} was not found (looked in the automation's folder and on PATH)", plan.program);
         let mut cmd = std::process::Command::new(&plan.program);
         cmd.args(&plan.args).current_dir(&plan.cwd).envs(plan.env.iter().map(|(k, v)| (k, v))).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000);
-        }
+        cmd.no_window();
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;

@@ -3,6 +3,7 @@
 //! model's memory. Its events (`level` while recording, `download` progress) are re-emitted to
 //! the UI as `voice-event`. Models live in `<data>/speech-models`.
 
+use kelpie_proto::command::NoWindow as _;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -56,8 +57,7 @@ fn spawn(app: &AppHandle) -> CmdResult<Arc<Helper>> {
     let exe = helper_path().filter(|p| p.is_file()).ok_or("the speech helper (kelpie-stt) is not installed with this build")?;
     let mut cmd = tokio::process::Command::new(exe);
     cmd.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).kill_on_drop(true);
-    #[cfg(windows)]
-    cmd.creation_flags(0x0800_0000);
+    cmd.no_window();
     let mut child = cmd.spawn().map_err(|e| format!("start the speech helper: {e}"))?;
     let stdin = child.stdin.take().ok_or("no stdin")?;
     let stdout = child.stdout.take().ok_or("no stdout")?;
@@ -164,7 +164,7 @@ fn busy(delta: i64) {
         if delta > 0 {
             h.busy.fetch_add(1, Ordering::Relaxed);
         } else {
-            let _ = h.busy.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_sub(1));
+            let _ = h.busy.try_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_sub(1));
         }
     }
 }

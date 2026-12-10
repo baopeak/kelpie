@@ -115,6 +115,8 @@
   "Memory free now; click for priorities and resources": "Bộ nhớ còn trống; nhấp để xem ưu tiên và tài nguyên",
   "Commands the gate holds until there is room": "Các lệnh đang được giữ lại cho đến khi máy có chỗ",
   "{n} held": "{n} đang giữ",
+  "{size} free": "còn {size}",
+  "Stop {name}? Its agent ends and its run task fails.": "Dừng {name}? Agent của nó sẽ kết thúc và tác vụ trong loạt chạy sẽ thất bại.",
   "strong": "mạnh",
   "effort": "mức suy nghĩ",
   "A strong seat can be trusted with exploration and pushback; a weak one gets a detailed, self-contained brief.": "Ghế mạnh có thể được giao khám phá và tin cậy khi phản bác; ghế yếu cần một brief chi tiết, tự đủ.",

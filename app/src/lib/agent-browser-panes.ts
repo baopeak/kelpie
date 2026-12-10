@@ -3,7 +3,7 @@
 // panes opened for it or for a session above it (an agent's `kelpie_open_page`, the tab of a server it started), and the panes the person
 // shares with agents in the session's project. Text that goes to agents stays in English: it is read by a program, not shown to the person.
 import { allPanes } from "./layout";
-import { isWindows } from "./platform";
+import { isWindows, sleep } from "./platform";
 import type { Project, Workspace } from "./types";
 
 export type BrowserMode = "off" | "read" | "act";
@@ -316,7 +316,6 @@ const PRIVACY_POLL_MS = 100;
  *  governs the pane). */
 export async function decidePrivate(io: PrivacyInputs, apiNeeded: number, waitMs = PRIVACY_WAIT_MS): Promise<boolean> {
   const end = Date.now() + waitMs;
-  const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
   while (!(io.connected() && io.api() > 0)) {
     const left = end - Date.now();
     if (left <= 0) return false;

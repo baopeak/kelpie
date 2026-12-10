@@ -476,8 +476,8 @@ fn a_command_that_runs_too_long_is_stopped_with_what_it_started() {
     // cmd starts ping (a grandchild) that would run for 40 s and keeps cmd's output open.
     let mut cmd = std::process::Command::new("cmd");
     cmd.args(["/d", "/c", "ping -n 40 127.0.0.1 > nul"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    use std::os::windows::process::CommandExt;
-    cmd.creation_flags(0x0800_0000);
+    use kelpie_proto::command::NoWindow as _;
+    cmd.no_window();
     let mut child = cmd.spawn().unwrap();
     let tree = crate::proc_tree::ProcTree::adopt(child.id(), None, None).unwrap();
     let readers = (child.stdout.take().map(keep_end), child.stderr.take().map(keep_end));
@@ -605,8 +605,8 @@ fn a_commit_made_while_a_baseline_is_taken_is_not_swallowed() {
 fn what_a_command_launched_is_left_running_when_it_ends_normally() {
     let mut cmd = std::process::Command::new("cmd");
     cmd.args(["/d", "/c", "ping -n 20 127.0.0.1 > nul"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    use std::os::windows::process::CommandExt;
-    cmd.creation_flags(0x0800_0000);
+    use kelpie_proto::command::NoWindow as _;
+    cmd.no_window();
     let mut child = cmd.spawn().unwrap();
     let tree = crate::proc_tree::ProcTree::adopt(child.id(), None, None).unwrap();
     wait_for("ping to start", || !crate::proc_tree::children_for_test(child.id(), "ping.exe").is_empty());

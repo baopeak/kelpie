@@ -7,6 +7,7 @@ import { store, sessionLabel } from "../lib/store";
 import { t } from "../lib/i18n";
 import { daemon } from "../lib/ipc";
 import { answering, keyAnswer, setAnswering, waitedFor, type ScreenPrompt } from "../lib/attention";
+import { Modal } from "./modal";
 
 const SHOWN_LINES = 12;
 /** How often the shown screen is refreshed (and checked against the prompt it answers). */
@@ -74,8 +75,7 @@ export default function QuickAnswer() {
     }
   };
   return (
-    <div class="overlay" onPointerDown={(e) => e.target === e.currentTarget && close()}>
-      <div class="modal quick-answer" onKeyDown={(e) => e.key === "Escape" && close()}>
+    <Modal class="quick-answer" onClose={close}>
         <Show when={session()} fallback={<p>{t("This session no longer waits for you.")}</p>}>
           {(s) => (
             <>
@@ -108,7 +108,6 @@ export default function QuickAnswer() {
             </>
           )}
         </Show>
-      </div>
-    </div>
+    </Modal>
   );
 }

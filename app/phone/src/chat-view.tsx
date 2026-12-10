@@ -22,7 +22,7 @@ const SHOWN = 200;
 const userText = (u: User) => u.text || (u.images ?? []).map((i) => `[${i.name}]`).join(" ");
 
 /** Text with fenced code as code blocks; everything else as is, line breaks kept. Plain text nodes only: nothing is parsed into markup. */
-export function splitFences(text: string): { code: boolean; text: string }[] {
+function splitFences(text: string): { code: boolean; text: string }[] {
   const out: { code: boolean; text: string }[] = [];
   let code = false;
   let buf: string[] = [];

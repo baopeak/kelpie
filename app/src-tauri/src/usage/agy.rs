@@ -84,7 +84,8 @@ fn run(exe: &std::path::Path) -> Option<Value> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt as _;
-        cmd.creation_flags(0x0800_0000);
+        use kelpie_proto::command::CREATE_NO_WINDOW;
+        cmd.creation_flags(CREATE_NO_WINDOW);
     }
     let out = run_with_timeout(cmd, TIMEOUT);
     let _ = std::fs::remove_file(&log);

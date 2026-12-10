@@ -53,7 +53,7 @@ export const TERMINAL_THEMES: TerminalTheme[] = [
   def("night-owl", "Night Owl", true, "#011627 #d6deeb #80a4c2 #093b5e #011627 #ef5350 #22da6e #c5e478 #82aaff #c792ea #21c7a8 #ffffff #575656 #ef5350 #22da6e #ffeb95 #82aaff #c792ea #7fdbca #ffffff"),
 ];
 
-export const ANSI_NAMES = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"] as const;
+const ANSI_NAMES = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"] as const;
 
 /** Themes added by plugins (lib/plugins.ts). */
 const [pluginThemes, setPluginThemes] = createSignal<TerminalTheme[]>([]);

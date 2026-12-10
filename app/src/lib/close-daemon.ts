@@ -16,7 +16,7 @@ export interface CloseSettings {
   askBeforeStop?: boolean;
 }
 
-export const hasWork = (w: RunningWork) => w.sessions.length > 0 || w.transfers > 0 || w.runTasks > 0;
+const hasWork = (w: RunningWork) => w.sessions.length > 0 || w.transfers > 0 || w.runTasks > 0;
 
 export type CloseAction = "keep" | "stop" | "ask";
 

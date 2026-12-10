@@ -2141,7 +2141,8 @@ worktrees start as clean checkouts, and the new buttons that need the daemon say
   for the size shown before a run starts. Tasks start on blocking threads; worktree Git metadata
   operations are serialized per repository, while materialization and independent repositories
   remain parallel. The five-worktree regression starts all creators together and checks that
-  each receives its approved dependency link.
+  each receives its approved dependency link. A task retried or sent back by review reuses its branch and
+  folder; when the folder was removed, the branch is checked out there again.
 - **Review with…** (`lib/review-with.ts`, lazy dialog): a new session in the worktree with the review
   prompt (the quick command called *Review prompt*, else a built-in text; editable in the dialog), the
   instruction for `kelpied review add` (when the daemon takes notes) and the diff against the worktree's

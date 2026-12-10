@@ -10,7 +10,7 @@ vi.mock("./confirm-dialog", () => ({}));
 vi.mock("./usage-format", () => ({ formatCost: (n: number) => `$${n.toFixed(2)}` }));
 vi.mock("./runs", () => ({ finishedTask: (s: string) => ["done", "failed", "skipped", "cancelled"].includes(s), taskAction: vi.fn() }));
 
-const { bestOf, buildCandidates, candidateTasks, changedFiles, discardsFor, durationOf, formatDuration } = await import("./run-compare");
+const { bestOf, buildCandidates, candidateTasks, changedFiles, discardsFor, durationOf, formatElapsedPadded } = await import("./run-compare");
 import type { Facts } from "./run-compare";
 import type { Run, RunTask } from "./runs";
 
@@ -32,9 +32,9 @@ describe("durationOf", () => {
   });
 });
 
-describe("formatDuration", () => {
+describe("formatElapsedPadded", () => {
   it("reads as seconds, minutes or hours", () => {
-    expect([null, 4_000, 61_000, 3_723_000].map(formatDuration)).toEqual(["–", "4s", "1m 01s", "1h 02m"]);
+    expect([null, 4_000, 61_000, 3_723_000].map(formatElapsedPadded)).toEqual(["–", "4s", "1m 01s", "1h 02m"]);
   });
 });
 

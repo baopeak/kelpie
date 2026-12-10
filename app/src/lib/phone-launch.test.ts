@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { utf8Bytes } from "./platform";
 
 vi.mock("./ipc", () => ({ daemon: vi.fn() }));
 
@@ -73,7 +74,6 @@ describe("the launch catalogue a phone starts from", () => {
   });
 
   it("fits the daemon's bounds, so that one odd project or agent never keeps phones from starting the rest", () => {
-    const bytes = (s: string) => new TextEncoder().encode(s).length;
     const s = state({ hiddenAgents: [], registryAgents: [] });
     const longName = "Dự án ".repeat(80);
     s.projects = [
@@ -110,7 +110,7 @@ describe("the launch catalogue a phone starts from", () => {
     const c = buildLaunchCatalogue(s, odd, launch);
     expect(c.projects.map((p) => p.id)).toEqual(["p1", "p2"]);
     expect(c.projects[0].name).toBe("Shopfront");
-    expect(bytes(c.projects[1].name)).toBeLessThanOrEqual(LAUNCH_LIMITS.projectName);
+    expect(utf8Bytes(c.projects[1].name)).toBeLessThanOrEqual(LAUNCH_LIMITS.projectName);
     expect(longName.startsWith(c.projects[1].name), "cut on a character, never inside one").toBe(true);
     const kinds = c.agents.map((a) => a.kind);
     expect(kinds).not.toContain("bad\u0001kind");

@@ -10,6 +10,7 @@ import { openRuns } from "./runs-page";
 import { t } from "../lib/i18n";
 import { LoadBar } from "./load-bar";
 import "./review.css";
+import { Modal } from "./modal";
 
 export default function TryDialog() {
   const project = () => store.state.projects.find((p) => p.id === trying()?.projectId);
@@ -39,11 +40,9 @@ export default function TryDialog() {
   }
 
   return (
-    <div class="overlay" onPointerDown={(e) => e.target === e.currentTarget && close()}>
-      <div class="modal try-dialog" onKeyDown={(e) => {
-        if (e.key === "Escape") close();
-        if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) void start();
-      }}>
+    <Modal class="try-dialog" onClose={close} box={{ onKeyDown: (e) => {
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) void start();
+    } }}>
         <LoadBar when={busy() || bringing.loading} />
         <Show when={project()} fallback={<p>{t("Open a project first")}</p>}>
           <h2>{t("Try with several agents in {project}", { project: project()!.name })}</h2>
@@ -78,7 +77,6 @@ export default function TryDialog() {
             <button class="btn primary" title={why() ?? ""} disabled={!!why() || busy() || !bringing()} onClick={() => void start()}>{t("Start {n} agents", { n: kinds().length })}</button>
           </div>
         </Show>
-      </div>
-    </div>
+    </Modal>
   );
 }

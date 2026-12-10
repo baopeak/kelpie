@@ -1,0 +1,39 @@
+{
+  "label": "refactor-p7",
+  "created": "2026-11-30T07:47:16+07:00",
+  "machine": {
+    "os": "Windows-10-10.0.19045-SP0",
+    "cpu": "Intel(R) Core(TM) i5-6440HQ CPU @ 2.60GHz",
+    "python": "3.14.10",
+    "cores": "4 physical / 4 logical",
+    "ram_gb": 7.9,
+    "commit": "c51932a0"
+  },
+  "runs": 3,
+  "metrics": {
+    "entry_gz_kb": 311.7
+  },
+  "spread_pct": {},
+  "range": {},
+  "bundle": {
+    "entry_file": "index-CZS6gn2s.js",
+    "lazy_chunks": 269,
+    "lazy_gz_kb": 2011.72,
+    "largest_lazy": {
+      "chunk-FOHPRMQF-DD4dKubD.js": 143.15,
+      "terminal-host-Be9f6eoU.js": 141.39,
+      "cytoscape.esm-BegBNzOV.js": 137.75,
+      "i18n-D1fy3dtc.js": 134.45,
+      "katex-DJhrJSbw.js": 77.43
+    }
+  },
+  "comparison": [
+    {
+      "metric": "entry_gz_kb",
+      "current": 311.7,
+      "baseline": 323.6,
+      "limit": "<= 338.60 KB",
+      "verdict": "ok"
+    }
+  ]
+}

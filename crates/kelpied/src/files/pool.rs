@@ -6,6 +6,7 @@
 //! replaced on the next call, never in the middle of one. The children are `kill_on_drop`; the spike showed ssh
 //! (and a ProxyJump's inner ssh) also exit by themselves when the daemon dies and their pipes close.
 
+use kelpie_proto::command::NoWindow as _;
 use std::collections::HashMap;
 use std::io;
 use std::path::PathBuf;
@@ -111,8 +112,7 @@ impl Conn {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        #[cfg(windows)]
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        cmd.no_window(); // CREATE_NO_WINDOW
         let mut child = cmd.spawn().map_err(|e| {
             if e.kind() == io::ErrorKind::NotFound {
                 FsError::new(ErrKind::Other, "ssh is not installed (OpenSSH client)")

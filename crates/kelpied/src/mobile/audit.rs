@@ -132,13 +132,7 @@ impl AuditLog {
         }
     }
 
-    /// The newest `limit` entries, newest first, and whether the current file's chain holds together. Reads the file: call it
-    /// off the event loop.
-    pub fn read(&self, limit: usize) -> Value {
-        self.read_of(limit, None)
-    }
-
-    /// `read`, of the entries whose action is `action` only when one is named (the chain is checked over every line all the same).
+    /// The newest `limit` entries, of the entries whose action is `action` only when one is named (the chain is checked over every line all the same).
     /// `from` is there when older lines than those it covers were left out (past `limit`, or in the file rotated away, which is not
     /// read): the time of the oldest line it covers. Every entry of the kind asked for that is newer than that is in `entries`.
     pub fn read_of(&self, limit: usize, action: Option<&str>) -> Value {
@@ -198,7 +192,7 @@ mod tests {
         log.add("d1", "pair", "Pixel, read");
         log.add("d1", "input", &text_summary("secret text"));
         log.add("-", "revoke_all", "2 devices");
-        let read = log.read(10);
+        let read = log.read_of(10, None);
         assert_eq!(read["intact"], true);
         let entries = read["entries"].as_array().unwrap();
         assert_eq!(entries.len(), 3);
@@ -208,15 +202,15 @@ mod tests {
         // A new log on the same file carries the chain on.
         let again = AuditLog::new(&d);
         again.add("d2", "revoke", "Tablet");
-        assert_eq!(again.read(10)["intact"], true);
-        assert_eq!(again.read(1)["entries"].as_array().unwrap().len(), 1);
+        assert_eq!(again.read_of(10, None)["intact"], true);
+        assert_eq!(again.read_of(1, None)["entries"].as_array().unwrap().len(), 1);
         // An edited line and a removed line are noticed.
         let text = std::fs::read_to_string(d.join(FILE)).unwrap();
         std::fs::write(d.join(FILE), text.replace("Pixel, read", "Pixel, write")).unwrap();
-        assert_eq!(AuditLog::new(&d).read(10)["intact"], false);
+        assert_eq!(AuditLog::new(&d).read_of(10, None)["intact"], false);
         let without: Vec<&str> = text.lines().enumerate().filter(|(i, _)| *i != 1).map(|(_, l)| l).collect();
         std::fs::write(d.join(FILE), without.join("\n") + "\n").unwrap();
-        assert_eq!(AuditLog::new(&d).read(10)["intact"], false);
+        assert_eq!(AuditLog::new(&d).read_of(10, None)["intact"], false);
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -226,16 +220,16 @@ mod tests {
         let log = AuditLog::new(&d);
         log.add("d1", "pair", "Pixel, read");
         log.add("d1", "input", "1 bytes");
-        assert_eq!(log.read(10)["intact"], true);
+        assert_eq!(log.read_of(10, None)["intact"], true);
         drop(log);
         // The last write stopped halfway.
         let mut file = std::fs::OpenOptions::new().append(true).open(d.join(FILE)).unwrap();
         file.write_all(br#"{"at":17,"device":"d1","action":"inp"#).unwrap();
         drop(file);
-        assert_eq!(AuditLog::new(&d).read(10)["intact"], true, "nothing the chain covers is lost");
+        assert_eq!(AuditLog::new(&d).read_of(10, None)["intact"], true, "nothing the chain covers is lost");
         let again = AuditLog::new(&d);
         again.add("d2", "revoke", "Tablet");
-        let read = again.read(10);
+        let read = again.read_of(10, None);
         assert_eq!(read["intact"], true, "{read}");
         assert_eq!(read["entries"].as_array().unwrap().len(), 3);
         assert_eq!(read["entries"][0]["action"], "revoke", "a line of its own");
@@ -243,7 +237,7 @@ mod tests {
         let text = std::fs::read_to_string(d.join(FILE)).unwrap();
         let second = text.lines().nth(1).unwrap();
         std::fs::write(d.join(FILE), text.replacen(second, &second[..second.len() / 2], 1)).unwrap();
-        let later = AuditLog::new(&d).read(10);
+        let later = AuditLog::new(&d).read_of(10, None);
         assert_eq!(later["intact"], false, "{later}");
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -262,7 +256,7 @@ mod tests {
         assert_eq!(starts["intact"], true);
         assert!(starts.get("from").is_none(), "nothing was left out: {starts}");
         assert_eq!(log.read_of(10, None)["entries"].as_array().unwrap().len(), 10, "no action: every kind, as before");
-        assert_eq!(log.read(10), log.read_of(10, None));
+        assert_eq!(log.read_of(10, None), log.read_of(10, None));
         // Past the limit: the time of the oldest one given, every newer start being in the answer.
         let cut = log.read_of(2, Some("session_new"));
         assert_eq!(cut["entries"].as_array().unwrap().len(), 2);
@@ -279,8 +273,8 @@ mod tests {
     fn nothing_is_started_or_written_before_the_first_entry() {
         let d = dir("idle");
         let log = AuditLog::new(&d);
-        assert_eq!(log.read(5)["entries"].as_array().unwrap().len(), 0);
-        assert_eq!(log.read(5)["intact"], true);
+        assert_eq!(log.read_of(5, None)["entries"].as_array().unwrap().len(), 0);
+        assert_eq!(log.read_of(5, None)["intact"], true);
         assert!(log.tx.get().is_none());
         assert!(!d.join(FILE).exists());
         let _ = std::fs::remove_dir_all(&d);

@@ -5,7 +5,7 @@
 type Point = { x: number; y: number; size: number; seen: number };
 
 /** Dark pixels (1), each against the mean of the window around it, so that a shadow across the code does not matter. */
-export function binarize(rgba: Uint8ClampedArray, w: number, h: number): Uint8Array {
+function binarize(rgba: Uint8ClampedArray, w: number, h: number): Uint8Array {
   const sum = new Int32Array((w + 1) * (h + 1));
   const gray = new Uint8Array(w * h);
   for (let y = 0, i = 0; y < h; y++) {

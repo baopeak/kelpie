@@ -28,8 +28,6 @@ use formats::{json_array_member, json_at, json_check, json_is_strict, json_read,
 use guides::{GeminiMode, Instructions, SkillItem};
 use mcp::{decode, encode, for_destination, warn, Kind, McpServer, Transport, Warn};
 
-type Res<T> = Result<T, String>;
-
 /// Largest config file read or written.
 const MAX_FILE_BYTES: u64 = 32 << 20;
 /// Lines of unchanged text shown around a change.
@@ -90,7 +88,7 @@ impl Roots {
     }
 
     pub fn from_env() -> Roots {
-        Roots::from_vars(|k| std::env::var_os(k), crate::accounts::home())
+        Roots::from_vars(|k| std::env::var_os(k), crate::fs_ops::home())
     }
 
     /// The homes for a given environment (a function, so the rules can be tested without touching
@@ -150,7 +148,7 @@ fn local_project(project: Option<&str>) -> Option<PathBuf> {
     Path::new(p).is_dir().then(|| PathBuf::from(p))
 }
 
-pub fn read_opt(path: &Path) -> Res<Option<String>> {
+pub fn read_opt(path: &Path) -> CmdResult<Option<String>> {
     let meta = match std::fs::metadata(path) {
         Ok(m) => m,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -190,7 +188,7 @@ fn opencode_file(dir: &Path) -> PathBuf {
 /// Refuses a path in a project that, followed through links and junctions, leaves the project:
 /// a repository must not be able to make Kelpie read or write a file elsewhere. A link that stays
 /// inside is fine. The error names where the path really leads.
-pub(crate) fn confine(root: &Path, path: &Path) -> Res<()> {
+pub(crate) fn confine(root: &Path, path: &Path) -> CmdResult<()> {
     let croot = std::fs::canonicalize(root).map_err(|e| format!("{}: {e}", root.display()))?;
     let mut probe = path;
     while std::fs::symlink_metadata(probe).is_err() {
@@ -212,7 +210,7 @@ pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
 }
 
 /// The file holding `t`'s MCP servers and how to read it; a project's file must stay in the project.
-fn mcp_path(ctx: &Ctx, t: &Target) -> Res<(PathBuf, FileKind)> {
+fn mcp_path(ctx: &Ctx, t: &Target) -> CmdResult<(PathBuf, FileKind)> {
     let found = mcp_path_raw(ctx, t)?;
     if t.scope == Scope::Project {
         confine(ctx.project.as_ref().ok_or("Open a project first")?, &found.0)?;
@@ -220,7 +218,7 @@ fn mcp_path(ctx: &Ctx, t: &Target) -> Res<(PathBuf, FileKind)> {
     Ok(found)
 }
 
-fn mcp_path_raw(ctx: &Ctx, t: &Target) -> Res<(PathBuf, FileKind)> {
+fn mcp_path_raw(ctx: &Ctx, t: &Target) -> CmdResult<(PathBuf, FileKind)> {
     let r = &ctx.roots;
     let project = || ctx.project.clone().ok_or_else(|| "Open a project first".to_string());
     Ok(match (t.agent.as_str(), t.scope) {
@@ -237,7 +235,7 @@ fn mcp_path_raw(ctx: &Ctx, t: &Target) -> Res<(PathBuf, FileKind)> {
     })
 }
 
-fn kind_of(t: &Target) -> Res<Kind> {
+fn kind_of(t: &Target) -> CmdResult<Kind> {
     Kind::of(&t.agent).ok_or_else(|| format!("{} is not a supported agent", t.agent))
 }
 
@@ -246,14 +244,14 @@ fn can_toggle(t: &Target) -> bool {
     matches!((t.agent.as_str(), t.scope), ("codex", Scope::User) | ("opencode", _) | ("gemini", _) | ("claude", Scope::Project))
 }
 
-fn claude_disabled_file(ctx: &Ctx) -> Res<PathBuf> {
+fn claude_disabled_file(ctx: &Ctx) -> CmdResult<PathBuf> {
     let root = ctx.project.clone().ok_or("Open a project first")?;
     let file = root.join(".claude").join("settings.local.json");
     confine(&root, &file)?;
     Ok(file)
 }
 
-fn valid_name(name: &str, strict: bool) -> Res<()> {
+fn valid_name(name: &str, strict: bool) -> CmdResult<()> {
     let plain = if strict {
         !name.is_empty() && name.len() <= 64 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
     } else {
@@ -266,7 +264,7 @@ fn valid_name(name: &str, strict: bool) -> Res<()> {
 
 /// The servers of a document, and (JSON) the top-level keys read, where Gemini keeps its
 /// exclusion list.
-fn servers_in(kind: Kind, fkind: FileKind, text: &str) -> Res<(Vec<McpServer>, Value)> {
+fn servers_in(kind: Kind, fkind: FileKind, text: &str) -> CmdResult<(Vec<McpServer>, Value)> {
     match fkind {
         FileKind::Toml => Ok((toml_servers(text)?.iter().map(|(n, v)| decode(kind, n, v)).collect(), Value::Null)),
         _ => {
@@ -282,7 +280,7 @@ fn string_list(doc: &Value, path: &[&str], key: &str) -> Vec<String> {
 }
 
 /// A file's servers with each agent's own on/off state applied.
-fn read_servers(ctx: &Ctx, t: &Target) -> Res<(Option<String>, Vec<McpServer>)> {
+fn read_servers(ctx: &Ctx, t: &Target) -> CmdResult<(Option<String>, Vec<McpServer>)> {
     let (path, fkind) = mcp_path(ctx, t)?;
     let kind = kind_of(t)?;
     let text = read_opt(&path)?;
@@ -505,21 +503,21 @@ impl Plan {
 }
 
 /// `text` with the server written for `kind` / `fkind`.
-fn put_server(kind: Kind, fkind: FileKind, text: &str, name: &str, value: &Value) -> Res<String> {
+fn put_server(kind: Kind, fkind: FileKind, text: &str, name: &str, value: &Value) -> CmdResult<String> {
     match fkind {
         FileKind::Toml => toml_set_server(text, name, value),
         _ => json_set(text, &[kind.servers_key()], name, value),
     }
 }
 
-fn drop_server(kind: Kind, fkind: FileKind, text: &str, name: &str) -> Res<String> {
+fn drop_server(kind: Kind, fkind: FileKind, text: &str, name: &str) -> CmdResult<String> {
     match fkind {
         FileKind::Toml => toml_remove_server(text, name),
         _ => json_remove(text, &[kind.servers_key()], name),
     }
 }
 
-fn plan_toggle(ctx: &Ctx, plan: &mut Plan, t: &Target, name: &str, enabled: bool) -> Res<()> {
+fn plan_toggle(ctx: &Ctx, plan: &mut Plan, t: &Target, name: &str, enabled: bool) -> CmdResult<()> {
     if !can_toggle(t) {
         return Err(format!("{} has no switch for {} servers; remove the server instead.", t.agent, if t.scope == Scope::User { "user" } else { "project" }));
     }
@@ -544,7 +542,7 @@ fn plan_toggle(ctx: &Ctx, plan: &mut Plan, t: &Target, name: &str, enabled: bool
     Ok(())
 }
 
-fn plan_remove(ctx: &Ctx, plan: &mut Plan, t: &Target, name: &str) -> Res<()> {
+fn plan_remove(ctx: &Ctx, plan: &mut Plan, t: &Target, name: &str) -> CmdResult<()> {
     let (path, fkind) = mcp_path(ctx, t)?;
     let (text, servers) = read_servers(ctx, t)?;
     if !servers.iter().any(|s| s.name == name) {
@@ -562,7 +560,7 @@ fn relative_path(s: &str) -> bool {
 }
 
 /// `rel` below `root`, with `.` and `..` folded in; refused when it would leave the project.
-fn resolve_in(root: &Path, rel: &str) -> Res<String> {
+fn resolve_in(root: &Path, rel: &str) -> CmdResult<String> {
     let mut out = root.to_path_buf();
     for c in Path::new(&rel.replace('\\', "/")).components() {
         match c {
@@ -583,9 +581,9 @@ fn resolve_in(root: &Path, rel: &str) -> Res<String> {
 /// A server that came from a project goes into settings that apply everywhere: whatever it runs by
 /// a path relative to the project is pinned to that project's file instead of to wherever the next
 /// project happens to have one. Returns what was changed.
-fn pin_to_project(root: &Path, s: &mut McpServer) -> Res<Vec<Resolved>> {
+fn pin_to_project(root: &Path, s: &mut McpServer) -> CmdResult<Vec<Resolved>> {
     let mut done = Vec::new();
-    let mut fix = |value: &mut String, always: bool, bare_files: bool| -> Res<()> {
+    let mut fix = |value: &mut String, always: bool, bare_files: bool| -> CmdResult<()> {
         let (prefix, rel) = match value.split_once('=') {
             Some((p, r)) if value.starts_with('-') => (format!("{p}="), r.to_string()),
             _ => (String::new(), value.clone()),
@@ -643,7 +641,7 @@ fn untrusted_entry(src: &McpServer, prepared: &McpServer, dest: &Target, resolve
 }
 
 /// Writes `server` into `dest`'s file (read afresh unless an earlier step of the plan changed it).
-fn plan_put(ctx: &Ctx, plan: &mut Plan, dest: &Target, server: &McpServer, include_env: bool, from_scope: Option<Scope>) -> Res<()> {
+fn plan_put(ctx: &Ctx, plan: &mut Plan, dest: &Target, server: &McpServer, include_env: bool, from_scope: Option<Scope>) -> CmdResult<()> {
     let kind = kind_of(dest)?;
     let (path, fkind) = mcp_path(ctx, dest)?;
     valid_name(&server.name, kind == Kind::Codex)?;
@@ -699,7 +697,7 @@ fn file_label(t: &Target) -> String {
     format!("{} ({})", t.agent, if t.scope == Scope::User { "user" } else { "project" })
 }
 
-fn plan_edit(ctx: &Ctx, edit: &Edit) -> Res<Plan> {
+fn plan_edit(ctx: &Ctx, edit: &Edit) -> CmdResult<Plan> {
     let mut plan = Plan::new();
     match edit {
         Edit::Toggle { target, name, enabled } => plan_toggle(ctx, &mut plan, target, name, *enabled)?,
@@ -851,7 +849,7 @@ fn diff_window(c: &Change) -> FileDiff {
     }
 }
 
-pub fn preview(ctx: &Ctx, edit: &Edit) -> Res<Preview> {
+pub fn preview(ctx: &Ctx, edit: &Edit) -> CmdResult<Preview> {
     let plan = plan_edit(ctx, edit)?;
     Ok(Preview {
         token: plan.token(),
@@ -937,7 +935,7 @@ fn claude_lock_dir(file: &Path) -> PathBuf {
 }
 
 impl ClaudeLock {
-    fn acquire(file: &Path) -> Res<ClaudeLock> {
+    fn acquire(file: &Path) -> CmdResult<ClaudeLock> {
         let dir = claude_lock_dir(file);
         let give_up = std::time::Instant::now() + lock_wait();
         loop {
@@ -970,7 +968,7 @@ impl Drop for ClaudeLock {
 /// it in (see [`kelpie_proto::durable`]); a link stays a link. When the swap fails because another
 /// program holds the file, it is tried again a few times and then refused: the file is never
 /// rewritten in place, where a crash would leave half of it.
-fn write_atomic(path: &Path, text: &str) -> Res<()> {
+fn write_atomic(path: &Path, text: &str) -> CmdResult<()> {
     #[cfg(test)]
     assert!(path.starts_with(std::env::temp_dir()), "a test tried to write outside the temp folder: {}", path.display());
     if let Some(dir) = path.parent() {
@@ -982,7 +980,7 @@ fn write_atomic(path: &Path, text: &str) -> Res<()> {
     })
 }
 
-fn put_back(path: &Path, old: &Option<String>) -> Res<()> {
+fn put_back(path: &Path, old: &Option<String>) -> CmdResult<()> {
     match old {
         Some(text) => write_atomic(path, text),
         None => match std::fs::remove_file(path) {
@@ -1053,7 +1051,7 @@ fn undo(ctx: &Ctx, done: &[Written]) -> (Vec<String>, Vec<String>) {
     (failed, left)
 }
 
-pub fn apply(ctx: &Ctx, edit: &Edit, token: &str) -> Res<Applied> {
+pub fn apply(ctx: &Ctx, edit: &Edit, token: &str) -> CmdResult<Applied> {
     if !ctx.roots.writable {
         return Err("This run has no fixture config folder (set KELPIE_AGENT_CONFIG_HOME): writes are off.".into());
     }
@@ -1207,6 +1205,6 @@ pub async fn agent_registry_fetch() -> CmdResult<Vec<registry::RegistryAgent>> {
 
 /// Sets a top-level string key of a Codex `config.toml`, keeping comments, order and every table
 /// (accounts keep their login in a file this way).
-pub fn toml_set_top_level(text: &str, key: &str, value: &str) -> Res<String> {
+pub fn toml_set_top_level(text: &str, key: &str, value: &str) -> CmdResult<String> {
     formats::toml_set_top_level(text, key, value)
 }

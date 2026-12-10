@@ -14,11 +14,13 @@ use std::io;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 pub mod claude_limits;
+pub mod command;
 pub mod durable;
 pub mod materialize;
 pub mod procs;
 pub mod redact;
 pub mod ssh;
+pub mod time;
 pub mod usage;
 pub mod worktree_lock;
 pub use redact::redact;

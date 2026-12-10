@@ -11,7 +11,7 @@ const APP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const KEY = /\b(?:t|msg)\(\s*("(?:[^"\\\n]|\\.)*")/g;
 
 /** Source files whose strings reach the phone: its own, and the shared chat model and adapters. */
-export function phoneSources(): string[] {
+function phoneSources(): string[] {
   const out: string[] = [];
   const walk = (dir: string, skip: (name: string) => boolean) => {
     for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -26,7 +26,7 @@ export function phoneSources(): string[] {
   return out;
 }
 
-export function usedKeys(files: string[]): Set<string> {
+function usedKeys(files: string[]): Set<string> {
   const keys = new Set<string>();
   for (const f of files) {
     for (const m of fs.readFileSync(f, "utf8").matchAll(KEY)) keys.add(JSON.parse(m[1]));
@@ -34,7 +34,7 @@ export function usedKeys(files: string[]): Set<string> {
   return keys;
 }
 
-export function viDictionary(): Record<string, string> {
+function viDictionary(): Record<string, string> {
   const dir = path.join(APP, "src", "locales", "vi");
   const all: Record<string, string> = {};
   for (const f of fs.readdirSync(dir).filter((f) => f.endsWith(".json"))) Object.assign(all, JSON.parse(fs.readFileSync(path.join(dir, f), "utf8")));
