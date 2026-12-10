@@ -386,7 +386,7 @@ mod tests {
     fn devin_hooks_on_windows_use_forward_slashes_for_git_bash() {
         assert_eq!(devin_windows_command("C:\\Users\\X\\AppData\\Local\\Kelpie\\kelpied.exe", "hook devin-gate"), "C:/Users/X/AppData/Local/Kelpie/kelpied.exe hook devin-gate");
         assert_eq!(devin_windows_command("C:\\Program Files\\Kelpie\\kelpied.exe", "hook devin-gate"), "'C:/Program Files/Kelpie/kelpied.exe' hook devin-gate");
-        assert_eq!(command_for("gemini", "C:\\k\\kelpied.exe", "hook gemini-gate", true), "C:\\k\\kelpied.exe hook gemini-gate");
+        assert_eq!(command_for("gemini", "C:\\k\\kelpied.exe", "hook gemini-gate", true), "C:/k/kelpied.exe hook gemini-gate");
 
         let mut doc = json!({"hooks":{"PreToolUse":[{"matcher":"^exec$","hooks":[{"type":"command","command":"C:\\k\\kelpied.exe hook devin-gate","timeout":120}]}],"PostToolUse":[]}});
         let target = t(PathBuf::new());

@@ -1280,6 +1280,12 @@ impl Mobile {
         self.audit.read_of(limit, action)
     }
 
+    /// What the audit log holds, for the mobile flow tests (reads a file: off the event loop).
+    #[cfg(test)]
+    pub(crate) fn audit_entries(&self, limit: usize) -> Value {
+        self.audit.read_of(limit, None)
+    }
+
     /// What the prompt asks when `days` keeps unused phones longer than now (never counts as longest); None when it does not.
     pub fn dormant_prompt(&self, days: u32) -> Option<crate::user_presence::Prompt> {
         let now = self.config.lock().dormant_days.unwrap_or(store::DEFAULT_DORMANT_DAYS);

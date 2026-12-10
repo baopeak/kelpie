@@ -201,7 +201,7 @@ export interface Tab {
   name?: string;
 }
 
-export type RightPanel = "files" | "git" | "search" | "history" | "issues" | "turns" | "review" | "plan" | "saved" | "processes" | "side" | null;
+type RightPanel = "files" | "git" | "search" | "history" | "issues" | "turns" | "review" | "plan" | "saved" | "processes" | "side" | null;
 
 export interface Workspace {
   tabs: Tab[];

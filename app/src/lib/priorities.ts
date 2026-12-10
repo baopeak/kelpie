@@ -72,7 +72,7 @@ export interface RosterInfo {
   hints?: Partial<Record<RosterRole, string[]>>;
 }
 
-export interface ProjectPolicy {
+interface ProjectPolicy {
   tier: Tier;
   rank: number;
   reserve?: Reserve | null;

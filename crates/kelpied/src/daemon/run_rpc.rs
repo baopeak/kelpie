@@ -114,7 +114,7 @@ impl Daemon {
 /// exactly its own worktree for exactly its session (`--settings` is never saved), merged into a `--settings` the launch
 /// already carries. Anything else — another agent (claude and codex key trust on the repository's main root, which the
 /// person has typically trusted), no worktree, or a launch that still asks permissions — is left as it is.
-fn agy_trust_settings(mut args: Vec<String>, task: &crate::runs::Task, cwd: &str) -> Vec<String> {
+pub(super) fn agy_trust_settings(mut args: Vec<String>, task: &crate::runs::Task, cwd: &str) -> Vec<String> {
     if task.kind != "agy" || !task.worktree {
         return args;
     }

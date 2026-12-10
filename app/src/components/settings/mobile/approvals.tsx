@@ -133,8 +133,8 @@ export function MobileApprovals() {
     <>
     <Show when={lockAsk()} keyed>
       {(a) => (
-        <div class="overlay mobile-lock-ask" data-lock-ask={a.id}>
-          <div class="modal" style={{ width: "440px" }} role="alertdialog" aria-label={t("“{name}” asks to set up its app lock", { name: a.name })}>
+        <Modal overlayClass="mobile-lock-ask" onClose={() => {}} backdropCloses={false} escapeCloses={false}
+          overlay={{ "data-lock-ask": a.id }} box={{ style: { width: "440px" }, role: "alertdialog", "aria-label": t("“{name}” asks to set up its app lock", { name: a.name }) }}>
             <h2>{t("“{name}” asks to set up its app lock", { name: a.name })}</h2>
             <div style={{ color: "var(--text-dim)" }}>{t("Allow only if you are holding this phone now. You verify on this computer first, then the phone has five minutes to set up Face ID or its passkey.")}</div>
             <div class="muted-inline" style={{ margin: "8px 0 0" }} data-lock-ask-details>
@@ -148,8 +148,7 @@ export function MobileApprovals() {
               <span style={{ flex: 1 }} />
               <button class="btn primary" data-lock-ask-allow disabled={askBusy()} onClick={() => void answerAsk(a, true)}>{t("Allow")}</button>
             </div>
-          </div>
-        </div>
+        </Modal>
       )}
     </Show>
     <For each={requests()}>
