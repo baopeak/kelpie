@@ -60,10 +60,18 @@ fn each_resource_reads_its_own_signals() {
     assert_eq!(wants(&r)[2], Some(State::Saturated), "the busiest disk counts");
 
     let mut r = calm();
+    r.volumes[0] = VolumeReading { path: "C:\\".into(), free_mb: 11_491, total_mb: 242_938 };
+    assert_eq!(wants(&r)[3], Some(State::Ok), "11+ GiB free on a 240 GiB drive is not low");
+    r.volumes[0] = VolumeReading { path: "D:\\".into(), free_mb: 39_122, total_mb: 476_922 };
+    assert_eq!(wants(&r)[3], Some(State::Ok), "39 GiB free on a 480 GiB drive is not low");
     r.volumes[0] = VolumeReading { path: "C:\\".into(), free_mb: 4000, total_mb: 40_000 };
     assert_eq!(wants(&r)[3], Some(State::Busy), "under 5 GiB free");
     r.volumes[0].free_mb = 1000;
     assert_eq!(wants(&r)[3], Some(State::Saturated));
+    r.volumes[0] = VolumeReading { path: "/tmp".into(), free_mb: 1500, total_mb: 2000 };
+    assert_eq!(wants(&r)[3], Some(State::Ok), "a tiny volume that is mostly empty is not saturated");
+    r.volumes[0] = VolumeReading { path: "/tmp".into(), free_mb: 200, total_mb: 2000 };
+    assert_eq!(wants(&r)[3], Some(State::Saturated), "a tiny volume with little left is saturated");
 
     let mut r = calm();
     r.gpus[0].util_pct = Some(96.0);
