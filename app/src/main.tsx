@@ -8,7 +8,7 @@ import { installKeymap } from "./lib/commands";
 import { startNavHistory } from "./lib/nav-history";
 import { store } from "./lib/store";
 import { bookmarks } from "./lib/chat-bookmarks";
-import { platformInfo } from "./lib/ipc";
+import { autostartGet, autostartSet, platformInfo } from "./lib/ipc";
 
 // Paint the last used theme before the state file is read (no dark flash in light mode).
 try {
@@ -115,7 +115,12 @@ void Promise.all([document.fonts.load('13px "JetBrains Mono"'), document.fonts.l
   .catch(() => {})
   .finally(() => {
     performance.mark("kelpie:fonts");
-    void store.init();
+    void store.init().then(() => {
+      // Rewrite an enabled registration after the settings load: the executable may have moved or updated.
+      void autostartGet()
+        .then((enabled) => (enabled ? autostartSet(true, store.state.settings.startMinimized ?? false) : undefined))
+        .catch((e) => console.warn("kelpie: could not refresh automatic startup", e));
+    });
     void bookmarks.load();
     render(() => <App />, document.getElementById("root")!);
   });

@@ -7,6 +7,7 @@ import { For, Show, createEffect, createSignal, on, onCleanup, onMount } from "s
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { store, sessionLabel } from "../lib/store";
 import { msg, t, errorText } from "../lib/i18n";
+import { visibleSessions } from "../lib/session-visibility";
 import { Icon } from "./icons";
 import { MicButton } from "./voice";
 import { isMac, basename, joinPath } from "../lib/platform";
@@ -21,6 +22,7 @@ import { sessionTranscript } from "../lib/agent-actions";
 import { getController } from "../chat/mode-switch";
 import { peekView } from "../lib/terminal-host";
 import { isAgentKind } from "../lib/agents";
+import { canAskSideQuestion, openSideQuestion } from "../lib/side-questions";
 import { gitlabIssues, gitlabProject, jiraIssues, linearIssues, type Issue } from "../lib/integrations";
 import type { Project, SessionInfo } from "../lib/types";
 
@@ -80,14 +82,14 @@ async function findIssues(project: Project, search: string): Promise<Issue[]> {
 
 /** The sessions of the project a mention can name, with a label that tells them apart. */
 function otherSessions(project: Project, self: SessionInfo): { label: string; s: SessionInfo }[] {
-  const list = Object.values(store.sessions)
+  const list = visibleSessions(Object.values(store.sessions))
     .filter((s) => s.project_id === project.id && s.id !== self.id)
     .sort((a, b) => b.last_activity - a.last_activity);
   const labels = list.map(sessionLabel);
   return list.map((s, i) => ({ s, label: labels.filter((l) => l === labels[i]).length > 1 ? `${labels[i]} ${s.id.slice(0, 6)}` : labels[i] }));
 }
 
-function mentionContext(project: Project, session: SessionInfo, request: ComposerRequest): MentionContext {
+export function mentionContext(project: Project, session: SessionInfo, request: ComposerRequest): MentionContext {
   const files = new Map<string, Awaited<ReturnType<typeof readFile>> | null>();
   const file = async (path: string) => {
     if (!files.has(path)) files.set(path, await readFile(project.path, path, MAX_TOTAL_BYTES + 1).catch(() => null));
@@ -427,6 +429,9 @@ export function Composer(props: { session: SessionInfo; project: Project; reques
           <span class="composer-target">{target()}</span>
           <span class="spacer" />
           <MicButton field={() => textarea} />
+          <Show when={canAskSideQuestion(props.session)}>
+            <button class="btn" style={{ height: "26px" }} title={t("Ask a temporary read-only agent without stopping this session")} onClick={() => openSideQuestion(props.session.id)}>{t("Side question")}</button>
+          </Show>
           <button class="btn" style={{ height: "26px" }} onClick={() => close()}>{t("Close")}</button>
           <button class="btn primary" style={{ height: "26px" }} disabled={sending() || (!draft().trim() && !images().length)} onClick={() => void send()}>{t("Send {key}", { key: isMac ? "↩" : "⏎" })}</button>
         </div>

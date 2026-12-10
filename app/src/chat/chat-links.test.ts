@@ -149,7 +149,6 @@ describe("fileRefInCode", () => {
     "\\\\host\\x",
     "//host/x",
     "\\n",
-    "src/",
     "src\\",
     "src/*.ts",
     "owner/repo#12",
@@ -378,5 +377,61 @@ describe("findFileRefs", () => {
   it("does not take the front part of a longer name", () => {
     expect(paths("archive.tar.gz notes.md.bak")).toEqual([]);
     expect(paths("lib/archive.tar.gz")).toEqual(["lib/archive.tar.gz"]);
+  });
+});
+
+describe("findFileRefs folder candidates", () => {
+  const dirs = (text: string) => findFileRefs(text).filter((r) => r.maybeDir).map((r) => r.path);
+
+  it("finds the motivating output folder, with and without the trailing separator", () => {
+    expect(dirs("done: content/items/261208-ram-ai-gia-laptop-en/output/listen/ ready")).toEqual(["content/items/261208-ram-ai-gia-laptop-en/output/listen/"]);
+    expect(dirs("see content/items/261208-ram-ai-gia-laptop-en/output/listen now")).toEqual(["content/items/261208-ram-ai-gia-laptop-en/output/listen"]);
+  });
+
+  it("finds a two-separator folder without a trailing slash and a Windows trailing backslash", () => {
+    expect(dirs("in a/b/c done")).toEqual(["a/b/c"]);
+    expect(dirs("in a\\b\\c\\ done")).toEqual(["a\\b\\c\\"]);
+  });
+
+  it("keeps the candidates out of URLs", () => {
+    expect(dirs("https://example.com/a/b/c and http://x.io/d/e/f/")).toEqual([]);
+  });
+
+  it("refuses and/or words, numbers, dates, units and punctuation", () => {
+    expect(dirs("and/or either/or yes/no")).toEqual([]);
+    expect(dirs("1/2 or 3/4")).toEqual([]);
+    expect(dirs("12/08/2026 01/02/03")).toEqual([]);
+    expect(dirs("km/h m/s")).toEqual([]);
+    expect(dirs("../.. ./...")).toEqual([]);
+  });
+
+  it("refuses anything over the path limit", () => {
+    const long = `a/${"b".repeat(260)}/c`;
+    expect(dirs(long)).toEqual([]);
+  });
+
+  it("does not double-report a file the extension pass already found", () => {
+    const refs = findFileRefs("edit src/a/b.ts now");
+    expect(refs).toHaveLength(1);
+    expect(refs[0].maybeDir).toBeUndefined();
+  });
+
+  it("marks the candidate maybeDir with its exact span", () => {
+    const text = "out items/261208-x/output/listen/ end";
+    const [r] = findFileRefs(text);
+    expect(r.maybeDir).toBe(true);
+    expect(text.slice(r.start, r.end)).toBe("items/261208-x/output/listen/");
+  });
+});
+
+describe("fileRefInCode folders", () => {
+  it("accepts inline code ending in a slash as a folder candidate", () => {
+    expect(fileRefInCode("content/items/261208-x/output/listen/")).toEqual({ path: "content/items/261208-x/output/listen/" });
+    expect(fileRefInCode("a/b/c")).toEqual({ path: "a/b/c" });
+  });
+
+  it("still rejects a trailing backslash or bracket", () => {
+    expect(fileRefInCode("a/b/\\")).toBeNull();
+    expect(fileRefInCode("a/b/)")).toBeNull();
   });
 });

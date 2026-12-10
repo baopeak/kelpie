@@ -2,9 +2,11 @@
 //! live in `kelpied`; this crate relays them to the webview and serves file/git/search
 //! commands for the workbench.
 
+mod account_swap;
 mod accounts;
 mod agent_config;
 mod agent_history;
+mod autostart;
 mod browser;
 mod config_transfer;
 mod daemon_client;
@@ -628,6 +630,13 @@ pub fn run() {
         .manage(quit::QuitGate::default())
         .on_window_event(quit::on_window_event)
         .setup(|app| {
+            if autostart::starts_minimized() {
+                if let Some(window) = app.get_webview_window("main") {
+                    if let Err(e) = window.minimize() {
+                        eprintln!("kelpie: could not minimize the window: {e}");
+                    }
+                }
+            }
             fs_ops::sweep_temp();
             let index = Arc::new(search::FileIndex::default());
             daemon_runtime::name_app_folder(&daemon_client::daemon_exe());
@@ -659,6 +668,8 @@ pub fn run() {
             bookmarks_apply,
             platform_info,
             redact_batch,
+            autostart::autostart_get,
+            autostart::autostart_set,
             config_transfer::config_export,
             config_transfer::config_import_read,
             config_transfer::config_backup,
@@ -678,6 +689,7 @@ pub fn run() {
             fs_ops::fs_rename,
             fs_ops::fs_delete,
             fs_ops::fs_reveal,
+            fs_ops::fs_open,
             fs_ops::e2e_revealed,
             fs_ops::fs_write_temp,
             fs_ops::fs_read_image,
@@ -685,6 +697,7 @@ pub fn run() {
             file_stream::file_stream_close,
             file_stream::file_open_default,
             search::quick_open,
+            search::path_resolve,
             search::search_text,
             watcher::fs_watch,
             watcher::fs_unwatch,
@@ -734,7 +747,11 @@ pub fn run() {
             usage::usage_fetch,
             session_usage::session_usage,
             usage_report::usage_report,
+            accounts::account_activate,
+            accounts::account_attach,
             accounts::account_create,
+            accounts::account_live,
+            accounts::account_prepare_sign_in,
             accounts::account_remove,
             accounts::account_status,
             accounts::account_transcript,

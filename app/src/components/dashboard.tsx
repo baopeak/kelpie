@@ -5,6 +5,7 @@ import { Icon, KindGlyph } from "./icons";
 import { StatusDot, STATUS_WORDS } from "./sidebar";
 import type { SessionInfo } from "../lib/types";
 import { t, msg } from "../lib/i18n";
+import { visibleSessions } from "../lib/session-visibility";
 import { ANSWER_API, waitedFor, waitingSessions } from "../lib/attention";
 import { needsYou } from "../lib/session-state";
 
@@ -21,7 +22,7 @@ const columns: { id: string; title: string; color: string; test: (s: SessionInfo
 
 /** Every session in every project, grouped by what it needs — without rendering a single terminal. */
 export function Dashboard() {
-  const all = createMemo(() => Object.values(store.sessions).sort((a, b) => b.created_at - a.created_at));
+  const all = createMemo(() => visibleSessions(Object.values(store.sessions)).sort((a, b) => b.created_at - a.created_at));
   const onKey = (e: KeyboardEvent) => e.key === "Escape" && store.setOverlay(null);
   onMount(() => window.addEventListener("keydown", onKey));
   onCleanup(() => window.removeEventListener("keydown", onKey));

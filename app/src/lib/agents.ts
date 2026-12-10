@@ -10,10 +10,14 @@ export interface AgentPreset {
   bin: string;
   /** Flags that skip permission prompts (Settings → Agents → Permissions: Yolo). */
   yolo: string[];
+  /** Flags that make the agent read-only, for side questions (empty: no trusted read-only mode). */
+  read_only?: string[];
   /** Restart continues the folder's latest conversation. */
   resume_latest: boolean;
   /** Arguments that start it as an ACP agent (plugin agents; daemon API 8+). */
   acp?: string[];
+  /** The CLI can fork a conversation (daemon API 63+; absent on an older daemon). */
+  fork?: boolean;
   installed: boolean;
 }
 

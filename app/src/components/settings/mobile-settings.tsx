@@ -29,6 +29,7 @@ import { OptionRow } from "./option-row";
 import { createRelayForm, NewRoomOffer, RelayDetails, type RelayStatus } from "./mobile-relay-settings";
 import { SettingRow, settingsQuery, Toggle } from "./setting-row";
 import { confirmDialog } from "../../lib/confirm-dialog";
+import { shownName } from "../../lib/identity-mask";
 
 export type MobilePermission = "read" | "write" | "control";
 
@@ -441,7 +442,7 @@ export function MobileSettings() {
   const boundAccount = () => {
     const tg = push()?.config.telegram;
     const id = tg?.user_id ?? "";
-    return tg?.user_name ? `${tg.user_name} (${id})` : id;
+    return shownName(tg?.user_name ? `${tg.user_name} (${id})` : id);
   };
   const setTelegramMode = async (mode: TelegramMode) => {
     if (mode === "approve_low") {

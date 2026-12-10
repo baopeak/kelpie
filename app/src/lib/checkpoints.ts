@@ -144,17 +144,36 @@ export function artifactKind(path: string): ArtifactKind | null {
 
 export const imageMime = (path: string) => IMAGE_MIME[extOf(path)] ?? "application/octet-stream";
 
-/** Top-level blocks of a markdown document with the line each starts on (1-based), so a
- *  comment on a rendered block becomes a review note on that line of the source. */
-export function markdownBlocks(source: string): { line: number; raw: string }[] {
-  const out: { line: number; raw: string }[] = [];
+export interface MarkdownBlock {
+  line: number;
+  /** Inclusive last source line of the block. */
+  endLine: number;
+  raw: string;
+  token: ReturnType<typeof marked.lexer>[number];
+}
+
+/** Top-level blocks of a markdown document with their 1-based source lines, lexed once so
+ *  reference-style link definitions stay available to every block. */
+export function lexMarkdownBlocks(source: string): { blocks: MarkdownBlock[]; links: unknown } {
+  const tokens = marked.lexer(source, { gfm: true });
+  const out: MarkdownBlock[] = [];
   let line = 1;
-  for (const tok of marked.lexer(source, { gfm: true })) {
+  for (const tok of tokens) {
     const lead = tok.raw.length - tok.raw.trimStart().length;
-    if (tok.type !== "space" && tok.raw.trim()) out.push({ line: line + (tok.raw.slice(0, lead).match(/\n/g)?.length ?? 0), raw: tok.raw });
+    if (tok.type !== "space" && tok.raw.trim()) {
+      const start = line + (tok.raw.slice(0, lead).match(/\n/g)?.length ?? 0);
+      const contentLines = tok.raw.trimEnd().match(/\n/g)?.length ?? 0;
+      out.push({ line: start, endLine: start + contentLines, raw: tok.raw, token: tok });
+    }
     line += tok.raw.match(/\n/g)?.length ?? 0;
   }
-  return out;
+  return { blocks: out, links: (tokens as unknown as { links?: unknown }).links };
+}
+
+/** Top-level blocks of a markdown document with the line each starts on (1-based), so a
+ *  comment on a rendered block becomes a review note on that line of the source. */
+export function markdownBlocks(source: string): { line: number; endLine: number; raw: string }[] {
+  return lexMarkdownBlocks(source).blocks.map(({ line, endLine, raw }) => ({ line, endLine, raw }));
 }
 
 /** How long after a message the daemon may note its turn as started: a replayed message carries

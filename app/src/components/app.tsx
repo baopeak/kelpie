@@ -44,9 +44,10 @@ import { initSessionUsage } from "../lib/session-usage";
 import { initReviewWatch } from "../lib/review-queue";
 import { initWorktreeSync } from "../lib/worktree-sync";
 import { setCovering } from "../lib/overlays";
-import { allViews, setFileLinkOpener, setLinkOpener } from "../lib/terminal-host";
+import { allViews, setFileLinkOpener, setFileLinkProber, setLinkOpener } from "../lib/terminal-host";
 import { openChatFile } from "./chat-open-file";
 import { sessionFiles } from "./path-menu";
+import { resolvePaths } from "../lib/path-resolve";
 import { isLocalUrl, openBrowser } from "../lib/browser";
 import "../lib/agent-web-pages";
 import "../lib/resource-pressure";
@@ -77,6 +78,7 @@ const ReviewWithDialog = lazy(() => import("./review-with-dialog"));
 const TryDialog = lazy(() => import("./try-dialog"));
 const UpdateDialog = lazy(() => import("./update-dialog"));
 const QuickAnswer = lazy(() => import("./quick-answer"));
+const SideQuestionDialog = lazy(() => import("./side-question-dialog"));
 const CostPage = lazy(() => import("./cost-page"));
 const PrioritiesPage = lazy(() => import("./priorities-page"));
 
@@ -178,6 +180,7 @@ export function App() {
       /* storage unavailable: the theme still applies once the state is loaded */
     }
     root.dataset.density = s.density ?? "comfortable";
+    root.dataset.hideIdentity = s.hideIdentity ? "1" : "";
     root.style.setProperty("--ui-scale", String(s.uiScale ?? 1));
     // The terminal area takes the terminal colour theme's background.
     const custom = findTerminalTheme(s.terminalTheme);
@@ -202,6 +205,12 @@ export function App() {
     setFileLinkOpener((sessionId, ref, e) => {
       const files = sessionFiles(sessionId);
       if (files) void openChatFile(files.project, ref, undefined, files.cwd, e);
+    });
+    // Folder candidates in terminal text become links only when they exist in the project.
+    setFileLinkProber((sessionId, candidates) => {
+      const files = sessionFiles(sessionId);
+      if (!files) return Promise.resolve(candidates.map(() => null));
+      return resolvePaths(files.project.path, files.cwd, candidates);
     });
     // Files dropped from Explorer/Finder onto a terminal paste their (quoted) paths.
     void getCurrentWebview().onDragDropEvent((event) => {
@@ -255,6 +264,7 @@ export function App() {
         <Match when={store.overlay() === "review"}><ReviewWithDialog /></Match>
         <Match when={store.overlay() === "try"}><TryDialog /></Match>
         <Match when={store.overlay() === "answer"}><QuickAnswer /></Match>
+        <Match when={store.overlay() === "sidequestion"}><SideQuestionDialog /></Match>
         <Match when={store.overlay() === "cost"}><CostPage /></Match>
         <Match when={store.overlay() === "priorities"}><PrioritiesPage /></Match>
         <Match when={["palette", "quickopen", "jump"].includes(store.overlay() ?? "") && store.overlay()} keyed>

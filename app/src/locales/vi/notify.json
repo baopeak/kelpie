@@ -96,5 +96,8 @@
   "The computer sends a phone that turned alerts on a short message with no session text, through that phone's own push service. No account, no server of ours.": "Máy tính gửi cho điện thoại đã bật cảnh báo một thông báo ngắn không chứa nội dung phiên, qua dịch vụ đẩy của chính điện thoại đó. Không cần tài khoản, không qua máy chủ nào của chúng tôi.",
   "alerts on": "đang bật cảnh báo",
   "Approvals from Telegram are on: another chat id or bot token turns them off.": "Đang bật duyệt yêu cầu từ Telegram: đổi sang chat id hoặc mã bot khác sẽ tắt tính năng này.",
-  "Alerts, a link, or approvals of low-risk requests: Settings → Mobile": "Cảnh báo, đường liên kết hoặc duyệt yêu cầu rủi ro thấp: Cài đặt → Di động"
+  "Alerts, a link, or approvals of low-risk requests: Settings → Mobile": "Cảnh báo, đường liên kết hoặc duyệt yêu cầu rủi ro thấp: Cài đặt → Di động",
+  "{n} running {agent} sessions keep running and may pick up the new account.": "{n} phiên {agent} đang chạy sẽ tiếp tục chạy và có thể nhận tài khoản mới.",
+  "Could not switch the account: {error}": "Không thể chuyển tài khoản: {error}",
+  "Could not prepare the sign-in: {error}": "Không thể chuẩn bị đăng nhập: {error}"
 }

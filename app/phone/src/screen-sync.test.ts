@@ -91,6 +91,20 @@ describe("ScreenSync frames", () => {
     expect(sync.view.rows).toEqual(["two", "three", "four"]);
   });
 
+  it("carries runs beside rows through scrolls, clears them for unstyled rows, and clamps bad ones away", () => {
+    const { sync } = rig();
+    sync.apply(frame({ rows: [[0, "red", [[3, 1, -1, 0]]], [1, "plain"]], height: 3 }));
+    expect(sync.view.styles).toEqual([[[3, 1, -1, 0]], null, null]);
+    // Scrolling carries the style with its row; an unstyled replacement clears what was there.
+    sync.apply(frame({ rev: 2, base: 1, shift: 1, rows: [[1, "now"], [2, "tail", [[4, 2, -1, 0]]]] }));
+    expect(sync.view.rows).toEqual(["plain", "now", "tail"]);
+    expect(sync.view.styles).toEqual([null, null, [[4, 2, -1, 0]]]);
+    // A run too long is clamped to the text; malformed runs never throw and make the row unstyled.
+    sync.apply(frame({ rev: 3, base: 2, rows: [[1, "abc", [[99, 1, -1, 0]]], [2, "bad", [["x", 1, -1, 0]]]] }));
+    expect(sync.view.styles[1]).toEqual([[3, 1, -1, 0]]);
+    expect(sync.view.styles[2]).toBeNull();
+  });
+
   it("resizes to the frame's height", () => {
     const { sync } = rig();
     sync.apply(frame({ rows: [[0, "a"], [1, "b"], [2, "c"]] }));

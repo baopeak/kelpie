@@ -165,7 +165,10 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// older daemon types a new line as Enter and nothing after, so the phone offers both only at 62.
 /// Also at 62: the phone's `voice {op: info | chunk | cancel}` (needs `write`): 16 kHz mono PCM in acknowledged pieces, turned into text by
 /// this computer's speech helper with the model chosen in Settings → Voice; the text goes back to the phone, never typed or sent by the daemon.
-pub const API_LEVEL: u32 = 62;
+/// 63: forking a conversation: `session.create` may carry `fork_from` (the Kelpie session whose conversation the new one
+/// copies), specs carry `forked_from {session, conversation, name}`, and `agent.presets` reports `fork` (Claude and Codex).
+/// An older daemon has none of it.
+pub const API_LEVEL: u32 = 63;
 /// Raised by a release that fixes a security problem in the daemon. Updates keep the previous
 /// daemon running with its sessions; an app whose level is higher keeps asking the user to switch
 /// (it never stops sessions by itself). Daemons that predate it report none: level 1.

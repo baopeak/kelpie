@@ -5,6 +5,7 @@
 // never sent to the terminal, so plain Cmd chords are safe.
 import { open } from "@tauri-apps/plugin-dialog";
 import { store } from "./store";
+import { visibleSessions } from "./session-visibility";
 import { GRID_PRESETS, allPanes, cyclePane, findPane, gridLabel, paneInDirection } from "./layout";
 import { chordLabel, isMac } from "./platform";
 import { allViews, peekView, setAppShortcutMatcher, setOverlayCheck } from "./terminal-host";
@@ -28,6 +29,7 @@ import { CHECKPOINT_API } from "./checkpoint-api";
 import { PROCESS_API } from "./process-api";
 import { toggleComposer } from "./composer-state";
 import { conversationCommands, restartKeepingConversation, runConversationCommand } from "./agent-actions";
+import { canAskSideQuestion, openSideQuestion } from "./side-questions";
 
 export interface Command {
   id: string;
@@ -90,7 +92,7 @@ export const commands: Command[] = [
   { id: "jump", label: msg("Jump to Session / Project…"), win: "mod+shift+k", mac: "mod+k", run: () => store.setOverlay("jump") },
   { id: "sub.review", label: msg("Review sub-session request"), win: "mod+shift+a", mac: "mod+shift+a", when: () => subRequests().length > 0, run: () => focusFirstSubRequest() },
   { id: "attention.next", label: msg("Next Session Waiting for You"), win: "mod+shift+.", mac: "mod+shift+.", run: () => store.revealNextWaiting() },
-  { id: "attention.answer", label: msg("Answer Waiting Session…"), when: () => waitingSessions(Object.values(store.sessions)).length > 0, run: () => { const s = waitingSessions(Object.values(store.sessions), (id) => weightOf(priorities(), id))[0]; if (s) store.openAnswer(s.id); } },
+  { id: "attention.answer", label: msg("Answer Waiting Session…"), when: () => waitingSessions(visibleSessions(Object.values(store.sessions))).length > 0, run: () => { const s = waitingSessions(visibleSessions(Object.values(store.sessions)), (id) => weightOf(priorities(), id))[0]; if (s) store.openAnswer(s.id); } },
   { id: "dashboard", label: msg("Toggle Agent Dashboard"), win: "mod+shift+m", mac: "mod+shift+m", run: () => store.setOverlay(store.overlay() === "dashboard" ? null : "dashboard") },
   { id: "project.add", label: msg("Add Project Folder…"), run: () => void pickProjectFolder() },
   { id: "project.addRemote", label: msg("Add Remote Project (SSH)…"), run: () => store.setOverlay("remote") },
@@ -101,6 +103,11 @@ export const commands: Command[] = [
   { id: "panel.turns", label: msg("Agent Turns and Undo"), run: () => store.showRightPanel("turns"), when: () => hasProject() && store.daemonApi() >= CHECKPOINT_API },
   // Always bound: with no live session the chord must not fall through to the webview's DevTools shortcut.
   { id: "composer.open", label: msg("Compose Prompt…"), win: "mod+shift+i", mac: "mod+shift+i", run: () => { const s = focusedSession(); if (s?.alive) toggleComposer(s.id); else store.notify(t("Focus a running session to compose a prompt in")); } },
+  {
+    id: "sidequestion.ask", label: msg("Ask a Side Question"), win: "mod+shift+q", mac: "mod+alt+s",
+    when: () => canAskSideQuestion(focusedSession()),
+    run: () => { const s = focusedSession(); if (canAskSideQuestion(s)) openSideQuestion(s.id); },
+  },
   { id: "agent.map", label: msg("Show Agent Map"), run: () => { const s = focusedSession(); if (s?.chat) window.dispatchEvent(new CustomEvent("kelpie:chat-agent-map", { detail: s.id })); else store.notify(t("Focus a chat session to see its agents")); } },
   { id: "browser.open", label: msg("Open Browser"), win: "mod+shift+u", mac: "mod+shift+u", run: () => openBrowser(), when: hasProject },
   { id: "browser.split", label: msg("Open Browser to the Right"), run: () => openBrowser("", "right"), when: hasProject },
@@ -202,6 +209,7 @@ export const commands: Command[] = [
   { id: "project.sleep", label: msg("Sleep Project (stop agents, resume on open)"), when: hasProject, run: () => void store.sleepProject(pid()!) },
   { id: "automations", label: msg("Automations…"), run: () => store.openSettings("automations") },
   { id: "accounts", label: msg("Claude / Codex Accounts…"), run: () => store.openSettings("accounts") },
+  { id: "identity.hide", label: msg("Toggle Hide Names and Emails"), run: () => store.setSettings({ hideIdentity: !store.state.settings.hideIdentity }) },
   { id: "agent-setup", label: msg("Agent Setup (MCP, instructions, skills)…"), run: () => store.openSettings("agent-setup") },
   { id: "usage.cost", label: msg("Usage & Cost…"), run: () => store.setOverlay("cost") },
   { id: "priorities", label: msg("Priorities…"), when: () => store.daemonApi() >= PRIORITY_API, run: () => store.setOverlay("priorities") },

@@ -106,6 +106,12 @@ export function familyOf(tree: SessionTree, root: SessionInfo): FamilyMember[] {
   return out;
 }
 
+/** The shared board a session in a family would use by default: its own when it has children here, otherwise its parent's. */
+export function boardLeadOf(family: readonly FamilyMember[], sessionId: string, fallback: string): string {
+  if (family.some((m) => m.s.parent === sessionId)) return sessionId;
+  return family.find((m) => m.s.id === sessionId)?.s.parent ?? fallback;
+}
+
 /** What a parent's row shows about everything below it. */
 export type ChildState = "waiting" | "error" | "working" | "done" | "idle" | "exited";
 

@@ -290,7 +290,7 @@ impl Daemon {
 
     /// The gate every way a program opens a session passes: the policy and every cap, checked and held (a place in them) until
     /// the returned slot is dropped. `sub.spawn` and `session.create` from a session both go through it.
-    fn reserve_slot(&self, caller: &str, spec: &SessionSpec) -> Result<subs::Slot<'_>> {
+    pub(super) fn reserve_slot(&self, caller: &str, spec: &SessionSpec) -> Result<subs::Slot<'_>> {
         self.reserve_slot_with(caller, spec, &self.finished_task_sessions())
     }
 
@@ -609,7 +609,7 @@ impl Daemon {
         let heartbeat = self.subs.policy.read().heartbeat_minutes;
         let (mut params, depth) = child_params(&plan, &caller_spec, bypasses_permissions(&caller), &self.session_tag(&caller.info()), &cwd, name.as_deref(), heartbeat);
         params["dispatch_id"] = json!(crate::runs::new_dispatch_id());
-        let info = match self.create_inner(params, Some((caller_id.to_string(), depth))) {
+        let info = match self.create_inner(params, Some((caller_id.to_string(), depth)), false) {
             Ok(info) => info,
             Err(e) => {
                 // The worktree was made for this session only and nothing is in it: it goes, or the error says it stayed.
@@ -646,6 +646,9 @@ impl Daemon {
             "sub.close" => self.sub_close(params),
             "sub.pair" => self.sub_pair(params),
             "sub.roster" => self.sub_roster(params),
+            "sub.board_post" => self.sub_board_post(params),
+            "sub.board_read" => self.sub_board_read(params),
+            "sub.board" => self.sub_board(params),
             // The person's: what waits for a session idle past its cache goes now.
             "sub.deliver_now" => {
                 let to = param(params, "to")?.as_str().unwrap_or_default().to_string();
@@ -787,6 +790,70 @@ impl Daemon {
         Ok(json!({"mails": mails, "dropped": dropped}))
     }
 
+    /// Which board the caller means: its lead's (`parent`) or the one its own children share (`own`). The default is
+    /// the lead's for a child, else the caller's own.
+    fn board_lead(&self, sid: &str, params: &Value) -> Result<String> {
+        let caller = self.by_id(sid).ok_or_else(|| anyhow!("the calling session no longer exists"))?;
+        let spec = caller.spec();
+        let which = params.get("board").and_then(Value::as_str).unwrap_or(if spec.parent.is_some() { "parent" } else { "own" });
+        match which {
+            "parent" => {
+                let parent = spec.parent.clone().ok_or_else(|| anyhow!("this session has no lead"))?;
+                if self.by_id(&parent).is_none() {
+                    bail!("the lead session no longer exists");
+                }
+                Ok(parent)
+            }
+            "own" => {
+                let has_children = self.sessions.read().values().any(|e| e.info().alive && e.spec().parent.as_deref() == Some(sid));
+                if !has_children && !self.subs.boards.lock().has_board(sid) {
+                    bail!("this session has no sub-sessions, so it has no board");
+                }
+                Ok(sid.to_string())
+            }
+            _ => bail!("board must be parent or own"),
+        }
+    }
+
+    fn board_post_json(post: &crate::subs::Post, mine: bool) -> Value {
+        let mut v = serde_json::to_value(post).unwrap_or_else(|_| json!({}));
+        v["mine"] = json!(mine);
+        v
+    }
+
+    /// `sub.board_post {text, paths?, board?}`: an advisory note and path claim for the sessions sharing a board.
+    fn sub_board_post(&self, params: &Value) -> Result<Value> {
+        let sid = caller_of("sub.board_post", params)?;
+        let lead = self.board_lead(&sid, params)?;
+        let entry = self.by_id(&sid).ok_or_else(|| anyhow!("the calling session no longer exists"))?;
+        let label = self.session_tag(&entry.info());
+        let text = params.get("text").and_then(Value::as_str).unwrap_or_default();
+        let paths = params.get("paths").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+        let (post, overlaps) = self.subs.boards.lock().post(&lead, &sid, &label, text, paths, Instant::now(), now_millis()).map_err(|e| anyhow!(e))?;
+        let live: std::collections::HashSet<String> = self.sessions.read().values().filter(|e| e.info().alive).map(|e| e.spec().id).collect();
+        let overlaps: Vec<Value> = overlaps.into_iter().filter(|p| live.contains(&p.from_id)).map(|p| Self::board_post_json(&p, false)).collect();
+        self.broadcast("sub.board_changed", json!({"lead_id": lead}));
+        Ok(json!({"seq": post.seq, "overlaps": overlaps}))
+    }
+
+    /// `sub.board_read {since?, board?}`: posts after the cursor, oldest first.
+    fn sub_board_read(&self, params: &Value) -> Result<Value> {
+        let sid = caller_of("sub.board_read", params)?;
+        let lead = self.board_lead(&sid, params)?;
+        let since = params.get("since").and_then(Value::as_u64).unwrap_or(0);
+        let (posts, cursor, more, dropped) = self.subs.boards.lock().read(&lead, since);
+        let posts: Vec<Value> = posts.iter().map(|p| Self::board_post_json(p, p.from_id == sid)).collect();
+        Ok(json!({"posts": posts, "cursor": cursor, "more": more, "dropped": dropped}))
+    }
+
+    /// `sub.board {lead_id}`: the app's read-only view of a lead's board.
+    fn sub_board(&self, params: &Value) -> Result<Value> {
+        let lead = params.get("lead_id").and_then(Value::as_str).unwrap_or_default();
+        anyhow::ensure!(!lead.is_empty(), "missing param `lead_id`");
+        let posts = self.subs.boards.lock().posts(lead);
+        Ok(json!({"lead_id": lead, "posts": posts}))
+    }
+
     /// `sub.close {session}`: a session closes its own descendants, nobody else's.
     fn sub_close(&self, params: &Value) -> Result<Value> {
         let sid = caller_of("sub.close", params)?;
@@ -875,7 +942,7 @@ impl Daemon {
     /// a session no one opened is not a sub-session. `judged`: the work itself gave a verdict (a report of done or failed, a run
     /// task's end). Its time is what the daemon watched it work; a restart's downtime is not in it.
     pub(super) fn record_sub_outcome(&self, spec: &SessionSpec, status: &str, judged: bool) {
-        if spec.parent.is_some() {
+        if spec.parent.is_some() && !spec.side {
             let minutes = self.subs.births.lock().get(&spec.id).map(|born| born.elapsed().as_secs_f64() / 60.0);
             let (role, model) = self.subs.seats.lock().get(&spec.id).cloned().unwrap_or_default();
             let t = self.usage.session_totals(&spec.id);

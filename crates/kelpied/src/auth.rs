@@ -132,12 +132,12 @@ const SCRIPTING: &[&str] = &[
     "daemon.info", "agent.presets", "session.list", "session.read", "session.input", "session.create",
     "meta.list", "meta.get", "meta.set", "run.list", "run.get", "run.create", "run.retry",
     "run.task_done", "run.task_skip", "run.cancel", "run.report", "hook.report", "gate.acquire", "gate.release", "note.add", "note.list", "owed.open", "owed.list",
-    "sub.spawn", "sub.message", "sub.report", "sub.inbox", "sub.close", "sub.pair", "sub.roster", "task.list", "task.add", "page.open", "browser.call", "browser.policy", "window.call", "window.policy",
+    "sub.spawn", "sub.message", "sub.report", "sub.inbox", "sub.close", "sub.pair", "sub.roster", "sub.board_post", "sub.board_read", "task.list", "task.add", "page.open", "browser.call", "browser.policy", "window.call", "window.policy",
 ];
 /// Methods a restricted session's programs may call, on their own session only. `page.open` shows a page in the session's own project;
 /// `browser.call` uses the panes the window lets this session use, under the same policy as any other session.
 /// `window.call` and `window.policy` are left out on purpose: the window tools add power to a limited session, so it does not get them.
-const OWN: &[&str] = &["daemon.info", "agent.presets", "session.list", "session.read", "session.input", "meta.get", "meta.set", "run.report", "hook.report", "gate.acquire", "gate.release", "note.add", "note.list", "owed.open", "owed.list", "sub.report", "sub.inbox", "page.open", "browser.call", "browser.policy"];
+const OWN: &[&str] = &["daemon.info", "agent.presets", "session.list", "session.read", "session.input", "meta.get", "meta.set", "run.report", "hook.report", "gate.acquire", "gate.release", "note.add", "note.list", "owed.open", "owed.list", "sub.report", "sub.inbox", "sub.board_post", "sub.board_read", "page.open", "browser.call", "browser.policy"];
 /// Methods of a session whose token went missing.
 const CLAIMED: &[&str] = &["daemon.info", "hook.report"];
 
@@ -190,7 +190,7 @@ pub fn authorize(d: &Daemon, role: &Role, method: &str, params: &mut Value) -> R
     // the sub-sessions of, or message as another session. `sub.answer` and `sub.pending` are the user's. A page is opened in the
     // caller's own project, and browser panes are used as the caller.
     // The command gate is asked for the caller's own commands only.
-    if matches!(method, "hook.report" | "run.report" | "owed.open" | "owed.list" | "sub.spawn" | "sub.message" | "sub.report" | "sub.inbox" | "sub.close" | "sub.pair" | "sub.roster" | "task.add" | "page.open" | "browser.call" | "window.call" | "gate.acquire" | "gate.release") {
+    if matches!(method, "hook.report" | "run.report" | "owed.open" | "owed.list" | "sub.spawn" | "sub.message" | "sub.report" | "sub.inbox" | "sub.close" | "sub.pair" | "sub.roster" | "sub.board_post" | "sub.board_read" | "task.add" | "page.open" | "browser.call" | "window.call" | "gate.acquire" | "gate.release") {
         if let Some(obj) = params.as_object_mut() {
             obj.insert("session_id".into(), Value::String(id.clone()));
             // Whether the caller proved it is that session (a claimed id proves nothing).
@@ -298,7 +298,7 @@ pub fn filter_reply(d: &Daemon, role: &Role, method: &str, result: &mut Value) {
                 list.iter_mut().for_each(strip);
             }
         }
-        "session.create" => strip(result),
+        "session.create" | "session.side_question" => strip(result),
         _ => {}
     }
 }
@@ -311,16 +311,27 @@ pub(crate) enum EventVisibility {
     WithoutEnv,
 }
 
-pub(crate) fn event_visibility(d: &Daemon, role: &Role, event: &str, params: &Value, closed_session: Option<&str>) -> EventVisibility {
+pub(crate) fn event_visibility(d: &Daemon, role: &Role, event: &str, params: &Value, closed_session: Option<(&str, bool)>) -> EventVisibility {
     use EventVisibility::{Full, Hidden, WithoutEnv};
     let id = match role {
         Role::User | Role::App => return Full,
         Role::Session(id) => id,
         Role::Anonymous | Role::Claimed(_) => return Hidden,
     };
+    // Side questions are the person's scratch sessions. A program in a session never learns
+    // that one appeared, had a turn or went away, however much scripting it may do.
+    let side = match event {
+        "session.updated" => params.get("side").and_then(Value::as_bool) == Some(true),
+        "session.turn" => params.get("session").and_then(Value::as_str).is_some_and(|sid| d.session_is_side(sid)),
+        "session.closed" => closed_session.is_some_and(|(_, side)| side),
+        _ => false,
+    };
+    if side {
+        return Hidden;
+    }
     // Closing removes the session before publishing. Its authenticated owner must still
     // receive that last event, without adding an identity field to the wire payload.
-    if event == "session.closed" && closed_session == Some(id.as_str()) {
+    if event == "session.closed" && closed_session.is_some_and(|(subject, _)| subject == id) {
         return Full;
     }
     let Ok(Some((_, scripting, cwd))) = reach(d, role) else { return Hidden };
@@ -337,7 +348,7 @@ pub(crate) fn event_visibility(d: &Daemon, role: &Role, event: &str, params: &Va
             if scripting {
                 return Full;
             }
-            let own = closed_session.map(|subject| subject == id).unwrap_or_else(|| {
+            let own = closed_session.map(|(subject, _)| subject == id).unwrap_or_else(|| {
                 params.get("handle").and_then(Value::as_u64).and_then(|h| u32::try_from(h).ok()).and_then(|h| d.session_id_of(h)).as_deref() == Some(id.as_str())
             });
             if own { Full } else { Hidden }
@@ -347,7 +358,7 @@ pub(crate) fn event_visibility(d: &Daemon, role: &Role, event: &str, params: &Va
         }
         "run.updated" | "run.deleted" if scripting => Full,
         // A spawn waiting for the user's decision is for the user's eyes: a program must not learn it is asked, or by whom.
-        "sub.request" | "sub.request_done" => Hidden,
+        "sub.request" | "sub.request_done" | "sub.board_changed" => Hidden,
         _ => Hidden,
     }
 }
@@ -543,6 +554,10 @@ mod tests {
         }
         assert!(!allowed(&s, false, "session.create"));
         assert!(!allowed(&s, false, "run.create"));
+        // Side questions are the person's scratch agents: a program in a session never opens one,
+        // however much scripting it may do; the app and the user token may.
+        assert!(allowed(&user, false, "session.side_question") && allowed(&Role::App, false, "session.side_question"));
+        assert!(!allowed(&s, true, "session.side_question") && !allowed(&s, false, "session.side_question") && !allowed(&claimed, true, "session.side_question"));
         // Checks owed: the user and the app call all three. A session that proved itself lists and opens (the daemon holds it to its own
         // project), restricted ones too, and never closes: an agent does not close what it owes.
         for m in ["owed.list", "owed.open", "owed.close"] {

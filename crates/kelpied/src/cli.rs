@@ -522,6 +522,36 @@ fn parse_sub(args: &[String]) -> Result<(&'static str, Value, bool)> {
         other => {
             json_out |= take_flag(&mut args, "--json");
             match other {
+                "board" => {
+                    let action = if args.is_empty() { String::new() } else { args.remove(0) };
+                    let own = take_flag(&mut args, "--own");
+                    match action.as_str() {
+                        "post" => {
+                            let mut paths = Vec::new();
+                            while let Some(path) = take_value(&mut args, "--path") {
+                                paths.push(path);
+                            }
+                            let text = args.join(" ");
+                            if text.trim().is_empty() {
+                                return Err(usage("board post [--path P]… [--own] \"<text>\""));
+                            }
+                            let mut params = json!({"text": text, "paths": paths});
+                            if own {
+                                params["board"] = json!("own");
+                            }
+                            ("kelpie_board_post", params)
+                        }
+                        "read" => {
+                            let since = number(take_opt(&mut args, "--since"), "--since")?;
+                            let mut params = json!({"since": since});
+                            if own {
+                                params["board"] = json!("own");
+                            }
+                            ("kelpie_board_read", params)
+                        }
+                        _ => return Err(usage("board post|read …")),
+                    }
+                }
                 "list" => ("kelpie_sessions", json!({"scope": if take_flag(&mut args, "--all") { "all" } else { "children" }})),
                 "read" => {
                     let lines = number(take_opt(&mut args, "--lines"), "--lines")?;
@@ -867,6 +897,9 @@ mod tests {
         assert_eq!(parse("inbox").unwrap().0, "kelpie_inbox");
         assert_eq!(parse("close 4").unwrap().1, json!({"session": "4"}));
         assert_eq!(parse("open http://localhost:5173/").unwrap(), ("kelpie_open_page", json!({"url": "http://localhost:5173/", "title": null}), false));
+        assert_eq!(parse("board post --path src/a.rs --path src working here").unwrap(), ("kelpie_board_post", json!({"text": "working here", "paths": ["src/a.rs", "src"]}), false));
+        assert_eq!(parse("board post --own note").unwrap().1["board"], "own");
+        assert_eq!(parse("board read --since 4 --own").unwrap(), ("kelpie_board_read", json!({"since": 4, "board": "own"}), false));
         assert_eq!(words(&["open", "--title", "The studio", "https://example.com", "--json"]).unwrap(), ("kelpie_open_page", json!({"url": "https://example.com", "title": "The studio"}), true));
     }
 

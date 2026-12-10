@@ -9,6 +9,7 @@ import { drivePath, isOutsideFile, normalized, outsideParts } from "../lib/outsi
 import { isRemote } from "../lib/remote";
 import { t } from "../lib/i18n";
 import { store } from "../lib/store";
+import { revealInTree } from "../lib/tree-reveal";
 import type { Project } from "../lib/types";
 
 const isRooted = (path: string) => /^([a-zA-Z]:|[\\/])/.test(path);
@@ -16,21 +17,21 @@ const isRooted = (path: string) => /^([a-zA-Z]:|[\\/])/.test(path);
 /** `rel` joined to the folder `cwd`, with `.` and `..` worked out (by name only; the result is then placed in or out of the project). */
 const underFolder = (cwd: string, rel: string) => normalized(`${cwd}/${rel}`);
 
-/** Where `ref` is in the project, relative to its folder; or, for a local file outside a local project, its absolute path (shown
- *  read-only); or why it cannot be named. A one byte read checks it exists (a large or binary file reads fine); failing that, a file of
- *  the project may be somewhere else in it under the same name. `cwd`: the folder the text was written in (a terminal's), tried before
- *  the project's own for a relative path. */
-export async function resolveChatFile(project: Project, ref: FileRef, cwd?: string): Promise<{ rel: string } | { abs: string } | { choices: string[] } | { error: string }> {
+/** Where `ref` is in the project, relative to its folder (with `isDir` when it is a folder); or, for a local file outside a local
+ *  project, its absolute path (shown read-only); or why it cannot be named. The native resolver stats the absolute path, then the
+ *  path under `cwd` (the folder the text was written in), then under the project root — all of which reach git-ignored and
+ *  not-yet-indexed paths — and last tries the index by suffix. Failing all of it, a file may still be somewhere in the project
+ *  under the same name, and several of them are a choice. */
+export async function resolveChatFile(project: Project, ref: FileRef, cwd?: string): Promise<{ rel: string; isDir?: boolean } | { abs: string } | { choices: string[] } | { error: string }> {
   // A Git Bash path (`/d/w/a.ts`, as agents running in it print) names a drive on this computer.
   const path = isRemote(project) ? ref.path : drivePath(ref.path);
+  const hit = await ipc.pathResolve(project.path, cwd, [ref.path]).then((r) => r[0], () => null);
+  if (hit) return { rel: hit.rel, isDir: hit.is_dir };
   const fromCwd = cwd && !isRooted(path) ? projectRelative(project, underFolder(cwd, path)) : null;
   const rel = projectRelative(project, path);
   const tries = [...new Set([fromCwd, rel].filter((p): p is string => p !== null))];
   if (!tries.length) return outside(project, path, ref.path, cwd);
-  for (const path of tries) {
-    if (await ipc.readFile(project.path, path, 1).then(() => true, () => false)) return { rel: path };
-  }
-  const name = basename(tries[0]);
+  const name = basename(tries[0].replace(/[\\/]+$/, ""));
   const hits = await ipc.quickOpen(project.path, name, 50).catch(() => []);
   const exact = hits.filter((h) => !h.is_dir && basename(h.path) === name).map((h) => projectRelative(project, h.path)).filter((p): p is string => p !== null);
   if (!exact.length) return { error: t("File not found: {path}", { path: ref.path }) };
@@ -63,11 +64,18 @@ async function outside(project: Project, path: string, shown: string, cwd?: stri
   return exists ? { abs } : { error: t("File not found: {path}", { path: shown }) };
 }
 
-/** Opens `ref` in the viewer, or says why not. `onOpen`: it is about to open, so a dialog over the viewer can get out of the way and
- *  leave the keyboard to it. Several files of the name: the person picks at the spot clicked (`e`). */
+/** Opens `ref` in the viewer — a folder is revealed in the project's tree (Shift held: opened in
+ *  the OS file manager) — or says why not. `onOpen`: it is about to open, so a dialog over the
+ *  viewer can get out of the way and leave the keyboard to it. Several files of the name: the
+ *  person picks at the spot clicked (`e`). */
 export async function openChatFile(project: Project, ref: FileRef, onOpen?: () => void, cwd?: string, e?: MouseEvent) {
   const found = await resolveChatFile(project, ref, cwd);
   if ("error" in found) return store.notify(found.error);
+  if ("rel" in found && found.isDir) {
+    onOpen?.();
+    if (e?.shiftKey && !isRemote(project)) return void ipc.openEntry(project.path, found.rel).catch((err) => store.notify(String(err)));
+    return void revealInTree(project.id, found.rel);
+  }
   if ("choices" in found) {
     if (!e) return store.notify(t("{n} files named {name}", { n: found.choices.length, name: basename(ref.path.replace(/\\/g, "/")) }));
     return openContextMenu(e, found.choices.map((rel) => ({

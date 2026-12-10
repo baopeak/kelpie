@@ -41,4 +41,55 @@ describe("fileLinksAt", () => {
     const rows = [row("a.py", 10), row("b.rs", 10)];
     expect(fileLinksAt(rows, 1, 2).map((l) => l.ref.path)).toEqual(["b.rs"]);
   });
+
+  it("marks a folder candidate without deciding it", () => {
+    const [link] = fileLinksAt([row("cd output/build/ now")], 1, 1);
+    expect(link.ref.path).toBe("output/build/");
+    expect(link.maybeDir).toBe(true);
+  });
+
+  it("does not mark a file of the same shape", () => {
+    const [link] = fileLinksAt([row("see output/build/log.txt")], 1, 1);
+    expect(link.maybeDir).toBeUndefined();
+  });
+});
+
+describe("fileLinkProvider folder probes", () => {
+  // A minimal terminal stand-in: the provider only reads the active buffer's lines and cols.
+  const termOf = (rows: string[], cols: number) => {
+    const lines = rows.map((r) => ({
+      length: cols,
+      getCell: (i: number) => ({ getChars: () => r.padEnd(cols)[i], getWidth: () => 1 }),
+    }));
+    return { cols, buffer: { active: { getLine: (y: number) => lines[y] } } } as never;
+  };
+  const linksOf = async (term: never, y: number, probe?: (cs: string[]) => Promise<(unknown | null)[]>) => {
+    const { fileLinkProvider } = await import("./terminal-file-links");
+    const provider = fileLinkProvider(term, { activate: () => {}, hover: () => {}, probe });
+    return new Promise<unknown>((resolve) => provider.provideLinks(y, (links) => resolve(links ?? [])));
+  };
+
+  it("keeps a folder candidate off the links until the probe confirms it", async () => {
+    const term = termOf(["open src/a.ts or output/build/"], 40);
+    const without = (await linksOf(term, 1)) as { text: string }[];
+    expect(without.map((l) => l.text)).toEqual(["src/a.ts"]);
+    const probed = (await linksOf(term, 1, async () => [{ rel: "output/build", is_dir: true }])) as { text: string }[];
+    expect(probed.map((l) => l.text)).toEqual(["src/a.ts", "output/build/"]);
+  });
+
+  it("never makes a folder candidate a link when the probe fails", async () => {
+    const term = termOf(["mkdir output/build"], 40);
+    const probed = (await linksOf(term, 1, async () => { throw new Error("no host"); })) as unknown[];
+    expect(probed).toEqual([]);
+  });
+
+  it("probes at most ten folder candidates of a line", async () => {
+    const term = termOf([Array.from({ length: 12 }, (_, i) => `d${i}/x/`).join(" ")], 200);
+    let asked: string[] = [];
+    await linksOf(term, 1, async (cs) => {
+      asked = cs;
+      return cs.map(() => null);
+    });
+    expect(asked.length).toBe(10);
+  });
 });

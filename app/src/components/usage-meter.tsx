@@ -15,6 +15,7 @@ import { formatCost, formatTokens } from "../lib/usage-format";
 import { aheadOfPace, chipRoom, chipRows, chipWindow, countdown, evenPace, fitChips, quotaLevel, runsOutEarly, shownAgents, worstLevel, type QuotaLevel } from "../lib/quota";
 import type { MemoryStats, ProviderUsage, UsageReport, UsageWindow } from "../lib/types";
 import { t, msg, formatDateTime, formatDuration, formatRelative, formatTime } from "../lib/i18n";
+import { shownName } from "../lib/identity-mask";
 
 const USAGE_EVERY = 5 * 60_000;
 /** Clicks refresh at most this often: the usage endpoints are strictly rate limited. */
@@ -111,7 +112,7 @@ function accountMenu(e: MouseEvent, agent: AccountAgent) {
   const current = activeAccount(agent)?.id ?? null;
   const items: MenuItem[] = [
     { label: `${current === null ? "● " : ""}${t("Default")}`, run: () => setActiveAccount(agent, null) },
-    ...accountsOf(agent).map((a): MenuItem => ({ label: `${current === a.id ? "● " : ""}${a.label}`, run: () => setActiveAccount(agent, a.id) })),
+    ...accountsOf(agent).map((a): MenuItem => ({ label: `${current === a.id ? "● " : ""}${shownName(a.label)}`, run: () => setActiveAccount(agent, a.id) })),
     null,
     { label: t("Usage & cost…"), run: () => store.setOverlay("cost") },
     { label: t("Manage accounts…"), run: () => store.openSettings("accounts") },
@@ -334,7 +335,7 @@ function AccountPicker(props: { agent: AccountAgent }) {
     <Show when={accountsOf(props.agent).length} fallback={<span class="quota-account" title={t("Manage accounts…")} onClick={() => store.openSettings("accounts")}>{t("Default")}</span>}>
       <select class="quota-account-select" aria-label={t("Account")} value={current()} onChange={(ev) => setActiveAccount(props.agent, ev.currentTarget.value || null)}>
         <option value="">{t("Default")}</option>
-        <For each={accountsOf(props.agent)}>{(a) => <option value={a.id}>{a.label}</option>}</For>
+        <For each={accountsOf(props.agent)}>{(a) => <option value={a.id}>{shownName(a.label)}</option>}</For>
       </select>
     </Show>
   );

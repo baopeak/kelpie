@@ -25,9 +25,12 @@ import { removeFromSidebar, worktreeHealth } from "../lib/worktree-sync";
 import { openWorktreeDialog } from "./worktree-dialog";
 import { openFinish, overlapsOf } from "../lib/review-queue";
 import { openContextMenu, type MenuItem } from "./context-menu";
+import { forkMenuItems } from "../lib/fork";
 import type { Project, SessionInfo } from "../lib/types";
 import { t, msg } from "../lib/i18n";
+import { visibleSessions } from "../lib/session-visibility";
 import { continueAt, continueTime, continueTimeShort } from "../lib/continue-timers";
+import { shownName } from "../lib/identity-mask";
 import { openHosts } from "./hosts-page";
 import { confirmDialog } from "../lib/confirm-dialog";
 import { ancestorsOf, childrenOfSession, foldedParents, subtreeSummary, toggleParentFold } from "../lib/sub-sessions";
@@ -136,7 +139,7 @@ export const shortModel = (m: string | null | undefined) =>
  *  over the conversation) in the place of the one it replaced (`store.sessionSince`). The rows follow the screen on top of it
  *  (`projectRows`); this order breaks their ties and orders the sessions on screen nowhere. */
 function projectSessions(projectId: string): SessionInfo[] {
-  return Object.values(store.sessions)
+  return visibleSessions(Object.values(store.sessions))
     .filter((s) => s.project_id === projectId)
     .sort((a, b) => store.sessionSince(a) - store.sessionSince(b) || a.handle - b.handle);
 }
@@ -213,6 +216,7 @@ function sessionMenu(s: SessionInfo): MenuItem[] {
   if (s.alive && supportsChat(s.kind) && !s.remote) {
     items.push(s.chat ? { label: t("Continue in terminal (TUI)"), run: () => void inPane(s, switchToTerminal) } : { label: t("Continue in chat view"), run: () => void inPane(s, switchToChat) });
   }
+  if (isAgentKind(s.kind)) items.push(null, ...forkMenuItems(s, true));
   const finished = finishedOf(s);
   if (finished.length) items.push(null, { label: t("Close finished sub-sessions ({n})", { n: finished.length }), run: () => void closeFinishedSubSessions(s) });
   const conv = conversationCommands(s);
@@ -404,7 +408,7 @@ function SessionNode(props: { s: SessionInfo; nested?: boolean }) {
 function SessionRow(props: { s: SessionInfo; kids: number }) {
   const state = () => reportedState(props.s);
   const hasKids = () => props.kids > 0;
-  const modelLine = () => [props.s.model && shortModel(props.s.model), sessionAccount(props.s)?.label].filter(Boolean).join(" · ");
+  const modelLine = () => [props.s.model && shortModel(props.s.model), shownName(sessionAccount(props.s)?.label ?? "")].filter(Boolean).join(" · ");
   const selected = () => store.focusedSession() === props.s.id;
   /** Folded, with the session on screen somewhere below it: the row stands in for the hidden one. */
   const holdsSelected = () => {
@@ -476,7 +480,7 @@ function ProjectRow(props: { project: Project }) {
     // Checked here as well as in foldWorktrees so that a small repository's rows do not track every session.
     if (kids.length <= WORKTREE_FOLD_LIMIT) return { shown: kids, hidden: [] as Project[] };
     const watched = new Set<string>();
-    for (const s of Object.values(store.sessions)) if (s.project_id && (s.alive || asksForUser(s))) watched.add(s.project_id);
+    for (const s of Object.values(store.sessions)) if (!s.side && s.project_id && (s.alive || asksForUser(s))) watched.add(s.project_id);
     // A marked worktree (folder missing, not a worktree) stays in view: the mark is there to be seen.
     return foldWorktrees(kids, (c) => !!worktreeHealth(c.id) || isNotableWorktree({ active: store.state.activeProject === c.id, sessions: watched.has(c.id), info: store.projectInfo[c.id] }));
   });
@@ -705,7 +709,7 @@ export function Sidebar(props: { inert?: boolean }) {
   const orphans = createMemo<SessionInfo[]>((prev) => {
     const known = new Set(store.state.projects.map((p) => p.id));
     const floating = new Set(store.state.floating?.sessions ?? []);
-    const list = Object.values(store.sessions).filter((s) => (!s.project_id || !known.has(s.project_id)) && !floating.has(s.id) && !isNested(s)).sort((a, b) => store.sessionSince(a) - store.sessionSince(b) || a.handle - b.handle);
+    const list = visibleSessions(Object.values(store.sessions)).filter((s) => (!s.project_id || !known.has(s.project_id)) && !floating.has(s.id) && !isNested(s)).sort((a, b) => store.sessionSince(a) - store.sessionSince(b) || a.handle - b.handle);
     return sameList(prev, list);
   });
   const cycleFilter = () => {

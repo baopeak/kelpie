@@ -7,6 +7,7 @@
 import { For, Show, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { createStore, produce } from "solid-js/store";
 import { store, sessionLabel } from "../lib/store";
+import { visibleSessions } from "../lib/session-visibility";
 import { confirmDialog } from "../lib/confirm-dialog";
 import { errorText, t } from "../lib/i18n";
 import { isAgentKind } from "../lib/agents";
@@ -90,7 +91,7 @@ function SessionGroup(props: { s: SessionInfo; list: ProcessList | null; busy: S
 
 export default function ProcessesPanel(props: { project: Project }) {
   const sessions = createMemo(() =>
-    Object.values(store.sessions)
+    visibleSessions(Object.values(store.sessions))
       .filter((s) => s.project_id === props.project.id && s.alive && !s.remote)
       .sort((a, b) => a.created_at - b.created_at),
   );

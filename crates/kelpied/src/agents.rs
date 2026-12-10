@@ -51,23 +51,27 @@ pub struct Preset {
     pub launch: &'static [&'static str],
     /// Skip-every-permission-prompt flags (Settings → Agents → Permissions: Yolo).
     pub yolo: &'static [&'static str],
+    /// Flags that make the agent read-only, for side questions (empty: it has no read-only mode Kelpie trusts).
+    pub read_only: &'static [&'static str],
     /// Continue the most recent conversation in the folder (restart / hibernation resume).
     pub resume_latest: &'static [&'static str],
     pub prompt: PromptMode,
     /// Arguments that start it as an Agent Client Protocol agent over stdio (chat view), for
     /// plugin agents; the app knows the built-in ones (`app/src/lib/agents.ts`).
     pub acp: &'static [&'static str],
+    /// The CLI can fork a conversation (Claude's `--fork-session`, Codex's `fork`).
+    pub fork: bool,
 }
 
 const fn preset(id: &'static str, label: &'static str, bin: &'static str) -> Preset {
-    Preset { id, label, bin, launch: &[], yolo: &[], resume_latest: &[], prompt: PromptMode::Typed, acp: &[] }
+    Preset { id, label, bin, launch: &[], yolo: &[], read_only: &[], resume_latest: &[], prompt: PromptMode::Typed, acp: &[], fork: false }
 }
 
 pub const PRESETS: &[Preset] = &[
-    Preset { yolo: &["--dangerously-skip-permissions"], resume_latest: &["--continue"], prompt: PromptMode::Argv, ..preset("claude", "Claude Code", "claude") },
-    Preset { yolo: &["--dangerously-bypass-approvals-and-sandbox"], resume_latest: &["resume", "--last"], prompt: PromptMode::Argv, ..preset("codex", "Codex", "codex") },
+    Preset { yolo: &["--dangerously-skip-permissions"], read_only: &["--permission-mode", "plan"], resume_latest: &["--continue"], prompt: PromptMode::Argv, fork: true, ..preset("claude", "Claude Code", "claude") },
+    Preset { yolo: &["--dangerously-bypass-approvals-and-sandbox"], read_only: &["--sandbox", "read-only", "--ask-for-approval", "never"], resume_latest: &["resume", "--last"], prompt: PromptMode::Argv, fork: true, ..preset("codex", "Codex", "codex") },
     Preset { yolo: &["--auto-approve"], resume_latest: &["--continue"], prompt: PromptMode::Argv, ..preset("omp", "OMP", "omp") },
-    Preset { yolo: &["--yolo"], resume_latest: &["--resume", "latest"], prompt: PromptMode::Flag("-i"), ..preset("gemini", "Gemini", "gemini") },
+    Preset { yolo: &["--yolo"], read_only: &["--approval-mode", "plan"], resume_latest: &["--resume", "latest"], prompt: PromptMode::Flag("-i"), ..preset("gemini", "Gemini", "gemini") },
     Preset { yolo: &["--yolo"], resume_latest: &["--continue"], prompt: PromptMode::Argv, ..preset("cursor", "Cursor CLI", "cursor-agent") },
     Preset { resume_latest: &["--continue"], prompt: PromptMode::Flag("--prompt"), ..preset("opencode", "OpenCode", "opencode") },
     Preset { yolo: &["--yolo"], resume_latest: &["--continue"], prompt: PromptMode::Flag("-i"), ..preset("copilot", "GitHub Copilot", "copilot") },
@@ -143,7 +147,7 @@ pub fn set_custom(defs: &[AgentDef]) -> Result<()> {
             p if p.starts_with("flag:") && p.len() > 5 => PromptMode::Flag(leak(&p[5..])),
             _ => PromptMode::Typed,
         };
-        out.push(&*Box::leak(Box::new(Preset { id: leak(&d.id), label: leak(&d.label), bin: leak(&d.bin), launch: leak_all(&d.launch), yolo: leak_all(&d.yolo), resume_latest: leak_all(&d.resume_latest), prompt, acp: leak_all(&d.acp) })));
+        out.push(&*Box::leak(Box::new(Preset { id: leak(&d.id), label: leak(&d.label), bin: leak(&d.bin), launch: leak_all(&d.launch), yolo: leak_all(&d.yolo), read_only: &[], resume_latest: leak_all(&d.resume_latest), prompt, acp: leak_all(&d.acp), fork: false })));
     }
     *CUSTOM.write() = out;
     Ok(())
@@ -493,6 +497,9 @@ pub enum Resume<'a> {
     New(&'a str),
     /// The most recent conversation in the folder, for agents that report no id.
     Latest,
+    /// A fork of conversation `from` (`claude --resume <from> --fork-session`, `codex fork <from>`):
+    /// the copy continues under `new` when the agent names it itself (Claude's `--session-id`).
+    Fork { from: &'a str, new: Option<&'a str> },
 }
 
 /// Builds the argv for `kind`. `user_args` are extra flags from the user/profile; `prompt` is
@@ -573,13 +580,21 @@ fn build_launch_with(
 
 /// The arguments that pick the conversation: `codex resume <id>`, `--resume <id>`, Claude's
 /// `--session-id <id>` for a new one, or the preset's "latest in this folder".
-fn resume_args(kind: &str, resume: &Resume, preset: Option<&Preset>) -> Vec<String> {
+pub(crate) fn resume_args(kind: &str, resume: &Resume, preset: Option<&Preset>) -> Vec<String> {
     match *resume {
         Resume::Id(id) if kind == "codex" => vec!["resume".into(), id.into()],
         Resume::Id(id) => vec!["--resume".into(), id.into()],
         Resume::New(id) if kind == "claude" => vec!["--session-id".into(), id.into()],
         Resume::Latest => preset.map_or(&[][..], |p| p.resume_latest).iter().map(|a| a.to_string()).collect(),
-        Resume::New(_) | Resume::None => Vec::new(),
+        Resume::Fork { from, new } if kind == "claude" => {
+            let mut v = vec!["--resume".into(), from.into(), "--fork-session".into()];
+            if let Some(n) = new {
+                v.extend(["--session-id".into(), n.into()]);
+            }
+            v
+        }
+        Resume::Fork { from, .. } if kind == "codex" => vec!["fork".into(), from.into()],
+        Resume::Fork { .. } | Resume::New(_) | Resume::None => Vec::new(),
     }
 }
 
@@ -947,6 +962,36 @@ mod tests {
         // The status line is Kelpie's, which keeps the plan limits and runs the person's own.
         assert_eq!(settings["statusLine"]["type"], "command");
         assert_eq!(settings["statusLine"]["command"], "\"/fixture/kelpied\" hook claude-status");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fork_args_for_each_agent() {
+        fn plain(argv: Vec<String>) -> Result<Vec<String>> {
+            Ok(argv)
+        }
+        let dir = std::env::temp_dir().join(format!("kelpie-fork-args-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let launch = |kind: &str, resume: Resume| build_launch_with(kind, &[], resume, None, Path::new("kelpied"), &dir, false, plain).unwrap();
+        let at = |v: &[String], a: &str| v.iter().position(|x| x == a).unwrap_or_else(|| panic!("{a} in {v:?}"));
+
+        // Claude: --resume <from> --fork-session, with --session-id <new> when Kelpie names the copy.
+        let claude = launch("claude", Resume::Fork { from: "conv-1", new: Some("new-1") });
+        let i = at(&claude.argv, "--resume");
+        assert_eq!(claude.argv[i + 1..i + 5], ["conv-1", "--fork-session", "--session-id", "new-1"], "{:?}", claude.argv);
+        let without_new = launch("claude", Resume::Fork { from: "conv-1", new: None });
+        let i = at(&without_new.argv, "--fork-session");
+        assert!(!without_new.argv.iter().skip(i + 1).any(|a| a == "--session-id"), "{:?}", without_new.argv);
+
+        // Codex: the `fork` subcommand after the global `-c` options.
+        let codex = launch("codex", Resume::Fork { from: "thread-1", new: None });
+        let i = at(&codex.argv, "fork");
+        assert_eq!(codex.argv[i + 1], "thread-1");
+        assert!(at(&codex.argv, "-c") < i, "{:?}", codex.argv);
+
+        // An agent that cannot fork gets no arguments.
+        let gemini = launch("gemini", Resume::Fork { from: "x", new: None });
+        assert!(!gemini.argv.iter().any(|a| a == "fork" || a == "--fork-session"), "{:?}", gemini.argv);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1466,5 +1511,34 @@ mod sub_tool_tests {
         assert_eq!(server["command"], "C:/k/kelpied.exe");
         let env: Vec<(&str, &str)> = server["env"].as_array().unwrap().iter().map(|e| (e["name"].as_str().unwrap(), e["value"].as_str().unwrap())).collect();
         assert_eq!(env, [("KELPIE_SESSION_ID", "sid"), ("KELPIE_SESSION_TOKEN", "tok"), ("KELPIE_SESSION_ENDPOINT", "ep"), ("KELPIE_ENDPOINT", "kelpie-dev")]);
+    }
+    #[test]
+    fn side_question_read_only_args_are_used_with_and_without_a_model() {
+        use crate::subs::args_have_yolo;
+
+        fn has_seq(argv: &[String], seq: &[&str]) -> bool {
+            argv.windows(seq.len()).any(|w| w.iter().zip(seq).all(|(a, b)| a == b))
+        }
+        let dir = data_dir();
+        for (kind, read_only) in [
+            ("claude", &["--permission-mode", "plan"][..]),
+            ("codex", &["--sandbox", "read-only", "--ask-for-approval", "never"][..]),
+            ("gemini", &["--approval-mode", "plan"][..]),
+        ] {
+            let preset = preset_for(kind).unwrap();
+            assert_eq!(preset.read_only, read_only, "{kind}");
+            let args: Vec<String> = read_only.iter().map(|a| a.to_string()).collect();
+            let unmodelled = build_launch_with(kind, &args, Resume::None, Some("answer this"), Path::new("/k/kelpied"), &dir, false, plain).unwrap();
+            assert!(has_seq(&unmodelled.argv, read_only), "{kind}: {:?}", unmodelled.argv);
+            assert!(!unmodelled.argv.iter().any(|a| a == "--model"), "{kind}: {:?}", unmodelled.argv);
+            assert!(!args_have_yolo(preset.yolo, &unmodelled.argv), "{kind}: {:?}", unmodelled.argv);
+
+            let mut with_model = args.clone();
+            with_model.extend(crate::subs::model_args(kind, "haiku").unwrap());
+            let modelled = build_launch_with(kind, &with_model, Resume::None, Some("answer this"), Path::new("/k/kelpied"), &dir, false, plain).unwrap();
+            assert!(has_seq(&modelled.argv, read_only), "{kind}: {:?}", modelled.argv);
+            assert!(has_seq(&modelled.argv, &["--model", "haiku"]), "{kind}: {:?}", modelled.argv);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

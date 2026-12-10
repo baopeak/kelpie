@@ -154,10 +154,16 @@ impl Dimensions for Size {
     }
 }
 
-/// The end of a terminal's text: logical lines, and the cursor as (line, column) among them when
-/// it is shown inside them.
+/// One styled stretch of text: its length in UTF-16 code units, foreground and background colours,
+/// and attributes (1 bold, 2 dim, 4 italic, 8 underline, 16 inverse, 32 strikeout). A colour is -1
+/// for the terminal's default, 0..=255 for an indexed colour, or `0x1000000 | rgb` for truecolour.
+pub type Run = (usize, i32, i32, u8);
+
+/// The end of a terminal's text: logical lines, their style runs (parallel to them; empty when the
+/// line is all default), and the cursor as (line, column) among them when it is shown inside them.
 pub struct Tail {
     pub lines: Vec<String>,
+    pub styles: Vec<Vec<Run>>,
     pub cursor: Option<(usize, usize)>,
     /// The last line is cut off where the screen ends: it wraps onto a row that is blank, so no
     /// line break follows it.
@@ -269,8 +275,8 @@ impl Vt {
         }
         let at = grid.cursor.point;
         let cursor_shown = self.term.mode().contains(TermMode::SHOW_CURSOR);
-        let mut out = Tail { lines: Vec::new(), cursor: None, open_end: false };
-        let mut text = String::new();
+        let mut out = Tail { lines: Vec::new(), styles: Vec::new(), cursor: None, open_end: false };
+        let mut chars: Vec<(char, (i32, i32, u8))> = Vec::new();
         let mut row_in_line = 0;
         for line in first..=last {
             let row = &grid[Line(line)];
@@ -280,20 +286,27 @@ impl Vt {
             for col in 0..visible_len(row, cols) {
                 let cell = &row[Column(col)];
                 if !cell.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
-                    text.push(if cell.c == '\0' { ' ' } else { cell.c });
+                    chars.push((if cell.c == '\0' { ' ' } else { cell.c }, style_of(cell)));
                 }
             }
             if row[Column(cols - 1)].flags.contains(Flags::WRAPLINE) {
                 row_in_line += 1;
             } else {
-                text.truncate(text.trim_end_matches(' ').len());
-                out.lines.push(std::mem::take(&mut text));
+                while chars.last().is_some_and(|(c, _)| *c == ' ') {
+                    chars.pop();
+                }
+                let (text, runs) = styled_text(&chars);
+                chars.clear();
+                out.lines.push(text);
+                out.styles.push(runs);
                 row_in_line = 0;
             }
         }
         // A line that wraps onto a blank row ends the screen without a break.
         if row_in_line > 0 {
+            let (text, runs) = styled_text(&chars);
             out.lines.push(text);
+            out.styles.push(runs);
             out.open_end = true;
         }
         out
@@ -394,6 +407,59 @@ impl Vt {
         }
         out.into_bytes()
     }
+}
+
+/// A cell's colours in the wire encoding, with attributes. Named dim colours are their base colour
+/// plus the dim attribute; everything outside the indexed and truecolour encodings is the default.
+fn style_of(cell: &Cell) -> (i32, i32, u8) {
+    fn colour(color: Color, dim: &mut bool) -> i32 {
+        match color {
+            Color::Spec(Rgb { r, g, b }) => 0x1000000 | ((r as i32) << 16) | ((g as i32) << 8) | b as i32,
+            Color::Indexed(i) => i as i32,
+            Color::Named(named) => {
+                let idx = named as usize;
+                match idx {
+                    0..=15 => idx as i32,
+                    259..=266 => {
+                        *dim = true;
+                        (idx - 259) as i32
+                    }
+                    _ => -1,
+                }
+            }
+        }
+    }
+    let (mut dim_fg, mut dim_bg) = (false, false);
+    let fg = colour(cell.fg, &mut dim_fg);
+    let bg = colour(cell.bg, &mut dim_bg);
+    let flags = cell.flags;
+    let attrs = u8::from(flags.contains(Flags::BOLD))
+        | u8::from(flags.contains(Flags::DIM) || dim_fg || dim_bg) << 1
+        | u8::from(flags.intersects(Flags::ITALIC)) << 2
+        | u8::from(flags.intersects(Flags::ALL_UNDERLINES)) << 3
+        | u8::from(flags.contains(Flags::INVERSE)) << 4
+        | u8::from(flags.contains(Flags::STRIKEOUT)) << 5;
+    (fg, bg, attrs)
+}
+
+/// Text and merged runs from the characters of one logical line. `chars` carries `(character,
+/// (fg, bg, attrs))`; a line whose every run is default has no runs.
+fn styled_text(chars: &[(char, (i32, i32, u8))]) -> (String, Vec<Run>) {
+    let mut text = String::new();
+    let mut runs: Vec<Run> = Vec::new();
+    for &(c, (fg, bg, attrs)) in chars {
+        text.push(c);
+        let len = c.len_utf16();
+        if let Some(last) = runs.last_mut().filter(|r| r.1 == fg && r.2 == bg && r.3 == attrs) {
+            last.0 += len;
+        } else {
+            runs.push((len, fg, bg, attrs));
+        }
+    }
+    if runs.iter().all(|r| r.1 == -1 && r.2 == -1 && r.3 == 0) {
+        runs.clear();
+    }
+    (text, runs)
 }
 
 /// Number of leading cells worth emitting: trailing blank, unstyled cells are dropped.
@@ -602,6 +668,47 @@ mod tests {
         let mut vt = Vt::new(80, 24, 100);
         vt.feed(b"\x1b]2;hello\x07");
         assert_eq!(vt.title(), Some("hello"));
+    }
+
+    #[test]
+    fn tail_lines_carries_named_indexed_and_truecolour_runs() {
+        let mut vt = Vt::new(80, 24, 100);
+        vt.feed(b"\x1b[31mred\x1b[0m \x1b[38;5;202midx\x1b[0m \x1b[38;2;1;2;3mrgb");
+        let tail = vt.tail_lines(5);
+        assert_eq!(tail.lines, vec!["red idx rgb"]);
+        let rgb = 0x1000000 | (1 << 16) | (2 << 8) | 3;
+        assert_eq!(tail.styles[0], vec![(3, 1, -1, 0), (1, -1, -1, 0), (3, 202, -1, 0), (1, -1, -1, 0), (3, rgb, -1, 0)]);
+        // A line whose every cell has the default style carries no runs.
+        let mut plain = Vt::new(80, 24, 100);
+        plain.feed(b"plain");
+        assert_eq!(plain.tail_lines(5).styles, vec![Vec::new()]);
+    }
+
+    #[test]
+    fn tail_lines_carries_attributes_and_counts_utf16_units() {
+        let mut vt = Vt::new(80, 24, 100);
+        vt.feed("\x1b[1;7mxy\x1b[0m \x1b[32m🙂\x1b[0m!".as_bytes());
+        let tail = vt.tail_lines(5);
+        assert_eq!(tail.lines, vec!["xy 🙂!"]);
+        assert_eq!(tail.styles[0], vec![(2, -1, -1, 1 | 16), (1, -1, -1, 0), (2, 2, -1, 0), (1, -1, -1, 0)]);
+    }
+
+    #[test]
+    fn tail_lines_keeps_runs_together_across_a_wrapped_logical_line() {
+        let mut vt = Vt::new(8, 4, 100);
+        vt.feed(b"\x1b[31mabcdefgh\x1b[32mij");
+        let tail = vt.tail_lines(5);
+        assert_eq!(tail.lines, vec!["abcdefghij"]);
+        assert_eq!(tail.styles, vec![vec![(8, 1, -1, 0), (2, 2, -1, 0)]]);
+    }
+
+    #[test]
+    fn tail_lines_trims_trailing_spaces_out_of_the_runs_too() {
+        let mut vt = Vt::new(80, 24, 100);
+        vt.feed(b"\x1b[41mred   \x1b[0m");
+        let tail = vt.tail_lines(5);
+        assert_eq!(tail.lines, vec!["red"]);
+        assert_eq!(tail.styles, vec![vec![(3, -1, 1, 0)]]);
     }
 
     #[test]

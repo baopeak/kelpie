@@ -2,7 +2,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { locale } from "./i18n";
-import type { AttachReply, BranchInfo, MacPermissionId, MacPermissions, Worktree, DirEntry, FileContent, GitStatus, HistoryItem, MemoryStats, RemoteEntry, RemoteMeta, SessionInfo, SessionUsage, UsageReport, UsageTotals, XferChoice, XferJob, XferStart } from "./types";
+import type { AttachReply, BranchInfo, MacPermissionId, MacPermissions, Worktree, DirEntry, FileContent, GitStatus, HistoryItem, MemoryStats, RemoteEntry, RemoteMeta, SessionInfo, SessionUsage, SubBoard, UsageReport, UsageTotals, XferChoice, XferJob, XferStart } from "./types";
 
 export const daemon = <T = unknown>(method: string, params: object = {}) =>
   invoke<T>("daemon_call", { method, params });
@@ -18,6 +18,8 @@ export const mobileSecure = <T = unknown>(method: "mobile.approve" | "mobile.set
 export const subAnswer = (id: string, decision: "once" | "session" | "always" | "deny") => daemon<unknown>("sub.answer", { id, decision });
 /** Requests still waiting for the user (the daemon keeps them for 5 minutes). */
 export const subPending = () => daemon<unknown[]>("sub.pending");
+/** The shared notes of the sub-sessions below `leadId` (read-only for the person). */
+export const subBoard = (leadId: string) => daemon<SubBoard>("sub.board", { lead_id: leadId });
 /** The record of checks a change still owes (API 47): every project's entries, open ones first. */
 export const owedList = (project?: string) => daemon<unknown[]>("owed.list", project ? { project } : {});
 /** Records a check someone still has to make; `closes_by` says what proves it. */
@@ -64,8 +66,12 @@ export interface CreateSession {
   /** The session this one replaces (a conversation moved between terminal and chat view): it takes over that session's place
    *  among the sub-sessions (its parent, its children, its mail). Daemon API 30+; an older daemon ignores it. */
   lineage_from?: string;
+  /** Fork of this Kelpie session's conversation (daemon API 63+). */
+  fork_from?: string;
 }
 export const createSession = (p: CreateSession) => daemon<SessionInfo>("session.create", p);
+/** Starts the focused session's temporary read-only side-question agent. */
+export const sideQuestion = (p: { parent_id: string; kind: string; model?: string; prompt: string; env?: Record<string, string> }) => daemon<SessionInfo>("session.side_question", p);
 
 export function attachTerminal(handle: number, since: number | null, onData: (seq: number, data: Uint8Array) => void) {
   const channel = new Channel<ArrayBuffer>();
@@ -101,6 +107,10 @@ export const quitSeen = () => invoke<void>("quit_seen");
 /** Exits the app; `stopDaemon` stops the session daemon gracefully first. */
 export const quitApp = (stopDaemon: boolean) => invoke<void>("quit_app", { stopDaemon });
 export const platformInfo = () => invoke<{ os: string; home: string; data_dir: string; api: number; version: string; security: number; e2e: boolean }>("platform_info");
+/** Whether the operating system starts Kelpie at sign-in (its current truth, not app state). */
+export const autostartGet = () => invoke<boolean>("autostart_get");
+/** Writes or removes the sign-in registration; enabling rewrites the executable path and arguments. */
+export const autostartSet = (enabled: boolean, minimized: boolean) => invoke<void>("autostart_set", { enabled, minimized });
 
 export const canonicalPath = (path: string) => invoke<string>("fs_canonical", { path });
 export const isDir = (path: string) => invoke<boolean>("fs_is_dir", { path });
@@ -128,6 +138,14 @@ export const unwatchRoot = (root: string) => invoke<void>("fs_unwatch", { root }
 export interface QuickOpenHit { path: string; score: number; indices: number[]; is_dir: boolean }
 /** Fuzzy file search; `dirs` also returns folders (their path ends in `/`). */
 export const quickOpen = (root: string, query: string, limit = 60, dirs = false) => invoke<QuickOpenHit[]>("quick_open", { root, query, limit, dirs });
+
+export interface ResolvedPath { rel: string; is_dir: boolean }
+/** Where each candidate path is in the project (absolute inside it, under `cwd`, under the root,
+ *  or by index suffix), or null. At most 16 candidates; never outside the project. */
+export const pathResolve = (root: string, cwd: string | undefined, candidates: string[]) =>
+  invoke<(ResolvedPath | null)[]>("path_resolve", { root, cwd: cwd ?? null, candidates });
+/** Opens the item itself in the OS file manager (a folder opens; unlike `revealEntry`'s select-in-parent). */
+export const openEntry = (root: string, path: string) => invoke<void>("fs_open", { root, path });
 
 /** Saves bytes (base64) in the temp folder under a known extension; the path of the file. */
 export const writeTempFile = (label: string, ext: string, base64: string) => invoke<string>("fs_write_temp", { label, ext, base64 });

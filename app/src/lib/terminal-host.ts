@@ -18,6 +18,7 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { isCtrlLeftClickReport } from "./terminal-mouse";
 import { attachTerminal, b64ToBytes, daemon, detachTerminal, sendInput } from "./ipc";
 import { isMac } from "./platform";
 import { resolveAppearance, type Appearance, type AppearanceOverrides } from "./terminal-appearance";
@@ -61,6 +62,10 @@ export const openTerminalLink = (uri: string) => openLink(uri);
 /** Opens a Ctrl/Cmd-clicked file path in the session's project (the app resolves it against the session's folder). */
 let openFileLink: (sessionId: string, ref: FileRef, e?: MouseEvent) => void = () => {};
 export const setFileLinkOpener = (fn: (sessionId: string, ref: FileRef, e?: MouseEvent) => void) => (openFileLink = fn);
+/** Says which folder candidates of a terminal line exist in the session's project (the app batches
+ *  them through the path resolver). */
+let probeFileLinks: (sessionId: string, candidates: string[]) => Promise<(unknown | null)[]> = (_id, cs) => Promise.resolve(cs.map(() => null));
+export const setFileLinkProber = (fn: (sessionId: string, candidates: string[]) => Promise<(unknown | null)[]>) => (probeFileLinks = fn);
 /** Other sessions that receive what is typed into a session (a tab with broadcast input on). */
 let inputFanout: (sessionId: string) => number[] = () => [];
 export const setInputFanout = (fn: (sessionId: string) => number[]) => (inputFanout = fn);
@@ -154,6 +159,7 @@ export class TermView {
     this.term.registerLinkProvider(fileLinkProvider(this.term, {
       activate: (e, ref) => modified(e) && openFileLink(this.sessionId, ref, e),
       hover: (ref) => this.hoverLink({ file: ref }),
+      probe: (candidates) => probeFileLinks(this.sessionId, candidates),
     }));
     this.term.onData((d) => this.input(d));
     this.term.onBinary((d) => this.input(d, true));
@@ -226,6 +232,9 @@ export class TermView {
     // While a raw replay is written, xterm re-answers old queries; drop only those replies,
     // never the user's keystrokes.
     if (this.suppressReplies > 0 && isTerminalReply(data)) return;
+    // Ctrl+click on a link Kelpie opens: a program reading the mouse (Claude Code's fullscreen
+    // mode) would open it a second time, so it does not get that click.
+    if (!isMac && (this.hoveredUrl || this.hoveredFile) && isCtrlLeftClickReport(data)) return;
     void sendInput(this.handle, data, binary);
     // Keystrokes and pastes only: a terminal's own replies belong to that terminal.
     if (!isTerminalReply(data)) {

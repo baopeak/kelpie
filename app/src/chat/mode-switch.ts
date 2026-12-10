@@ -20,7 +20,7 @@ import { SUB_SESSIONS_API } from "../lib/sub-sessions";
 import { store, type PaneTarget } from "../lib/store";
 import { disposeView } from "../lib/terminal-host";
 import { uid } from "../lib/platform";
-import { HOME_VAR, isAccountAgent, sessionHome } from "../lib/accounts";
+import { homeEnv, isAccountAgent, sessionHome } from "../lib/accounts";
 import { t } from "../lib/i18n";
 import type { Pane, Project, SessionInfo, SessionKind, Tab } from "../lib/types";
 import { confirmDialog } from "../lib/confirm-dialog";
@@ -45,7 +45,7 @@ const switching = new Set<string>();
 /** Another live session of this agent in the same folder makes "newest conversation" ambiguous. */
 function ambiguous(s: SessionInfo): boolean {
   const norm = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
-  return Object.values(store.sessions).some((o) => o.id !== s.id && o.alive && o.kind === s.kind && norm(o.cwd) === norm(s.cwd));
+  return Object.values(store.sessions).some((o) => !o.side && o.id !== s.id && o.alive && o.kind === s.kind && norm(o.cwd) === norm(s.cwd));
 }
 
 async function stopProcess(s: SessionInfo, polite: () => Promise<void>): Promise<boolean> {
@@ -67,12 +67,12 @@ async function waitExit(sessionId: string, ms: number): Promise<boolean> {
 }
 
 /** A session's own environment (profile variables and its account), when it has one. */
-const ownEnv = (s: SessionInfo) => (Object.keys(s.env ?? {}).length ? s.env : undefined);
+export const ownEnv = (s: SessionInfo) => (Object.keys(s.env ?? {}).length ? s.env : undefined);
 
 /** Environment of a new chat: an explicit account, a history item's home, else the active account. */
 function chatEnv(kind: SessionKind, opts: { account?: string; home?: string | null }): Record<string, string> | undefined {
   const env = store.profileLaunch(kind, { account: opts.home === null ? "default" : opts.account }).env ?? {};
-  if (opts.home && isAccountAgent(kind)) env[HOME_VAR[kind]] = opts.home;
+  if (opts.home && isAccountAgent(kind)) Object.assign(env, homeEnv(kind, opts.home) ?? {});
   return Object.keys(env).length ? env : undefined;
 }
 
@@ -116,7 +116,11 @@ export function getController(s: SessionInfo): ChatController {
     // History from before chat mode comes from Claude's own transcript; turns made in chat
     // mode are replayed from the daemon log, so only take lines older than this process.
     c.loadHistory = async () => {
-      const lines = await claudeTranscript(resumeId, s.cwd, sessionHome(s)).catch(() => []);
+      let lines = await claudeTranscript(resumeId, s.cwd, sessionHome(s)).catch(() => []);
+      // A fresh fork has no transcript of its own yet: the turns it was copied from are the original's.
+      if (!lines.length && s.forked_from) {
+        lines = await claudeTranscript(s.forked_from.conversation, s.cwd, sessionHome(s)).catch(() => []);
+      }
       return (ctx) => {
         c!.seed(claudeSettingsFrom(lines));
         const live = { msgId: null as string | null };
@@ -162,6 +166,21 @@ export async function newChat(projectId: string, kind: SessionKind, where: "tab"
   } catch (e) {
     store.notify(t("Could not start {agent} chat: {error}", { agent: kind, error: String(e) }));
   }
+}
+
+/** Starts a fork of `s`'s conversation in chat view (Claude only): the daemon adds the fork
+ *  flags, so the chat argv carries no resume id of the app's own. */
+export async function forkChat(s: SessionInfo, opts: { cwd: string; projectId: string; name: string }) {
+  const settings = await claudeSettings(s, s.agent_session_id);
+  const info = await createSession({
+    kind: s.kind, cwd: opts.cwd, project_id: opts.projectId, name: opts.name,
+    chat_argv: chatArgv("claude", null, settings),
+    env: ownEnv(s),
+    fork_from: s.id,
+  });
+  store.setSessions(info.id, info);
+  store.placePane(opts.projectId, { id: uid(), kind: "chat", sessionId: info.id }, "tab");
+  return info;
 }
 
 export async function switchToChat(project: Project, _tab: Tab, pane: Pane) {

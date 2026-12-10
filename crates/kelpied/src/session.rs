@@ -88,6 +88,25 @@ pub struct SessionSpec {
     /// environment, and what its reports are matched by.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dispatch_id: Option<String>,
+    /// This session is a fork of another session's conversation (daemon API 63).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forked_from: Option<ForkedFrom>,
+    /// A temporary read-only side-question session of `parent`; hidden from session lists and never resumed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub side: bool,
+}
+
+/// The conversation a fork was copied from: its Kelpie session, the agent-side conversation id
+/// and the session's label at fork time (for display when the original is gone).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ForkedFrom {
+    /// The parent Kelpie session's id.
+    pub session: String,
+    /// The parent agent conversation id the fork was copied from.
+    pub conversation: String,
+    /// The parent's label at fork time.
+    #[serde(default)]
+    pub name: Option<String>,
 }
 
 fn is_zero(n: &u8) -> bool {
@@ -214,6 +233,7 @@ pub struct Outgoing {
 /// The end of a session's screen as a remote view shows it (see `Session::screen_view`).
 pub struct ScreenView {
     pub lines: Vec<String>,
+    pub styles: Vec<Vec<crate::vt::Run>>,
     pub cursor: Option<(usize, usize)>,
     pub prompt: Option<crate::choices::Prompt>,
     pub waiting_since: Option<u64>,
@@ -1169,6 +1189,7 @@ impl Session {
             let waiting = g.screen_prompt.is_some() || g.waiting_since.is_some();
             let view = ScreenView {
                 lines: tail.lines,
+                styles: tail.styles,
                 cursor: tail.cursor,
                 prompt: g.screen_prompt.clone(),
                 waiting_since: g.waiting_since,
@@ -1740,6 +1761,27 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn forked_from_survives_serde_and_old_specs_without_it_still_load() {
+        let spec = SessionSpec {
+            id: "s".into(),
+            kind: "claude".into(),
+            cwd: "/x".into(),
+            forked_from: Some(ForkedFrom { session: "p".into(), conversation: "c".into(), name: Some("n".into()) }),
+            ..Default::default()
+        };
+        let text = serde_json::to_string(&spec).unwrap();
+        assert!(text.contains("\"forked_from\""), "{text}");
+        let back: SessionSpec = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, spec);
+        // None: the field is absent, and an old spec without it loads.
+        let plain = SessionSpec { forked_from: None, ..spec.clone() };
+        assert!(!serde_json::to_string(&plain).unwrap().contains("forked_from"));
+        let old = serde_json::json!({"id": "s", "kind": "claude", "cwd": "/x"});
+        let loaded: SessionSpec = serde_json::from_value(old).unwrap();
+        assert!(loaded.forked_from.is_none());
+    }
 
     #[test]
     fn a_session_that_proved_itself_ignores_reports_without_the_token() {
@@ -2318,4 +2360,19 @@ mod tests {
         assert!(!is_injected_env("PATH"));
     }
 
+    #[test]
+    fn the_side_flag_defaults_off_and_round_trips_only_when_on() {
+        let spec = SessionSpec { id: "s".into(), kind: "claude".into(), cwd: ".".into(), ..Default::default() };
+        assert!(!spec.side);
+        let plain = serde_json::to_value(&spec).unwrap();
+        assert!(plain.get("side").is_none(), "the wire shape is unchanged for ordinary sessions");
+        let mut side = spec.clone();
+        side.side = true;
+        let wire = serde_json::to_value(&side).unwrap();
+        assert_eq!(wire["side"], true);
+        let back: SessionSpec = serde_json::from_value(wire).unwrap();
+        assert!(back.side);
+        let missing: SessionSpec = serde_json::from_value(plain).unwrap();
+        assert!(!missing.side, "old state and old clients mean an ordinary session");
+    }
 }

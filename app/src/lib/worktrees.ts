@@ -164,7 +164,7 @@ export function uniqueName(name: string, taken: Iterable<string>, folderTaken: (
  * A fresh worktree for an agent session, named from its first prompt. The repository's
  * `.kelpie.yaml` runs only when this exact file was approved before (nothing is asked here).
  */
-export async function createAgentWorktree(repo: Project, prompt: string, kind: string): Promise<Project> {
+export async function createAgentWorktree(repo: Project, prompt: string, kind: string, base?: string): Promise<Project> {
   const stamp = new Date().toISOString().slice(5, 16).replace(/\D/g, "");
   const branches = await ipc.gitRefs(repo.path).then((r) => r.filter((x) => x.kind === "local").map((x) => x.name)).catch(() => []);
   const folders = new Set<string>();
@@ -178,7 +178,7 @@ export async function createAgentWorktree(repo: Project, prompt: string, kind: s
   const config = await configAtRef(repo, "").catch(() => null);
   const approved = config && configApproved(repo, config) ? config : null;
   if (config && !approved) store.notify(t("This repository's .kelpie.yaml has not been approved: the worktree starts without its setup. Approve it from New worktree."), undefined, 8000);
-  return createWorktree(repo, { branch, path: worktreeFolder(repo, branch), config: approved });
+  return createWorktree(repo, { branch, base, path: worktreeFolder(repo, branch), config: approved });
 }
 
 /** Adds the repository's other worktrees that are not in the sidebar yet; returns how many. */

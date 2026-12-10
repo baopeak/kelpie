@@ -3,11 +3,14 @@
 // Tab cycles the scope. Keyboard shortcuts open it pre-scoped (Go to File → files, Jump → sessions).
 import { For, Show, createEffect, createMemo, createSignal, on, onMount, type JSX } from "solid-js";
 import { store, sessionLabel } from "../lib/store";
+import { visibleSessions } from "../lib/session-visibility";
 import { chordOf, commands } from "../lib/commands";
 import { basename, chordLabel, relTime } from "../lib/platform";
-import { quickOpen, type QuickOpenHit } from "../lib/ipc";
+import { quickOpen, type QuickOpenHit, type ResolvedPath } from "../lib/ipc";
 import { entryAvailable, settingsCatalog } from "../lib/settings-catalog";
-import { quickCommandsFor, runQuickCommand } from "../lib/quick-commands";
+import { focusedSession, quickCommandsFor, runQuickCommand } from "../lib/quick-commands";
+import { resolvePath } from "../lib/path-resolve";
+import { revealInTree } from "../lib/tree-reveal";
 import { searchHistory } from "../lib/prompt-history";
 import { composeWith } from "../lib/send-to-agent";
 import { Icon, KindGlyph } from "./icons";
@@ -122,16 +125,17 @@ function projectItem(p: Project, marks?: number[]): Item {
   };
 }
 
-function fileItem(projectId: string, path: string, indices: number[] = []): Item {
-  const name = basename(path);
-  const offset = path.length - name.length;
+function fileItem(projectId: string, path: string, indices: number[] = [], exact = false): Item {
+  const dir = path.endsWith("/");
+  const name = basename(path.replace(/\/+$/, ""));
+  const offset = path.length - name.length - (dir ? 1 : 0);
   return {
-    key: "f" + projectId + path,
+    key: (exact ? "x" : "f") + projectId + path,
     label: name,
-    hint: path,
-    marks: indices.filter((i) => i >= offset).map((i) => i - offset),
-    icon: () => <Icon name="files" size={14} />,
-    run: () => store.openFile(projectId, path),
+    hint: (exact ? t("Exact path") + " · " : "") + path,
+    marks: indices.filter((i) => i >= offset && i < offset + name.length).map((i) => i - offset),
+    icon: () => <Icon name={dir ? "folder" : "files"} size={14} />,
+    run: () => (dir ? void revealInTree(projectId, path) : store.openFile(projectId, path)),
   };
 }
 
@@ -156,12 +160,27 @@ export function Palette(props: { scope: SearchScope }) {
     return raw().slice(p.length).trim();
   });
 
+  const [exact, setExact] = createSignal<ResolvedPath | null>(null);
   let seq = 0;
   createEffect(on([query, scope], ([q, sc]) => {
     const p = project();
-    if (!p || (sc !== "files" && sc !== "all") || (sc === "all" && !q)) return setFiles([]);
+    if (!p || (sc !== "files" && sc !== "all") || (sc === "all" && !q)) {
+      setFiles([]);
+      setExact(null);
+      return;
+    }
     const mine = ++seq;
-    void quickOpen(p.path, q, sc === "files" ? 60 : 8).then((hits) => mine === seq && setFiles(hits)).catch(() => mine === seq && setFiles([]));
+    void quickOpen(p.path, q, sc === "files" ? 60 : 8, true).then((hits) => mine === seq && setFiles(hits)).catch(() => mine === seq && setFiles([]));
+    // A query written as a path: stat it in parallel, so a git-ignored folder or a file past the
+    // index's cap is still found, first. The cwd is the focused session's folder, as in a terminal.
+    if (/[\\/]/.test(q)) {
+      const s = focusedSession();
+      void resolvePath(p.path, s?.project_id === p.id ? s.cwd : undefined, q)
+        .then((hit) => mine === seq && setExact(hit))
+        .catch(() => mine === seq && setExact(null));
+    } else {
+      setExact(null);
+    }
   }));
 
   const groups = createMemo<Group[]>(() => {
@@ -178,7 +197,7 @@ export function Palette(props: { scope: SearchScope }) {
         else if (r.kind === "file" && r.projectId === store.state.activeProject) recent.push(fileItem(r.projectId, r.id));
       }
       if (recent.length) out.push({ title: t("Recent"), items: recent });
-      const attention = Object.values(store.sessions).filter((s) => s.alive && (needsYou(s) > 0 || s.unread));
+      const attention = visibleSessions(Object.values(store.sessions)).filter((s) => s.alive && (needsYou(s) > 0 || s.unread));
       if (attention.length) out.push({ title: t("Needs attention"), items: attention.map((s) => sessionItem(s)) });
       out.push({ title: t("Commands"), items: commandItems("").slice(0, 6) });
       return out;
@@ -186,7 +205,7 @@ export function Palette(props: { scope: SearchScope }) {
 
     if (sc === "all" || sc === "sessions") {
       const ranked: (Item & { score: number })[] = [];
-      for (const s of Object.values(store.sessions)) {
+      for (const s of visibleSessions(Object.values(store.sessions))) {
         const proj = projectOf(s.project_id);
         const label = sessionLabel(s);
         const m = fuzzy(q, `${label} ${proj?.name ?? ""} ${s.model ?? ""}`);
@@ -209,7 +228,11 @@ export function Palette(props: { scope: SearchScope }) {
       }
     }
     if ((sc === "all" || sc === "files") && project()) {
-      const items = files().map((h) => fileItem(project()!.id, h.path, h.indices));
+      const exactHit = exact();
+      const items = files()
+        .filter((h) => !exactHit || h.path.replace(/\/+$/, "") !== exactHit.rel)
+        .map((h) => fileItem(project()!.id, h.path, h.indices));
+      if (exactHit) items.unshift(fileItem(project()!.id, exactHit.is_dir ? exactHit.rel + "/" : exactHit.rel, [], true));
       if (items.length) out.push({ title: t("Files in {project}", { project: project()!.name }), items });
     }
     if (sc === "all" || sc === "commands") {

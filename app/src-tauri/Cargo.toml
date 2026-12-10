@@ -44,6 +44,7 @@ pulldown-cmark = { version = "=0.13.5", default-features = false }
 toml_edit = "0.25"
 jsonc-parser = { version = "0.34", default-features = false, features = ["cst", "serde_json"] }
 uuid.workspace = true
+auto-launch = "=0.6.0"
 
 
 [target.'cfg(windows)'.dependencies]

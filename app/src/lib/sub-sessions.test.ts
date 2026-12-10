@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   ancestorsOf,
+  boardLeadOf,
   buildSessionTree,
   childrenOfSession,
   dispatchRequest,
@@ -90,6 +91,14 @@ describe("a family of sessions in one tab", () => {
     expect(["root", "b", "leaf", "alone"].map((id) => familyRoot(tree, id))).toEqual(["root", "root", "root", "alone"]);
     expect(familyOf(tree, list[0]).map((m) => `${m.s.id}:${m.depth}`)).toEqual(["root:0", "b:1", "leaf:2", "a:1"]);
     expect(familyOf(tree, list[4]).map((m) => m.s.id)).toEqual(["alone"]);
+  });
+
+  it("picks the board a session would use by default, including a nested lead", () => {
+    const list = [session("root"), session("child", { parent: "root" }), session("grand", { parent: "child" })];
+    const family = familyOf(buildSessionTree(list), list[0]);
+    expect(boardLeadOf(family, "root", "root")).toBe("root");
+    expect(boardLeadOf(family, "child", "root")).toBe("child");
+    expect(boardLeadOf(family, "grand", "root")).toBe("child");
   });
 
   it("treats a session whose parent is gone as its own root", () => {

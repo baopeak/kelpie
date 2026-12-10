@@ -1,17 +1,18 @@
 // The bar under a pane's header for a session that is part of a sub-session tree: the pane's sub-tabs. One chip for the session at
 // the top and one for each session below it (status, agent, name, what it last reported); a click shows that session in this pane,
 // so a family of sessions lives in one tab instead of one tab each.
-import { For, Show, createMemo } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 import { store, sessionLabel } from "../lib/store";
+import { onEvent, subBoard } from "../lib/ipc";
 import { relTimeShort } from "../lib/platform";
 import { msg, t } from "../lib/i18n";
-import { ancestorsOf, familyOf, familyRoot, type FamilyMember } from "../lib/sub-sessions";
+import { ancestorsOf, boardLeadOf, familyOf, familyRoot, type FamilyMember } from "../lib/sub-sessions";
 import { pulseSession } from "../lib/reveal-pulse";
 import { closeFinishedSubSessions, finishedOf } from "../lib/sub-session-actions";
 import { KindGlyph } from "./icons";
 import { StatusDot } from "./sidebar";
 import { openContextMenu } from "./context-menu";
-import type { SessionInfo, SubReport } from "../lib/types";
+import type { SessionInfo, SubBoardPost, SubReport } from "../lib/types";
 
 /** Chips shown before "+N" (the one on screen is always among them). */
 const MAX_CHIPS = 6;
@@ -83,6 +84,37 @@ export function SubSessionsBar(props: { sessionId: string; projectId: string; ta
     const r = root();
     return r ? finishedOf(r, true) : [];
   };
+  const [boardPosts, setBoardPosts] = createSignal<SubBoardPost[]>([]);
+  // The board a session here would use by default: its children's when it leads, otherwise its parent's.
+  const boardLead = createMemo(() => {
+    const r = root();
+    return r ? boardLeadOf(family(), props.sessionId, r.id) : undefined;
+  });
+  const loadBoard = async (leadId: string) => {
+    try {
+      const board = await subBoard(leadId);
+      if (boardLead() === leadId) setBoardPosts(board.posts);
+    } catch {
+      setBoardPosts([]);
+    }
+  };
+  createEffect(() => {
+    const id = boardLead();
+    if (id) void loadBoard(id);
+  });
+  const unBoard = onEvent<{ event: string; params?: { lead_id?: string } }>("daemon-event", (m) => {
+    const id = boardLead();
+    if (id && m.event === "sub.board_changed" && m.params?.lead_id === id) void loadBoard(id);
+  });
+  onCleanup(() => void unBoard.then((un) => un()));
+  const senderLabel = (post: SubBoardPost) => {
+    const s = store.sessions[post.from_id];
+    return s ? sessionLabel(s) : post.from_label;
+  };
+  const revealSender = (post: SubBoardPost) => {
+    if (!store.sessions[post.from_id]) return;
+    pick(post.from_id);
+  };
   const menu = (e: MouseEvent) => {
     const r = root();
     if (!r || family().length < 2) return;
@@ -120,6 +152,29 @@ export function SubSessionsBar(props: { sessionId: string; projectId: string; ta
           <button class="link-btn sub-close" title={t("Close the sub-sessions that are done or have exited")} onClick={() => void closeFinishedSubSessions(root()!, true)}>{t("Close finished")}</button>
         </Show>
       </div>
+      <Show when={boardPosts().length}>
+        <section class="sub-board" aria-label={t("Shared board")}>
+          <div class="sub-board-title">{t("Board")}</div>
+          <For each={boardPosts()}>
+            {(post) => (
+              <article class="sub-board-post">
+                <header class="sub-board-head">
+                  <Show when={store.sessions[post.from_id]} fallback={<span class="sub-board-from">{senderLabel(post)}</span>}>
+                    <button class="link-btn sub-board-from" title={t("Show this session")} onClick={() => revealSender(post)}>{senderLabel(post)}</button>
+                  </Show>
+                  <time class="sub-board-time">{relTimeShort(post.at)}</time>
+                </header>
+                <div class="sub-board-text">{post.text}</div>
+                <Show when={post.paths.length}>
+                  <div class="sub-board-paths">
+                    <For each={post.paths}>{(path) => <code class="sub-board-path">{path}</code>}</For>
+                  </div>
+                </Show>
+              </article>
+            )}
+          </For>
+        </section>
+      </Show>
     </Show>
   );
 }

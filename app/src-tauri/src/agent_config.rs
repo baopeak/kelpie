@@ -10,7 +10,7 @@
 //! their names only.
 
 mod backup;
-mod formats;
+pub(crate) mod formats;
 mod guides;
 mod mcp;
 mod registry;

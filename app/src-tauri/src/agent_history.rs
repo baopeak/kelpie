@@ -79,7 +79,10 @@ fn agent_latest_session_blocking(kind: String, cwd: String, account: Option<Stri
             path: p.to_string_lossy().into_owned(),
         })),
         "omp" => {
-            let root = omp_sessions_dir();
+            let root = match account.as_deref().filter(|d| !d.is_empty()) {
+                Some(profile) => PathBuf::from(profile).join("agent").join("sessions"),
+                None => omp_sessions_dir(),
+            };
             let mut files: Vec<(SystemTime, PathBuf)> = std::fs::read_dir(&root)
                 .map_err(err)?
                 .filter_map(|e| e.ok())
@@ -256,12 +259,16 @@ fn is_zst(path: &Path) -> bool {
 }
 
 /// Extra account homes (beyond the agents' defaults) whose transcripts are listed too.
+/// `omp` entries are profile dirs (`~/.omp/profiles/<name>`); their sessions live in
+/// `<dir>/agent/sessions`.
 #[derive(Deserialize, Default, Clone)]
 pub struct AccountHomes {
     #[serde(default)]
     claude: Vec<String>,
     #[serde(default)]
     codex: Vec<String>,
+    #[serde(default)]
+    omp: Vec<String>,
 }
 
 /// Every transcript file of every agent, with the account home it belongs to (`None` = the
@@ -288,10 +295,22 @@ pub(crate) fn transcript_files(homes: &AccountHomes) -> Vec<(Agent, PathBuf, Opt
             }
         }
     }
-    for d in dirs_in(&omp_sessions_dir()) {
-        out.extend(jsonl_in(&d).map(|p| (Agent::Omp, p, None)));
+    let omp_roots = std::iter::once((omp_sessions_dir(), None)).chain(homes.omp.iter().map(|h| (omp_sessions_in_profile(PathBuf::from(h)), Some(h.clone()))));
+    for (root, home) in omp_roots {
+        omp_transcripts_in(&root, home, &mut out);
     }
     out
+}
+
+/// A profile's sessions dir (`<profile>/agent/sessions`).
+pub(crate) fn omp_sessions_in_profile(profile: PathBuf) -> PathBuf {
+    profile.join("agent").join("sessions")
+}
+
+fn omp_transcripts_in(root: &Path, home: Option<String>, out: &mut Vec<(Agent, PathBuf, Option<String>)>) {
+    for d in dirs_in(root) {
+        out.extend(jsonl_in(&d).map(|p| (Agent::Omp, p, home.clone())));
+    }
 }
 
 pub(crate) fn millis(t: SystemTime) -> u64 {

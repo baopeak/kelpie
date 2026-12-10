@@ -35,14 +35,24 @@ export interface Annotation {
   pageTitle: string;
   shot: { path: string; data: string } | null;
   comment: string;
+  /** Text selected on the page for a quote-only annotation. */
+  quote?: string;
+}
+
+export interface PageSelection {
+  text: string;
+  url: string;
+  title: string;
+  x?: number;
+  y?: number;
 }
 
 export interface BrowserEvent {
   label: string;
-  kind: "nav" | "load" | "title" | "pick" | "cancel" | "popup";
+  kind: "nav" | "load" | "title" | "pick" | "cancel" | "popup" | "selection";
   url?: string;
   title?: string;
-  data?: Pick | null;
+  data?: Pick | PageSelection | null;
 }
 
 export const browserLabel = (paneId: string) => `browser-${paneId}`;
@@ -213,6 +223,7 @@ export function annotationPrompt(items: Annotation[]): string {
     out.push("", items.length > 1 ? `## ${i + 1}. ${a.pick ? a.pick.element : "Page screenshot"}` : "");
     out.push(`Page: ${a.pageTitle ? `${a.pageTitle} — ` : ""}${a.pageUrl}`);
     if (a.comment.trim()) out.push(`Request: ${a.comment.trim()}`);
+    if (a.quote?.trim()) out.push("Quote:", "```text", fence(a.quote.trim()), "```");
     if (a.pick) {
       const p = a.pick;
       out.push(`Element: \`${p.selector}\` (${p.role}${p.name ? `, "${p.name}"` : ""}), ${Math.round(p.rect.width)}×${Math.round(p.rect.height)} px at (${Math.round(p.rect.x)}, ${Math.round(p.rect.y)}) in a ${p.page.width}×${p.page.height} viewport`);
