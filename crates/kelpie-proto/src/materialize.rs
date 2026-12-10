@@ -8,6 +8,7 @@
 //! git qualify; anything else is reported as skipped. Copies are bounded. Shared by the app
 //! (worktree dialog, auto-worktree) and the daemon (run worktrees).
 
+use crate::command::NoWindow as _;
 use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -65,11 +66,7 @@ fn check_ignore(repo: &Path, specs: &[String]) -> Option<std::collections::HashS
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
+    cmd.no_window();
     let mut child = cmd.spawn().ok()?;
     if let Some(mut stdin) = child.stdin.take() {
         let input: Vec<u8> = specs.iter().flat_map(|s| s.bytes().chain([0])).collect();

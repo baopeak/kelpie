@@ -3,6 +3,7 @@
 // looks frozen until it is restarted. Here Escape, the backdrop and Close end the overlay.
 import { onCleanup, onMount } from "solid-js";
 import { errorText, t } from "../lib/i18n";
+import { Modal } from "./modal";
 
 export function OverlayFailed(props: { error: unknown; close: () => void }) {
   console.error("overlay failed", props.error);
@@ -18,15 +19,13 @@ export function OverlayFailed(props: { error: unknown; close: () => void }) {
     onCleanup(() => window.removeEventListener("keydown", onKey, true));
   });
   return (
-    <div class="overlay" onPointerDown={(e) => e.target === e.currentTarget && props.close()}>
-      <div class="modal" role="alertdialog" data-overlay-failed>
-        <h2>{t("This page could not be shown")}</h2>
-        <p class="update-error">{errorText(props.error)}</p>
-        <div class="footer">
-          <span style={{ flex: 1 }} />
-          <button class="btn primary" onClick={props.close}>{t("Close")}</button>
-        </div>
+    <Modal onClose={props.close} box={{ role: "alertdialog", "data-overlay-failed": true }}>
+      <h2>{t("This page could not be shown")}</h2>
+      <p class="update-error">{errorText(props.error)}</p>
+      <div class="footer">
+        <span style={{ flex: 1 }} />
+        <button class="btn primary" onClick={props.close}>{t("Close")}</button>
       </div>
-    </div>
+    </Modal>
   );
 }

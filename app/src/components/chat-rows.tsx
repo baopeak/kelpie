@@ -40,7 +40,7 @@ export function Clamped(props: { text: string; lines?: number; tail?: boolean; c
   );
 }
 
-export function DiffLines(props: { text: string; lines?: number }) {
+function DiffLines(props: { text: string; lines?: number }) {
   const [all, setAll] = createSignal(false);
   const rows = createMemo(() => props.text.split("\n"));
   const max = () => props.lines ?? 14;

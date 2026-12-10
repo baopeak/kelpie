@@ -20,7 +20,7 @@ const VI: Record<string, string> = Object.assign({}, ...Object.values(fragments)
 const [locale, setLocaleSignal] = createSignal<Locale>("en");
 export { locale };
 
-export function systemLocale(): Locale {
+function systemLocale(): Locale {
   return (navigator.languages?.[0] ?? navigator.language ?? "en").toLowerCase().startsWith("vi") ? "vi" : "en";
 }
 
@@ -84,7 +84,7 @@ export function formatRelative(ms: number, now = Date.now()): string {
 }
 
 /** Time until `ms`, coarse: "3 h 20 min" / "3 giờ 20 phút". */
-export function formatDuration(ms: number): string {
+export function formatTimeLeft(ms: number): string {
   const m = Math.max(0, Math.round(ms / 60_000));
   if (m < 60) return t("{n} min", { n: m });
   const h = Math.floor(m / 60);

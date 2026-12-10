@@ -1,12 +1,12 @@
 // The "Saved" tab: replies saved from this project's chats. A click shows the reply in its chat when
 // it is still there, and otherwise the saved text in a dialog (one instance, rendered by <App>).
-import { For, Show, batch, createEffect, createMemo } from "solid-js";
+import { For, Show, batch, createMemo } from "solid-js";
 import { bookmarks, sessionFor, type ChatBookmark } from "../lib/chat-bookmarks";
-import { setCovering } from "../lib/overlays";
 import { store } from "../lib/store";
 import { t } from "../lib/i18n";
 import { Markdown } from "./chat-pane";
 import { copyText } from "./chat-copy";
+import { Modal } from "./modal";
 import { clock, fullClock } from "./chat-rows";
 import { Icon } from "./icons";
 import type { Project } from "../lib/types";
@@ -60,13 +60,11 @@ export function BookmarksPanel(props: { project: Project }) {
 
 /** A saved reply on its own, for when its session or its place in the transcript is gone. */
 export function SavedReplyDialog() {
-  createEffect(() => setCovering("saved-reply", !!bookmarks.shown()));
   return (
     <Show when={bookmarks.shown()} keyed>
       {(b) => (
-        <div class="overlay" onPointerDown={(e) => e.target === e.currentTarget && bookmarks.closeSaved()}>
+        <Modal onClose={bookmarks.closeSaved} class="saved-reply" ref={(el) => queueMicrotask(() => el.focus())} box={{ tabIndex: -1 }}>
           {/* Focused on open, so keys reach the dialog and not the composer or pane behind it. */}
-          <div class="modal saved-reply" tabIndex={-1} ref={(el) => queueMicrotask(() => el.focus())} onKeyDown={(e) => e.key === "Escape" && bookmarks.closeSaved()}>
             <h2>{b.sessionName}</h2>
             <span class="muted-inline">{fullClock(b.at)}</span>
             <Show when={b.truncated}><p class="update-warning">{t("This reply was longer than 64 KiB: only the start of it was saved.")}</p></Show>
@@ -77,8 +75,7 @@ export function SavedReplyDialog() {
               </button>
               <button class="btn primary saved-close" onClick={() => bookmarks.closeSaved()}>{t("Close")}</button>
             </div>
-          </div>
-        </div>
+        </Modal>
       )}
     </Show>
   );

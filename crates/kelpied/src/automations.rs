@@ -7,6 +7,7 @@
 //! migrated after a `.bak` copy. A file that does not parse is moved aside (`.corrupt-<time>`) and the
 //! daemon refuses to write a new one over it, so a damaged list is never silently replaced by an empty one.
 
+use kelpie_proto::command::{which_in, NoWindow as _};
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -626,11 +627,25 @@ fn launchable_extensions() -> Vec<String> {
     out
 }
 
+fn launchable(path: &Path) -> bool {
+    !cfg!(windows) || path.extension().is_some_and(|e| launchable_extensions().contains(&format!(".{}", e.to_string_lossy().to_lowercase())))
+}
+
 fn with_extensions(base: &Path) -> Option<PathBuf> {
-    if base.is_file() && (!cfg!(windows) || base.extension().is_some_and(|e| launchable_extensions().contains(&format!(".{}", e.to_string_lossy().to_lowercase())))) {
+    if base.is_file() && launchable(base) {
         return Some(base.to_path_buf());
     }
     launchable_extensions().into_iter().map(|e| PathBuf::from(format!("{}{e}", base.display()))).find(|p| p.is_file())
+}
+
+/// A bare name on PATH: the canonical lookup, but never a scripting-host file. When PATHEXT puts
+/// such a file first, the filtered scan still reaches the launchable program behind it.
+fn resolve_bare(program: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
+    let found = which_in(program, dirs);
+    if found.as_deref().is_some_and(launchable) {
+        return found;
+    }
+    dirs.iter().find_map(|dir| with_extensions(&dir.join(program)))
 }
 
 /// The file `program` names as the daemon will start it: a path with a separator is relative to the
@@ -656,7 +671,7 @@ pub fn resolve_program(cwd: &str, program: &str) -> Option<PathBuf> {
     let (tx, rx) = std::sync::mpsc::channel();
     let (look, dirs) = (name.to_string(), std::env::split_paths(&path).collect::<Vec<PathBuf>>());
     let _ = std::thread::Builder::new().name("kelpie-program-lookup".into()).spawn(move || {
-        let _ = tx.send(dirs.iter().find_map(|dir| with_extensions(&dir.join(&look))));
+        let _ = tx.send(resolve_bare(&look, &dirs));
     });
     let found = rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap_or(None);
     CACHE.lock().insert(key, (found.clone(), std::time::Instant::now()));
@@ -674,7 +689,7 @@ pub fn resolve_program_in(cwd: &str, program: &str, dirs: &[PathBuf]) -> Option<
         let full = if path.is_absolute() { path.to_path_buf() } else { Path::new(cwd.trim()).join(path) };
         return with_extensions(&full);
     }
-    dirs.iter().find_map(|dir| with_extensions(&dir.join(program)))
+    resolve_bare(program, dirs)
 }
 
 // ---------- which programs may be given event data ----------
@@ -1505,11 +1520,7 @@ pub fn head_of(root: &str) -> Option<(String, String)> {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
+    cmd.no_window();
     let mut child = cmd.spawn().ok()?;
     let mut stdout = child.stdout.take()?;
     let reader = std::thread::spawn(move || {

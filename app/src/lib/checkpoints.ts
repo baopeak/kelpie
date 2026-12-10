@@ -130,7 +130,7 @@ export type ArtifactKind = "markdown" | "image" | "mermaid" | "csv";
 
 const IMAGE_MIME: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", svg: "image/svg+xml", bmp: "image/bmp", avif: "image/avif" };
 
-export const extOf = (path: string) => path.split(".").pop()?.toLowerCase() ?? "";
+const extOf = (path: string) => path.split(".").pop()?.toLowerCase() ?? "";
 
 /** Files a turn produced that read better rendered. */
 export function artifactKind(path: string): ArtifactKind | null {

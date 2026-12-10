@@ -6,6 +6,7 @@
 //! a service named after the daemon endpoint, are sent only to the service they belong to and
 //! never reach the webview, which only learns whether one is set.
 
+use kelpie_proto::command::NoWindow as _;
 use std::path::Path;
 use std::time::Duration;
 
@@ -450,11 +451,7 @@ fn git(root: &Path, args: &[&str]) -> Option<String> {
     let mut cmd = std::process::Command::new("git");
     crate::daemon_runtime::clean_env(&mut cmd);
     cmd.arg("-C").arg(root).args(args).stdin(std::process::Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
+    cmd.no_window();
     let out = cmd.output().ok()?;
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string()).filter(|s| !s.is_empty())
 }

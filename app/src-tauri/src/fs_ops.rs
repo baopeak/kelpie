@@ -14,6 +14,10 @@ pub fn err<E: std::fmt::Display>(e: E) -> String {
     e.to_string()
 }
 
+pub(crate) fn home() -> PathBuf {
+    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from).unwrap_or_default()
+}
+
 /// Lexically normalises `path` and requires it to stay inside `root`.
 pub fn guard(root: &str, path: &str) -> CmdResult<PathBuf> {
     if crate::remote::is_remote(root) {
@@ -166,7 +170,7 @@ pub async fn fs_list_dir(root: String, path: String) -> CmdResult<Vec<DirEntry>>
             .map(|(name, is_dir, is_symlink, size)| DirEntry { path: if base.is_empty() { name.clone() } else { format!("{base}/{name}") }, name, is_dir, is_symlink, size, ignored: false })
             .collect());
     }
-    tauri::async_runtime::spawn_blocking(move || list_dir(&root, &path)).await.map_err(err)?
+    blocking(move || list_dir(&root, &path)).await
 }
 
 fn list_dir(root: &str, path: &str) -> CmdResult<Vec<DirEntry>> {
@@ -222,7 +226,7 @@ pub struct FileContent {
 }
 
 fn mtime_of(meta: &std::fs::Metadata) -> u64 {
-    meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64).unwrap_or(0)
+    meta.modified().ok().map(kelpie_proto::time::epoch_ms).unwrap_or(0)
 }
 
 /// Reads up to `max_bytes`. `as_base64` is for image viewers.

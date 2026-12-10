@@ -1,0 +1,11 @@
+Unused files (2)
+src-tauri/src/browser_agent.js: src-tauri/src/browser_agent.js
+src-tauri/src/browser_picker.js: src-tauri/src/browser_picker.js
+Unused exports (7)
+phone/src/phone-state.ts: setNotPairedMessage, setSessions, setProjects, setDevice, setPairShown, setDeviceNews, setOpenId, setScreen, setChat, setChatPending, setPaintedFrom, setConn, setNow, setDataState, setLastLiveAt, setMovedHost, setNotice, setDaemonApi, setTakeover, setComputerOnTailscale, setRemoteScreen, setRoute, setRtt, setLockShown, setLockInfo, requestInfo, setRequestInfo, setRecheckAsked, setAlertsState, setAlertsError, setAlertPrefs, setAlertEvents, setPullStates, setMergeSheet, setNotSent
+src/components/search-panel.tsx: searchFolder
+src/lib/agent-browser.ts: setAgentLeases, setPaneShares
+src/lib/owed.ts: setOpenOwed
+src/lib/processes.ts: setSessionPorts
+src/lib/screen.ts: setViewers
+src/lib/sub-sessions.ts: setFoldedParents

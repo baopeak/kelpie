@@ -137,7 +137,7 @@ async fn every_way_a_start_is_refused_starts_nothing() {
     }
     assert!(!r.daemon.mobile.allow_start("phone"), "so did an agent that is not installed");
     assert_eq!(r.daemon.list().len(), before, "nothing was started");
-    assert!(!r.daemon.mobile.audit_entries(50).to_string().contains("session_new"));
+    assert!(!r.daemon.mobile.audit_of(50, None).to_string().contains("session_new"));
     let _ = std::fs::remove_dir_all(path);
 }
 
@@ -172,7 +172,7 @@ async fn a_start_takes_the_catalogues_arguments_and_environment_is_done_once_and
         }
     }
     assert_eq!(told, [json!({"id": id, "device": "phone", "name": "Phone", "kind": "phone-fake", "project_id": "p1"})]);
-    let audit = r.daemon.mobile.audit_entries(50);
+    let audit = r.daemon.mobile.audit_of(50, None);
     let notes: Vec<(String, String)> = audit["entries"].as_array().unwrap().iter().filter(|e| e["action"] == "session_new").map(|e| (e["device"].as_str().unwrap_or_default().to_string(), e["summary"].as_str().unwrap_or_default().to_string())).collect();
     assert_eq!(notes, [("phone".to_string(), format!("Fake Agent in Shop (session {id})"))], "{audit}");
     assert!(!audit.to_string().contains("phone-started") && !audit.to_string().contains("sk-phone-secret"));
@@ -200,7 +200,7 @@ async fn a_start_sent_again_while_the_first_still_runs_waits_for_it_and_never_st
     }
     assert_eq!(a["id"], b["id"], "{a} {b}");
     assert_eq!((a["dup"].as_bool(), b["dup"].as_bool()), (None, Some(true)), "the second got the first's reply: {a} {b}");
-    let starts = |r: &Rig| r.daemon.mobile.audit_entries(50)["entries"].as_array().unwrap().iter().filter(|e| e["action"] == "session_new").count();
+    let starts = |r: &Rig| r.daemon.mobile.audit_of(50, None)["entries"].as_array().unwrap().iter().filter(|e| e["action"] == "session_new").count();
     assert_eq!(starts(&r), 1, "one session was started");
     assert!(r.daemon.mobile.in_flight.lock().is_empty(), "nothing is left reserved");
     let id = a["id"].as_str().unwrap().to_string();

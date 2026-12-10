@@ -15,6 +15,7 @@ import { searchHistory } from "../lib/prompt-history";
 import { composeWith } from "../lib/send-to-agent";
 import { Icon, KindGlyph } from "./icons";
 import { KeyHints } from "./key-hints";
+import { Modal } from "./modal";
 import { StatusDot, STATUS_WORDS } from "./sidebar";
 import { openWorktreeDialog } from "./worktree-dialog";
 import type { Project, SessionInfo } from "../lib/types";
@@ -47,7 +48,7 @@ interface Group {
 }
 
 /** Subsequence fuzzy scorer for small in-memory lists. */
-export function fuzzy(query: string, text: string): { score: number; marks: number[] } | null {
+function fuzzy(query: string, text: string): { score: number; marks: number[] } | null {
   if (!query) return { score: 0, marks: [] };
   const q = query.toLowerCase();
   const lower = text.toLowerCase();
@@ -333,8 +334,7 @@ export function Palette(props: { scope: SearchScope }) {
     })[scope()];
 
   return (
-    <div class="overlay" onPointerDown={(e) => e.target === e.currentTarget && store.setOverlay(null)}>
-      <div class="palette">
+    <Modal onClose={() => store.setOverlay(null)} escapeCloses={false} boxClass="palette">
         <div class="palette-input">
           <Icon name="search" size={15} />
           <input
@@ -387,7 +387,6 @@ export function Palette(props: { scope: SearchScope }) {
           </Show>
         </div>
         <KeyHints items={[["Enter", t("Open")], ["Esc", t("Close")], ["↑↓", t("Move")], ["Tab", t("Scope")]]} />
-      </div>
-    </div>
+    </Modal>
   );
 }

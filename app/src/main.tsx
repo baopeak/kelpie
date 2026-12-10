@@ -9,6 +9,7 @@ import { startNavHistory } from "./lib/nav-history";
 import { store } from "./lib/store";
 import { bookmarks } from "./lib/chat-bookmarks";
 import { autostartGet, autostartSet, platformInfo } from "./lib/ipc";
+import { sleep } from "./lib/platform";
 
 // Paint the last used theme before the state file is read (no dark flash in light mode).
 try {
@@ -48,7 +49,6 @@ function perfProbes(peekView: (sessionId: string) => { term: any } | undefined) 
     } else requestAnimationFrame(watch);
   };
   watch();
-  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
   const frames = (): Promise<unknown> => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(undefined))));
   return {
     interactiveAt: () => interactiveAt,

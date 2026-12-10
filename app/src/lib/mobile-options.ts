@@ -338,8 +338,8 @@ export function screenDoubtedNote(f: OptionFacts): string | null {
 }
 
 /** The ways the screen may connect, in the order Settings lists them. */
-export const SCREEN_METHODS = ["tailscale", "p2p", "relay_turn", "relay_ws"] as const;
-export type ScreenMethod = (typeof SCREEN_METHODS)[number];
+const SCREEN_METHODS = ["tailscale", "p2p", "relay_turn", "relay_ws"] as const;
+type ScreenMethod = (typeof SCREEN_METHODS)[number];
 
 export interface ScreenMethodRow {
   id: ScreenMethod;

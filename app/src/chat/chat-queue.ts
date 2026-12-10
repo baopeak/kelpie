@@ -3,7 +3,7 @@
 // that follows `chat.queue` (desktop) or `chat_queue` (phone). Nothing here talks to the agent.
 
 /** A message waiting in the daemon's queue. `from` names the device that queued it (not the desktop's own). */
-export interface QueueItem {
+interface QueueItem {
   qid: string;
   cid: string;
   text: string;
@@ -17,7 +17,7 @@ export interface QueueItem {
 
 /** A message that left the queue without being sent: `reason` is `revoked`, `exited`, `closed`, `needs_window`, `declined`, `too_large`
  *  or `cancelled` (by someone other than its sender: `cancelledBy` says whether that was the desktop or a phone). */
-export interface DroppedItem {
+interface DroppedItem {
   qid: string;
   cid: string;
   text: string;

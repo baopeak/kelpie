@@ -13,7 +13,7 @@ import { hmac } from "@noble/hashes/hmac.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 
 /** The protocol's version: in the first message and the Noise prologue. Fixed: no negotiation, and never a retry at a lower one. */
-export const VERSION = 1;
+const VERSION = 1;
 export const MODE_PAIR = 1;
 export const MODE_RECONNECT = 2;
 /** What precedes the Noise message in a first message: version, mode, mac1. */
@@ -24,7 +24,7 @@ export const MAX_CHUNK = MAX_NOISE - TAG - 1;
 export const MAX_APP = 1 << 20;
 const REKEY_EVERY = 1 << 16;
 /** A message whose chunks stop arriving for this long ends the connection. */
-export const REASSEMBLY_MS = 10_000;
+const REASSEMBLY_MS = 10_000;
 const MORE = 1;
 /** The chunk ends with zeros and their number (u16 big-endian), so that it is one of `PAD_BUCKETS` long. */
 const PADDED = 2;

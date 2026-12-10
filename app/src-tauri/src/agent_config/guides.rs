@@ -6,11 +6,11 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::fs_ops::CmdResult;
+
 use super::formats::{json_at, json_read, json_set};
 use super::mcp::{warn, Warn};
 use super::{confine, read_opt, same_file, Change, Ctx, FileKind, Scope};
-
-type Res<T> = Result<T, String>;
 
 const IMPORT: &str = "@AGENTS.md";
 const MAX_ITEMS: usize = 600;
@@ -115,7 +115,7 @@ fn without_import(text: &str) -> String {
 /// when there is no AGENTS.md yet. Files are only read and written inside the project: a link
 /// that leads out is refused (its real target is named), and two names for one file, or two
 /// files with the same text, are already one set of instructions.
-pub fn unify(ctx: &Ctx, gemini: GeminiMode) -> Res<(Vec<Change>, Vec<Warn>)> {
+pub fn unify(ctx: &Ctx, gemini: GeminiMode) -> CmdResult<(Vec<Change>, Vec<Warn>)> {
     let root = ctx.project.as_ref().ok_or("Open a project first: this sets up the project's instruction files")?;
     let (agents_path, claude_path, gemini_path) = (root.join("AGENTS.md"), root.join("CLAUDE.md"), root.join("GEMINI.md"));
     let settings_path = root.join(".gemini").join("settings.json");

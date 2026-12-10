@@ -7,7 +7,6 @@ publish = false
 description = "A phone's screen over WebRTC data channels: the daemon's answering peer (str0m), STUN, chunking"
 
 [dependencies]
-serde_json.workspace = true
 tokio = { workspace = true }
 parking_lot.workspace = true
 tracing.workspace = true

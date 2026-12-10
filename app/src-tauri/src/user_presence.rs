@@ -14,7 +14,7 @@ use tauri::Manager;
 use tauri::{AppHandle, State};
 
 use crate::daemon_client::DaemonClient;
-use crate::fs_ops::CmdResult;
+use crate::fs_ops::{err, CmdResult};
 
 /// The daemon's app-only methods (`auth::APP_ONLY` in kelpied): `daemon_call` refuses them.
 pub const APP_ONLY: &[&str] = &["mobile.approve", "mobile.set_permission", "mobile.set_write", "mobile.reset", "mobile.set_tailscale", "mobile.set_lock", "mobile.set_screen", "mobile.reset_lock", "mobile.set_relay", "mobile.relay_recreate", "notify.telegram_bind"];
@@ -33,7 +33,7 @@ pub async fn mobile_secure_call(app: AppHandle, client: State<'_, Arc<DaemonClie
     let _unlock = prepare_prompt(&app, &client, &mut params).await;
     #[cfg(not(windows))]
     let _ = &app;
-    client.call(&method, params).await.map_err(|e| e.to_string())
+    client.call(&method, params).await.map_err(err)
 }
 
 /// Enables the window when dropped. A dialog enables its parent when it closes, but one whose daemon died, or that was given up on, may

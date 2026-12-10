@@ -3,6 +3,7 @@
 // Claude tool names and inputs, Codex command actions, ACP tool kinds.
 import type { ChatItem, PlanEntry, ToolCategory } from "./chat-model";
 import { t } from "../lib/i18n";
+import { basename } from "../lib/platform";
 
 type Tool = Extract<ChatItem, { kind: "tool" }>;
 
@@ -18,7 +19,7 @@ export interface ToolView {
   line?: number;
 }
 
-export const basename = (p: string) => p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p;
+export { basename };
 
 /** `text` with the project `root` removed from the paths it names: the exact root, in either
  *  slash style, not part of a longer path, URL or remote path, followed by a separator and something

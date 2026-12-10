@@ -17,6 +17,7 @@
 //! files themselves rather than trust the stat cache (a path outside a sparse checkout stays
 //! as the turn left it), and looks once more at their size and time just before writing.
 
+use kelpie_proto::command::NoWindow as _;
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::Write;
@@ -267,12 +268,8 @@ fn command(dir: &Path, index: Option<&Path>) -> Command {
     if let Some(i) = index {
         cmd.env("GIT_INDEX_FILE", i);
     }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        // No console window. Normal priority: below normal starves under a build for minutes.
-        cmd.creation_flags(0x0800_0000);
-    }
+    // No console window. Normal priority: below normal starves under a build for minutes.
+    cmd.no_window();
     cmd
 }
 
@@ -1697,7 +1694,7 @@ fn coalesce(jobs: &mut VecDeque<Job>, job: Job) {
 }
 
 fn mtime_ms(p: &Path) -> Option<u64> {
-    std::fs::metadata(p).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64)
+    std::fs::metadata(p).and_then(|m| m.modified()).ok().map(kelpie_proto::time::epoch_ms)
 }
 
 /// How long a trivial git start takes right now.

@@ -16,7 +16,7 @@ use std::time::Duration;
 use serde::Serialize;
 use serde_json::{json, Value};
 
-use crate::fs_ops::{err, CmdResult};
+use crate::fs_ops::{err, home, CmdResult};
 
 mod agy;
 mod claude;
@@ -86,9 +86,6 @@ const USER_AGENT: &str = concat!("kelpie/", env!("CARGO_PKG_VERSION"));
 /// The error of a source with no sign-in on this computer (quiet in the app).
 const NOT_SIGNED_IN: &str = "not signed in";
 
-fn home() -> PathBuf {
-    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from).unwrap_or_default()
-}
 
 fn env_dir(key: &str) -> Option<PathBuf> {
     std::env::var_os(key).filter(|v| !v.is_empty()).map(PathBuf::from)

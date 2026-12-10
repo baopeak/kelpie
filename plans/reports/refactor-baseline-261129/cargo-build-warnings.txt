@@ -1,0 +1,512 @@
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling syn v3.0.9
+   Compiling cfg-if v1.0.5
+   Compiling windows-link v0.2.1
+   Compiling syn v2.0.119
+   Compiling memchr v2.8.3
+   Compiling serde_derive v1.0.229
+   Compiling serde_core v1.0.229
+   Compiling synstructure v0.14.0
+   Compiling itoa v1.0.18
+   Compiling zerofrom-derive v0.1.8
+   Compiling zerofrom v0.1.8
+   Compiling yoke-derive v0.8.4
+   Compiling zerovec-derive v0.11.6
+   Compiling getrandom v0.4.3
+   Compiling bytes v1.12.1
+   Compiling version_check v0.9.5
+   Compiling displaydoc v0.2.7
+   Compiling hashbrown v0.17.1
+   Compiling equivalent v1.0.3
+   Compiling indexmap v2.14.2
+   Compiling windows-sys v0.61.2
+   Compiling writeable v0.6.4
+   Compiling log v0.4.34
+   Compiling thiserror v2.0.21
+   Compiling litemap v0.8.3
+   Compiling thiserror-impl v2.0.21
+   Compiling zmij v1.0.23
+   Compiling siphasher v1.0.4
+   Compiling utf8_iter v1.0.4
+   Compiling zeroize v1.9.1
+   Compiling typenum v1.20.1
+   Compiling phf_shared v0.13.1
+   Compiling icu_normalizer_data v2.3.0
+   Compiling icu_properties_data v2.3.0
+   Compiling http v1.5.0
+   Compiling fastrand v2.5.0
+   Compiling phf_generator v0.13.1
+   Compiling stable_deref_trait v1.2.1
+   Compiling parking_lot_core v0.9.12
+   Compiling time-core v0.1.9
+   Compiling num-conv v0.2.2
+   Compiling powerfmt v0.2.1
+   Compiling regex-syntax v0.8.11
+   Compiling jobserver v0.1.35
+   Compiling smallvec v1.16.3
+   Compiling find-msvc-tools v0.1.15
+   Compiling shlex v2.0.1
+   Compiling cc v1.9.0
+   Compiling yoke v0.8.3
+   Compiling fnv v1.0.7
+   Compiling subtle v2.6.1
+   Compiling semver v1.0.28
+   Compiling autocfg v1.5.1
+   Compiling zerovec v0.11.8
+   Compiling base64 v0.23.1
+   Compiling serde v1.0.229
+   Compiling phf_macros v0.13.1
+   Compiling once_cell v1.21.4
+   Compiling tinystr v0.8.4
+   Compiling phf_codegen v0.13.1
+   Compiling ident_case v1.0.1
+   Compiling typeid v1.0.3
+   Compiling strsim v0.11.1
+   Compiling darling_core v0.24.1
+   Compiling icu_locale_core v2.3.0
+   Compiling potential_utf v0.1.6
+   Compiling zerotrie v0.2.5
+   Compiling generic-array v0.14.7
+   Compiling anyhow v1.0.104
+   Compiling erased-serde v0.4.10
+   Compiling icu_provider v2.3.1
+   Compiling icu_collections v2.3.0
+   Compiling darling_macro v0.24.1
+   Compiling pin-project-lite v0.2.17
+   Compiling new_debug_unreachable v1.0.6
+   Compiling scopeguard v1.2.0
+   Compiling web-time v1.1.0
+   Compiling lock_api v0.4.14
+   Compiling darling v0.24.1
+   Compiling phf v0.13.1
+   Compiling string_cache_codegen v0.6.1
+   Compiling alloc-no-stdlib v3.0.0
+   Compiling serde_json v1.0.154
+   Compiling dunce v1.0.5
+   Compiling rustc-hash v2.1.3
+   Compiling precomputed-hash v0.1.1
+   Compiling alloc-stdlib v0.3.0
+   Compiling web_atoms v0.2.6
+   Compiling parking_lot v0.12.5
+   Compiling serde_with_macros v3.24.0
+   Compiling icu_properties v2.3.0
+   Compiling icu_normalizer v2.3.0
+   Compiling quick-xml v0.42.0
+   Compiling winnow v1.0.4
+   Compiling toml_parser v1.1.5+spec-1.1.0
+   Compiling idna_adapter v1.2.2
+   Compiling string_cache v0.9.0
+   Compiling brotli-decompressor v6.0.1
+   Compiling toml_datetime v1.1.2+spec-1.1.0
+   Compiling serde_spanned v1.1.2
+   Compiling toml_writer v1.1.3+spec-1.1.0
+   Compiling dtoa v1.0.11
+   Compiling percent-encoding v2.3.2
+   Compiling form_urlencoded v1.2.2
+   Compiling dtoa-short v0.3.5
+   Compiling toml v1.1.8+spec-1.1.0
+   Compiling brotli v9.0.0
+   Compiling idna v1.1.0
+   Compiling tendril v0.5.1
+   Compiling selectors v0.38.0
+   Compiling indexmap v1.9.3
+   Compiling uuid v1.28.0
+   Compiling aho-corasick v1.1.5
+   Compiling derive_more-impl v2.1.1
+   Compiling windows-result v0.4.1
+   Compiling windows-strings v0.5.1
+   Compiling cssparser-macros v0.7.1
+   Compiling camino v1.2.6
+   Compiling bitflags v2.13.2
+   Compiling ctor v1.0.13
+   Compiling glob v0.3.4
+   Compiling cssparser v0.37.0
+   Compiling derive_more v2.1.1
+   Compiling regex-automata v0.4.18
+   Compiling markup5ever v0.39.0
+   Compiling url v2.5.8
+   Compiling winapi-util v0.1.11
+   Compiling servo_arc v0.4.3
+   Compiling serde_derive_internals v0.29.1
+   Compiling deranged v0.5.9
+   Compiling hashbrown v0.12.3
+   Compiling bit-vec v0.8.0
+   Compiling schemars v0.8.22
+   Compiling bit-set v0.8.0
+   Compiling time v0.3.55
+   Compiling schemars_derive v0.8.22
+   Compiling same-file v1.0.6
+   Compiling html5ever v0.39.0
+   Compiling regex v1.13.1
+   Compiling cfb v0.14.0
+   Compiling jsonptr v0.7.1
+   Compiling crypto-common v0.1.7
+   Compiling cargo-platform v0.1.9
+   Compiling dyn-clone v1.0.20
+   Compiling foldhash v0.2.0
+   Compiling tauri-utils v2.10.2
+   Compiling dom_query v0.28.0
+   Compiling cargo_metadata v0.19.2
+   Compiling serde-untagged v0.1.9
+   Compiling json-patch v4.2.0
+   Compiling infer v0.22.0
+   Compiling urlpattern v0.6.0
+   Compiling walkdir v2.5.0
+   Compiling plist v1.10.1
+   Compiling serde_with v3.24.0
+   Compiling rustc_version v0.4.1
+   Compiling cpufeatures v0.2.17
+   Compiling tracing-core v0.1.36
+   Compiling windows-interface v0.59.3
+   Compiling windows-implement v0.60.2
+   Compiling windows-core v0.62.2
+   Compiling tracing-attributes v0.1.31
+   Compiling tracing v0.1.44
+   Compiling socket2 v0.6.5
+   Compiling mio v1.2.4
+   Compiling tokio-macros v2.7.2
+   Compiling option-ext v0.2.0
+   Compiling libc v0.2.191
+   Compiling rand_core v0.10.1
+   Compiling tokio v1.54.0
+   Compiling vswhom-sys v0.1.3
+   Compiling windows-threading v0.2.1
+   Compiling windows-future v0.3.2
+   Compiling windows-collections v0.3.2
+   Compiling windows-numerics v0.3.1
+   Compiling crossbeam-utils v0.8.23
+   Compiling windows v0.62.2
+   Compiling time-macros v0.2.32
+   Compiling crc32fast v1.5.2
+   Compiling const-oid v0.9.6
+   Compiling getrandom v0.3.4
+   Compiling simd-adler32 v0.3.10
+   Compiling vswhom v0.1.0
+   Compiling winreg v0.56.0
+   Compiling futures-core v0.3.34
+   Compiling adler2 v2.0.1
+   Compiling embed-resource v3.0.12
+   Compiling dirs-sys v0.5.0
+   Compiling tauri-plugin v2.7.2
+   Compiling getrandom v0.2.17
+   Compiling heck v0.5.0
+   Compiling dirs v7.0.0
+   Compiling tauri-winres v0.3.7
+   Compiling miniz_oxide v0.9.1
+   Compiling cargo_toml v1.0.1
+   Compiling block-buffer v0.10.4
+   Compiling static_vcruntime v3.0.0
+   Compiling tauri-build v2.7.3
+   Compiling digest v0.10.7
+   Compiling flate2 v1.1.10
+   Compiling slab v0.4.12
+   Compiling tauri v2.12.4
+   Compiling miniz_oxide v0.8.9
+   Compiling fdeflate v0.3.7
+   Compiling futures-macro v0.3.34
+   Compiling futures-sink v0.3.34
+   Compiling raw-window-handle v0.6.2
+   Compiling futures-task v0.3.34
+   Compiling futures-util v0.3.34
+   Compiling webview2-com-sys v0.39.1
+   Compiling windows-version v0.1.7
+   Compiling httparse v1.10.1
+   Compiling zerocopy v0.8.63
+   Compiling byteorder v1.5.0
+   Compiling bitflags v1.3.2
+   Compiling dpi v0.1.2
+   Compiling ring v0.17.14
+   Compiling cookie v0.18.2
+   Compiling webview2-com-macros v0.8.1
+   Compiling webview2-com v0.39.1
+   Compiling ppv-lite86 v0.2.21
+   Compiling png v0.17.16
+   Compiling rand_core v0.9.5
+   Compiling crossbeam-channel v0.5.17
+   Compiling http-body v1.1.0
+   Compiling rustls-pki-types v1.15.1
+   Compiling tauri-runtime v2.12.2
+   Compiling winapi v0.3.9
+   Compiling windows_x86_64_msvc v0.53.1
+   Compiling wry v0.57.0
+   Compiling unicode-segmentation v1.13.3
+   Compiling mime v0.3.17
+   Compiling atomic-waker v1.1.2
+   Compiling untrusted v0.9.0
+   Compiling rand_chacha v0.9.0
+   Compiling ico v0.5.0
+   Compiling sha2 v0.10.9
+   Compiling tokio-util v0.7.20
+   Compiling png v0.18.1
+   Compiling num-traits v0.2.19
+   Compiling tower-service v0.3.3
+   Compiling rustls v0.23.46
+   Compiling tauri-runtime-wry v2.12.2
+   Compiling muda v0.20.0
+   Compiling tauri-codegen v2.7.3
+   Compiling rand v0.9.5
+   Compiling rustls-webpki v0.103.15
+   Compiling tao v0.37.1
+   Compiling softbuffer v0.4.8
+   Compiling keyboard-types v0.8.3
+   Compiling serialize-to-javascript-impl v0.1.2
+   Compiling try-lock v0.2.5
+   Compiling want v0.3.2
+   Compiling serialize-to-javascript v0.1.2
+   Compiling windows-targets v0.53.5
+   Compiling tauri-macros v2.7.3
+   Compiling h2 v0.4.20
+   Compiling window-vibrancy v0.8.1
+   Compiling rand_core v0.6.4
+   Compiling futures-channel v0.3.34
+   Compiling sync_wrapper v1.0.2
+   Compiling inout v0.1.4
+   Compiling serde_repr v0.1.21
+   Compiling tower-layer v0.3.3
+   Compiling cpufeatures v0.3.1
+   Compiling arrayvec v0.7.8
+   Compiling httpdate v1.0.3
+   Compiling hyper v1.12.0
+   Compiling chacha20 v0.10.2
+   Compiling cipher v0.4.4
+   Compiling windows-sys v0.60.2
+   Compiling hmac v0.12.1
+   Compiling universal-hash v0.5.1
+   Compiling windows-registry v0.6.1
+   Compiling opaque-debug v0.3.1
+   Compiling pkg-config v0.3.34
+   Compiling ipnet v2.12.2
+   Compiling hyper-util v0.1.21
+   Compiling zstd-sys v2.1.2+zstd.1.5.7
+   Compiling rand v0.10.3
+   Compiling tower v0.5.3
+   Compiling http-body-util v0.1.5
+   Compiling tauri-plugin-fs v2.7.1
+   Compiling der v0.7.10
+   Compiling nom v8.0.0
+   Compiling base64 v0.22.1
+   Compiling dimpl v0.9.0
+   Compiling ff v0.13.1
+   Compiling tokio-rustls v0.26.6
+   Compiling crc-catalog v2.5.0
+   Compiling crossbeam-epoch v0.9.21
+   Compiling base64ct v1.8.3
+   Compiling ntapi v0.4.3
+   Compiling pxfm v0.1.30
+   Compiling windows_x86_64_msvc v0.52.6
+   Compiling base16ct v0.2.0
+   Compiling sec1 v0.7.3
+   Compiling moxcms v0.8.1
+   Compiling str0m-proto v0.8.0
+   Compiling crc v3.4.0
+   Compiling group v0.13.0
+   Compiling hkdf v0.12.4
+   Compiling crypto-bigint v0.5.5
+   Compiling tauri-plugin-updater v2.14.0
+   Compiling tauri-plugin-dialog v2.8.3
+   Compiling tauri-plugin-clipboard-manager v2.5.0
+   Compiling tauri-plugin-notification v2.7.0
+   Compiling tauri-plugin-opener v2.7.2
+   Compiling curve25519-dalek v4.1.3
+   Compiling aead v0.5.2
+   Compiling cfg_aliases v0.1.1
+   Compiling zstd-safe v8.2.0
+   Compiling widestring v1.2.1
+   Compiling recvmsg v1.0.0
+   Compiling lazy_static v1.5.1
+   Compiling crossbeam-deque v0.8.8
+   Compiling bytemuck v1.25.2
+   Compiling byteorder-lite v0.1.0
+   Compiling thiserror v1.0.69
+   Compiling doctest-file v1.1.1
+   Compiling error-code v3.4.0
+   Compiling rfd v0.16.0
+   Compiling clipboard-win v5.4.1
+   Compiling interprocess v2.4.6
+   Compiling image v0.25.10
+   Compiling nix v0.28.0
+   Compiling elliptic-curve v0.13.8
+   Compiling hyper-rustls v0.27.10
+   Compiling tower-http v0.6.11
+   Compiling poly1305 v0.8.0
+   Compiling keyring v3.6.3
+   Compiling chacha20 v0.9.1
+   Compiling rustls-platform-verifier v0.7.1
+   Compiling fs2 v0.4.3
+   Compiling webpki-roots v1.0.10
+   Compiling ureq-proto v0.6.5
+   Compiling tauri-winrt-notification v0.8.1
+   Compiling sha1 v0.10.7
+   Compiling snow v0.10.0
+   Compiling bstr v1.13.1
+   Compiling thiserror-impl v1.0.69
+   Compiling curve25519-dalek-derive v0.1.1
+   Compiling utf8-zero v0.8.1
+   Compiling winreg v0.10.1
+   Compiling pulldown-cmark v0.13.5
+   Compiling data-encoding v2.11.1
+   Compiling tungstenite v0.29.0
+   Compiling ureq v3.4.2
+   Compiling globset v0.4.20
+   Compiling notify-rust v4.18.2
+   Compiling kelpie-proto v0.1.32 (D:\Works\Kelpie-worktrees\refactor-plan\crates\kelpie-proto)
+   Compiling reqwest v0.13.5
+   Compiling chacha20poly1305 v0.10.1
+   Compiling windows-targets v0.52.6
+   Compiling sysinfo v0.39.6
+   Compiling arboard v3.7.0
+   Compiling sctp-proto v0.10.8
+   Compiling is v0.12.0
+   Compiling str0m-wincrypto v0.9.0
+   Compiling spki v0.7.3
+   Compiling polyval v0.6.2
+   Compiling rfc6979 v0.4.0
+   Compiling signature v2.2.0
+   Compiling tempfile v3.27.0
+   Compiling blake2 v0.10.6
+   Compiling kelpie v0.1.32 (D:\Works\Kelpie-worktrees\refactor-plan\app\src-tauri)
+   Compiling zip v4.6.1
+   Compiling concurrent-queue v2.5.0
+   Compiling kelpie-screen v0.1.32 (D:\Works\Kelpie-worktrees\refactor-plan\crates\kelpie-screen)
+   Compiling notify-types v2.1.0
+   Compiling open v5.4.4
+   Compiling combine v4.6.9
+   Compiling ryu v1.0.23
+   Compiling minisign-verify v0.3.0
+   Compiling cursor-icon v1.2.0
+   Compiling futures-io v0.3.34
+   Compiling unicase v2.10.0
+   Compiling hashbrown v0.14.5
+   Compiling dashmap v6.2.1
+   Compiling piper v0.2.5
+   Compiling vte v0.15.0
+   Compiling serde_urlencoded v0.7.1
+   Compiling str0m v0.25.0
+   Compiling notify v8.2.0
+   Compiling polling v3.11.0
+   Compiling ecdsa v0.16.9
+   Compiling ghash v0.5.1
+   Compiling ignore v0.4.33
+   Compiling windows-sys v0.59.0
+   Compiling zstd v0.14.3
+   Compiling filedescriptor v0.8.3
+   Compiling tokio-tungstenite v0.29.0
+   Compiling primeorder v0.13.6
+   Compiling sharded-slab v0.1.7
+   Compiling shared_library v0.1.9
+   Compiling axum-core v0.5.6
+   Compiling ctr v0.9.2
+   Compiling aes v0.8.4
+   Compiling chrono v0.4.45
+   Compiling nucleo-matcher v0.3.1
+   Compiling toml_edit v0.25.17+spec-1.1.0
+   Compiling trash v5.2.9
+   Compiling matchers v0.2.0
+   Compiling jsonc-parser v0.34.0
+   Compiling tracing-log v0.2.0
+   Compiling if-addrs v0.15.0
+   Compiling nu-ansi-term v0.50.3
+   Compiling home v0.5.12
+   Compiling miow v0.6.1
+   Compiling serial2 v0.2.38
+   Compiling serde_path_to_error v0.1.20
+   Compiling serde_bytes v0.11.19
+   Compiling thread_local v1.1.10
+   Compiling matchit v0.8.4
+   Compiling downcast-rs v1.2.1
+   Compiling unicode-width v0.2.2
+   Compiling shell-words v1.1.1
+   Compiling kelpied v0.1.32 (D:\Works\Kelpie-worktrees\refactor-plan\crates\kelpied)
+   Compiling portable-pty v0.9.0
+   Compiling alacritty_terminal v0.26.0
+   Compiling axum v0.8.9
+   Compiling tracing-subscriber v0.3.23
+   Compiling russh-sftp v3.0.1
+   Compiling kelpie-rtc v0.1.32 (D:\Works\Kelpie-worktrees\refactor-plan\crates\kelpie-rtc)
+warning: use of deprecated method `std::sync::atomic::Atomic::<u64>::fetch_update`: renamed to `try_update` for consistency
+   --> app\src-tauri\src\voice.rs:167:28
+    |
+167 |             let _ = h.busy.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_sub(1));
+    |                            ^^^^^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+help: replace the use of the deprecated method
+    |
+167 -             let _ = h.busy.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_sub(1));
+167 +             let _ = h.busy.try_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_sub(1));
+    |
+
+warning: `kelpie` (lib) generated 1 warning (run `cargo fix --lib -p kelpie` to apply 1 suggestion)
+   Compiling aes-gcm v0.10.3
+   Compiling p256 v0.13.2
+   Compiling kelpie-link v0.1.32 (D:\Works\Kelpie-worktrees\refactor-plan\crates\kelpie-link)
+   Compiling dirs v6.0.0
+   Compiling async-trait v0.1.92
+   Compiling qrcode v0.14.1
+warning: method `audit_entries` is never used
+    --> crates\kelpied\src\mobile.rs:1252:12
+     |
+ 631 | impl Mobile {
+     | ----------- method in this implementation
+...
+1252 |     pub fn audit_entries(&self, limit: usize) -> Value {
+     |            ^^^^^^^^^^^^^
+     |
+     = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `read` is never used
+   --> crates\kelpied\src\mobile\audit.rs:137:12
+    |
+ 91 | impl AuditLog {
+    | ------------- method in this implementation
+...
+137 |     pub fn read(&self, limit: usize) -> Value {
+    |            ^^^^
+
+warning: field `creator` is never read
+   --> crates\kelpied\src\runs.rs:277:9
+    |
+273 | pub struct Ready<'a> {
+    |            ----- field in this struct
+...
+277 |     pub creator: Option<&'a str>,
+    |         ^^^^^^^
+    |
+    = note: `Ready` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: struct `SeatStats` is never constructed
+  --> crates\kelpied\src\sub_stats.rs:67:12
+   |
+67 | pub struct SeatStats {
+   |            ^^^^^^^^^
+
+warning: function `by_seat` is never used
+  --> crates\kelpied\src\sub_stats.rs:76:8
+   |
+76 | pub fn by_seat(outcomes: &[Outcome]) -> Vec<SeatStats> {
+   |        ^^^^^^^
+
+warning: method `by_seat` is never used
+   --> crates\kelpied\src\sub_stats.rs:171:12
+    |
+138 | impl SubStats {
+    | ------------- method in this implementation
+...
+171 |     pub fn by_seat(&self) -> Vec<SeatStats> {
+    |            ^^^^^^^
+
+warning: `kelpied` (bin "kelpied") generated 6 warnings
+warning: unused dependency `serde_json`
+  --> crates\kelpie-rtc\Cargo.toml:10:1
+   |
+10 | serde_json.workspace = true
+   | ^^^^^^^^^^
+   |
+   = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `serde_json`
+warning: `kelpie-rtc` (manifest) generated 1 warning
+    Finished `dev` profile [unoptimized] target(s) in 98m 17s
+
+[exit status: 0]

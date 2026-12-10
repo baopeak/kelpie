@@ -51,7 +51,7 @@ export interface SessionRow {
   boost_until?: number | null;
 }
 
-export interface LoadStatus {
+interface LoadStatus {
   level: number;
   reason: string[];
   since: number;
@@ -74,7 +74,7 @@ export interface DeviceInfo {
 }
 
 /** What the computer says about control on this connection (`device.control`). A reason this app does not know is read as none. */
-export type ControlReason = "ok" | "hosted_app" | "not_granted" | "plain_page" | "via_relay" | "lock_off" | "no_passkey" | "locked";
+type ControlReason = "ok" | "hosted_app" | "not_granted" | "plain_page" | "via_relay" | "lock_off" | "no_passkey" | "locked";
 
 /** Hours with no alert, in this phone's time: `HH:MM` each, `from` after `to` spanning midnight. `tz_min` is the phone's offset east of UTC in minutes. */
 export interface QuietHours {
@@ -115,7 +115,7 @@ export interface PhoneTaskRow {
 }
 
 /** Where the computer listens, newest `seq` wins. */
-export interface AddrsMsg {
+interface AddrsMsg {
   /** Every way to reach the computer, the Tailscale origin first (`list` holds the direct addresses alone). */
   endpoints?: Endpoint[];
   seq: number;
@@ -192,14 +192,14 @@ export interface ChatRequestInfo {
 }
 
 /** A token for the relay, given inside the session (`relay`), and where the relay and this computer's room are. */
-export interface RelayGrant {
+interface RelayGrant {
   url: string;
   ticket: string;
   token: string;
   expires: number;
 }
 
-export interface ReplyError {
+interface ReplyError {
   code: string;
   reason?: string | null;
   message: string;
@@ -404,7 +404,7 @@ export const PING_AFTER_MS = 15_000;
 /** How long a heartbeat of ours may stay unanswered before the connection is thrown away. */
 export const PROBE_MS = 3000;
 /** The least time between two "do it now" attempts that skip the backoff. */
-export const KICK_GAP_MS = 2000;
+const KICK_GAP_MS = 2000;
 /** A connection must last this long before the failure count starts over. */
 const LASTED_MS = 5000;
 const CONNECT_MS = 8000;
@@ -455,7 +455,7 @@ function relayControl(data: unknown): "offline" | "online" | "pong" | null {
 }
 
 /** The close a race loser is given: the computer then does not count it as a handshake left unfinished. */
-export const ROUTE_LOST = 4000;
+const ROUTE_LOST = 4000;
 
 function closeQuietly(ws: SocketLike, code?: number) {
   ws.onopen = ws.onmessage = ws.onclose = ws.onerror = null;

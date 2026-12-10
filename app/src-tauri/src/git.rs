@@ -2,6 +2,7 @@
 //! At most `GIT_CONCURRENCY` git processes run at once so a burst of watcher events across
 //! projects can never fork-bomb the machine.
 
+use kelpie_proto::command::NoWindow as _;
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::LazyLock;
@@ -67,8 +68,7 @@ async fn run_git(slots: &Semaphore, cwd: &Path, args: &[&str], env: &[(&str, &st
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true); // a call given up on (a timeout, Cancel) does not linger
-    #[cfg(windows)]
-    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW: no console flash from a GUI app
+    cmd.no_window(); // CREATE_NO_WINDOW: no console flash from a GUI app
     let out = cmd.output().await.map_err(|e| format!("git: {e}"))?;
     Ok(GitOutput { ok: out.status.success(), stdout: out.stdout, stderr: String::from_utf8_lossy(&out.stderr).into_owned() })
 }

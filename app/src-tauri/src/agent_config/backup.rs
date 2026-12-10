@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-const KEEP_PER_FILE: usize = 20;
+use crate::fs_ops::{err, CmdResult};
 
-type Res<T> = Result<T, String>;
+const KEEP_PER_FILE: usize = 20;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct BackupInfo {
@@ -36,7 +36,7 @@ fn valid_id(id: &str) -> bool {
 }
 
 /// Saves `old` (the file's content, none when it did not exist) and returns the copy's id.
-pub fn save(dir: &Path, path: &Path, old: Option<&str>, root: Option<&Path>) -> Res<String> {
+pub fn save(dir: &Path, path: &Path, old: Option<&str>, root: Option<&Path>) -> CmdResult<String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("could not make the backup folder: {e}"))?;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
     let hash = path_hash(path);
@@ -53,7 +53,7 @@ pub fn save(dir: &Path, path: &Path, old: Option<&str>, root: Option<&Path>) -> 
     let info = BackupInfo { id: id.clone(), path: path.to_string_lossy().into_owned(), at: (now / 1000) as u64, existed: old.is_some(), bytes: old.map_or(0, |t| t.len() as u64), root: root.map(|r| r.to_string_lossy().into_owned()) };
     let meta = dir.join(format!("{id}.json"));
     // The record last, flushed like the copy: a backup that is listed is whole.
-    kelpie_proto::durable::write_private(&meta, &serde_json::to_vec(&info).map_err(|e| e.to_string())?).map_err(|e| format!("could not write the backup: {e}"))?;
+    kelpie_proto::durable::write_private(&meta, &serde_json::to_vec(&info).map_err(err)?).map_err(|e| format!("could not write the backup: {e}"))?;
     prune(dir, &hash);
     Ok(id)
 }
@@ -78,7 +78,7 @@ fn prune(dir: &Path, hash: &str) {
 }
 
 /// A copy's file and content (none: the file did not exist).
-pub fn load(dir: &Path, id: &str) -> Res<(PathBuf, Option<String>, Option<PathBuf>)> {
+pub fn load(dir: &Path, id: &str) -> CmdResult<(PathBuf, Option<String>, Option<PathBuf>)> {
     if !valid_id(id) {
         return Err("invalid backup id".into());
     }

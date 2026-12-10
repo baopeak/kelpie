@@ -10,6 +10,7 @@ import { Icon } from "./icons";
 import { t, errorText } from "../lib/i18n";
 import { LoadBar } from "./load-bar";
 import { shownName } from "../lib/identity-mask";
+import { Modal } from "./modal";
 
 /** POSIX shell single quoting, for commands typed into a terminal on the host. */
 const sq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
@@ -35,12 +36,10 @@ export function RootUserDialogHost() {
 
 function Frame(props: { title: string; children: JSX.Element; onClose: () => void; class?: string }) {
   return (
-    <div class="overlay root-user-overlay" onPointerDown={(e) => e.target === e.currentTarget && props.onClose()}>
-      <div class={`modal root-user ${props.class ?? ""}`} data-root-user onKeyDown={(e) => e.key === "Escape" && props.onClose()}>
-        <h2>{props.title}</h2>
-        {props.children}
-      </div>
-    </div>
+    <Modal overlayClass="root-user-overlay" class={`root-user ${props.class ?? ""}`} onClose={props.onClose} box={{ "data-root-user": true, onKeyDown: (e) => e.key === "Escape" && props.onClose() }}>
+      <h2>{props.title}</h2>
+      {props.children}
+    </Modal>
   );
 }
 

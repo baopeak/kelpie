@@ -26,7 +26,7 @@ export function endedAgo(ms: number, at = Date.now()): string {
 }
 
 /** Why the computer is busy, in a sentence. */
-export function busyText(reasons: string[]): string {
+function busyText(reasons: string[]): string {
   if (reasons.includes("memory")) return t("The computer is low on memory, so updates are slower. Typing still works.");
   if (reasons.includes("thermal") || reasons.includes("battery_saver")) return t("The computer is hot or in battery saver, so updates are slower. Typing still works.");
   return t("The computer is busy, so updates are slower. Typing still works.");

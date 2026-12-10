@@ -10,7 +10,7 @@ import { refreshFiles } from "./file-refresh";
 import { gitState } from "./git-state";
 import type { Project, RemoteMeta } from "./types";
 
-export const POLL_MS = 4000;
+const POLL_MS = 4000;
 /** After a failed poll a project waits 30 s, doubling up to 10 min; a refused login or host key waits 10 min at once
  *  (a host that bans repeated failed logins never sees one every few seconds). Refresh asks again at once. */
 const BACKOFF_MS = 30_000;

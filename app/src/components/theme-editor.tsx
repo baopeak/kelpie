@@ -1,12 +1,11 @@
 // Terminal themes of one's own (Settings → Terminal → Colour theme → Edit themes, or a host's
 // Appearance): create, duplicate, edit each colour, rename, delete, import and export. Edits are kept
 // in the app settings as they are made and repaint the terminals that use the theme at once.
-import { For, Show, createEffect, createSignal, onCleanup, onMount } from "solid-js";
+import { For, Show, createSignal, onCleanup, onMount } from "solid-js";
 import { save } from "@tauri-apps/plugin-dialog";
 import { store } from "../lib/store";
 import { t } from "../lib/i18n";
 import { writeFile } from "../lib/ipc";
-import { setCovering } from "../lib/overlays";
 import { confirmDialog } from "../lib/confirm-dialog";
 import { terminalTheme as appDark, terminalThemeLight as appLight } from "../lib/theme";
 import { customThemes, findTerminalTheme, terminalThemes, toXtermTheme, type TerminalTheme } from "../lib/terminal-themes";
@@ -17,6 +16,7 @@ import {
 import { resolveAppearance } from "../lib/terminal-appearance";
 import { TerminalPreview } from "./terminal-preview";
 import { Icon } from "./icons";
+import { Modal } from "./modal";
 
 const [editing, setEditing] = createSignal<{ selected: string | null; refocus?: () => void } | null>(null);
 
@@ -41,7 +41,6 @@ const SLOT_LABELS = () => [
 ];
 
 export function ThemeEditorHost() {
-  createEffect(() => setCovering("theme-editor", !!editing()));
   return <Show when={editing()}>{(e) => <ThemeEditor initial={e().selected} refocus={e().refocus} />}</Show>;
 }
 
@@ -192,8 +191,8 @@ function ThemeEditor(props: { initial: string | null; refocus?: () => void }) {
   const strip = (th: TerminalTheme) => [th.colors[0], th.colors[1], th.colors[4], th.colors[5], th.colors[7]];
 
   return (
-    <div class="overlay theme-editor-overlay" onPointerDown={(e) => e.target === e.currentTarget && close()}>
-      <div ref={dialog} class="modal theme-editor" role="dialog" aria-modal="true" aria-labelledby="theme-editor-title" data-theme-editor onKeyDown={trapTab}>
+    <Modal overlayClass="theme-editor-overlay" class="theme-editor" onClose={close} escapeCloses={false} ref={(el) => { dialog = el; }}
+      box={{ role: "dialog", "aria-modal": true, "aria-labelledby": "theme-editor-title", "data-theme-editor": true, onKeyDown: trapTab }}>
         <div class="theme-editor-head">
           <h2 id="theme-editor-title">{t("Terminal themes")}</h2>
           <button class="icon-btn" title={t("Close (Esc)")} aria-label={t("Close (Esc)")} onClick={close}><Icon name="close" size={13} /></button>
@@ -274,8 +273,7 @@ function ThemeEditor(props: { initial: string | null; refocus?: () => void }) {
         <div class="footer">
           <button class="btn primary" onClick={close}>{t("Done")}</button>
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }
 

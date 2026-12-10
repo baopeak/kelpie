@@ -14,6 +14,17 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - name: Shared helpers are not copied
+        shell: bash
+        run: |
+          copies=$(git grep -n -F '0x0800_0000' -- crates app/src-tauri ':(exclude)crates/kelpie-proto/src/command.rs' || true)
+          # image-lightbox is the one documented overlay that is not a modal dialog.
+          overlays=$(git grep -n -F 'class="overlay' -- app/src/components ':(exclude)app/src/components/modal.tsx' ':(exclude)app/src/components/image-lightbox.tsx' || true)
+          if [ -n "$copies" ] || [ -n "$overlays" ]; then
+            printf '%s\n' "$copies" "$overlays" | sed '/^$/d'
+            echo "Use kelpie_proto::command::CREATE_NO_WINDOW and components/modal.tsx instead of copying them."
+            exit 1
+          fi
       - uses: dtolnay/rust-toolchain@stable
       - uses: pnpm/action-setup@v4
         with:

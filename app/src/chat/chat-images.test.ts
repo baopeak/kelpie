@@ -122,8 +122,8 @@ describe("the cache", () => {
 
   /** Pictures of 10 MiB of base64 each, against a cache of 64 MiB. */
   function large() {
-    const bytes = "A".repeat(10 * 1024 * 1024);
-    const read = vi.fn(async () => ({ mime: "image/png", base64: bytes }));
+    const payload = "A".repeat(10 * 1024 * 1024);
+    const read = vi.fn(async () => ({ mime: "image/png", base64: payload }));
     return { read, imageUrl: createImageUrl({ read, tempDir: async () => TEMP }) };
   }
 

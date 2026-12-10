@@ -15,7 +15,7 @@ function historyAccount(it: HistoryItem): { account?: string; env?: Record<strin
   return it.home ? { env: homeEnv(it.agent, it.home) } : { account: "default" };
 }
 
-export const historyAccountLabel = (it: HistoryItem) => (isAccountAgent(it.agent) && it.home ? accountLabel(it.agent, it.home) : null);
+const historyAccountLabel = (it: HistoryItem) => (isAccountAgent(it.agent) && it.home ? accountLabel(it.agent, it.home) : null);
 import { Icon, KindGlyph } from "./icons";
 import type { HistoryItem, Project } from "../lib/types";
 import { formatDate, t } from "../lib/i18n";

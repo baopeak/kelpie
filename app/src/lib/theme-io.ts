@@ -38,7 +38,7 @@ export function mix(a: string, b: string, amount: number): string {
 }
 
 /** WCAG relative luminance of `#rrggbb`. */
-export function luminance(hex: string): number {
+function luminance(hex: string): number {
   const [r, g, b] = channels(hex).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
@@ -50,7 +50,7 @@ export function contrastRatio(a: string, b: string): number {
 }
 
 /** A theme's label: one line, trimmed, at most 80 characters. */
-export const cleanLabel = (v: unknown, fallback: string) => {
+const cleanLabel = (v: unknown, fallback: string) => {
   const s = typeof v === "string" ? [...v.replace(/[\u0000-\u001f\u007f]/g, " ").trim()].slice(0, MAX_LABEL).join("").trim() : "";
   return s || fallback;
 };
@@ -87,7 +87,7 @@ export function checkThemes(v: unknown): TerminalTheme[] {
 }
 
 /** A fresh id that `taken` does not have. */
-export function newThemeId(taken: readonly TerminalTheme[], random: () => string = () => Math.random().toString(36).slice(2, 10)): string {
+function newThemeId(taken: readonly TerminalTheme[], random: () => string = () => Math.random().toString(36).slice(2, 10)): string {
   for (;;) {
     const id = `${CUSTOM_PREFIX}${random().toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 32) || "t"}`;
     if (!taken.some((x) => x.id === id)) return id;
@@ -95,7 +95,7 @@ export function newThemeId(taken: readonly TerminalTheme[], random: () => string
 }
 
 /** `base` when free, else `base 2`, `base 3`… */
-export function uniqueLabel(base: string, taken: readonly TerminalTheme[]): string {
+function uniqueLabel(base: string, taken: readonly TerminalTheme[]): string {
   const used = new Set(taken.map((x) => x.label.toLowerCase()));
   if (!used.has(base.toLowerCase())) return base;
   for (let n = 2; ; n++) if (!used.has(`${base} ${n}`.toLowerCase())) return `${base} ${n}`;

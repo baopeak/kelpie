@@ -305,8 +305,8 @@ describe("an answer kept in the log", () => {
         respond(id, option, reply);
       };
       return adapter;
-    }, { transport: { send: (line) => void sent.push(line), update: () => {}, attach: async () => bytes(logs.shift() ?? []) } });
-    const feed = (lines: unknown[]) => (ctrl as any).feed(bytes(lines));
+    }, { transport: { send: (line) => void sent.push(line), update: () => {}, attach: async () => encodeLines(logs.shift() ?? []) } });
+    const feed = (lines: unknown[]) => (ctrl as any).feed(encodeLines(lines));
     const replay = (lines: unknown[]) => {
       (ctrl as any).isReplaying = true;
       feed(lines);
@@ -315,7 +315,7 @@ describe("an answer kept in the log", () => {
     const card = (id: string) => ctrl.state.items.find((i) => i.id === id) as Extract<ReturnType<typeof ctrl.state.items.find>, { kind: "permission" }>;
     return { ctrl, sent, responded, feed, replay, card };
   }
-  const bytes = (lines: unknown[]) => new TextEncoder().encode(lines.map((l) => JSON.stringify(l) + "\n").join(""));
+  const encodeLines = (lines: unknown[]) => new TextEncoder().encode(lines.map((l) => JSON.stringify(l) + "\n").join(""));
 
   const dialects = [
     { name: "claude", create: createClaudeAdapter, log: [claudeTurn, claudeBash(), logged("req-4", { behavior: "deny", message: "use dir", lasting: false }), claudeEnd], card: "req-4", resolved: "Deny", answered: { label: "Deny", message: "use dir" } },
@@ -604,7 +604,7 @@ describe("matchAnswer", () => {
 describe("replaying a log", () => {
   afterEach(() => vi.useRealTimers());
 
-  const bytes = (lines: unknown[]) => new TextEncoder().encode(lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
+  const encodeLines = (lines: unknown[]) => new TextEncoder().encode(lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
   const tool = (id: string, name = "Read") => ({ type: "assistant", message: { id: `m-${id}`, content: [{ type: "tool_use", id, name, input: { file_path: "a.ts", description: `Call ${id}` } }] } });
   const TURN = [
     { type: "kelpie_time", at: 1000 },
@@ -644,14 +644,14 @@ describe("replaying a log", () => {
   it.each([["a turn", TURN], ["an exit", EXITED]])("ends in the same state as feeding it line by line: %s", async (_name, lines) => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(50_000);
-    const log = bytes(lines);
+    const log = encodeLines(lines);
     const whole = controller(log);
     await whole.ctrl.attach(1);
 
     const byLine = controller(log);
     const plain = byLine.ctrl as any;
     plain.isReplaying = true;
-    for (const line of lines) plain.feed(bytes([line]));
+    for (const line of lines) plain.feed(encodeLines([line]));
     plain.isReplaying = false;
     plain.set("ready", true);
     if (!plain.state.exited) plain.adapter.start();
@@ -662,7 +662,7 @@ describe("replaying a log", () => {
   });
 
   it("settles what watches the transcript once, at the end of the log, while still replaying", async () => {
-    const { ctrl } = controller(bytes(TURN));
+    const { ctrl } = controller(encodeLines(TURN));
     const seen: [number, boolean, boolean][] = [];
     let computed = 0;
     const dispose = createRoot((dispose) => {
@@ -699,7 +699,7 @@ describe("replaying a log", () => {
       },
     };
     const ctrl = new ChatController("s1", "/work", null, (c) => ((ctx = c), adapter), {
-      transport: { attach: async () => bytes([{ id: "a", busy: true }, { id: "b", busy: false }, { id: "c", busy: true }]) } as never,
+      transport: { attach: async () => encodeLines([{ id: "a", busy: true }, { id: "b", busy: false }, { id: "c", busy: true }]) } as never,
     });
     const dispose = createRoot((dispose) => {
       createMemo(() => [ctrl.state.items.length, ctrl.state.busy]);
@@ -711,7 +711,7 @@ describe("replaying a log", () => {
   });
 
   it("sends a queued message only after the replay, once the chat is ready", async () => {
-    const { ctrl, sends } = controller(bytes(TURN));
+    const { ctrl, sends } = controller(encodeLines(TURN));
     ctrl.send("Queued while attaching");
     expect(ctrl.state.queue).toHaveLength(1);
     await ctrl.attach(1);

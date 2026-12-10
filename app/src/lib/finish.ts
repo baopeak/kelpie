@@ -6,7 +6,7 @@
 import * as ipc from "./ipc";
 import { store } from "./store";
 import { automationEvents } from "./automation-events";
-import { t } from "./i18n";
+import { errorText, t } from "./i18n";
 import { kindInfo, isAgentKind } from "./agents";
 import { configAtRef, checksApproved, removeWorktree, stopSessions, type KelpieConfig } from "./worktrees";
 import { normPath } from "./platform";
@@ -65,7 +65,7 @@ export async function loadChecksPlan(repo: Project, base: string, candidateEdits
 }
 
 /** The agent that worked in the folder most recently: names the WIP commit. */
-export function agentLabel(p: Project): string {
+function agentLabel(p: Project): string {
   const s = Object.values(store.sessions)
     .filter((x) => !x.side && x.project_id === p.id && isAgentKind(x.kind))
     .sort((a, b) => b.last_activity - a.last_activity)[0];
@@ -117,8 +117,6 @@ export interface FinishInput {
   /** Set by the dialog's Cancel: honoured at every step boundary (the backend ends a merge or check that is running). */
   cancel?: { requested: boolean };
 }
-
-const errorText = (e: unknown) => String(e).replace(/^Error: /, "");
 
 /**
  * Runs Finish. Stops at the first thing that needs the user and says what is safe: every stop

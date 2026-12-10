@@ -8,6 +8,7 @@
 // was sent; Retry sends it again under the same `cid`, so the daemon never makes a second one), a refusal (the text
 // goes back into the box with the reason), and `lost` (the computer restarted: its queue is gone). The text of a
 // message is never dropped without the person being told.
+import { utf8Bytes as bytes } from "../../src/lib/platform";
 import type { ChatCommand } from "../../src/chat/chat-model";
 import type { QueueView } from "../../src/chat/chat-queue";
 import type { SendOutcome } from "../../src/chat/transport";
@@ -35,8 +36,6 @@ export interface PendingSend {
 
 /** Why the phone does not even try. */
 export type LocalRefusal = "empty" | "too_long" | "command" | "tui";
-
-const bytes = (text: string) => new TextEncoder().encode(text).length;
 
 /** Whether `text` is something the phone cannot send as a message: the agent's own client runs it. Codex runs every
  *  `/command` and `!shell` in the desktop; ACP's `/new`, `/clear` and `/reset` start another conversation there; a Claude

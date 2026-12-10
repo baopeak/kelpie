@@ -124,8 +124,9 @@ pub fn run_chained(argv: &[String], input: &[u8], timeout: Duration) -> Option<(
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt as _;
+        use kelpie_proto::command::CREATE_NO_WINDOW;
         // No console window of its own: its output comes back through the pipe.
-        cmd.creation_flags(0x0800_0000);
+        cmd.creation_flags(CREATE_NO_WINDOW);
     }
     #[cfg(unix)]
     {

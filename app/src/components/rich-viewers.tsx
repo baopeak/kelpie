@@ -12,7 +12,7 @@ import { LoadBar } from "./load-bar";
 const MAX_ROWS = 5000;
 
 /** RFC 4180 parser: quoted fields, doubled quotes, newlines inside quotes. */
-export function parseDelimited(text: string, sep: string): string[][] {
+function parseDelimited(text: string, sep: string): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];
   let field = "";
@@ -104,9 +104,9 @@ export function PdfView(props: { project: Project; path: string }) {
     try {
       const f = await readFile(props.project.path, props.path, 60 << 20, true);
       const bin = atob(f.base64 ?? "");
-      const bytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      setUrl(URL.createObjectURL(new Blob([bytes], { type: "application/pdf" })));
+      const buf = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+      setUrl(URL.createObjectURL(new Blob([buf], { type: "application/pdf" })));
     } catch (e) {
       store.notify(String(e));
     } finally {
@@ -130,7 +130,7 @@ function loadMermaid() {
   return mermaidReady;
 }
 
-export async function renderMermaid(source: string): Promise<string> {
+async function renderMermaid(source: string): Promise<string> {
   const mermaid = await loadMermaid();
   mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: store.state.settings.theme === "light" ? "default" : "dark" });
   const { svg } = await mermaid.render(`kelpie-mmd-${++diagramSeq}`, source);

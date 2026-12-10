@@ -59,11 +59,11 @@ export interface ConnFacts {
   relay: RelayFact;
 }
 
-export type RelayFact = "none" | "unknown" | "up" | "down" | "no_computer" | "refused" | "elsewhere";
+type RelayFact = "none" | "unknown" | "up" | "down" | "no_computer" | "refused" | "elsewhere";
 
 /** `reset`: the computer's server answers and it has said nothing to this device's handshakes, which is what a computer with new
  *  pairing keys does. */
-export type NotPairedHere = "unknown" | "unconfirmed" | "reset";
+type NotPairedHere = "unknown" | "unconfirmed" | "reset";
 
 export type ConnState =
   | { kind: "connecting" }
@@ -86,9 +86,9 @@ export type ConnState =
   | { kind: "not_paired_here"; why: NotPairedHere }
   | { kind: "outdated" };
 
-export const SLOW_RTT_MS = 800;
-export const SLOW_LAG_MS = 2000;
-export const NOT_RESPONDING_MS = 5000;
+const SLOW_RTT_MS = 800;
+const SLOW_LAG_MS = 2000;
+const NOT_RESPONDING_MS = 5000;
 /** A measurement older than this says nothing about now. */
 const FRESH_MS = 20_000;
 /** How long "the computer restarted" stays on after the hello. */
@@ -150,10 +150,6 @@ export function canAct(s: ConnState): boolean {
   return s.kind === "live" || s.kind === "degraded" || s.kind === "busy";
 }
 
-/** What the phone is showing is the last thing it knew, not the computer as it is. */
-export function isStale(s: ConnState): boolean {
-  return !canAct(s);
-}
 
 /** Full-jitter reconnect delay: the first retry within 200 ms, then up to 1 s, doubling to 30 s. */
 export function backoffMs(attempt: number, random: () => number): number {

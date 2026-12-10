@@ -24,7 +24,7 @@ export interface PaneApi {
 }
 
 /** Drag data between panes. */
-export const DRAG_TYPE = "application/x-kelpie-files";
+const DRAG_TYPE = "application/x-kelpie-files";
 export interface DragFiles {
   end: PaneEnd;
   dir: string;

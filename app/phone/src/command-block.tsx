@@ -3,7 +3,7 @@ import { createEffect, createSignal, For, on, Show } from "solid-js";
 import { commandParts, levelClass, levelText, tagText, type Risk } from "./command-text";
 import { t } from "./i18n";
 
-export function RiskLabel(props: { risk: Risk | null | undefined }) {
+function RiskLabel(props: { risk: Risk | null | undefined }) {
   return (
     <div class={`risk ${levelClass(props.risk)}`} data-risk={levelClass(props.risk)}>
       <b>{levelText(props.risk)}</b>

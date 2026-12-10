@@ -9,7 +9,7 @@
 
 /** What the worker tells open pages once the kept shell's CSP changed. */
 export const SHELL_CHANGED = "kelpie-shell-changed";
-export const RELOADS_KEY = "kelpie-shell-reloads";
+const RELOADS_KEY = "kelpie-shell-reloads";
 /** A changed shell reloads at most this often: the worker tells only of a change, so more would be a loop. */
 export const SHELL_RELOAD_GAP_MS = 60 * 1000;
 

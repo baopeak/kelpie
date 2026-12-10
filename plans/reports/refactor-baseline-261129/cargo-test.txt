@@ -1,0 +1,430 @@
+   Compiling kelpie-rtc v0.1.32 (D:\Works\Kelpie-worktrees\refactor-plan\crates\kelpie-rtc)
+warning: use of deprecated method `std::sync::atomic::Atomic::<u64>::fetch_update`: renamed to `try_update` for consistency
+   --> app\src-tauri\src\voice.rs:167:28
+    |
+167 |             let _ = h.busy.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_sub(1));
+    |                            ^^^^^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+help: replace the use of the deprecated method
+    |
+167 -             let _ = h.busy.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_sub(1));
+167 +             let _ = h.busy.try_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_sub(1));
+    |
+
+warning: `kelpie` (lib) generated 1 warning (run `cargo fix --lib -p kelpie` to apply 1 suggestion)
+   Compiling kelpied v0.1.32 (D:\Works\Kelpie-worktrees\refactor-plan\crates\kelpied)
+warning: variable does not need to be mutable
+   --> crates\kelpied\src\screen\tests.rs:823:9
+    |
+823 |     let mut r = rig();
+    |         ----^
+    |         |
+    |         help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: `kelpied` (bin "kelpied" test) generated 1 warning (run `cargo fix --bin "kelpied" -p kelpied --tests` to apply 1 suggestion)
+   Compiling kelpie v0.1.32 (D:\Works\Kelpie-worktrees\refactor-plan\app\src-tauri)
+warning: `kelpie` (lib test) generated 1 warning (1 duplicate)
+   Compiling kelpie-proto v0.1.32 (D:\Works\Kelpie-worktrees\refactor-plan\crates\kelpie-proto)
+    Finished `test` profile [unoptimized] target(s) in 16m 04s
+     Running unittests src\lib.rs (target\debug\build\kelpie/539b658807e515b5\out\kelpie_lib-539b658807e515b5.exe)
+
+running 374 tests
+test accounts::tests::a_conversation_that_was_never_saved_has_nothing_to_move ... ok
+test accounts::tests::a_codex_rollout_keeps_its_date_folder ... ok
+test accounts::tests::a_claude_conversation_moves_with_its_subagents_and_nothing_is_written_before_apply ... ok
+test accounts::tests::a_different_conversation_under_the_same_id_is_never_overwritten ... ok
+test accounts::tests::codex_config_keeps_settings_and_stores_login_in_a_file ... ok
+test accounts::tests::reads_status_without_exposing_tokens ... ok
+test accounts::tests::rejects_unsafe_ids ... ok
+test accounts::tests::switching_is_refused_without_a_sign_in_a_conversation_or_a_known_home ... ok
+test agent_config::mcp::tests::references_are_recognised_in_every_spelling ... ok
+test accounts::tests::switching_back_replaces_the_older_copy_and_alternating_works ... ok
+test agent_config::registry::tests::an_unreadable_registry_is_an_error ... ok
+test agent_config::registry::tests::registry_entries_become_pinned_commands_and_unsafe_ones_are_refused ... ok
+test agent_config::registry::tests::versions_are_pinned_in_the_command ... ok
+test agent_config::tests::a_broken_write_of_ours_is_put_back_only_while_it_is_still_there ... ok
+test agent_config::tests::a_file_that_changed_after_the_preview_is_not_written_over ... ok
+test agent_config::registry::tests::the_registry_is_one_https_request_and_a_local_server_only_when_allowed ... ok
+test agent_config::tests::a_file_with_a_byte_order_mark_keeps_it ... ok
+test agent_config::tests::a_folder_swapped_for_a_link_just_before_the_write_is_refused ... ok
+test accounts::tests::a_conversation_with_too_many_files_is_refused_not_copied_in_part ... ok
+test agent_config::tests::a_project_server_reaches_the_user_level_only_after_its_command_was_confirmed ... ok
+test agent_config::tests::a_reference_alone_survives_a_copy_between_project_files ... ok
+test agent_config::tests::a_run_without_a_fixture_config_home_cannot_write ... ok
+test agent_config::tests::a_server_is_written_in_each_agents_own_format_and_read_back_the_same ... ok
+test agent_config::tests::a_save_by_another_program_right_after_ours_is_never_rolled_back_over ... ok
+test agent_config::tests::a_stale_preview_is_refused ... ok
+test agent_config::tests::a_toml_file_keeps_its_crlf_line_endings ... ok
+test agent_config::tests::a_restore_stays_inside_the_project_the_file_belonged_to ... ok
+test agent_config::tests::a_user_servers_references_are_rewritten_for_each_agent_and_codex_forwards_variables ... ok
+test agent_config::tests::adding_a_server_once_makes_it_usable_in_claude_codex_and_gemini ... ok
+test agent_config::tests::a_write_that_leaves_a_file_unreadable_is_undone_at_once ... ok
+test agent_config::tests::a_write_is_atomic_private_and_never_in_place ... ok
+test agent_config::tests::an_invalid_destination_leaves_all_copy_targets_unchanged ... ok
+test agent_config::tests::an_account_seeded_after_an_mcp_copy_keeps_the_server ... ok
+test agent_config::tests::an_unreadable_file_is_reported_and_the_rest_still_listed ... ok
+test agent_config::tests::a_project_folder_that_links_out_is_never_read_or_written ... ok
+test agent_config::tests::bare_file_names_in_the_arguments_are_pinned_to_the_project_file ... ok
+test agent_config::tests::copying_between_agents_converts_and_names_what_does_not_carry_over ... ok
+test agent_config::tests::environment_values_are_never_written_into_project_files ... ok
+test agent_config::tests::claude_json_is_written_under_claudes_own_lock ... ok
+test agent_config::tests::environment_values_reach_a_user_file_only_when_asked ... ok
+test agent_config::tests::escaped_and_oddly_named_secrets_are_masked_by_position ... ok
+test agent_config::tests::every_write_is_backed_up_and_can_be_restored ... ok
+test agent_config::tests::gemini_can_get_a_copy_instead_of_a_setting ... ok
+test agent_config::tests::instruction_files_are_listed_with_their_place ... ok
+test agent_config::tests::folders_with_spaces_and_unicode_work ... ok
+test agent_config::tests::identical_copies_are_one_set_of_instructions_and_an_import_line_does_not_move ... ok
+test agent_config::tests::json_edits_keep_unknown_keys_order_and_layout ... ok
+test agent_config::tests::names_that_an_agent_would_refuse_are_refused_up_front ... ok
+test agent_config::tests::mixed_line_endings_keep_each_lines_own ... ok
+test agent_config::tests::each_agent_switches_a_server_off_in_its_own_way ... ok
+test agent_config::tests::only_the_end_to_end_runner_can_move_the_config_home ... ok
+test agent_config::tests::jsonc_keeps_comments_and_trailing_commas ... ok
+test agent_config::tests::only_the_pages_own_files_can_be_shown ... ok
+test agent_config::tests::one_file_for_all_agents_moves_text_and_deletes_nothing ... ok
+test agent_config::tests::references_in_a_project_servers_command_or_url_need_the_same_opt_in_as_its_environment ... ok
+test agent_config::tests::only_the_newest_backups_of_a_file_are_kept ... ok
+test agent_config::tests::skills_commands_and_subagents_are_listed_read_only ... ok
+test agent_config::tests::the_lock_is_named_after_the_unresolved_config_path_like_claude_does ... ok
+test agent_config::tests::the_preview_lists_entry_keys_a_copy_does_not_carry ... ok
+test agent_config::tests::the_preview_never_shows_a_secret_value ... ok
+test agent_history::tests::clean_text_strips_markup_and_caps ... ok
+test agent_config::tests::toml_edits_keep_comments_unknown_keys_and_tables ... ok
+test agent_config::tests::the_untrusted_copy_lists_everything_that_will_run_and_invents_nothing ... ok
+test agent_history::tests::escapes_like_claude ... ok
+test agent_history::tests::parses_each_agent_format ... ok
+test agent_history::tests::counts_grow_incrementally_and_skip_partial_lines ... ok
+test agent_history::tests::scan_real_transcripts ... ignored
+test agent_history::tests::rejects_non_prompts_and_bad_ids ... ok
+test agent_history::tests::rewritten_files_are_recounted ... ok
+test backup_tests::only_the_newest_backups_of_a_label_are_kept ... ok
+test bookmarks_tests::a_file_zeroed_by_a_power_cut_comes_back_from_its_previous_version ... ok
+test bookmarks_tests::a_change_starts_from_the_file_so_another_process_and_a_restored_copy_stay ... ok
+test agent_config::tests::reading_everything_on_open_is_fast ... FAILED
+test bookmarks_tests::a_corrupt_file_with_no_previous_version_errors_and_stays_byte_identical ... ok
+test bookmarks_tests::a_missing_file_is_an_empty_list ... ok
+test bookmarks_tests::a_full_project_refuses_one_more_and_keeps_every_one_it_has ... ok
+test bookmarks_tests::changes_at_the_same_moment_do_not_lose_each_other ... ok
+test bookmarks_tests::only_old_temporary_files_of_this_file_are_swept ... ok
+test bookmarks_tests::items_this_build_does_not_understand_stay_as_they_are ... ok
+test bookmarks_tests::the_same_reply_is_not_saved_twice_also_by_two_windows ... ok
+test browser::agent::tests::a_call_keeps_within_the_daemon_s_wait ... ok
+test bookmarks_tests::what_is_added_reads_back_and_goes_again_with_nothing_left_beside_it ... ok
+test browser::agent::tests::a_phone_holding_the_pane_refuses_every_tool ... ok
+test browser::agent::tests::a_pressed_character_is_not_repeated_unless_it_is_a_shortcut ... ok
+test browser::agent::tests::an_agent_expression_runs_without_the_engine_nonce ... ok
+test browser::agent::tests::an_end_says_why ... ok
+test browser::agent::tests::another_session_s_lease_refuses_acting_until_it_is_idle ... ok
+test browser::agent::tests::engine_calls_carry_the_nonce ... ok
+test browser::agent::tests::reading_only_and_scripts_follow_the_policy_and_the_pane ... ok
+test browser::agent::tests::requests_are_kept_by_number_and_the_newest_wins ... ok
+test browser::agent::tests::the_page_s_site_is_checked_for_reading_and_acting ... ok
+test browser::agent::tests::the_person_s_input_holds_acting_back_for_ten_seconds ... ok
+test browser::agent::tests::the_sites_follow_whether_the_pane_was_made_private ... ok
+test browser::agent::tests::the_window_s_context_reads_as_it_sends_it ... ok
+test browser::agent::tests::tools_have_their_classes ... ok
+test browser::agent_cdp::tests::a_click_moves_presses_and_releases ... ok
+test browser::agent_cdp::tests::a_list_started_again_keeps_its_cursors ... ok
+test browser::agent_cdp::tests::a_pane_hidden_midway_gets_nothing_more ... ok
+test browser::agent_cdp::tests::a_picture_is_at_most_1280_px_wide ... ok
+test browser::agent_cdp::tests::a_press_that_failed_is_released ... ok
+test browser::agent_cdp::tests::a_refused_step_falls_back_while_only_preparation_went ... ok
+test browser::agent_cdp::tests::a_request_is_one_line ... ok
+test browser::agent_cdp::tests::a_shortcut_types_nothing_but_shift_still_types ... ok
+test browser::agent_cdp::tests::a_step_that_failed_may_have_acted ... ok
+test browser::agent_cdp::tests::a_stopped_action_says_what_went ... ok
+test browser::agent_cdp::tests::addresses_lose_secrets_and_fragments ... ok
+test browser::agent_cdp::tests::addresses_lose_their_user_and_password ... ok
+test browser::agent_cdp::tests::an_element_is_clipped_to_its_box_within_the_document ... ok
+test browser::agent_cdp::tests::failures_and_redirects_are_kept_apart ... ok
+test browser::agent_cdp::tests::keys_carry_their_codes_and_text ... ok
+test browser::agent_cdp::tests::keys_that_could_reach_the_clipboard_or_the_browser_go_the_synthetic_way ... ok
+test browser::agent_cdp::tests::modifiers_are_the_protocol_s_bits ... ok
+test browser::agent_cdp::tests::only_listed_keys_go ... ok
+test browser::agent_cdp::tests::only_requests_of_documents_on_allowed_sites_are_listed ... ok
+test browser::agent_cdp::tests::png_headers_give_the_size_and_large_ones_go_as_jpeg ... ok
+test browser::agent_cdp::tests::sizes_read_as_people_write_them ... ok
+test browser::agent_cdp::tests::steps_go_in_order_and_releases_always_go ... ok
+test browser::agent_cdp::tests::the_cursor_goes_on_where_the_last_call_stopped ... ok
+test browser::agent_cdp::tests::the_log_keeps_the_last_300 ... ok
+test browser::agent_cdp::tests::the_synthetic_path_takes_over_only_while_nothing_acted ... ok
+test browser::agent_cdp::tests::the_typed_length_follows_what_a_field_keeps ... ok
+test browser::agent_cdp::tests::the_visible_page_is_clipped_where_it_is_scrolled ... ok
+test browser::agent_cdp::tests::the_whole_page_is_cut_at_8000_px ... ok
+test browser::agent_cdp::tests::typing_focuses_empties_inserts_and_submits ... ok
+test browser::agent_snapshot::tests::a_long_lived_document_keeps_the_refs_it_shows_and_forgets_the_oldest ... ok
+test browser::agent_snapshot::tests::a_ref_never_resolves_in_another_document ... ok
+test browser::agent_snapshot::tests::a_secret_field_never_shows_a_value ... ok
+test browser::agent_snapshot::tests::a_shared_pane_stays_on_the_site_it_was_shared_on ... ok
+test browser::agent_snapshot::tests::an_element_keeps_its_ref_across_snapshots_of_its_document ... ok
+test browser::agent_snapshot::tests::an_opened_pane_without_its_own_profile_stays_on_allowed_sites ... ok
+test browser::agent_snapshot::tests::fields_that_look_secret_never_show_a_value ... ok
+test browser::agent_snapshot::tests::lines_show_flags_values_and_paths ... ok
+test browser::agent_snapshot::tests::loopback_in_every_form_and_on_any_port_is_this_computer ... ok
+test browser::agent_snapshot::tests::secret_parts_of_an_address_are_taken_out ... ok
+test browser::agent_snapshot::tests::the_diff_lists_what_went_and_what_came ... ok
+test browser::agent_snapshot::tests::the_snapshot_is_cut_at_max_chars_and_says_how_many_more ... ok
+test browser::agent_snapshot::tests::the_typed_field_s_value_is_left_out_of_a_full_render_too ... ok
+test browser::agent_snapshot::tests::the_typed_field_s_value_stays_out_of_the_diff ... ok
+test browser::native_shot::tests::a_clip_beyond_the_visible_page_comes_from_the_whole_document_where_there_is_one ... ok
+test browser::native_shot::tests::a_clip_within_the_visible_page_is_taken_from_it ... ok
+test browser::native_shot::tests::a_document_too_large_in_area_is_not_rendered_whole ... ok
+test browser::native_shot::tests::a_document_too_large_to_render_whole_gives_only_its_visible_part ... ok
+test browser::native_shot::tests::a_part_is_found_in_the_snapshots_own_pixels ... ok
+test browser::native_shot::tests::a_part_is_found_in_the_views_points ... ok
+test browser::native_shot::tests::a_picture_is_drawn_smaller_never_larger ... ok
+test browser::native_shot::tests::a_rectangle_of_pixels_is_copied_out_packed ... ok
+test browser::native_shot::tests::no_clip_is_the_visible_page ... ok
+test browser::native_shot::tests::pixels_are_averaged_when_drawn_smaller ... ok
+test browser::native_shot::tests::pixels_become_rgb_on_white ... ok
+test browser::native_shot::tests::the_page_says_where_it_is_as_a_string_of_json ... ok
+test browser::native_shot::tests::the_viewport_with_its_scrollbars_is_the_visible_page_not_the_document ... ok
+test browser::native_shot::tests::without_the_whole_document_a_clip_is_cut_to_the_visible_page ... ok
+test browser::takeover::tests::a_fresh_start_sends_the_same_picture_again_at_once ... ok
+test browser::takeover::tests::a_drag_whose_pane_is_hidden_moves_no_further_and_is_released_once ... ok
+test browser::takeover::tests::a_full_queue_refuses_more_rather_than_growing ... ok
+test browser::takeover::tests::a_pane_hidden_in_the_middle_of_a_tap_gets_nothing_more ... ok
+test browser::takeover::tests::a_release_someone_else_sent_first_is_not_sent_again ... ok
+test browser::takeover::tests::a_press_the_window_thread_refuses_is_not_counted_as_down ... ok
+test browser::takeover::tests::a_release_with_no_press_sends_nothing ... ok
+test browser::takeover::tests::a_silent_stream_is_captured_at_the_ladders_rate_and_never_faster_than_twice_a_second ... ok
+test browser::takeover::tests::a_stream_started_again_follows_the_hold_as_it_is_after_the_stop ... ok
+test browser::takeover::tests::a_tap_is_a_press_and_a_release_and_a_drag_holds_the_button ... ok
+test browser::takeover::tests::an_older_notice_of_the_daemon_is_ignored_and_a_resume_starts_the_captures_over ... ok
+test browser::takeover::tests::input_meant_for_another_window_or_too_old_is_dropped_but_a_release_always_goes ... ok
+test browser::takeover::tests::keys_carry_their_codes_and_only_known_ones_go ... ok
+test browser::takeover::tests::nothing_but_a_release_goes_to_a_pane_the_window_hides ... ok
+test browser::takeover::tests::text_for_a_pane_hidden_since_its_turn_is_not_typed ... ok
+test browser::takeover::tests::the_ladder_s_settings_are_kept_in_range ... ok
+test browser::takeover::tests::text_never_overtakes_the_tap_before_it ... ok
+test browser::takeover::tests::the_same_capture_is_not_sent_again_and_a_still_page_is_looked_at_less_often ... ok
+test browser::tests::a_page_counts_as_private_only_when_the_platform_says_so ... ok
+test browser::tests::a_page_with_html_counts_and_brings_its_title ... ok
+test browser::tests::a_redirect_counts_as_a_page_without_a_title ... ok
+test browser::tests::reports_need_the_nonce ... ok
+test browser::tests::the_private_record_follows_the_webview ... ok
+test browser::tests::titles_are_read_whatever_their_case_and_length ... ok
+test browser::tests::urls ... ok
+test config_transfer::tests::a_path_that_is_not_a_regular_file_is_not_opened ... ok
+test browser::tests::a_closed_port_does_not_count ... ok
+test config_transfer::tests::an_argument_list_from_a_file_is_taken_whole_or_left_out_with_the_reason ... ok
+test config_transfer::tests::an_export_writes_no_part_of_a_list_it_cannot_carry_and_names_it ... ok
+test browser::tests::what_is_not_a_page_does_not_count ... ok
+test config_transfer::tests::an_oversized_file_is_refused_unread ... ok
+test config_transfer::tests::arguments_lose_the_value_of_a_secret_flag ... ok
+test config_transfer::tests::compound_and_acronym_names_are_secret ... ok
+test config_transfer::tests::credentials_in_command_text_are_masked ... ok
+test config_transfer::tests::backups_hold_everything_and_only_the_newest_are_kept ... ok
+test config_transfer::tests::env_values_only_when_asked_and_never_secret_ones ... ok
+test config_transfer::tests::every_path_form_is_classified ... ok
+test config_transfer::tests::every_seeded_case_stays_out_of_the_file ... ok
+test config_transfer::tests::headers_bearer_and_tool_passwords_are_masked ... ok
+test config_transfer::tests::hosts_lose_credentials_and_what_this_computer_recorded ... ok
+test config_transfer::tests::imported_automations_are_off_and_carry_no_approval_or_history ... ok
+test config_transfer::tests::network_and_device_paths_are_not_brought_in ... ok
+test config_transfer::tests::ordinary_flags_and_variable_names_keep_their_values ... ok
+test config_transfer::tests::no_secret_reaches_the_file_with_or_without_values ... ok
+test config_transfer::tests::reading_an_export_gives_the_same_sections ... ok
+test config_transfer::tests::secret_sounding_names_never_carry_a_value ... ok
+test config_transfer::tests::settings_carry_only_classified_keys ... ok
+test config_transfer::tests::text_with_a_credential_keeps_the_rest ... ok
+test config_transfer::tests::the_file_has_the_format_header_and_only_the_wanted_sections ... ok
+test config_transfer::tests::the_export_replaces_the_target_whole ... ok
+test config_transfer::tests::unusable_items_unknown_fields_and_sections_are_left_out ... ok
+test config_transfer::tests::windows_device_paths_are_never_opened ... ok
+test config_transfer::tests::wrong_files_are_refused ... ok
+test daemon_client::tests::a_mac_offers_its_screen_only_to_a_daemon_that_knows_one ... ok
+test daemon_client::tests::a_mac_provides_the_screen_and_windows_the_browser_panes_too ... ok
+test daemon_client::tests::a_json_frame_over_the_limit_is_an_error_too ... ok
+test daemon_runtime::tests::a_later_launch_names_its_own_folder_in_each_slot_that_names_one ... ok
+test daemon_runtime::tests::a_missing_daemon_is_an_error ... ok
+test daemon_client::tests::an_input_over_the_frame_limit_is_an_error_not_a_lost_connection ... ok
+test daemon_runtime::tests::started_programs_keep_the_environment_outside_an_appimage ... ok
+test daemon_runtime::tests::the_daemon_never_inherits_the_appimage_mount_or_its_gtk_setup ... ok
+test fs_ops::tests::a_picture_in_a_folder_is_read_and_anything_else_is_not ... ok
+test daemon_runtime::tests::copies_into_a_slot_once_per_build_and_alternates_while_one_is_in_use ... ok
+test fs_ops::tests::guard_blocks_escape ... ok
+test fs_ops::tests::a_network_path_is_not_read_as_a_picture ... ok
+test fs_ops::tests::natural_order ... ok
+test fs_ops::tests::temp_files_keep_their_bytes_and_extension ... ok
+test git::tests::parses_porcelain_v2 ... ok
+test fs_ops::tests::reads_only_regular_files ... ok
+test git::tests::parses_worktree_list_with_the_prunable_mark ... ok
+test fs_ops::tests::a_device_name_does_not_block_a_read ... ok
+test git::tests::worktree_text_is_only_for_regular_files ... ok
+test git_basics::tests::branch_names_are_checked ... ok
+test git_basics::tests::explains_an_old_git ... ok
+test git_basics::tests::parses_branches ... ok
+test git::tests::worktree_text_does_not_block_on_a_device_name ... ok
+test git_basics::tests::parses_log ... ok
+test git_basics::tests::parses_stashes ... ok
+test git_basics::tests::log_lists_the_last_hundred ... ok
+test git_basics::tests::refuses_a_dirty_worktree ... ok
+test git_basics::tests::refuses_during_a_merge ... ok
+test git_basics::tests::a_drop_that_hit_another_stash_is_put_back ... ok
+test git_basics::tests::refuses_a_branch_checked_out_in_another_worktree ... ok
+test git_basics::tests::stash_names_are_checked ... ok
+test git_basics::tests::rejects_bad_or_unknown_names ... ok
+test git_basics::tests::refuses_to_leave_commits_only_a_detached_head_has ... ok
+test git_basics::tests::switches_a_clean_worktree ... ok
+test git_basics::tests::stash_apply_and_drop ... ok
+test git_finish::tests::a_branch_is_deleted_only_with_proof ... ok
+test git_finish::tests::a_cancel_pressed_while_signing_waits_changes_nothing ... ok
+test git_finish::tests::a_detached_worktree_is_never_finished ... ok
+test git_finish::tests::a_dirty_main_checkout_blocks_the_merge ... ok
+test git_finish::tests::a_base_that_moves_during_the_checks_is_not_overwritten has been running for over 60 seconds
+test git_finish::tests::a_base_that_moves_during_the_checks_is_not_overwritten ... ok
+test git_finish::tests::a_failing_check_leaves_the_base_untouched ... ok
+test git_finish::tests::a_merge_does_not_overwrite_an_ignored_file_in_the_main_checkout ... ok
+test git_finish::tests::a_removal_blocked_by_an_open_handle_puts_the_links_back ... ok
+test git_finish::tests::a_standing_cancel_starts_no_git_at_all ... ok
+test git_finish::tests::a_repository_inside_the_worktree_is_not_committed_as_a_file ... ok
+test git_finish::tests::a_stale_cancel_does_not_fail_the_next_wip_commit ... ok
+test git_finish::tests::a_failing_signer_changes_nothing ... ok
+test git_finish::tests::cancel_ends_a_running_check ... ok
+test git_finish::tests::a_timed_out_check_takes_what_it_started_with_it ... ok
+test git_finish::tests::command_lines_are_split_without_a_shell ... ok
+test git_finish::tests::check_worktrees_left_by_a_crashed_kelpie_are_removed_without_following_their_links ... ok
+test git_finish::tests::checks_run_on_the_merged_tree ... ok
+test git_finish::tests::conflicts_stop_before_anything_moves ... ok
+test git_finish::tests::cancel_belongs_to_one_finish ... ok
+test git_finish::tests::files_that_appear_after_an_empty_list_stop_the_merge ... ok
+test git_finish::tests::errors_after_the_base_moved_are_reported_with_the_merge ... ok
+test git_finish::tests::merge_tree_output_is_parsed ... ok
+test git_finish::tests::commits_are_signed_when_the_repository_signs has been running for over 60 seconds
+test git_finish::tests::names_only_summaries_have_no_counts_and_their_own_cache ... ok
+test git_finish::tests::merge_strategy_keeps_both_parents_and_proves_by_ancestry ... ok
+test git_finish::tests::harmless_untracked_files_in_the_main_checkout_do_not_block ... ok
+test git_finish::tests::nothing_is_signed_when_the_repository_does_not_sign ... ok
+test git_finish::tests::no_hook_runs_wherever_it_is_configured ... ok
+test git_finish::tests::nothing_to_commit_is_not_an_error ... ok
+test git_finish::tests::removal_keeps_what_the_links_point_at ... ok
+test git_finish::tests::commits_are_signed_when_the_repository_signs ... ok
+test git_finish::tests::summaries_count_committed_and_uncommitted_and_cache ... ok
+test git_finish::tests::the_base_only_moves_from_where_it_was ... ok
+test git_finish::tests::the_branch_can_be_put_back ... ok
+test git_finish::tests::rebase_replays_commits_and_keeps_authors ... ok
+test git_finish::tests::the_wip_commit_is_exactly_the_confirmed_files ... ok
+test git_finish::tests::wip_commit_ignores_the_users_hooks ... ok
+test git_finish::tests::the_branch_editing_the_config_cannot_run_checks_unless_allowed ... ok
+test github::tests::lists_each_check_once_with_whether_it_is_required ... ok
+test github::tests::reads_the_required_names_and_takes_anything_else_as_none ... ok
+test github::tests::summarises_checks ... ok
+test integrations::tests::flattens_adf ... ok
+test integrations::tests::live_gitlab_public_project ... ignored
+test integrations::tests::maps_issues ... ok
+test integrations::tests::only_known_secret_keys ... ok
+test integrations::tests::parses_remotes ... ok
+test integrations::tests::quotes_jql_text ... ok
+test plugins::tests::git_urls ... ok
+test plugins::tests::validates_manifests ... ok
+test quit::tests::a_close_goes_to_the_ui_only_once_it_listens ... ok
+test quit::tests::a_confirmed_quit_is_never_asked_again ... ok
+test quit::tests::a_ui_that_answers_keeps_holding_closes_while_the_person_decides ... ok
+test quit::tests::a_ui_that_never_acknowledges_does_not_hold_the_window_forever ... ok
+test quit::tests::exits_with_a_code_or_without_the_main_window_are_never_held ... ok
+test quit::tests::the_exit_after_a_main_close_that_went_through_is_not_asked ... ok
+test git_finish::tests::the_branchs_own_config_and_programs_never_run ... ok
+test git_finish::tests::twenty_cached_summaries_are_fast ... ok
+test remote::tests::cksum_is_the_posix_one ... ok
+test remote::tests::guards_remote_paths ... ok
+test remote::tests::parses_roots ... ok
+test remote::tests::quotes_for_sh ... ok
+test remote::tests::reads_the_added_user ... ok
+test remote::tests::root_unless_a_sandbox ... ok
+test remote::tests::user_names_useradd_takes ... ok
+test screen::tests::a_mac_shares_its_screen_from_macos_12_3 ... ok
+test screen::tests::a_pause_older_than_the_last_one_taken_is_ignored ... ok
+test screen::tests::each_permission_opens_its_own_privacy_pane ... ok
+test search::tests::a_folder_name_beats_a_deep_file_that_merely_contains_it ... ok
+test search::tests::folders_are_found_only_when_asked_for ... ok
+test search::tests::fuzzy_p95_on_fifty_thousand_files ... ignored
+test search::tests::index_lists_folders_with_a_trailing_slash ... ok
+test search::tests::remote_file_lists_gain_their_parent_folders_once ... ok
+test search::tests::the_filename_bonus_ranks_a_name_match_above_a_scattered_path_match ... ok
+test git_finish::tests::wip_commit_keeps_uncommitted_and_untracked_work ... ok
+test session_export::tests::a_broken_omp_chain_falls_back_to_file_order ... ok
+test session_export::tests::a_failed_write_leaves_no_temporary_file ... ok
+test session_export::tests::a_fence_outlasts_the_backticks_inside ... ok
+test session_export::tests::a_message_ending_in_an_open_fence_is_written_as_plain_text ... ok
+test session_export::tests::adversarial_messages_are_contained ... ok
+test session_export::tests::an_omp_export_follows_the_active_branch ... ok
+test session_export::tests::an_omp_root_may_point_at_the_session_header ... ok
+test session_export::tests::bless ... ignored
+test session_export::tests::code_keeps_its_text_and_tags_elsewhere_are_escaped ... ok
+test session_export::tests::escaping_is_linear_in_the_message ... ok
+test search::tests::the_result_does_not_depend_on_the_number_of_workers ... ok
+test session_export::tests::every_message_has_its_own_heading ... ok
+test session_export::tests::fences_marked_would_close_early_are_written_as_plain_text ... ok
+test session_export::tests::fixture_secrets_never_reach_the_export ... ok
+test session_export::tests::ids_homes_and_targets_that_could_reach_elsewhere_are_refused ... ok
+test session_export::tests::exports_equal_the_golden_files ... ok
+test session_export::tests::malformed_and_partial_lines_are_skipped ... ok
+test session_export::tests::numbers_json_lines_and_escaped_json_are_redacted_too ... ok
+test session_export::tests::secrets_in_every_part_of_a_turn_are_masked ... ok
+test session_export::tests::only_the_start_of_a_long_tool_output_is_redacted_and_never_half_a_secret ... ok
+test session_export::tests::secrets_on_later_lines_of_structured_tool_text_are_masked ... ok
+test session_export::tests::the_export_stops_at_its_size_cap ... ok
+test session_export::tests::the_reader_skips_long_lines_and_keeps_an_unterminated_last_one ... ok
+test session_export::tests::thinking_is_left_out_and_narration_kept ... ok
+test session_export::tests::tool_text_is_cut_with_a_marker ... ok
+test session_export::tests::the_adversarial_fixture_is_current ... ok
+test session_export::tests::very_deep_nesting_is_written_as_plain_text ... ok
+test session_usage::tests::aggregate_continues_from_the_last_complete_line ... ok
+test session_export::tests::writes_the_chosen_file_only_from_the_agents_folder ... ok
+test session_usage::tests::codex_rollouts_are_found_by_the_date_in_their_id ... ok
+test session_usage::tests::hook_paths_must_be_local_and_inside_the_config_home ... ok
+test session_usage::tests::omp_sessions_resolve_by_session_id ... ok
+test session_usage::tests::codex_rollouts_resolve_by_thread_id ... ok
+test session_usage::tests::two_claude_sessions_in_one_folder_map_to_their_own_transcripts ... ok
+test sftp_edit::tests::cleanup_keeps_recent_copies ... ok
+test session_usage::tests::sub_agent_transcripts_add_to_the_session_but_not_to_its_context ... ok
+test sftp_edit::tests::ids_and_names_cannot_leave_the_folder ... ok
+test sftp_edit::tests::ignores_editor_swap_files ... ok
+test sftp_edit::tests::programs_and_scripts_are_never_run_to_be_edited ... ok
+test ssh_hosts::tests::appearance_overrides_are_kept_in_range_and_optional ... ok
+test ssh_hosts::tests::builds_forward_flags ... ok
+test ssh_hosts::tests::drops_forwards_of_removed_hosts ... ok
+test ssh_hosts::tests::fingerprints_like_ssh ... ok
+test ssh_hosts::tests::forgets_only_the_entry_that_was_listed ... ok
+test ssh_hosts::tests::imports_ssh_config ... ok
+test ssh_hosts::tests::normalizes_and_rejects_injection ... ok
+test ssh_hosts::tests::renders_config_with_include_last ... ok
+test state_tests::a_damaged_state_with_no_usable_previous_save_is_an_error_and_is_not_written_over ... ok
+test state_tests::a_state_zeroed_by_a_power_cut_is_restored_from_the_previous_save ... ok
+test state_tests::no_file_is_no_state_and_a_good_file_is_not_restored ... ok
+test sys_stats::tests::descendants_survive_cycles ... ok
+test usage::tests::labels_windows ... ok
+test usage::tests::live_usage ... ignored
+test usage::tests::parses_iso_timestamps ... ok
+test usage_report::tests::days_follow_the_local_time_zone ... ok
+test usage_report::tests::report_real_transcripts ... ignored
+test user_presence::tests::every_app_only_method_goes_through_the_secure_call ... ok
+test watcher::tests::classifies_paths ... ok
+test sftp_edit::tests::three_quick_writes_are_one_upload ... ok
+test remote::tests::a_remote_write_keeps_links_and_never_commits_a_short_file ... ok
+test remote::tests::a_remote_write_makes_its_temp_file_exclusively_and_reads_names_as_names has been running for over 60 seconds
+test remote::tests::a_remote_write_makes_its_temp_file_exclusively_and_reads_names_as_names ... ok
+
+failures:
+
+---- agent_config::tests::reading_everything_on_open_is_fast stdout ----
+agent setup overview (966 kB claude.json, 60 skills): first 996.0 ms, best of 5 323.7 ms
+
+thread 'agent_config::tests::reading_everything_on_open_is_fast' (2364) panicked at app\src-tauri\src\agent_config\tests.rs:811:5:
+323.65569999999997 ms
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    agent_config::tests::reading_everything_on_open_is_fast
+
+test result: FAILED. 367 passed; 1 failed; 6 ignored; 0 measured; 0 filtered out; finished in 477.78s
+
+error: test failed, to rerun pass `-p kelpie --lib`
+
+[exit status: 101]

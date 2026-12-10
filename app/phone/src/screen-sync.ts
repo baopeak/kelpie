@@ -57,7 +57,7 @@ export function promptKey(prompt: Prompt, waitingSince: number | null): string {
   return `${waitingSince ?? ""}|${prompt.question ?? ""}|${prompt.keys.join(",")}|${prompt.line ? 1 : 0}`;
 }
 
-export const ACK_EVERY_FRAMES = 2;
+const ACK_EVERY_FRAMES = 2;
 export const ACK_AFTER_MS = 250;
 /** Screens held for one session. The daemon sends at most 4 frames past what it has heard acknowledged (`WINDOW_FRAMES` in
  *  `mobile/sync.rs`), and builds only on one of those, so twice that is never reached by a well-behaved daemon: this is the bound,

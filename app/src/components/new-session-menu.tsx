@@ -17,6 +17,7 @@ import { openTryAgents } from "../lib/review-queue";
 import type { SessionKind } from "../lib/types";
 import { t } from "../lib/i18n";
 import { shownName } from "../lib/identity-mask";
+import { Modal } from "./modal";
 
 /** The empty pane the dialog was opened for ("More…" in a pane's launcher), and the machine
  *  chosen there. */
@@ -108,13 +109,11 @@ export function NewSessionMenu() {
   };
 
   return (
-    <div class="overlay" onPointerDown={(e) => e.target === e.currentTarget && store.setOverlay(null)}>
-      <div class="modal" onKeyDown={(e) => {
-        if (quickCommandKey(e, () => store.setOverlay(null))) return;
-        if (e.key === "Escape") store.setOverlay(null);
-        // Enter starts, except inside the prompt box (Ctrl/Cmd+Enter there).
-        if (e.key === "Enter" && (e.ctrlKey || e.metaKey || !(e.target as HTMLElement).matches("textarea"))) void start();
-      }}>
+    <Modal onClose={() => store.setOverlay(null)} box={{ onKeyDown: (e) => {
+      if (quickCommandKey(e, () => store.setOverlay(null))) return;
+      // Enter starts, except inside the prompt box (Ctrl/Cmd+Enter there).
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey || !(e.target as HTMLElement).matches("textarea"))) void start();
+    } }}>
         <h2>{t("New session in {project}", { project: project?.name ?? "" })}</h2>
         <QuickCommandList onRun={() => store.setOverlay(null)} />
         <Show when={project && (vault().hosts.length || project.remote)}>
@@ -209,7 +208,6 @@ export function NewSessionMenu() {
           <button class="btn" onClick={() => store.setOverlay(null)}>{t("Cancel")}</button>
           <button class="btn primary" onClick={() => void start()}>{t("Start")}</button>
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }

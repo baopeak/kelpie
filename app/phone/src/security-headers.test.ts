@@ -1,12 +1,12 @@
 // The hosted app's headers (app/phone/security-headers.ts) against the daemon's own: one policy for both copies of the app.
 import { describe, expect, it } from "vitest";
-import mobileRs from "../../../crates/kelpied/src/mobile.rs?raw";
+import mobileRs from "../../../crates/kelpied/src/mobile/http.rs?raw";
 import { csp, DEFAULT_HOSTED_ORIGIN, headersFile, hostedCsp, hostedOrigin, IMMUTABLE, NO_STORE_PATHS, NOT_FOUND_PAGE } from "../security-headers";
 
 /** The daemon's `ONLY_SELF`, as its source says it. */
 const onlySelf = () => {
   const m = mobileRs.match(/const ONLY_SELF: &str = "([^"]+)";/);
-  if (!m) throw new Error("ONLY_SELF not found in crates/kelpied/src/mobile.rs");
+  if (!m) throw new Error("ONLY_SELF not found in crates/kelpied/src/mobile/http.rs");
   return m[1];
 };
 

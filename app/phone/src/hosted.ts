@@ -12,7 +12,7 @@ export const APP_VERSION: string = typeof __APP_VERSION__ === "string" ? __APP_V
 /** The relay's own answer to "are you there", on the page's origin: what the hosted app probes instead of the computer. */
 export const HEALTH_PATH = "/v1/health";
 /** What the hosted origin says it serves (written by scripts/hosted/bundle_manifest.py; the worker never keeps it). */
-export const VERSION_PATH = "/version.json";
+const VERSION_PATH = "/version.json";
 
 /** Whether `url` (a relay's socket address, or a page) is on `host`. */
 export function onHost(url: string, host: string): boolean {

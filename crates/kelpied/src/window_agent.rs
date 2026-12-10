@@ -12,6 +12,7 @@
 
 mod job;
 
+use kelpie_proto::command::NoWindow as _;
 use std::collections::{HashMap, VecDeque};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -395,12 +396,8 @@ pub fn run_helper(inv: &Invocation) -> Result<String, String> {
         cmd.env_remove(name);
     }
     cmd.envs(inv.env.iter().map(|(k, v)| (k, v)));
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        // No console window for the helper.
-        cmd.creation_flags(0x0800_0000);
-    }
+    // No console window for the helper.
+    cmd.no_window();
     let mut child = cmd.spawn().map_err(|e| format!("the window helper could not be started: {e}"))?;
     let out = child.stdout.take().map(|s| std::thread::spawn(move || read_bounded(s, MAX_STDOUT)));
     let err = child.stderr.take().map(|s| std::thread::spawn(move || read_bounded(s, MAX_STDERR)));

@@ -54,4 +54,10 @@ export function relTimeShort(ms: number, now = Date.now()): string {
   return t("{n}w", { n: Math.floor(d / (7 * 86_400_000)) });
 }
 
+/** Resolves after `ms` milliseconds. */
+export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/** The number of bytes `text` takes as UTF-8. */
+export const utf8Bytes = (text: string) => new TextEncoder().encode(text).length;
+
 export const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);

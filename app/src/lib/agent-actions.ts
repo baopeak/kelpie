@@ -9,6 +9,7 @@ import { typeInto } from "./quick-commands";
 import { confirmDialog } from "./confirm-dialog";
 import { getController } from "../chat/mode-switch";
 import { t } from "./i18n";
+import { sleep } from "./platform";
 import type { SessionInfo } from "./types";
 
 /** The agents' own commands (verified against each CLI's command list). */
@@ -19,8 +20,6 @@ const COMMANDS: Record<string, { compact: string; clear?: string }> = {
 };
 
 export const conversationCommands = (s: SessionInfo) => (s.alive ? COMMANDS[s.kind] : undefined);
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function okToInterrupt(s: SessionInfo): Promise<boolean> {
   return s.status !== "working" || confirmDialog(t("{name} is working. Continue anyway?", { name: sessionLabel(s) }));

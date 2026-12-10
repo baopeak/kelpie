@@ -28,14 +28,14 @@ const EVENTS: [AutomationEventKind, string][] = [
 const FROM_WINDOW: AutomationEventKind[] = ["file", "pr_checks_failed", "finished"];
 const TOKENS = "{file}, {files}, {commit}, {branch}";
 
-export function scheduleLabel(a: Pick<Automation, "every" | "time" | "weekday">): string {
+function scheduleLabel(a: Pick<Automation, "every" | "time" | "weekday">): string {
   if (a.every === "hourly") return t("hourly at :{minute}", { minute: a.time.split(":")[1] ?? "00" });
   if (a.every === "weekly") return t("{day}s at {time}", { day: t(DAYS[a.weekday % 7]), time: a.time });
   return a.every === "weekdays" ? t("weekdays at {time}", { time: a.time }) : t("daily at {time}", { time: a.time });
 }
 
 /** What starts an automation, in words. */
-export function whenLabel(a: Pick<Automation, "every" | "time" | "weekday" | "trigger">): string {
+function whenLabel(a: Pick<Automation, "every" | "time" | "weekday" | "trigger">): string {
   const tr = a.trigger;
   if (!tr) return scheduleLabel(a);
   switch (tr.event) {
@@ -48,7 +48,7 @@ export function whenLabel(a: Pick<Automation, "every" | "time" | "weekday" | "tr
 }
 
 /** The command as the user will approve it: program and arguments, one per word, quoted when needed. */
-export const commandText = (a: Pick<Automation, "shell" | "kind" | "args" | "prompt">) =>
+const commandText = (a: Pick<Automation, "shell" | "kind" | "args" | "prompt">) =>
   a.shell
     ? [a.shell.program, ...a.shell.argv].map((p) => (/[\s"']/.test(p) || !p ? JSON.stringify(p) : p)).join(" ")
     : `${[a.kind, ...a.args].join(" ")} \u2190 ${a.prompt}`;

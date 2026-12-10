@@ -8,10 +8,13 @@ covered by the daemon's own tests. This checks, through the daemon's socket as t
 - a reservation larger than the computer can keep free is refused with the numbers, and one that fits is kept;
 - `usage.get` lists a project with a budget, its standing `ok` before anything was spent;
 - `gate.holds` answers (nothing held) and `gate.run_now` of a command not held is refused;
+- a real Claude gate hook in a shell session is held while another session's heavy command runs and another project
+  reserves the machine, appears in `gate.holds`, and runs with the held note after `gate.run_now`;
 - `sub.deliver_now` answers for a session with nothing waiting.
 That a program in a session is refused the person's methods (usage, holds, deliver now, policy) is the daemon's auth tests'.
 """
 import importlib.util
+import json
 import os
 import subprocess
 import sys
@@ -102,7 +105,69 @@ try:
     s = c.call("session.create", {"kind": "shell", "cwd": tmp, "name": "probe", "project_id": "docs"})
     check("deliver now answers for a session with nothing waiting", c.call("sub.deliver_now", {"to": s["id"]}) == {"mails": 0})
 
+    # A real hook process inside the session speaks with the session's own environment. First make the machine
+    # deterministically too small: another project reserves everything the policy allows.
+    c.call("policy.resources.set", {"projects": {"web": {"reserve": {"cores": 0, "ram_mb": 0, "vram_mb": 0}}}})
+    reservable = c.call("policy.resources.get", {})["reservable"]
+    c.call("policy.resources.set", {"projects": {"other": {"reserve": {"cores": 0, "ram_mb": reservable["ram_mb"], "vram_mb": 0}}}})
+    for _ in range(100):
+        if c.call("resources.get", {}).get("machine", {}).get("mem_avail_mb") is not None:
+            break
+        time.sleep(0.2)
+    def run_hook(session, call_id, tag):
+        payload_path = os.path.join(tmp, f"hook-payload-{tag}.json")
+        with open(payload_path, "w", encoding="utf-8") as f:
+            json.dump({"tool_name": "Bash", "tool_use_id": call_id, "tool_input": {"command": "cargo build", "timeout": 600000}}, f)
+        if os.name == "nt":
+            runner = os.path.join(tmp, f"run-hook-{tag}.bat")
+            with open(runner, "w", encoding="ascii", newline="\r\n") as f:
+                f.write('@echo off\r\necho EP:%%KELPIE_ENDPOINT%% SESEP:%%KELPIE_SESSION_ENDPOINT%% SID:%%KELPIE_SESSION_ID%%\r\n"%s" hook claude-gate < "%s"\r\necho HOOK_DONE_%s\r\n' % (exe, payload_path, tag))
+            typed = 'cmd /c "%s"\r' % runner
+        else:
+            runner = os.path.join(tmp, f"run-hook-{tag}.sh")
+            with open(runner, "w", encoding="ascii", newline="\n") as f:
+                f.write('#!/bin/sh\n"%s" hook claude-gate < "%s"\necho HOOK_DONE_%s\n' % (exe, payload_path, tag))
+            typed = "sh '%s'\n" % runner
+        c.call("session.input", {"handle": session["handle"], "data": typed})
+
+    busy = c.call("session.create", {"kind": "shell", "cwd": tmp, "name": "busy", "project_id": "other"})
+    busy_call = "e2e-busy-call"
+    busy_done = "HOOK_DONE_busy"
+    run_hook(busy, busy_call, "busy")
+    busy_text = ""
+    busy_held = []
+    for _ in range(100):
+        busy_text = c.call("session.read", {"handle": busy["handle"], "lines": 100})["text"]
+        busy_held = [h for h in c.call("gate.holds", {})["holds"] if h.get("session") == busy["id"] and h.get("call") == busy_call]
+        if busy_done in busy_text:
+            break
+        time.sleep(0.2)
+    check("the busy hook finishes without being held", busy_done in busy_text and not busy_held, {"held": busy_held, "screen": busy_text[-500:]})
+
+    call_id = "e2e-gate-call"
+    done = "HOOK_DONE_docs"
+    run_hook(s, call_id, "docs")
+    held = []
+    for _ in range(150):
+        held = [h for h in c.call("gate.holds", {})["holds"] if h.get("session") == s["id"] and h.get("call") == call_id]
+        if held:
+            break
+        time.sleep(0.2)
+    screen = c.call("session.read", {"handle": s["handle"], "lines": 100})["text"]
+    check("a real hook is held when another project reserves the machine", len(held) == 1 and held[0].get("id"), {"held": held, "screen": screen[-700:]})
+    if held:
+        c.call("gate.run_now", {"session": s["id"], "call": call_id})
+        text = ""
+        for _ in range(100):
+            text = c.call("session.read", {"handle": s["handle"], "lines": 100})["text"]
+            if done in text:
+                break
+            time.sleep(0.2)
+        check("run now lets the real hook answer with the held note", "held this command" in text and "hookSpecificOutput" in text, text[-500:])
+    c.call("policy.resources.set", {"projects": {"other": {"reserve": {"cores": 0, "ram_mb": 0, "vram_mb": 0}}}})
+
     c.call("session.close", {"handle": s["handle"]})
+    c.call("session.close", {"handle": busy["handle"]})
 finally:
     if c:
         stop(daemon, c)

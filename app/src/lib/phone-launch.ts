@@ -2,6 +2,7 @@
 // environment its profile gives it here, so that a session a phone starts is the one the desktop's own launchers would start. The daemon
 // keeps it in memory and starts from it, also while this window is closed.
 import { launchableAgents, type AgentPreset } from "./agents";
+import { utf8Bytes as bytes } from "./platform";
 import type { Project, Settings } from "./types";
 
 /** Launch arguments and environment of an agent profile, as every launcher of this app starts it: the profile's arguments, its permission mode
@@ -41,7 +42,6 @@ export const LAUNCH_LIMITS = { projects: 500, agents: 64, args: 64, projectId: 1
 
 /** Control characters, as Rust's `char::is_control` has them (Unicode Cc). */
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
-const bytes = (s: string) => new TextEncoder().encode(s).length;
 /** A text the daemon takes as it is: not empty, within `most` bytes, without control characters. */
 const plain = (s: string, most: number) => s.length > 0 && bytes(s) <= most && !CONTROL.test(s);
 /** A name in an agent's environment as the daemon takes it: plain, and without "=" (the system would read it as another variable). */

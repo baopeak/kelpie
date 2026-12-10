@@ -3,6 +3,7 @@
 import { createSignal } from "solid-js";
 import { store } from "./store";
 import { t } from "./i18n";
+import { sleep } from "./platform";
 import { sendInput } from "./ipc";
 import { allPanes } from "./layout";
 import { peekView } from "./terminal-host";
@@ -12,7 +13,7 @@ import { pluginQuickCommands } from "./plugins";
 import type { QuickCommand, SessionInfo } from "./types";
 
 /** The quick command whose text is the default "Review with…" prompt (edit it in Settings → Quick commands). */
-export const REVIEW_PROMPT_LABEL = "Review prompt";
+const REVIEW_PROMPT_LABEL = "Review prompt";
 
 export const DEFAULT_REVIEW_PROMPT =
   "You are reviewing changes another agent made in this worktree; you did not write them. Read the diff below like a careful maintainer: look for bugs, missed edge cases, security problems, unrelated edits and missing tests. Do not change any files. Reply with a short verdict and the problems that matter most, each naming a file and line.";
@@ -36,8 +37,6 @@ export function focusedSession(): SessionInfo | undefined {
   const pane = tab && allPanes(tab.root).find((x) => x.id === tab.focus);
   return pane?.sessionId ? store.sessions[pane.sessionId] : undefined;
 }
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Delivers `text` like a real paste: xterm adds bracketed-paste markers only when the program
  *  asked for them and turns newlines into Enter keys, exactly as when the user pastes. */

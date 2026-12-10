@@ -17,6 +17,7 @@
 //! Test seam: `KELPIE_TAILSCALE_BIN` names the program, only with `KELPIE_E2E` set; with `KELPIE_E2E` set and no such variable there
 //! is no Tailscale at all. Unit tests get a fake (`Mobile::tailscale_cli`). Neither can reach the person's real `tailscale serve`.
 
+use kelpie_proto::command::NoWindow as _;
 use std::ffi::OsString;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -263,11 +264,7 @@ fn read_off(pipe: Option<impl Read + Send + 'static>) -> mpsc::Receiver<String> 
 fn run_bounded(program: &Path, args: &[&str], limit: Duration) -> Ran {
     let mut cmd = Command::new(program);
     cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
+    cmd.no_window(); // CREATE_NO_WINDOW
     let Ok(mut child) = cmd.spawn() else { return Ran::Failed };
     let (stdout, stderr) = (read_off(child.stdout.take()), read_off(child.stderr.take()));
     let end = Instant::now() + limit;

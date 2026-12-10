@@ -72,7 +72,7 @@ export interface RosterInfo {
   hints?: Partial<Record<RosterRole, string[]>>;
 }
 
-export interface ProjectPolicy {
+interface ProjectPolicy {
   tier: Tier;
   rank: number;
   reserve?: Reserve | null;
@@ -82,7 +82,7 @@ export interface ProjectPolicy {
   roster_only?: boolean;
 }
 
-export interface SessionPolicy {
+interface SessionPolicy {
   tier?: Tier | null;
   /** `{until: ms}` or `"turn"`. */
   boost?: { until: number } | "turn" | null;

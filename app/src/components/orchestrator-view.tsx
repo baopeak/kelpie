@@ -5,7 +5,8 @@
 import { For, Show, createEffect, createMemo, createSignal, on, onMount } from "solid-js";
 import { store, sessionLabel } from "../lib/store";
 import { daemon } from "../lib/ipc";
-import { t, formatDuration } from "../lib/i18n";
+import { confirmDialog } from "../lib/confirm-dialog";
+import { t, formatTimeLeft } from "../lib/i18n";
 import { RESOURCES_API, RESOURCE_KINDS, type ResourceKind } from "../lib/resources";
 import { deliverNow, floorMb, gb, holds, live, loadLive, resetLive, runNow, type Held } from "../lib/orchestrator";
 import { usage } from "../lib/usage-ledger";
@@ -52,9 +53,9 @@ export function HoldsList(props: { now: number }) {
         <h3>{t("Held commands")}</h3>
         <For each={holds()}>
           {(h: Held) => (
-            <div class="orch-row">
+            <div class="orch-row" data-hold-id={h.id}>
               <code>{h.command}</code>
-              <span class="muted-inline">{t("{session}, waiting {time}: {why}", { session: sessionName(h.session), time: formatDuration(Math.max(0, props.now - h.since)), why: h.why })}</span>
+              <span class="muted-inline">{t("{session}, waiting {time}: {why}", { session: sessionName(h.session), time: formatTimeLeft(Math.max(0, props.now - h.since)), why: h.why })}</span>
               <button class="link-btn" title={t("Run it now, with the parallelism that fits, without waiting for room")} onClick={() => void runNow(h).catch((e) => store.notify(String(e)))}>{t("Run now")}</button>
             </div>
           )}
@@ -82,6 +83,17 @@ export function SessionResources(props: { s: SessionInfo }) {
   const res = () => live()?.sessions.find((x) => x.id === props.s.id);
   const use = () => usage()?.sessions[props.s.id];
   const asleep = () => !props.s.alive && (store.state.hibernated ?? []).includes(props.s.id);
+  const [delivered, setDelivered] = createSignal(false);
+  createEffect(() => {
+    use();
+    setDelivered(false);
+  });
+  const heldMail = () => (delivered() ? null : use()?.held_mail);
+  const runTask = () => runList().some((r) => r.tasks.some((tk) => tk.session_id === props.s.id));
+  const stop = async () => {
+    if (runTask() && !(await confirmDialog(t("Stop {name}? Its agent ends and its run task fails.", { name: sessionLabel(props.s) })))) return;
+    void daemon("session.kill", { handle: props.s.handle }).catch((e) => store.notify(String(e)));
+  };
   return (
     <span class="orch-session">
       <Show when={res()}>
@@ -89,9 +101,9 @@ export function SessionResources(props: { s: SessionInfo }) {
       </Show>
       <Show when={use()?.usd}>{(usd) => <span class="muted-inline">≈ ${usd().toFixed(2)}</span>}</Show>
       <Show when={use()?.cold}><span class="muted-inline" title={t("Idle longer than its agent keeps the conversation cached: its next turn reads it all again")}>{t("cache cold")}</span></Show>
-      <Show when={use()?.held_mail}>
+      <Show when={heldMail()}>
         {(n) => (
-          <button class="link-btn" title={t("Messages wait until it works again, so it does not re-read its conversation for them")} onClick={() => void deliverNow(props.s.id).catch((e) => store.notify(String(e)))}>
+          <button class="link-btn" title={t("Messages wait until it works again, so it does not re-read its conversation for them")} onClick={() => void deliverNow(props.s.id).then(() => setDelivered(true)).catch((e) => store.notify(String(e)))}>
             {t("Deliver {n} held now", { n: n() })}
           </button>
         )}
@@ -101,7 +113,7 @@ export function SessionResources(props: { s: SessionInfo }) {
           <button class="link-btn" title={t("End its agent to free memory; its conversation resumes when you open it")} onClick={() => void store.hibernateSessions([props.s.id])}>{t("Park")}</button>
         </Show>
         <Show when={props.s.parent}>
-          <button class="link-btn" title={t("Stop this sub-session's agent")} onClick={() => void daemon("session.kill", { handle: props.s.handle }).catch((e) => store.notify(String(e)))}>{t("Stop")}</button>
+          <button class="link-btn" title={t("Stop this sub-session's agent")} onClick={() => void stop()}>{t("Stop")}</button>
         </Show>
       </Show>
     </span>
@@ -114,10 +126,11 @@ export function ResourceMeter() {
   createEffect(on(store.connected, (up) => (up ? void loadLive() : resetLive())));
   const m = () => live()?.machine;
   const state = () => live()?.gauges.ram ?? null;
+  const memory = () => store.state.settings.memoryMeter && m()?.mem_avail_mb != null;
   return (
-    <Show when={store.daemonApi() >= RESOURCES_API && m()?.mem_avail_mb != null}>
-      <span class={`item clickable orch-meter g-${state() ?? "ok"}`} data-meter="resources" title={t("Memory free now; click for priorities and resources")} onClick={() => store.setOverlay("priorities")}>
-        <Icon name="server" size={12} /> {gb(m()!.mem_avail_mb!)}
+    <Show when={store.daemonApi() >= RESOURCES_API && (memory() || holds().length > 0)}>
+      <span class={`item clickable orch-meter g-${state() ?? "ok"}`} data-meter="resources" title={memory() ? t("Memory free now; click for priorities and resources") : t("Commands the gate holds until there is room")} onClick={() => store.setOverlay("priorities")}>
+        <Show when={memory()}><Icon name="server" size={12} /> {t("{size} free", { size: gb(m()!.mem_avail_mb!) })}</Show>
         <Show when={holds().length}><span class="badge waiting" title={t("Commands the gate holds until there is room")}>{t("{n} held", { n: holds().length })}</span></Show>
       </span>
     </Show>
@@ -151,7 +164,7 @@ export function BoardSummary(props: { now: number }) {
                 {(tk) => (
                   <span class="muted-inline" title={tk.model ?? undefined}>
                     {tk.role} · {tk.kind}{tk.model ? ` ${tk.model}` : ""} · {tk.status}
-                    <Show when={tk.started_at && !tk.finished_at}> {formatDuration(Math.max(0, props.now - tk.started_at!))}</Show>
+                    <Show when={tk.started_at && !tk.finished_at}> {formatTimeLeft(Math.max(0, props.now - tk.started_at!))}</Show>
                   </span>
                 )}
               </For>

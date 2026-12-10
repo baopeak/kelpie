@@ -54,7 +54,7 @@ export function pairToken(psk: Uint8Array): string {
 }
 
 /** The relay's socket address for pairing with this code, when it names a relay. */
-export function relayPairUrl(payload: PairPayload): string | null {
+function relayPairUrl(payload: PairPayload): string | null {
   const relay = payload.endpoints.find((e) => e.t === "relay" && typeof e.r === "string" && /^wss:\/\//.test(e.a));
   return relay ? `${relay.a}/v1/phone?t=${encodeURIComponent(relay.r!)}&p=${pairToken(payload.psk)}` : null;
 }

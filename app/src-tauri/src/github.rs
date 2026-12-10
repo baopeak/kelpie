@@ -1,6 +1,7 @@
 //! GitHub pull requests through the user's own `gh` CLI (its sign-in, its host config): the
 //! PR of the current branch with its checks, and creating one.
 
+use kelpie_proto::command::NoWindow as _;
 use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
@@ -8,7 +9,7 @@ use std::time::Duration;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::fs_ops::{guard, CmdResult};
+use crate::fs_ops::{err, guard, CmdResult};
 
 async fn gh(cwd: &Path, args: &[&str]) -> CmdResult<(bool, String, String)> {
     let mut cmd = tokio::process::Command::new("gh");
@@ -21,8 +22,7 @@ async fn gh(cwd: &Path, args: &[&str]) -> CmdResult<(bool, String, String)> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    #[cfg(windows)]
-    cmd.creation_flags(0x0800_0000);
+    cmd.no_window();
     let out = tokio::time::timeout(Duration::from_secs(60), cmd.output())
         .await
         .map_err(|_| "gh timed out".to_string())?
@@ -129,7 +129,7 @@ async fn remote_repo(root: &str) -> CmdResult<Option<(String, String)>> {
 pub async fn gh_pr_status(root: String) -> CmdResult<Option<PullRequest>> {
     let dir = guard(&root, "")?;
     const FIELDS: &str = "number,title,url,state,isDraft,baseRefName,statusCheckRollup,mergeable,mergeStateStatus,headRefOid";
-    let (ok, out, err) = if crate::remote::is_remote(&root) {
+    let (ok, out, stderr) = if crate::remote::is_remote(&root) {
         let Some((slug, branch)) = remote_repo(&root).await? else { return Ok(None) };
         gh(Path::new("."), &["pr", "view", &branch, "-R", &slug, "--json", FIELDS]).await?
     } else {
@@ -137,12 +137,12 @@ pub async fn gh_pr_status(root: String) -> CmdResult<Option<PullRequest>> {
     };
     if !ok {
         // "no pull requests found" / not a GitHub repo: not an error for a status chip.
-        if err.contains("no pull requests found") || err.contains("not a git repository") || err.contains("none of the git remotes") || err.contains("no git remotes") {
+        if stderr.contains("no pull requests found") || stderr.contains("not a git repository") || stderr.contains("none of the git remotes") || stderr.contains("no git remotes") {
             return Ok(None);
         }
-        return Err(err);
+        return Err(stderr);
     }
-    let v: Value = serde_json::from_str(&out).map_err(|e| e.to_string())?;
+    let v: Value = serde_json::from_str(&out).map_err(err)?;
     // Which checks are required is a second question to `gh`; it answers with an error when none are, which is read as none.
     let number = v["number"].as_u64().unwrap_or(0).to_string();
     let required = if crate::remote::is_remote(&root) {

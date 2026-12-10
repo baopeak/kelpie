@@ -54,7 +54,7 @@ impl Fx {
     }
 
     /// Preview, then apply the way the UI does.
-    fn run(&self, edit: &Edit) -> Res<Applied> {
+    fn run(&self, edit: &Edit) -> CmdResult<Applied> {
         let p = preview(&self.ctx, edit)?;
         apply(&self.ctx, edit, &p.token)
     }

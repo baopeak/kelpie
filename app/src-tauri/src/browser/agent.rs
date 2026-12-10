@@ -31,7 +31,7 @@ use super::agent_snapshot::{self as snap, Kind, Refs, Snapshot, STALE};
 use super::native_shot;
 use super::{valid_label, Browsers, Takeovers, NOT_SHOWN, SCREENSHOTS};
 use crate::daemon_client::DaemonClient;
-use crate::fs_ops::CmdResult;
+use crate::fs_ops::{blocking, err, CmdResult};
 
 /// A lease ends after this long without a call.
 const IDLE: Duration = Duration::from_secs(20);
@@ -740,7 +740,7 @@ impl Call<'_> {
 
     async fn info(&self, take_dialogs: bool) -> Result<Info, String> {
         let v = self.engine("info", json!({"take": take_dialogs}), true).await?;
-        serde_json::from_value(v).map_err(|e| e.to_string())
+        serde_json::from_value(v).map_err(err)
     }
 
     /// `info`, without retrying or failing: for polling.
@@ -810,7 +810,7 @@ impl Call<'_> {
 
     async fn take_snapshot(&self, mode: &str, root: Option<u64>, max: usize) -> Result<Snapshot, String> {
         let v = self.engine("snapshot", json!({"mode": mode, "root": root, "max": max}), true).await?;
-        serde_json::from_value(v).map_err(|e| e.to_string())
+        serde_json::from_value(v).map_err(err)
     }
 
     async fn snapshot(&self, args: &Value) -> Result<Value, String> {
@@ -1232,11 +1232,11 @@ impl Call<'_> {
         let target = match (url, action) {
             (Some(url), _) => {
                 let host = url.host_str().unwrap_or_default().to_string();
-                self.wv.navigate(url).map_err(|e| e.to_string())?;
+                self.wv.navigate(url).map_err(err)?;
                 host
             }
             (None, Some("reload")) => {
-                self.wv.reload().map_err(|e| e.to_string())?;
+                self.wv.reload().map_err(err)?;
                 "reload".into()
             }
             // Through the history functions the engine took at document start: the page cannot replace them.
@@ -1379,7 +1379,7 @@ impl Call<'_> {
             return Err(WHOLE_PAGE.into());
         }
         let g = self.engine("geometry", json!({"doc": info.doc, "id": id}), true).await?;
-        let g: cdp::Geometry = serde_json::from_value(g).map_err(|e| e.to_string())?;
+        let g: cdp::Geometry = serde_json::from_value(g).map_err(err)?;
         // WebKitGTK renders the whole document for a picture beyond the visible page: not for a document too large for that.
         let beyond_view = cdp::AVAILABLE || (BEYOND_VIEW && native_shot::document_fits(g.dw.max(g.w), g.dh.max(g.h), g.dpr));
         if full && !beyond_view {
@@ -1421,7 +1421,7 @@ impl Call<'_> {
             return Err("The page changed while it was pictured; take the screenshot again.".into());
         }
         self.landed(&now.url)?;
-        let path = tauri::async_runtime::spawn_blocking(move || super::save_shot(Some("agent"), &bytes, ext)).await.map_err(|e| e.to_string())??;
+        let path = blocking(move || super::save_shot(Some("agent"), &bytes, ext)).await?;
         let what = match r {
             Some(r) => format!("Screenshot of [{r}]"),
             None if full => "Screenshot of the whole page".into(),
@@ -1461,7 +1461,7 @@ impl Call<'_> {
         let refused = |e: String| if e == NOT_SHOWN { self.not_shown() } else { e };
         if cdp::AVAILABLE {
             let v = self.cdp("Page.captureScreenshot", shot.params(jpeg), true, self.left()).await.map_err(refused)?;
-            return base64::engine::general_purpose::STANDARD.decode(v["data"].as_str().ok_or("the page sent no picture")?).map_err(|e| e.to_string());
+            return base64::engine::general_purpose::STANDARD.decode(v["data"].as_str().ok_or("the page sent no picture")?).map_err(err);
         }
         // WebKit's snapshot of the region, drawn at the shot's scale, encoded as asked.
         let clip = [shot.x, shot.y, shot.width, shot.height];

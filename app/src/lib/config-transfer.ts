@@ -31,7 +31,7 @@ export const SETTINGS_EXCLUDED: readonly string[] = transferKeys.excluded;
 /** Settings that decide what programs run: shown old → new before an import. */
 const RUN_SETTINGS = ["shellArgs", "agentPermissions", "agentsScripting"];
 
-export interface EnvEntry {
+interface EnvEntry {
   name: string;
   /** Absent: the value was not exported (not asked for, or it looks like a secret). */
   value?: string;
@@ -41,7 +41,7 @@ export interface EnvEntry {
  *  found when the file is read (or when it was written: the export leaves such a list out). */
 export type ArgsReason = "masked" | "tooMany" | "invalid";
 /** Absent argument lists come with `argsLeftOut` (see {@link ArgsReason}). */
-export interface AgentEntry {
+interface AgentEntry {
   kind: string;
   label: string;
   args?: string[];
@@ -49,20 +49,20 @@ export interface AgentEntry {
   permission?: string;
   env: EnvEntry[];
 }
-export type AutomationEntry = Omit<Automation, "env" | "args" | "shell" | "last_run" | "last_session" | "last_error" | "next_run"> & {
+type AutomationEntry = Omit<Automation, "env" | "args" | "shell" | "last_run" | "last_session" | "last_error" | "next_run"> & {
   env: EnvEntry[];
   args?: string[];
   shell?: { program: string; argv?: string[] } | null;
   argsLeftOut?: Exclude<ArgsReason, "masked">;
 };
-export interface PluginEntry {
+interface PluginEntry {
   id: string;
   name: string;
   version?: string;
 }
-export type HostEntry = Omit<SshHost, "os" | "lastConnected">;
+type HostEntry = Omit<SshHost, "os" | "lastConnected">;
 
-export interface ConfigSections {
+interface ConfigSections {
   settings?: Record<string, unknown>;
   quickCommands?: QuickCommand[];
   layouts?: SavedLayout[];
@@ -72,7 +72,7 @@ export interface ConfigSections {
   agents?: AgentEntry[];
 }
 
-export interface ConfigDoc {
+interface ConfigDoc {
   kind: "kelpie-config";
   version: 1;
   exportedAt: string | null;
@@ -280,7 +280,7 @@ function mergeList<T>(local: T[], incoming: T[], key: { id: (x: T) => string; na
 }
 
 /** What the export filter puts in place of a credential. Never written into this computer's config. */
-export const MASK = "[redacted]";
+const MASK = "[redacted]";
 const masked = (v: unknown) => (typeof v === "string" ? v.includes(MASK) : JSON.stringify(v ?? null).includes(MASK));
 
 /** What resolving masked values did to one item: fields (for arguments, `args:<flag>`) without a local
@@ -391,7 +391,7 @@ function mergeEnv(local: Record<string, string> | undefined, entries: EnvEntry[]
 }
 
 /** An argument list as one line, quoting what needs it. */
-export const argvText = (a: readonly string[]) => a.map((x) => (/[\s"']/.test(x) || !x ? JSON.stringify(x) : x)).join(" ");
+const argvText = (a: readonly string[]) => a.map((x) => (/[\s"']/.test(x) || !x ? JSON.stringify(x) : x)).join(" ");
 
 /** A layout's panes that start on another machine: `claude @ dest:path`. */
 function remotePanes(t: SavedLayout["template"]): string[] {
@@ -400,7 +400,7 @@ function remotePanes(t: SavedLayout["template"]): string[] {
 }
 
 /** Where a host connects: `user@host:port via jump`. */
-export const hostTarget = (h: Pick<SshHost, "user" | "hostname" | "port" | "jump">) =>
+const hostTarget = (h: Pick<SshHost, "user" | "hostname" | "port" | "jump">) =>
   `${h.user ? `${h.user}@` : ""}${h.hostname}${h.port ? `:${h.port}` : ""}${h.jump ? ` via ${h.jump}` : ""}`;
 
 // ---------- the plan (preview) ----------
@@ -413,7 +413,7 @@ export interface Current {
   plugins: string[] | null;
 }
 
-export interface SectionPlan {
+interface SectionPlan {
   /** Items (settings: keys) in the file. */
   total: number;
   add: number;
@@ -440,7 +440,7 @@ export interface RunChange {
 
 /** A replaced host that now connects somewhere else: its saved password is forgotten and the port
  *  forwards bound to it are removed (they are in the backup). */
-export interface HostTargetChange {
+interface HostTargetChange {
   id: string;
   alias: string;
   before: string;

@@ -36,7 +36,7 @@ export interface Overview {
   elapsed_ms: number;
 }
 
-export interface NewServer { name: string; transport: "stdio" | "http" | "sse"; command: string; args: string[]; url: string }
+interface NewServer { name: string; transport: "stdio" | "http" | "sse"; command: string; args: string[]; url: string }
 
 export type Edit =
   | { kind: "toggle"; target: Target; name: string; enabled: boolean }
@@ -108,7 +108,7 @@ export const SETUP_AGENTS: { id: string; label: string }[] = [
 
 export const agentLabel = (id: string) => SETUP_AGENTS.find((a) => a.id === id)?.label ?? id;
 
-export const sameTarget = (a: Target, b: Target) => a.agent === b.agent && a.scope === b.scope;
+const sameTarget = (a: Target, b: Target) => a.agent === b.agent && a.scope === b.scope;
 
 // ---------- provenance and trust ----------
 

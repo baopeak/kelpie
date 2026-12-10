@@ -70,10 +70,3 @@ export function terminalThemeFor(theme: "dark" | "light" | undefined, terminal?:
 }
 
 export const projectColors = ["#6cb6ff", "#c592ff", "#8bd58b", "#f2c96d", "#ff8f9c", "#5fd7d7", "#ffb86c", "#a8b3ff"];
-
-export const statusColor: Record<string, string> = {
-  working: "var(--working)",
-  waiting: "var(--waiting)",
-  idle: "var(--idle)",
-  exited: "var(--exited)",
-};

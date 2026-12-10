@@ -412,7 +412,7 @@ fn spawn_daemon() -> Result<()> {
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        use kelpie_proto::command::CREATE_NO_WINDOW;
         const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
         let base = CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW;
         cmd.creation_flags(base | CREATE_BREAKAWAY_FROM_JOB);

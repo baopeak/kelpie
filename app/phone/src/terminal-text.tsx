@@ -13,7 +13,7 @@ const MAX = 24;
 const [size, setSize] = createSignal(Math.min(MAX, Math.max(MIN, Number(store.get(ZOOM_KEY)) || 12)));
 
 /** The new font size after a pinch that started at `start` px with fingers `from` apart and is now `to` apart. */
-export function pinchSize(start: number, from: number, to: number): number {
+function pinchSize(start: number, from: number, to: number): number {
   if (!(from > 0) || !(to > 0)) return start;
   return Math.round(Math.min(MAX, Math.max(MIN, start * (to / from))) * 2) / 2;
 }
