@@ -484,10 +484,10 @@ for n in (1, 2, 3):
     handle2 = info2["handle"]
     time.sleep(2.5)
     daemon(d, "session.input", {"handle": handle2, "data": f'python "{menu}"\r'})
-    # Back to the inbox: the session that needs you is first, under its own heading.
+    # Back to the inbox: the session that needs you is first in its workspace.
     phone.js("history.back()")
-    needs = phone.wait("return document.querySelector('section[data-group] .row')?.textContent.includes('phone-menu') && document.querySelector('section[data-group]').dataset.group === 'needs'", 20)
-    run.check("the inbox puts the session that needs you first, under its heading", bool(needs), phone.js("return [...document.querySelectorAll('.group')].map(g => g.textContent).join('|')"))
+    needs = phone.wait("const rows = [...document.querySelectorAll('section[data-workspace] .row')]; return rows[0]?.textContent.includes('phone-menu') && rows[0]?.querySelector('.sub')?.textContent.includes('Needs you')", 20)
+    run.check("the inbox puts the session that needs you first in its workspace", bool(needs), phone.js("return [...document.querySelectorAll('.group')].map(g => g.textContent).join('|')"))
     run.check("the page title counts the sessions that need you", bool(phone.wait("return document.title.startsWith('(1)')", 5)), phone.js("return document.title"))
     phone.shot(os.path.join(shots, "06-phone-inbox.png"))
     phone.wait("const r = [...document.querySelectorAll('.row')].find(r => r.textContent.includes('phone-menu')); if (!r) return null; r.click(); return true", 10)
@@ -943,7 +943,7 @@ for n in (1, 2, 3):
     run.check("…for good: nothing of it is kept on the phone", not phone.js("return Object.keys(localStorage).some(k => k.startsWith('kelpie-draft:chat-pending:'))"))
     hold(False)
 
-    # ---------- the inbox's views: by status or by workspace, stopped sessions hidden, both kept across a reload ----------
+    # ---------- the inbox's views: by workspace or by status, stopped sessions hidden, both kept across a reload ----------
     # Two projects, a live shell in each and a stopped one in the second. Other sessions of this run (the chats, stopped since
     # the restart) are in the first project, so every check looks for these rows by name rather than counting rows.
     proj_b = os.path.join(scratch, "mobile-proj-b")
@@ -956,20 +956,22 @@ for n in (1, 2, 3):
     wait(lambda: not next(x for x in daemon(d, "session.list") if x["id"] == view_ended["id"])["alive"], 15)
     names_in = "return [...document.querySelectorAll(arguments[0] + ' .row .name')].map((n) => n.textContent)"
     inbox_sections = "return {groups: [...document.querySelectorAll('section[data-group]')].map((s) => s.dataset.group), workspaces: [...document.querySelectorAll('section[data-workspace]')].map((s) => s.dataset.workspace), rows: [...document.querySelectorAll('.row')].map((r) => r.textContent.slice(0, 60))}"
-    by_status = phone.wait("const n = (sel) => [...document.querySelectorAll(sel + ' .row .name')].map((e) => e.textContent); return document.querySelector('.view-switch')?.dataset.inboxView === 'status' && !document.querySelector('section[data-workspace]') && n('section[data-group=\"stopped\"]').includes('view-ended') && n('section[data-group]:not([data-group=\"stopped\"])').includes('view-a') && n('section[data-group]:not([data-group=\"stopped\"])').includes('view-b')", 30)
-    run.check("the inbox is by status at first: the live shells in their groups, the stopped one under Stopped", bool(by_status), str(phone.js(inbox_sections)))
-    ended_sub = phone.js("return [...document.querySelectorAll('.row')].find((r) => r.textContent.includes('view-ended'))?.querySelector('.sub')?.textContent ?? ''")
-    run.check("…a stopped session says when it ended, with a grey dot", "ended" in ended_sub and phone.js("return [...document.querySelectorAll('.row')].find((r) => r.textContent.includes('view-ended')).querySelector('.dot').classList.contains('exited')"), ended_sub)
-    phone.js("document.querySelector('.view-switch [data-view=\"workspace\"]')?.click()")
     # The sections are keyed by project id, which the page learns with the computer's project names.
     by_workspace = wait(lambda: phone.js("return document.querySelector('.view-switch')?.dataset.inboxView === 'workspace' && !document.querySelector('section[data-group]') && !!document.querySelector(`section[data-workspace=\"${arguments[0]}\"]`) && !!document.querySelector(`section[data-workspace=\"${arguments[1]}\"]`)", pid, pid_b), 20)
     in_a = phone.js(names_in, f'section[data-workspace="{pid}"]') or []
     in_b = phone.js(names_in, f'section[data-workspace="{pid_b}"]') or []
-    run.check("one tap shows the inbox by workspace: a section per project, each with its own sessions", bool(by_workspace) and "view-a" in in_a and "view-b" not in in_a and "view-ended" not in in_a and "view-b" in in_b and "view-ended" in in_b and "view-a" not in in_b, str({"a": in_a, "b": in_b, "page": phone.js(inbox_sections)}))
+    run.check("the inbox is by workspace at first: a section per project, each with its own sessions", bool(by_workspace) and "view-a" in in_a and "view-b" not in in_a and "view-ended" not in in_a and "view-b" in in_b and "view-ended" in in_b and "view-a" not in in_b, str({"a": in_a, "b": in_b, "page": phone.js(inbox_sections)}))
     head_b = phone.js("return document.querySelector(`section[data-workspace=\"${arguments[0]}\"] .group`)?.textContent ?? ''", pid_b)
     ended_word = phone.js("return [...document.querySelectorAll('.row')].find((r) => r.textContent.includes('view-ended'))?.querySelector('.sub')?.textContent ?? ''")
     run.check("…named after the project, and each row says its state in a word", "mobile-proj-b" in head_b and ended_word.startswith("Stopped"), f"{head_b!r} {ended_word!r}")
     phone.shot(os.path.join(shots, "11-phone-inbox-workspace.png"))
+    phone.js("document.querySelector('.view-switch [data-view=\"status\"]')?.click()")
+    by_status = phone.wait("const n = (sel) => [...document.querySelectorAll(sel + ' .row .name')].map((e) => e.textContent); return document.querySelector('.view-switch')?.dataset.inboxView === 'status' && !document.querySelector('section[data-workspace]') && n('section[data-group=\"stopped\"]').includes('view-ended') && n('section[data-group]:not([data-group=\"stopped\"])').includes('view-a') && n('section[data-group]:not([data-group=\"stopped\"])').includes('view-b')", 30)
+    run.check("one tap shows the inbox by status: the live shells in their groups, the stopped one under Stopped", bool(by_status), str(phone.js(inbox_sections)))
+    ended_sub = phone.js("return [...document.querySelectorAll('.row')].find((r) => r.textContent.includes('view-ended'))?.querySelector('.sub')?.textContent ?? ''")
+    run.check("…a stopped session says when it ended, with a grey dot", "ended" in ended_sub and phone.js("return [...document.querySelectorAll('.row')].find((r) => r.textContent.includes('view-ended')).querySelector('.dot').classList.contains('exited')"), ended_sub)
+    phone.js("document.querySelector('.view-switch [data-view=\"workspace\"]')?.click()")
+    run.check("…and one tap returns to the inbox by workspace", bool(phone.wait("return document.querySelector('.view-switch')?.dataset.inboxView === 'workspace' && !!document.querySelector('section[data-workspace]') && !document.querySelector('section[data-group]')", 10)))
     phone.js("document.querySelector('[data-open-settings]').click()")
     phone.wait("return !!document.querySelector('[data-setting=\"show-stopped\"] input')", 10)
     run.check("Settings → Inbox shows the view chosen above the list, and stopped sessions shown", phone.js("return document.querySelector('[data-setting=\"inbox-view\"] select').value === 'workspace' && document.querySelector('[data-setting=\"show-stopped\"] input').checked") is True)
@@ -986,9 +988,6 @@ for n in (1, 2, 3):
     run.check("…and a reload keeps both choices", bool(kept_view), str(phone.js(inbox_sections)))
     phone.js("document.querySelector('[data-stopped-hidden]')?.click()")
     run.check("the line turns stopped sessions back on", bool(phone.wait("return [...document.querySelectorAll('.row')].some((r) => r.textContent.includes('view-ended')) && !document.querySelector('[data-stopped-hidden]') && localStorage.getItem('kelpie-show-stopped') === '1'", 10)))
-    # Back to the defaults: later checks read the status groups.
-    phone.js("document.querySelector('.view-switch [data-view=\"status\"]')?.click()")
-    run.check("…and one tap goes back to the inbox by status", bool(phone.wait("return document.querySelector('.view-switch')?.dataset.inboxView === 'status' && !!document.querySelector('section[data-group]') && !document.querySelector('section[data-workspace]')", 10)))
     for s in (view_a, view_b, view_ended):
         daemon(d, "session.close", {"handle": s["handle"]})
     d.js(f"{S}.removeProject(arguments[0])", pid_b)
