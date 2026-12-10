@@ -42,8 +42,8 @@ describe("the defaults", () => {
     expect(shownKeys(keyBar.get())).toEqual([...KEY_IDS]);
   });
 
-  it("the inbox by status, stopped sessions shown, the most recent first", () => {
-    expect(inboxView.get()).toBe("status");
+  it("the inbox by workspace, stopped sessions shown, the most recent first", () => {
+    expect(inboxView.get()).toBe("workspace");
     expect(showStopped.get()).toBe(true);
     expect(order.get()).toBe("recent");
   });

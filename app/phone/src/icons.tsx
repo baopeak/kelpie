@@ -60,6 +60,7 @@ const PATHS: Record<string, () => JSX.Element> = {
   ),
   refresh: () => <path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5" />,
   bolt: () => <path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z" />,
+  command: () => <path d="M18 3a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3H6a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3V6a3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3h12a3 3 0 0 0 3-3 3 3 0 0 0-3-3z" />,
   info: () => (
     <>
       <circle cx="12" cy="12" r="9" />
@@ -90,7 +91,7 @@ const PATHS: Record<string, () => JSX.Element> = {
   ),
 };
 
-export type IconName = "back" | "forward" | "plus" | "close" | "gear" | "lock" | "monitor" | "globe" | "needs" | "working" | "done" | "idle" | "stopped" | "alert" | "offline" | "info" | "refresh" | "bolt" | "menu" | "keyboard" | "mic" | "history" | "paste" | "edit" | "newline" | "send" | "mouse" | "fit" | "touch";
+export type IconName = "back" | "forward" | "plus" | "close" | "gear" | "lock" | "monitor" | "globe" | "needs" | "working" | "done" | "idle" | "stopped" | "alert" | "offline" | "info" | "refresh" | "bolt" | "command" | "menu" | "keyboard" | "mic" | "history" | "paste" | "edit" | "newline" | "send" | "mouse" | "fit" | "touch";
 
 export function Icon(props: { name: IconName; size?: number; class?: string }): JSX.Element {
   return (

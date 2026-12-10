@@ -34,3 +34,39 @@ export function holdPageStill(box: Listens, doc: Listens, pageScale: () => numbe
     for (const [target, type, fn] of on) target.removeEventListener(type, fn, opts);
   };
 }
+
+
+export interface VisualViewportRoom {
+  height: number;
+  offsetTop: number;
+  scale: number;
+}
+
+/** The room left above the phone's keyboard, or null when there is no keyboard (or the shrink is the page's own pinch zoom). */
+export function keyboardRoom(vv: VisualViewportRoom, clientHeight: number): { top: number; height: number } | null {
+  return vv.scale <= 1.01 && vv.height < clientHeight - 80 ? { top: Math.max(0, vv.offsetTop), height: vv.height } : null;
+}
+
+type KeyboardViewport = VisualViewportRoom & Listens;
+type KeyboardWindow = { scrollX: number; scrollY: number; scrollTo(x: number, y: number): void };
+type KeyboardDocument = Listens & { documentElement: { clientHeight: number } };
+
+/** Watches the visual viewport for the phone's keyboard. A closing keyboard can leave iOS's page scrolled, which offsets the fixed screen's
+ *  hit tests; once the viewport is whole again the page is put back at its origin. Returns what removes every listener. */
+export function watchKeyboard(vv: KeyboardViewport, win: KeyboardWindow, doc: KeyboardDocument, onChange: (room: { top: number; height: number } | null) => void): () => void {
+  const fit = () => {
+    const room = keyboardRoom(vv, doc.documentElement.clientHeight);
+    onChange(room);
+    if (!room && (win.scrollX || win.scrollY)) win.scrollTo(0, 0);
+  };
+  const on: [Listens, string][] = [
+    [vv, "resize"],
+    [vv, "scroll"],
+    [doc, "focusin"],
+    [doc, "focusout"],
+  ];
+  for (const [target, type] of on) target.addEventListener(type, fit);
+  return () => {
+    for (const [target, type] of on) target.removeEventListener(type, fit);
+  };
+}

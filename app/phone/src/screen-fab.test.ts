@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FAB_DEFAULT, FAB_DRAG_SLOP, FAB_IDLE_MS, FAB_MARGIN, FAB_SIZE, FabFinger, fabFaded, fabFromPoint, fabPlace, fabSnap, keepFabPos, keptFabPos, orientationOf, readFabPos } from "./screen-fab";
+import { deviceOrientation, FAB_DEFAULT, FAB_DRAG_SLOP, FAB_IDLE_MS, FAB_MARGIN, FAB_SIZE, FabFinger, fabFaded, fabFromPoint, fabPlace, fabSnap, keepFabPos, keptFabPos, orientationOf, readFabPos } from "./screen-fab";
 
 describe("the screen's round button: a finger on it", () => {
   it("is a tap when it lifts within the slop", () => {
@@ -70,12 +70,31 @@ describe("the screen's round button: where it sits", () => {
     expect(orientationOf({ w: 844, h: 390 })).toBe("landscape");
     keepFabPos("portrait", { fx: 0.25, fy: 0.75 });
     keepFabPos("landscape", { fx: 0, fy: 0.5 });
-    expect(keptFabPos("portrait")).toEqual({ fx: 0.25, fy: 0.75 });
+    expect(keptFabPos("portrait")).toEqual({ fx: 0, fy: 0.75 });
     expect(keptFabPos("landscape")).toEqual({ fx: 0, fy: 0.5 });
   });
 
   it("starts in the top right corner", () => {
     expect(FAB_DEFAULT).toEqual({ fx: 1, fy: 0 });
+  });
+
+  it("snaps places kept before snapping existed to the nearer side edge", () => {
+    keepFabPos("portrait", { fx: 0.84, fy: 0.12 });
+    keepFabPos("landscape", { fx: 0.22, fy: 0.65 });
+    expect(keptFabPos("portrait")).toEqual({ fx: 1, fy: 0.12 });
+    expect(keptFabPos("landscape")).toEqual({ fx: 0, fy: 0.65 });
+  });
+
+  it("puts the right edge four CSS pixels from the area's right edge", () => {
+    expect(FAB_MARGIN).toBe(4);
+    expect(fabPlace({ fx: 1, fy: 0.5 }, area).x).toBe(area.w - FAB_SIZE - 4);
+  });
+
+  it("reads the orientation from the device when it says one, otherwise from the fallback area", () => {
+    expect(deviceOrientation("portrait-primary", { w: 390, h: 300 })).toBe("portrait");
+    expect(deviceOrientation("landscape-secondary", { w: 300, h: 390 })).toBe("landscape");
+    expect(deviceOrientation(undefined, { w: 390, h: 300 })).toBe("landscape");
+    expect(deviceOrientation(undefined, { w: 300, h: 390 })).toBe("portrait");
   });
 });
 
