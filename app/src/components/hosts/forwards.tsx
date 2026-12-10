@@ -73,7 +73,7 @@ function ForwardEditor(props: { f: SshForward; onDone: () => void }) {
         </select>
       </div>
       <div class="form-row"><label>{t("Type")}</label>
-        <div class="seg" style={{ width: "360px" }}>
+        <div class="seg" style={{ width: "100%", "max-width": "360px" }}>
           <button class={f().kind === "local" ? "on" : ""} onClick={() => set("kind", "local")}>{t("Local (-L)")}</button>
           <button class={f().kind === "remote" ? "on" : ""} onClick={() => set("kind", "remote")}>{t("Remote (-R)")}</button>
           <button class={f().kind === "dynamic" ? "on" : ""} onClick={() => set("kind", "dynamic")}>{t("SOCKS (-D)")}</button>

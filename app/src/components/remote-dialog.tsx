@@ -107,8 +107,8 @@ export function RemoteDialog() {
             <div class="remote-folders">
               <For each={folders()} fallback={<div class="muted">{t("No folders here.")}</div>}>
                 {(f) => (
-                  <div class="remote-folder" onClick={() => void browse(`${folder().replace(/\/+$/, "")}/${f}`)}>
-                    <Icon name="folder" size={13} /> {f}
+                  <div class="remote-folder" title={f} onClick={() => void browse(`${folder().replace(/\/+$/, "")}/${f}`)}>
+                    <Icon name="folder" size={13} /> <span>{f}</span>
                   </div>
                 )}
               </For>

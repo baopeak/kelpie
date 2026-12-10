@@ -96,12 +96,12 @@ export function MobileAdvanced(props: { ctx: MobileAdvancedCtx }) {
           <Show when={s()!.enabled}>
             <SettingRow id="mobile-network" wide>
               <div class="inline-fields">
-                <select class="text-input" value={s()!.ip ?? ""} disabled={busy()} onChange={(e) => void enable({ ip: e.currentTarget.value })}>
+                <select class="text-input" style={{ flex: "1 1 220px", width: "auto" }} value={s()!.ip ?? ""} disabled={busy()} onChange={(e) => void enable({ ip: e.currentTarget.value })}>
                   <option value="">{t("Every private and Tailscale address")}</option>
                   <For each={s()!.ips}>{(a) => <option value={a.ip}>{a.ip} ({a.name})</option>}</For>
                   <Show when={s()!.ip && !s()!.ips.some((a) => a.ip === s()!.ip)}><option value={s()!.ip!}>{s()!.ip}</option></Show>
                 </select>
-                <input class="text-input" type="number" min="1024" max="65535" style={{ width: "100px" }} value={s()!.port} disabled={busy()}
+                <input class="text-input num" type="number" min="1024" max="65535" style={{ width: "100px" }} value={s()!.port} disabled={busy()}
                   onChange={(e) => void enable({ port: +e.currentTarget.value })} />
               </div>
               <For each={s()!.urls ?? []}>{(u) => <div class="mono mobile-url">{u}</div>}</For>
@@ -111,8 +111,8 @@ export function MobileAdvanced(props: { ctx: MobileAdvancedCtx }) {
             </SettingRow>
             <SettingRow id="mobile-tls" wide>
               <div class="inline-fields">
-                <input class="text-input mono" placeholder={t("certificate (.crt / .pem)")} value={s()!.cert ?? ""} onChange={(e) => void enable({ cert: e.currentTarget.value })} />
-                <input class="text-input mono" placeholder={t("private key (.key / .pem)")} value={s()!.key ?? ""} onChange={(e) => void enable({ key: e.currentTarget.value })} />
+                <input class="text-input mono" style={{ flex: "1 1 200px", width: "auto" }} placeholder={t("certificate (.crt / .pem)")} value={s()!.cert ?? ""} onChange={(e) => void enable({ cert: e.currentTarget.value })} />
+                <input class="text-input mono" style={{ flex: "1 1 200px", width: "auto" }} placeholder={t("private key (.key / .pem)")} value={s()!.key ?? ""} onChange={(e) => void enable({ key: e.currentTarget.value })} />
               </div>
             </SettingRow>
           </Show>
@@ -120,7 +120,7 @@ export function MobileAdvanced(props: { ctx: MobileAdvancedCtx }) {
             <SettingRow id="mobile-screen" wide>
               <div class="inline-fields" style={{ "align-items": "center" }}>
                 <span>{t("Stop hotkey")}</span>
-                <input class="text-input mono" data-screen-hotkey style={{ width: "180px" }} value={store.state.settings.screenStopHotkey} onChange={(e) => {
+                <input class="text-input mono" data-screen-hotkey style={{ width: "180px", flex: "none" }} value={store.state.settings.screenStopHotkey} onChange={(e) => {
                   const input = e.currentTarget;
                   const hotkey = input.value.trim();
                   // The app checks it as the helper will: two modifiers, one of them Ctrl or Alt.
@@ -128,7 +128,10 @@ export function MobileAdvanced(props: { ctx: MobileAdvancedCtx }) {
                     .then(() => store.setSettings({ screenStopHotkey: hotkey }))
                     .catch((err) => { setHotkeyError(errorText(err)); input.value = store.state.settings.screenStopHotkey; });
                 }} onInput={() => setHotkeyError(null)} />
-                <Toggle on={store.state.settings.screenCrispText} label={t("Crisp text")} onChange={(on) => store.setSettings({ screenCrispText: on })} />
+                <span class="inline-fields">
+                  <Toggle on={store.state.settings.screenCrispText} label={t("Crisp text")} onChange={(on) => store.setSettings({ screenCrispText: on })} />
+                  <span>{t("Crisp text")}</span>
+                </span>
               </div>
               <Show when={hotkeyError()}><div class="form-note error">{hotkeyError()}</div></Show>
               <Show when={macPermissions()}>
@@ -178,7 +181,7 @@ export function MobileAdvanced(props: { ctx: MobileAdvancedCtx }) {
                     {(cap) => (
                       <label class="inline-fields" style={{ "align-items": "center" }}>
                         <span>{cap.label()}</span>
-                        <input class="field" type="number" min={TURN_CAP_MIN} max={TURN_CAP_MAX} style={{ width: "7em" }} value={s()?.screen?.[cap.key] ?? ""} disabled={busy()} onChange={(e) => {
+                        <input class="text-input num" type="number" min={TURN_CAP_MIN} max={TURN_CAP_MAX} style={{ width: "7em" }} value={s()?.screen?.[cap.key] ?? ""} disabled={busy()} onChange={(e) => {
                           const box = e.currentTarget;
                           const mb = Math.round(Number(box.value));
                           // Back to what holds now when the number is out of bounds or the person did not verify a higher cap.
@@ -250,7 +253,7 @@ export function MobileAdvanced(props: { ctx: MobileAdvancedCtx }) {
             </Show>
             <div class="inline-fields" style={{ "margin-top": "8px", "align-items": "center" }}>
               <span>{t("Remove phones not seen for")}</span>
-              <select class="text-input" data-dormant value={s()!.dormant_days} disabled={busy()} onChange={(e) => {
+              <select class="text-input" style={{ width: "auto", flex: "0 1 180px" }} data-dormant value={s()!.dormant_days} disabled={busy()} onChange={(e) => {
                 const select = e.currentTarget;
                 const dormant_days = +select.value;
                 // Back to what holds now when the person did not verify (the status did not change, so nothing else redraws it).

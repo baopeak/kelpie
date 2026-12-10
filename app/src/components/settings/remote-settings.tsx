@@ -10,8 +10,8 @@ export function RemoteSettings() {
   const remotes = () => store.state.projects.filter((p) => p.remote);
   return (
     <>
-      <SettingRow id="ssh-config">
-        <input class="text-input mono" style={{ width: "360px" }} placeholder="~/.ssh/config" value={store.state.settings.sshConfig ?? ""}
+      <SettingRow id="ssh-config" wide>
+        <input class="text-input mono" placeholder="~/.ssh/config" value={store.state.settings.sshConfig ?? ""}
           onChange={(e) => store.setSettings({ sshConfig: e.currentTarget.value.trim() })} />
       </SettingRow>
       <SettingRow id="remote-projects" wide>

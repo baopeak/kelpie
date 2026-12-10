@@ -595,7 +595,8 @@ function ProjectRow(props: { project: Project }) {
         <Show when={!collapsedSidebar()}>
           <span class="project-text">
             <Show when={renaming() === `p:${props.project.id}`} fallback={
-              <span class="project-name">{props.project.name}
+              <span class="project-name">
+                <span class="project-name-text">{props.project.name}</span>
                 {/* A tier other than normal shows beside the name. */}
                 <Show when={priorities() && projectTier(priorities(), props.project.id) !== "normal"}>
                   <span class={`tier-chip ${projectTier(priorities(), props.project.id)}`}>
@@ -611,7 +612,7 @@ function ProjectRow(props: { project: Project }) {
             </Show>
             <Show when={props.project.remote && !worktree()}>
               <span class="project-sub remote-host" title={props.project.remote!.tmux ? t("On {host} over SSH · sessions kept in tmux", { host: hostLabel(props.project) }) : t("On {host} over SSH", { host: hostLabel(props.project) })}>
-                <Icon name="server" size={10} /> {hostLabel(props.project)}
+                <Icon name="server" size={10} /> <span class="branch-text">{hostLabel(props.project)}</span>
               </span>
             </Show>
             <Show when={!worktree() && info()?.is_repo}>
@@ -773,7 +774,7 @@ export function Sidebar(props: { inert?: boolean }) {
           <span class="kbd">{searchChord()}</span>
         </button>
         <div class="section-label">
-          {t("Projects")}<span class="spacer" />
+          <span>{t("Projects")}</span><span class="spacer" />
           <button class={`icon-btn mini${store.state.settings.projectFilter !== "all" ? " active" : ""}`} title={t("Filter: {filter}", { filter: t(FILTERS[store.state.settings.projectFilter ?? "all"]) })} onClick={cycleFilter}><Icon name="filter" size={13} /></button>
           <button class={`icon-btn mini${store.state.settings.projectSort === "recent" ? " active" : ""}`} title={store.state.settings.projectSort === "recent" ? t("Sorted by recent activity") : t("Manual order")}
             onClick={() => store.setSettings({ projectSort: store.state.settings.projectSort === "recent" ? "manual" : "recent" })}><Icon name="history" size={13} /></button>

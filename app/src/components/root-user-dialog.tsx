@@ -224,7 +224,7 @@ function Guide(props: { host: SshHost; dialog: RootUserDialog }) {
         <Show when={copying()}>{(dst) => <div class="form-note">{t("Copying to {path} in a terminal behind this dialog: it says when it is done.", { path: dst() })}</div>}</Show>
         <Show when={project() && !project()!.remote}>
           <div class="inline-fields">
-            <button class="btn" data-action="root-user-link" disabled={!userHost()} onClick={linkProject}>
+            <button class="btn" style={{ "white-space": "normal", height: "auto", "min-height": "30px", padding: "4px 12px", "text-align": "left" }} data-action="root-user-link" disabled={!userHost()} onClick={linkProject}>
               {t("Use {path} for {project}", { path: sourceOk() ? copyTarget() : home(), project: project()!.name })}
             </button>
             <Show when={userHost() && project() && agentFolder(userHost()!, project())}>

@@ -28,9 +28,8 @@ export function FloatingTerminal() {
               </div>
             )}
           </For>
-          <button class="icon-btn mini" title={t("New floating terminal")} onClick={() => void store.newFloating()}><Icon name="plus" size={13} /></button>
         </div>
-        <span style={{ flex: 1 }} />
+        <button class="icon-btn mini" title={t("New floating terminal")} onClick={() => void store.newFloating()}><Icon name="plus" size={13} /></button>
         <button class="icon-btn mini" title={t("Hide") + chord()} onClick={() => store.toggleFloating(false)}><Icon name="down" size={14} /></button>
       </div>
       <div class="floating-body">

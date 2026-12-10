@@ -15,10 +15,10 @@ const s = () => store.state.settings;
 export function TerminalSettings() {
   return (
     <>
-      <SettingRow id="font-family">
+      <SettingRow id="font-family" wide>
         <input class="text-input" value={s().fontFamily} title={s().fontFamily} onChange={(e) => applySettings({ fontFamily: e.currentTarget.value })} />
       </SettingRow>
-      <SettingRow id="font-size">
+      <SettingRow id="font-size" wide>
         <div class="inline-fields">
           <span class="muted-inline">{t("Font size")}</span>
           <input class="text-input num" type="number" min="8" max="28" value={s().fontSize} title={t("Font size")} onChange={(e) => applySettings({ fontSize: +e.currentTarget.value || 13 })} />
@@ -38,13 +38,13 @@ export function TerminalSettings() {
       <SettingRow id="cursor-blink">
         <Toggle on={s().cursorBlink} onChange={(on) => applySettings({ cursorBlink: on })} />
       </SettingRow>
-      <SettingRow id="shell">
+      <SettingRow id="shell" wide>
         <input class="text-input" placeholder={t("(system default)")} value={s().shellArgs.join(" ")}
           onChange={(e) => applySettings({ shellArgs: e.currentTarget.value.trim() ? e.currentTarget.value.trim().split(/\s+/) : [] })} />
       </SettingRow>
-      <SettingRow id="terminal-theme">
+      <SettingRow id="terminal-theme" wide>
         <div class="inline-fields">
-          <select class="text-input" aria-label={t("Colour theme")} value={s().terminalTheme ?? "default"} onChange={(e) => applySettings({ terminalTheme: e.currentTarget.value })}>
+          <select class="text-input" style={{ flex: "1 1 220px", width: "auto" }} aria-label={t("Colour theme")} value={s().terminalTheme ?? "default"} onChange={(e) => applySettings({ terminalTheme: e.currentTarget.value })}>
             <option value="default">{t("Default (follows the app theme)")}</option>
             <For each={terminalThemes()}>{(th) => <option value={th.id}>{th.label}</option>}</For>
           </select>
@@ -140,9 +140,9 @@ export function UsageSettings() {
           <QuotaAgentToggles />
         </SettingRow>
       </Show>
-      <SettingRow id="cost-cap">
+      <SettingRow id="cost-cap" wide>
         <div class="inline-fields">
-          <input class="text-input" type="number" min="0" step="1" style={{ width: "90px" }} value={s().costCap ?? 0} title={t("US dollars (0 = off)")}
+          <input class="text-input num" type="number" min="0" step="1" style={{ width: "90px" }} value={s().costCap ?? 0} title={t("US dollars (0 = off)")}
             onChange={(e) => store.setSettings({ costCap: Math.max(0, +e.currentTarget.value || 0) })} />
           <span class="muted-inline">{t("US dollars (0 = off)")}</span>
         </div>

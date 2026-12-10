@@ -129,7 +129,7 @@ export function PaneView(props: { pane: Pane; project: Project; tab: Tab }) {
           <Show when={broadcasting()}>
             <span class="badge broadcast-badge" title={t("Typing here goes to every terminal in this tab")}>{t("Broadcast")}</span>
           </Show>
-          {tools()}
+          <div class="pane-header-tools">{tools()}</div>
         </div>
       </Show>
       {/* The sub-tabs of a sub-session family: the session at the top and every session below it, shown one at a time here. */}

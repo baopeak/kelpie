@@ -14,7 +14,7 @@ export function ChatWaitNotice() {
   const waiting = () => (visibleSessions(Object.values(store.sessions)) as Info[]).filter((s) => s?.waits_for_window && !store.isSessionVisible(s.id));
   return (
     <Show when={waiting().length}>
-      <div style={{ position: "fixed", bottom: "76px", left: "50%", transform: "translateX(-50%)", "z-index": 119, display: "flex", "flex-direction": "column", gap: "6px", "max-width": "70vw" }}>
+      <div class="chat-wait-notices">
         <For each={waiting()}>
           {(s) => (
             <div class="toast chat-wait-notice" data-session={s.id} role="status" style={{ position: "static", transform: "none", "max-width": "none" }}>

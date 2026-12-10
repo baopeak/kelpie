@@ -13,7 +13,26 @@ export function openContextMenu(e: MouseEvent, items: MenuItem[]) {
 }
 
 export function ContextMenuHost() {
-  createEffect(() => setCovering("context-menu", !!menu()));
+  let menuEl: HTMLDivElement | undefined;
+  const [pos, setPos] = createSignal<{ left: number; top: number } | null>(null);
+  createEffect(() => {
+    const m = menu();
+    setCovering("context-menu", !!m);
+    if (!m) return setPos(null);
+    const estH = Math.min(window.innerHeight - 16, 30 * m.items.length + 12);
+    setPos({
+      left: Math.max(8, Math.min(m.x, window.innerWidth - 240)),
+      top: Math.max(8, Math.min(m.y, window.innerHeight - estH - 8)),
+    });
+    queueMicrotask(() => {
+      if (!menuEl) return;
+      const r = menuEl.getBoundingClientRect();
+      setPos({
+        left: Math.max(8, Math.min(m.x, window.innerWidth - r.width - 8)),
+        top: Math.max(8, Math.min(m.y, window.innerHeight - r.height - 8)),
+      });
+    });
+  });
   onMount(() => {
     const close = () => setMenu(null);
     // Capture phase: a focused terminal would otherwise swallow Escape and pass it to the agent.
@@ -36,8 +55,9 @@ export function ContextMenuHost() {
     <Show when={menu()}>
       {(m) => (
         <div
+          ref={menuEl}
           class="ctx-menu"
-          style={{ left: `${Math.min(m().x, window.innerWidth - 220)}px`, top: `${Math.min(m().y, window.innerHeight - 30 * m().items.length - 12)}px` }}
+          style={{ left: `${pos()?.left ?? m().x}px`, top: `${pos()?.top ?? m().y}px` }}
           onPointerDown={(e) => e.stopPropagation()}
         >
           <For each={m().items}>

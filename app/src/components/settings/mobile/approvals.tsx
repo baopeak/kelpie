@@ -134,7 +134,7 @@ export function MobileApprovals() {
     <Show when={lockAsk()} keyed>
       {(a) => (
         <Modal overlayClass="mobile-lock-ask" onClose={() => {}} backdropCloses={false} escapeCloses={false}
-          overlay={{ "data-lock-ask": a.id }} box={{ style: { width: "440px" }, role: "alertdialog", "aria-label": t("“{name}” asks to set up its app lock", { name: a.name }) }}>
+          overlay={{ "data-lock-ask": a.id }} box={{ style: { width: "min(440px, 94vw)" }, role: "alertdialog", "aria-label": t("“{name}” asks to set up its app lock", { name: a.name }) }}>
             <h2>{t("“{name}” asks to set up its app lock", { name: a.name })}</h2>
             <div style={{ color: "var(--text-dim)" }}>{t("Allow only if you are holding this phone now. You verify on this computer first, then the phone has five minutes to set up Face ID or its passkey.")}</div>
             <div class="muted-inline" style={{ margin: "8px 0 0" }} data-lock-ask-details>
@@ -156,7 +156,7 @@ export function MobileApprovals() {
         const choice = approvalChoices(r);
         return (
           <Modal overlayClass="mobile-approve" onClose={() => deny(r.id)} backdropCloses={false} escapeCloses={false}
-            overlay={{ "data-request": r.id, "data-origin-kind": r.origin_kind }} box={{ style: { width: "460px" } }}>
+            overlay={{ "data-request": r.id, "data-origin-kind": r.origin_kind }} box={{ style: { width: "min(460px, 94vw)" } }}>
               <h2>{t("Pair “{name}”?", { name: r.name })}</h2>
               <div style={{ "font-weight": 600, margin: "4px 0" }}>{t("Did you just scan a QR code on your phone?")}</div>
               <div style={{ color: "var(--text-dim)" }}>{t("A device that scanned your pairing code wants to see your sessions. Only approve a device you are holding: type the six digits it shows.")}</div>
@@ -172,7 +172,7 @@ export function MobileApprovals() {
                   <span>{t("Same phone as")}</span>
                   {/* Each option says whether it is the one applied: the list is drawn again whenever the paired records are read again, and a select
                       whose options are new would otherwise show its first one while another is applied. Another choice drops the Replace tick. */}
-                  <select class="text-input" data-same-phone-select value={sameOf(r)} disabled={allowing() === r.id} onChange={(e) => {
+                  <select class="text-input" style={{ width: "auto", flex: "1 1 200px", "max-width": "100%" }} data-same-phone-select value={sameOf(r)} disabled={allowing() === r.id} onChange={(e) => {
                     const id = e.currentTarget.value;
                     setSame((x) => ({ ...x, [r.id]: id }));
                     setReplace((x) => ({ ...x, [r.id]: false }));
