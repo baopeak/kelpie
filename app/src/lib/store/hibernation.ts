@@ -9,7 +9,7 @@ export function createHibernation(ctx: StoreCtx) {
   const { state, sessions, connected } = ctx;
   /** Agents that can be stopped and later resumed into the same conversation. */
   function resumable(s: SessionInfo) {
-    if (s.chat || !isAgentKind(s.kind)) return false;
+    if (s.side || s.chat || !isAgentKind(s.kind)) return false;
     if (s.agent_session_id) return true;
     return !CORE_AGENTS.includes(s.kind) && !!presetFor(s.kind)?.resume_latest;
   }

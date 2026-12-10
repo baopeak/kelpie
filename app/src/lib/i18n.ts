@@ -84,7 +84,7 @@ export function formatRelative(ms: number, now = Date.now()): string {
 }
 
 /** Time until `ms`, coarse: "3 h 20 min" / "3 giờ 20 phút". */
-export function formatTimeLeft(ms: number): string {
+export function formatDuration(ms: number): string {
   const m = Math.max(0, Math.round(ms / 60_000));
   if (m < 60) return t("{n} min", { n: m });
   const h = Math.floor(m / 60);

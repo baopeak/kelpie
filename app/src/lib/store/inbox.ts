@@ -80,7 +80,7 @@ export function createInbox(ctx: StoreCtx) {
   const legacyNotify = () => ctx.deps.daemonApi() > 0 && ctx.deps.daemonApi() < NOTIFY_API;
 
   async function maybeNotify(prev: SessionInfo | undefined, next: SessionInfo) {
-    if (!prev) return;
+    if (!prev || next.side) return;
     // A turn that ended (or a process that died) in an error, reported once when it happens.
     const failed = !!next.failed && !prev.failed;
     if (!failed) {
@@ -103,6 +103,7 @@ export function createInbox(ctx: StoreCtx) {
    *  What a focused window already shows never arrives (the daemon knows through `ui.focus`). */
   function onNotifyEvent(ev: NotifyEvent) {
     const s = ev.session ? sessions[ev.session] : undefined;
+    if (s?.side) return;
     const projectId = ev.project_id ?? s?.project_id ?? undefined;
     const project = state.projects.find((p) => p.id === projectId);
     const d = describeNotify(ev, { label: s ? ctx.deps.sessionLabel(s) : undefined, host: s?.remote?.dest, projectName: project?.name });

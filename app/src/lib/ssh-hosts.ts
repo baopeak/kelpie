@@ -11,6 +11,7 @@ import { setSessionAppearanceResolver } from "./terminal-host";
 import { hostAppearance, paneTheme } from "./terminal-appearance";
 import { t } from "./i18n";
 import type { Project, SessionInfo, SessionKind, SessionTarget } from "./types";
+import { shownName } from "./identity-mask";
 
 export interface SshHost {
   id: string;
@@ -161,7 +162,7 @@ export async function removeForward(id: string) {
 
 export const hostById = (id: string) => vault().hosts.find((h) => h.id === id);
 export const hostByAlias = (alias: string) => vault().hosts.find((h) => h.alias === alias);
-export const hostAddress = (h: SshHost) => `${h.user ? `${h.user}@` : ""}${h.hostname}${h.port && h.port !== 22 ? `:${h.port}` : ""}`;
+export const hostAddress = (h: SshHost) => `${h.user ? `${shownName(h.user)}@` : ""}${h.hostname}${h.port && h.port !== 22 ? `:${h.port}` : ""}`;
 
 /** "Host key verification failed" and friends: the user should compare fingerprints first. */
 export const isHostKeyError = (e: unknown) => /host key verification failed|remote host identification has changed|no matching host key|host key for .* has changed/i.test(String(e));

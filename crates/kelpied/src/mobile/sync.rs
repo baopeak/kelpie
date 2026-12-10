@@ -19,13 +19,15 @@ use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
-use serde::Serialize;
+use serde::ser::SerializeTuple;
+use serde::{Serialize, Serializer};
 use tokio::sync::{mpsc, watch, Notify};
 
 use super::risk::WaitInfo;
 use crate::choices::Prompt;
 use crate::load::{Level, Load};
 use crate::session::{now_millis, ScreenView, Session};
+use crate::vt::Run;
 
 /// How long what was last acknowledged is kept after the phone's connection ended.
 pub const RESUME_TTL: Duration = Duration::from_secs(300);
@@ -56,19 +58,48 @@ fn cut(line: &str, chars: usize) -> &str {
     line.char_indices().nth(chars).map_or(line, |(at, _)| &line[..at])
 }
 
-/// What a row costs in a frame: its text, the `[index,"…"],` around it, and escapes.
-fn cost(line: &str) -> usize {
-    line.len() + 8 + line.bytes().filter(|b| matches!(b, b'"' | b'\\') || *b < 0x20).count() * 5
+/// Text and runs cut together to at most `chars` characters. Run lengths are UTF-16 code units, so
+/// the cut is measured in those as well once the character count is known.
+fn cut_styled(line: &str, runs: &[Run], chars: usize) -> (String, Vec<Run>) {
+    let text = cut(line, chars).to_string();
+    let mut left = text.chars().map(char::len_utf16).sum::<usize>();
+    let mut out = Vec::new();
+    for &(len, fg, bg, attrs) in runs {
+        if left == 0 {
+            break;
+        }
+        let take = len.min(left);
+        out.push((take, fg, bg, attrs));
+        left -= take;
+    }
+    (text, out)
+}
+
+/// What a run costs in a frame: its compact `[len,fg,bg,attrs]` as serialized.
+fn run_cost(run: &Run) -> usize {
+    run.0.to_string().len() + run.1.to_string().len() + run.2.to_string().len() + run.3.to_string().len() + 5
+}
+
+/// What a row costs in a frame: its text, the `[index,"…"],` around it, escapes, and its runs.
+fn cost(line: &str, runs: &[Run]) -> usize {
+    let mut cost = line.len() + 8 + line.bytes().filter(|b| matches!(b, b'"' | b'\\') || *b < 0x20).count() * 5;
+    if !runs.is_empty() {
+        cost += 3 + runs.iter().map(run_cost).sum::<usize>() + runs.len().saturating_sub(1);
+    }
+    cost
 }
 
 /// Cuts rows to what a frame can carry: each to `MAX_ROW_CHARS`, and all together to
 /// `MAX_ROWS_BYTES` (a screen of very long lines gets shorter rows, the same way every time).
-fn fit(lines: Vec<String>) -> Vec<String> {
+fn fit(lines: Vec<(String, Vec<Run>)>) -> Vec<(String, Vec<Run>)> {
     let mut cap = MAX_ROW_CHARS;
     loop {
-        let bytes: usize = lines.iter().map(|l| cost(cut(l, cap))).sum();
+        let bytes: usize = lines.iter().map(|(l, r)| {
+            let (l, r) = cut_styled(l, r, cap);
+            cost(&l, &r)
+        }).sum();
         if bytes <= MAX_ROWS_BYTES || cap <= 16 {
-            return lines.into_iter().map(|l| if l.len() <= cap { l } else { cut(&l, cap).to_string() }).collect();
+            return lines.iter().map(|(l, r)| cut_styled(l, r, cap)).collect();
         }
         cap /= 2;
     }
@@ -79,7 +110,7 @@ fn fit(lines: Vec<String>) -> Vec<String> {
 /// the indexes of the rows that still differ. A line printed under a full screen then costs one
 /// row, not all of them.
 pub fn diff(old: &[Row], new: &[Row]) -> (usize, Vec<usize>) {
-    // Rows are compared by their text (a row past the old window is blank).
+    // Rows are compared by their text and runs (a row past the old window is blank).
     let differs = |shift: usize, i: usize| match old.get(i + shift) {
         Some(o) => *o != new[i],
         None => !new[i].text.is_empty(),
@@ -110,25 +141,32 @@ fn unchanged(old: &[Row], new: &[Row]) -> bool {
     new.iter().enumerate().all(|(i, n)| old.get(i).map_or(n.text.is_empty(), |o| o == n))
 }
 
-/// One row of a view and a hash of its text, taken once when the session is rendered: rows are told
-/// apart by their hashes, and only rows whose hashes match have their text compared.
+/// One row of a view and a hash of its text and runs, taken once when the session is rendered: rows are told
+/// apart by their hashes, and only rows whose hashes match have their contents compared.
 #[derive(Clone)]
 pub struct Row {
     hash: u64,
     text: Arc<str>,
+    runs: Arc<[Run]>,
 }
 
 impl Row {
-    fn new(text: Arc<str>) -> Row {
+    fn new(text: Arc<str>, runs: Vec<Run>) -> Row {
         let mut hasher = std::hash::DefaultHasher::new();
         text.hash(&mut hasher);
-        Row { hash: hasher.finish(), text }
+        runs.len().hash(&mut hasher);
+        for run in &runs {
+            run.hash(&mut hasher);
+        }
+        Row { hash: hasher.finish(), text, runs: Arc::from(runs) }
     }
 }
 
 impl PartialEq for Row {
     fn eq(&self, other: &Row) -> bool {
-        self.hash == other.hash && (Arc::ptr_eq(&self.text, &other.text) || *self.text == *other.text)
+        self.hash == other.hash
+            && (Arc::ptr_eq(&self.text, &other.text) || *self.text == *other.text)
+            && (Arc::ptr_eq(&self.runs, &other.runs) || *self.runs == *other.runs)
     }
 }
 
@@ -146,7 +184,7 @@ pub struct Snapshot {
 impl Snapshot {
     fn of(view: ScreenView) -> Snapshot {
         Snapshot {
-            lines: fit(view.lines).into_iter().map(|l| Row::new(Arc::from(l))).collect(),
+            lines: fit(view.lines.into_iter().zip(view.styles).collect()).into_iter().map(|(l, r)| Row::new(Arc::from(l), r)).collect(),
             cursor: view.cursor,
             prompt: view.prompt,
             waiting_since: view.waiting_since,
@@ -200,7 +238,7 @@ impl Slot {
 
     /// The memory this slot holds while nobody follows it.
     fn kept(&self) -> usize {
-        self.acked.as_ref().map_or(0, |a| a.rows.iter().map(|r| r.text.len()).sum())
+        self.acked.as_ref().map_or(0, |a| a.rows.iter().map(|r| r.text.len() + r.runs.len() * std::mem::size_of::<Run>()).sum())
     }
 }
 
@@ -452,7 +490,7 @@ impl Views {
         // From the bottom: what the phone looks at first.
         let (mut budget, mut sent) = (level.frame_rows_bytes(), Vec::new());
         for &i in changed.iter().rev() {
-            let c = cost(&lines[i].text);
+            let c = cost(&lines[i].text, &lines[i].runs);
             if c > budget && !sent.is_empty() {
                 break;
             }
@@ -463,7 +501,7 @@ impl Views {
         let more = sent.len() < changed.len();
         // What the phone holds once it has applied this: the confirmed screen scrolled, with these rows in.
         // (`sent` is in order: each row is taken once, from the snapshot or from what was confirmed.)
-        let blank = Row::new(Arc::from(""));
+        let blank = Row::new(Arc::from(""), Vec::new());
         let mut fresh = sent.iter().peekable();
         let rows: Vec<Row> = (0..lines.len())
             .map(|i| match fresh.next_if_eq(&&i) {
@@ -474,7 +512,7 @@ impl Views {
         let rev = self.last_rev.fetch_add(1, Ordering::Relaxed) + 1;
         let frame = Frame {
             kind: "screen", id: session, rev, base, shift,
-            rows: sent.iter().map(|&i| (i, &*lines[i].text)).collect(),
+            rows: sent.iter().map(|&i| WireRow { index: i, text: &lines[i].text, runs: &lines[i].runs }).collect(),
             height: extras.height, cursor: extras.cursor, prompt: &extras.prompt,
             waiting_since: extras.waiting_since, title: &extras.title, wait: extras.wait.as_ref(),
             server_ts: now_millis(), level: level.number(),
@@ -490,6 +528,25 @@ impl Views {
     }
 }
 
+/// A row in a frame: `[index, text]` when unstyled, `[index, text, runs]` when styled.
+struct WireRow<'a> {
+    index: usize,
+    text: &'a str,
+    runs: &'a [Run],
+}
+
+impl Serialize for WireRow<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut row = serializer.serialize_tuple(if self.runs.is_empty() { 2 } else { 3 })?;
+        row.serialize_element(&self.index)?;
+        row.serialize_element(self.text)?;
+        if !self.runs.is_empty() {
+            row.serialize_element(self.runs)?;
+        }
+        row.end()
+    }
+}
+
 /// A screen frame as it goes out.
 #[derive(Serialize)]
 struct Frame<'a> {
@@ -499,7 +556,7 @@ struct Frame<'a> {
     rev: u64,
     base: Option<u64>,
     shift: usize,
-    rows: Vec<(usize, &'a str)>,
+    rows: Vec<WireRow<'a>>,
     height: usize,
     cursor: Option<(usize, usize)>,
     prompt: &'a Option<Prompt>,

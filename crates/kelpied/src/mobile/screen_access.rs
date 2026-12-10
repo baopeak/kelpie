@@ -38,6 +38,15 @@ pub struct ScreenMemory {
     pub(super) turn_requests: Mutex<()>,
 }
 
+/// The answer to "May phones see and control this computer's screen?" as the audit log says it.
+fn answer(control: Option<bool>) -> &'static str {
+    match control {
+        Some(true) => "yes",
+        Some(false) => "no",
+        None => "not asked",
+    }
+}
+
 /// This computer's month, as the use is counted (local time).
 fn this_month() -> String {
     chrono::Local::now().format("%Y-%m").to_string()
@@ -71,6 +80,8 @@ impl Mobile {
         let mut next = self.screen_options();
         let flag = |v: &Value, name: &str| v.get(name).map(|v| v.as_bool().ok_or_else(|| anyhow!("{name} must be true or false"))).transpose();
         next.remote = flag(params, "remote")?.unwrap_or(next.remote);
+        // The answer to the question asked once phone access is on: given, it is never "not asked" again.
+        next.control = flag(params, "control")?.or(next.control);
         if let Some(m) = params.get("methods") {
             if !m.is_object() {
                 return Err(anyhow!("methods must be an object"));
@@ -132,7 +143,7 @@ impl Mobile {
         self.audit.add(
             "-",
             "setting",
-            &format!("screen without Tailscale: {} (was {}); ways: tailscale {}, p2p {}, relay turn {}, relay websocket {}; relay websocket {} kbps, {} MB a month; TURN {} MB a screen, {} MB a day, {} MB a month", next.remote, was.remote, m.tailscale, m.p2p, m.relay_turn, m.relay_ws, next.relay_ws_kbps, next.relay_ws_month_mb, next.turn_session_mb, next.turn_day_mb, next.turn_month_mb),
+            &format!("screen without Tailscale: {} (was {}); phones may control it: {} (was {}); ways: tailscale {}, p2p {}, relay turn {}, relay websocket {}; relay websocket {} kbps, {} MB a month; TURN {} MB a screen, {} MB a day, {} MB a month", next.remote, was.remote, answer(next.control), answer(was.control), m.tailscale, m.p2p, m.relay_turn, m.relay_ws, next.relay_ws_kbps, next.relay_ws_month_mb, next.turn_session_mb, next.turn_day_mb, next.turn_month_mb),
         );
         for event in lowered {
             self.audit.add(&event.id, "permission", &format!("{} now write: the screen without Tailscale was turned off", event.name));
@@ -158,6 +169,7 @@ impl Mobile {
             "turn_used_month_mb": self.turn_used().1 / (1024 * 1024),
             "turn": self.turn_refused().map(|r| r.code()),
             "doubted": self.screen_memory.doubted.load(Ordering::SeqCst),
+            "control": o.control,
         })
     }
 

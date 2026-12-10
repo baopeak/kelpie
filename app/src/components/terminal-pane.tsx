@@ -17,6 +17,7 @@ import { paneTheme } from "../lib/terminal-appearance";
 import { openPaneAppearance } from "./pane-appearance";
 import { selectionSource } from "../lib/composer-state";
 import { sendSelectionToAgent } from "../lib/send-to-agent";
+import { canAskSideQuestion, openSideQuestion } from "../lib/side-questions";
 
 export function TerminalPane(props: { sessionId: string; focused: boolean }) {
   let host!: HTMLDivElement;
@@ -97,7 +98,10 @@ export function TerminalPane(props: { sessionId: string; focused: boolean }) {
       { label: t("Paste"), hint: isMac ? "⌘V" : "Ctrl+V", run: () => void view.pasteFromClipboard() },
       { label: t("Select All"), run: () => view.term.selectAll() },
       ...(picked && s?.project_id
-        ? [{ label: t("Send Selection to Agent…"), run: () => sendSelectionToAgent(new MouseEvent("contextmenu", { clientX: e.clientX, clientY: e.clientY }), s.project_id!, { text: picked, source: "terminal" }) }]
+        ? [
+            { label: t("Send Selection to Agent…"), run: () => sendSelectionToAgent(new MouseEvent("contextmenu", { clientX: e.clientX, clientY: e.clientY }), s.project_id!, { text: picked, source: "terminal" }) },
+            ...(canAskSideQuestion(s) ? [{ label: t("Ask a side question…"), run: () => openSideQuestion(s.id, { text: picked, source: "terminal" }) }] : []),
+          ]
         : []),
       { label: t("Copy Context"), run: () => void transcript().then(redact).then((text) => writeText(text)).then(() => store.notify(t("Copied the last 400 lines"))) },
       { label: t("Find…"), run: () => { setFinding(true); queueMicrotask(() => findInput?.focus()); } },
@@ -122,7 +126,7 @@ export function TerminalPane(props: { sessionId: string; focused: boolean }) {
     const url = view.hoveredUrl;
     const file = view.hoveredFile;
     const files = file ? sessionFiles(props.sessionId) : null;
-    if (file && files) return openContextMenu(e, [...fileRefMenuItems(files.project, file, undefined, files.cwd), null, ...items]);
+    if (file && files) return openContextMenu(e, [...fileRefMenuItems(files.project, file, undefined, files.cwd, e), null, ...items]);
     openContextMenu(e, url ? [...linkMenuItems(url, () => openTerminalLink(url)), null, ...items] : items);
   };
 

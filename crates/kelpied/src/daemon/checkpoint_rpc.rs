@@ -11,7 +11,9 @@ impl Daemon {
     /// Why a session has no snapshots when it never will (`None`: it can have them).
     pub(super) fn checkpoint_why(&self, sid: &str) -> Option<&'static str> {
         let spec = self.by_id(sid)?.spec();
-        if spec.remote.is_some() {
+        if spec.side {
+            Some("side")
+        } else if spec.remote.is_some() {
             Some("remote")
         } else if spec.kind == "shell" {
             Some("shell")

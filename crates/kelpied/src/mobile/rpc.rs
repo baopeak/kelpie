@@ -8,6 +8,17 @@ impl Mobile {
         self.projects.lock().get(id).cloned()
     }
 
+    /// The launch catalogue's project `key` names, as (id, name, path): by id for anyone, by name or folder path too
+    /// (the task board's filing). None until the app has sent the catalogue since this daemon started.
+    pub fn find_project(&self, key: &str) -> Option<(String, String, String)> {
+        let launch = self.launch.lock();
+        let cat = launch.as_ref().ok()?;
+        cat.projects
+            .iter()
+            .find(|p| p.id == key || p.name == key || p.path == key)
+            .map(|p| (p.id.clone(), p.name.clone(), p.path.clone()))
+    }
+
     /// The phone web app's address while phone access is on: the Tailscale origin when there is one, which opens away from home too.
     pub fn running_url(&self) -> Option<String> {
         let running = self.running.lock();
@@ -22,6 +33,15 @@ impl Mobile {
     pub fn set_projects(&self, params: &Value) {
         let map = params.get("projects").and_then(Value::as_object).map(|m| m.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect()).unwrap_or_default();
         *self.projects.lock() = map;
+    }
+
+    /// The launch catalogue's entry for an agent `kind`: its arguments and environment as the person starts it from
+    /// the window. None while no catalogue was sent since this daemon started (or the last was refused), or the kind
+    /// is not in it — the board's dispatches then wait for the window to open once.
+    pub fn catalogue_agent(&self, kind: &str) -> Option<(Vec<String>, std::collections::BTreeMap<String, String>)> {
+        let launch = self.launch.lock();
+        let cat = launch.as_ref().ok()?;
+        cat.agents.iter().find(|a| a.kind == kind).map(|a| (a.args.clone(), a.env.clone()))
     }
 
     /// `mobile.set_launch`: the whole launch catalogue in place of the last (`launch`). Kept in memory only, and never logged: profile
@@ -279,6 +299,26 @@ impl Mobile {
         anyhow::ensure!(d.verified, "this device must be paired again");
         anyhow::ensure!(permission <= record_ceiling(d, lock_on, &self.screen_options()), "{}", ceiling_refusal(d, permission));
         Ok((permission > d.permission).then(|| crate::user_presence::Prompt::Raise { name: d.name.clone(), permission }))
+    }
+
+    /// After `device` set up its passkey (`lock_enrol`): control, where `raised_by_passkey` says so, as the desktop's own raise would give it
+    /// (`set_permission`, which checks the ceiling again). Its connection starts again with it, after the phone has its reply. Blocking.
+    pub(super) fn raise_after_passkey(&self, device: &str) -> Option<DeviceEvent> {
+        let (lock_on, screen) = (self.lock_options().on, self.screen_options());
+        let due = self.config.lock().devices.iter().any(|d| d.id == device && raised_by_passkey(d, lock_on, &screen));
+        if !due {
+            return None;
+        }
+        match self.set_permission(device, Permission::Control) {
+            Ok(event) => {
+                self.audit.add(device, "permission", &format!("{} given control by itself: its passkey was set up, and phones may control this screen", event.name));
+                Some(event)
+            }
+            Err(e) => {
+                tracing::warn!("phone access: {e:#}");
+                None
+            }
+        }
     }
 
     /// Removes a device (or the name of one paired before kelpie-link). Whatever it controls stops first.

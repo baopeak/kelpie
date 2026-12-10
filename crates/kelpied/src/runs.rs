@@ -81,6 +81,13 @@ pub struct Task {
     /// The findings were sent back once already.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub revised: bool,
+    /// The roster role this task works in (`plan`, `implement`, `review`, `research`) when it was made from one —
+    /// the board's templates set it; the cost record of its session is kept per seat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    /// The model its seat asked for (the cost record keys on it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     /// The task's agent reported how it ended (`run.report`), rather than its session closing, crashing or not starting.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reported: bool,
@@ -119,6 +126,57 @@ pub struct Task {
     /// Why a ready task has not started (the sub-session limits are full): shown on the task, gone when it starts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// The attempt the running session belongs to (`d-` + hex). Fresh at every start; a report naming another is the
+    /// answer of an earlier attempt and changes nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dispatch_id: Option<String>,
+    /// How many times the task's session was started (the first start counts).
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub attempts: u32,
+    /// Reports that arrived from earlier attempts, newest last ("attempt d-…: done — summary"), at most 5.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub late_reports: Vec<String>,
+    /// The dispatch ids of attempts before the current one, at most 10: a late report naming one is still known as such.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub past_dispatches: Vec<String>,
+    /// The last progress note the agent reported (`run report progress`), at most 300 characters; the status is unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<String>,
+    /// The question the agent is blocked on (`run report needs_user`); the task is not finished.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs_user: Option<String>,
+    /// Since when the session has waited at a prompt without a break (0: it is not); the board's runs ask the
+    /// person after a minute of it.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub prompt_since: u64,
+}
+
+/// What a board run task's `needs_user` starts with when its agent waits at a prompt rather than reporting the
+/// question itself; the daemon completes it with the screen's last line, and it clears when the agent works again.
+pub const PROMPT_WAITING: &str = "The agent waits at a prompt";
+
+/// A dispatch id of a new attempt: `d-` plus ten lowercase hex characters.
+pub fn new_dispatch_id() -> String {
+    format!("d-{}", &uuid::Uuid::new_v4().simple().to_string()[..10])
+}
+
+/// A fresh dispatch id for the attempt that is about to start: the one it replaces moves to `past_dispatches`
+/// (at most 10), so a late report of it is still known as an earlier attempt's.
+pub fn redispatch(t: &mut Task) {
+    if let Some(old) = t.dispatch_id.take() {
+        t.past_dispatches.push(old);
+        while t.past_dispatches.len() > 10 {
+            t.past_dispatches.remove(0);
+        }
+    }
+    t.dispatch_id = Some(new_dispatch_id());
+    t.attempts += 1;
+    t.progress = None;
+    t.needs_user = None;
+}
+
+fn is_zero_u32(n: &u32) -> bool {
+    *n == 0
 }
 
 /// Ignored files and folders of the repository a run's worktrees get (`.kelpie.yaml` `copy:` and
@@ -201,6 +259,10 @@ pub struct Run {
     /// (0 = only a report or the session exiting ends it).
     #[serde(default = "default_idle")]
     pub idle_done_secs: u64,
+    /// The board's runs: a task whose session exits without ever reporting fails rather than passing on an exit
+    /// code, and a task whose agent waits at a prompt for a minute asks the person (`needs_user`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub report_required: bool,
 }
 
 /// The longest review findings added to the prompt of the task they send back.
@@ -312,6 +374,8 @@ pub struct SessionView {
     pub last_activity: u64,
     /// Restored after the daemon stopped while it ran (the app resumes such sessions).
     pub interrupted: bool,
+    /// The agent waits at a prompt for the person (the attention state the inbox uses).
+    pub waiting: bool,
 }
 
 pub struct Runs {
@@ -333,6 +397,8 @@ pub struct NewRun {
     pub idle_done_secs: Option<u64>,
     #[serde(default)]
     pub materialize: Option<Materialize>,
+    #[serde(default)]
+    pub report_required: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -360,6 +426,12 @@ pub struct NewTask {
     /// The task this one reviews; it must depend on it (see [`Task::reviews`]).
     #[serde(default)]
     pub reviews: Option<String>,
+    /// The roster role it works in (`plan`, `implement`, `review` or `research`); the cost of its session is kept per seat.
+    #[serde(default)]
+    pub role: Option<String>,
+    /// The model its seat asked for (the cost record keys on it).
+    #[serde(default)]
+    pub model: Option<String>,
 }
 
 /// Validates ids and dependencies (known, no cycles) of a new run.
@@ -401,6 +473,8 @@ pub fn build_run(new: NewRun, id: String, now: u64) -> Result<Run> {
             worktree: t.worktree,
             host: t.host,
             reviews: t.reviews.filter(|r| !r.is_empty()),
+            role: t.role.filter(|r| !r.is_empty()),
+            model: t.model.filter(|m| !m.is_empty()),
             revised: false,
             reported: false,
             status: TaskStatus::Pending,
@@ -417,6 +491,13 @@ pub fn build_run(new: NewRun, id: String, now: u64) -> Result<Run> {
             worked: false,
             brought: None,
             note: None,
+            dispatch_id: None,
+            attempts: 0,
+            late_reports: Vec::new(),
+            past_dispatches: Vec::new(),
+            progress: None,
+            needs_user: None,
+            prompt_since: 0,
         });
     }
     for t in &tasks {
@@ -427,6 +508,9 @@ pub fn build_run(new: NewRun, id: String, now: u64) -> Result<Run> {
             if d == &t.id {
                 bail!("task `{}` depends on itself", t.id);
             }
+        }
+        if let Some(role) = &t.role {
+            anyhow::ensure!(crate::resource_policy::Role::parse(role).is_some(), "task `{}`: `role` is plan, implement, review or research", t.id);
         }
         if let Some(r) = &t.reviews {
             anyhow::ensure!(t.deps.contains(r), "task `{}` reviews `{r}`, so it must depend on it", t.id);
@@ -448,6 +532,7 @@ pub fn build_run(new: NewRun, id: String, now: u64) -> Result<Run> {
         created_at: now,
         finished_at: 0,
         idle_done_secs: new.idle_done_secs.unwrap_or_else(default_idle),
+        report_required: new.report_required.unwrap_or(false),
     })
 }
 
@@ -507,6 +592,11 @@ impl Runs {
             for t in &mut r.tasks {
                 if t.status == TaskStatus::Starting {
                     t.status = TaskStatus::Pending;
+                }
+                // Runs saved before dispatch ids: a task with a session gets one, so a report of it is its attempt's.
+                if t.session_id.is_some() && t.dispatch_id.is_none() {
+                    t.dispatch_id = Some(new_dispatch_id());
+                    t.attempts = t.attempts.max(1);
                 }
             }
         }
@@ -634,7 +724,12 @@ impl Runs {
                         actions.push(Action::Release { session: sid });
                     }
                     Some(s) if !s.alive => {
-                        if s.exit_code == Some(0) {
+                        if run.report_required && !t.reported {
+                            // The board's runs: an exit is never the work's verdict — an agent that stopped at a
+                            // prompt (or crashed) and never reported did not finish anything.
+                            t.status = TaskStatus::Failed;
+                            t.error = Some("the agent exited without reporting".into());
+                        } else if s.exit_code == Some(0) {
                             t.status = TaskStatus::Done;
                         } else {
                             t.status = TaskStatus::Failed;
@@ -652,6 +747,21 @@ impl Runs {
                     Some(s) => {
                         if s.working {
                             t.worked = true;
+                        }
+                        if run.report_required {
+                            if s.waiting {
+                                if t.prompt_since == 0 {
+                                    t.prompt_since = now;
+                                } else if now.saturating_sub(t.prompt_since) >= 60_000 && t.needs_user.is_none() {
+                                    // The daemon puts the screen's last line to the person; the step only knows it waits.
+                                    t.needs_user = Some(PROMPT_WAITING.into());
+                                }
+                            } else {
+                                t.prompt_since = 0;
+                                if t.needs_user.as_deref().is_some_and(|n| n.starts_with(PROMPT_WAITING)) {
+                                    t.needs_user = None;
+                                }
+                            }
                         }
                         let quiet = now.saturating_sub(s.last_activity.max(t.started_at));
                         // A task on a host ends with its ssh session only: idle says nothing about an agent there, and a task
@@ -740,7 +850,7 @@ fn fail_after_restart(t: &mut Task, now: u64) {
 }
 
 /// The prompt a task's agent starts with.
-pub fn task_prompt(run: &Run, task: &Task, kelpied: &Path) -> String {
+pub fn task_prompt(run: &Run, task: &Task, kelpied: &Path, heartbeat_minutes: u32) -> String {
     let mut p = task.prompt.trim().to_string();
     p.push_str("\n\n---\n");
     p.push_str(&format!("This is task \"{}\" ({}) of the run \"{}\"", task.title, task.id, run.name));
@@ -766,7 +876,22 @@ pub fn task_prompt(run: &Run, task: &Task, kelpied: &Path) -> String {
     p.push_str(&format!(
         "\nWhen the task is finished, report it by running this shell command (PowerShell needs `&` in front):\n  \"{exe}\" run report done \"<one-line summary of the result>\"\nIf you cannot complete it, run:\n  \"{exe}\" run report failed \"<the reason>\"\n"
     ));
+    p.push_str(&worker_contract("run", heartbeat_minutes));
     p
+}
+
+/// The worker contract every dispatched agent works under, in its brief: report the end exactly once, with evidence;
+/// say how it goes on long work (unless heartbeats are off); ask the person instead of waiting at a prompt.
+pub fn worker_contract(kind: &str, heartbeat_minutes: u32) -> String {
+    let mut out = String::from("Report done or failed exactly once, with evidence: what changed, the checks you ran and what they said.");
+    if heartbeat_minutes > 0 {
+        out.push_str(&format!(" On work that takes long, report progress at most every {heartbeat_minutes} minutes."));
+    }
+    if kind == "run" {
+        out.push_str(" When you are blocked on a question for the person, run the report command with `needs_user` and the question instead of waiting at an interactive prompt.");
+    }
+    out.push('\n');
+    out
 }
 
 /// `name` as a short branch / folder slug.
@@ -782,15 +907,15 @@ mod tests {
     use super::*;
 
     fn new_task(id: &str, deps: &[&str]) -> NewTask {
-        NewTask { id: Some(id.into()), title: id.into(), prompt: format!("do {id}"), kind: None, args: vec![], env: BTreeMap::new(), deps: deps.iter().map(|s| s.to_string()).collect(), approve: false, worktree: false, host: None, reviews: None }
+        NewTask { id: Some(id.into()), title: id.into(), prompt: format!("do {id}"), kind: None, args: vec![], env: BTreeMap::new(), deps: deps.iter().map(|s| s.to_string()).collect(), approve: false, worktree: false, host: None, reviews: None, role: None, model: None }
     }
 
     fn run_of(tasks: Vec<NewTask>) -> Run {
-        build_run(NewRun { name: "R".into(), objective: "obj".into(), cwd: ".".into(), project_id: None, tasks, idle_done_secs: Some(60), materialize: None }, "r1".into(), 0).unwrap()
+        build_run(NewRun { name: "R".into(), objective: "obj".into(), cwd: ".".into(), project_id: None, tasks, idle_done_secs: Some(60), materialize: None, report_required: None, }, "r1".into(), 0).unwrap()
     }
 
     fn view(alive: bool, working: bool, exit: Option<i32>, last: u64) -> Option<SessionView> {
-        Some(SessionView { alive, working, idle: !working && alive, exit_code: exit, last_activity: last, interrupted: false })
+        Some(SessionView { alive, working, idle: !working && alive, exit_code: exit, last_activity: last, interrupted: false, waiting: false })
     }
 
     #[test]
@@ -802,7 +927,7 @@ mod tests {
         let none = |_: &str| None;
         // Full: ready, not started, not failed; asked again at the next step.
         let wait = || Gate::Wait("full".into());
-        let (actions, _) = runs.step_gated(1, none, |_, _| wait());
+        let (actions, _) = runs.step_gated(1, none, |ready, _| if ready.task == "a" { wait() } else { Gate::Open });
         assert_eq!(actions, vec![Action::Waiting { run: "r1".into(), task: "a".into(), reason: "full".into() }], "said once");
         assert_eq!(runs.list[0].tasks[0].status, TaskStatus::Pending);
         assert_eq!(runs.list[0].tasks[0].waiting_since, 1, "its wait counts from here");
@@ -834,7 +959,7 @@ mod tests {
 
     #[test]
     fn rejects_bad_graphs() {
-        let bad = |tasks| build_run(NewRun { name: "R".into(), objective: String::new(), cwd: ".".into(), project_id: None, tasks, idle_done_secs: None, materialize: None }, "x".into(), 0).unwrap_err().to_string();
+        let bad = |tasks| build_run(NewRun { name: "R".into(), objective: String::new(), cwd: ".".into(), project_id: None, tasks, idle_done_secs: None, materialize: None, report_required: None, }, "x".into(), 0).unwrap_err().to_string();
         assert!(bad(vec![new_task("a", &["b"]), new_task("b", &["a"])]).contains("circle"));
         assert!(bad(vec![new_task("a", &["zzz"])]).contains("unknown"));
         assert!(bad(vec![new_task("a", &[]), new_task("a", &[])]).contains("two tasks"));
@@ -920,7 +1045,7 @@ mod tests {
         let mut r = run_of(vec![new_task("a", &[]), new_task("b", &["a"])]);
         r.tasks[0].summary = Some("added the parser".into());
         r.tasks[0].branch = Some("kelpie/r-a".into());
-        let p = task_prompt(&r, &r.tasks[1], Path::new("C:\\bin\\kelpied.exe"));
+        let p = task_prompt(&r, &r.tasks[1], Path::new("C:\\bin\\kelpied.exe"), 10);
         assert!(p.starts_with("do b"));
         assert!(p.contains("objective is: obj"));
         assert!(p.contains("- a (a) [branch kelpie/r-a]: added the parser"));
@@ -986,7 +1111,7 @@ mod tests {
     fn a_review_must_depend_on_what_it_reviews() {
         let mut review = new_task("review", &[]);
         review.reviews = Some("impl".into());
-        assert!(build_run(NewRun { name: "R".into(), objective: "o".into(), cwd: ".".into(), project_id: None, tasks: vec![new_task("impl", &[]), review], idle_done_secs: None, materialize: None }, "r".into(), 0).unwrap_err().to_string().contains("must depend on it"));
+        assert!(build_run(NewRun { name: "R".into(), objective: "o".into(), cwd: ".".into(), project_id: None, tasks: vec![new_task("impl", &[]), review], idle_done_secs: None, materialize: None, report_required: None, }, "r".into(), 0).unwrap_err().to_string().contains("must depend on it"));
     }
 
     fn hosted(id: &str) -> NewTask {
@@ -994,7 +1119,7 @@ mod tests {
     }
 
     fn build(tasks: Vec<NewTask>) -> Result<Run> {
-        build_run(NewRun { name: "R".into(), objective: String::new(), cwd: "C:/proj".into(), project_id: None, tasks, idle_done_secs: None, materialize: None }, "r1".into(), 0)
+        build_run(NewRun { name: "R".into(), objective: String::new(), cwd: "C:/proj".into(), project_id: None, tasks, idle_done_secs: None, materialize: None, report_required: None, }, "r1".into(), 0)
     }
 
     #[test]
@@ -1050,9 +1175,9 @@ mod tests {
     fn the_prompt_of_a_task_on_a_host_has_no_report_command_of_this_computer() {
         let run = build(vec![hosted("a"), new_task("b", &[])]).unwrap();
         let exe = Path::new("C:\\bin\\kelpied.exe");
-        let on_host = task_prompt(&run, &run.tasks[0], exe);
+        let on_host = task_prompt(&run, &run.tasks[0], exe, 10);
         assert!(on_host.contains("This is task") && !on_host.contains("run report") && !on_host.contains("kelpied.exe"), "{on_host}");
-        assert!(task_prompt(&run, &run.tasks[1], exe).contains("run report done"));
+        assert!(task_prompt(&run, &run.tasks[1], exe, 10).contains("run report done"));
     }
 
     #[test]
@@ -1124,7 +1249,7 @@ mod tests {
             let (t, _) = runs.task_mut("r1", "a").unwrap();
             t.status = TaskStatus::Running;
             t.session_id = Some("s".into());
-            let restored = |_: &str| Some(SessionView { alive: false, working: false, idle: false, exit_code: None, last_activity: 5, interrupted: true });
+            let restored = |_: &str| Some(SessionView { alive: false, working: false, idle: false, exit_code: None, last_activity: 5, interrupted: true, waiting: false });
             let (actions, _) = runs.step(10, restored);
             (runs, actions)
         };
@@ -1149,7 +1274,7 @@ mod tests {
             t.session_id = Some(sid.into());
         }
         // `a` came back interrupted; `b` is somehow alive; `c` is local and interrupted (the app may resume it).
-        let view = |sid: &str| Some(SessionView { alive: sid == "sb", working: false, idle: false, exit_code: None, last_activity: 5, interrupted: sid != "sb" });
+        let view = |sid: &str| Some(SessionView { alive: sid == "sb", working: false, idle: false, exit_code: None, last_activity: 5, interrupted: sid != "sb", waiting: false });
         let (sessions, changed) = runs.settle_interrupted_hosts(10, view);
         assert_eq!((sessions, changed), (vec!["sa".to_string()], vec!["r1".to_string()]));
         let status = |id: &str| runs.list[0].tasks.iter().find(|t| t.id == id).map(|t| t.status).unwrap();
@@ -1158,4 +1283,155 @@ mod tests {
         // Nothing left to settle: the next tick has nothing to release.
         assert_eq!(runs.settle_interrupted_hosts(11, view), (vec![], vec![]));
     }
+
+    #[test]
+    fn a_task_started_before_dispatch_ids_gets_one_on_load() {
+        let dir = std::env::temp_dir().join(format!("kelpie-runs-migration-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut run = run_of(vec![new_task("a", &[])]);
+        run.tasks[0].status = TaskStatus::Running;
+        run.tasks[0].session_id = Some("s1".into());
+        std::fs::write(dir.join("runs.json"), serde_json::to_vec(&vec![&run]).unwrap()).unwrap();
+        // Written without the new fields, as an older daemon would save it.
+        let raw: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("runs.json")).unwrap()).unwrap();
+        assert!(raw[0]["tasks"][0].get("dispatch_id").is_none() || raw[0]["tasks"][0]["dispatch_id"].is_null());
+        let runs = Runs::load(&dir);
+        let t = &runs.list[0].tasks[0];
+        assert!(t.dispatch_id.as_deref().is_some_and(|d| d.starts_with("d-")), "{:?}", t.dispatch_id);
+        assert_eq!(t.attempts, 1);
+        // A task without a session gets none: nothing can report for it yet.
+        let mut run2 = run_of(vec![new_task("b", &[])]);
+        run2.tasks[0].session_id = None;
+        std::fs::write(dir.join("runs.json"), serde_json::to_vec(&vec![&run2]).unwrap()).unwrap();
+        let runs = Runs::load(&dir);
+        assert!(runs.list[0].tasks[0].dispatch_id.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn redispatch_is_a_fresh_id_counts_attempts_and_remembers_the_old() {
+        let mut t = run_of(vec![new_task("a", &[])]).tasks.remove(0);
+        redispatch(&mut t);
+        let first = t.dispatch_id.clone().unwrap();
+        assert!(first.starts_with("d-") && first.len() == 12);
+        assert_eq!(t.attempts, 1);
+        assert!(t.past_dispatches.is_empty());
+        t.progress = Some("half".into());
+        t.needs_user = Some("which?".into());
+        redispatch(&mut t);
+        let second = t.dispatch_id.clone().unwrap();
+        assert_ne!(first, second);
+        assert_eq!(t.attempts, 2);
+        assert_eq!(t.past_dispatches, vec![first]);
+        // A new attempt clears what the old one reported while working.
+        assert!(t.progress.is_none() && t.needs_user.is_none());
+        for _ in 0..12 {
+            redispatch(&mut t);
+        }
+        assert!(t.past_dispatches.len() <= 10, "past dispatches are capped");
+    }
+
+    #[test]
+    fn the_prompt_carries_the_worker_contract() {
+        let r = run_of(vec![new_task("a", &[])]);
+        let p = task_prompt(&r, &r.tasks[0], Path::new("k"), 10);
+        assert!(p.contains("Report done or failed exactly once"), "{p}");
+        assert!(p.contains("at most every 10 minutes"), "{p}");
+        assert!(p.contains("needs_user"), "{p}");
+        // Heartbeats off: no progress sentence.
+        let p = task_prompt(&r, &r.tasks[0], Path::new("k"), 0);
+        assert!(!p.contains("at most every"), "{p}");
+        assert!(p.contains("Report done or failed exactly once"), "{p}");
+    }
+
+
+    fn board_run(tasks: Vec<NewTask>) -> Run {
+        build_run(NewRun { name: "B".into(), objective: "o".into(), cwd: ".".into(), project_id: None, tasks, idle_done_secs: Some(0), materialize: None, report_required: Some(true) }, "rb".into(), 0).unwrap()
+    }
+
+    fn waiting_view(alive: bool, waiting: bool, exit: Option<i32>, last: u64) -> Option<SessionView> {
+        Some(SessionView { alive, working: alive && !waiting, idle: false, exit_code: exit, last_activity: last, interrupted: false, waiting })
+    }
+
+    #[test]
+    fn a_board_run_tasks_exit_without_a_report_fails_it_whatever_the_exit_code() {
+        // The board's runs: even a clean exit is no verdict — an agent stopped at its trust prompt exits 0 having done nothing.
+        let mut runs = Runs { path: PathBuf::new(), list: vec![board_run(vec![new_task("a", &[])])] };
+        let _ = runs.step(1000, |_| None);
+        {
+            let (t, _) = runs.task_mut("rb", "a").unwrap();
+            t.status = TaskStatus::Running;
+            t.session_id = Some("s-a".into());
+            t.started_at = 1000;
+        }
+        let (_, _) = runs.step(2000, |_| waiting_view(false, false, Some(0), 2000));
+        let t = &runs.list[0].tasks[0];
+        assert_eq!((t.status, t.error.as_deref()), (TaskStatus::Failed, Some("the agent exited without reporting")));
+        // A report makes the difference: the agent that reported done and then exits stays done.
+        let mut runs = Runs { path: PathBuf::new(), list: vec![board_run(vec![new_task("a", &[])])] };
+        let _ = runs.step(1000, |_| None);
+        {
+            let (t, _) = runs.task_mut("rb", "a").unwrap();
+            t.status = TaskStatus::Running;
+            t.session_id = Some("s-a".into());
+            t.started_at = 1000;
+            t.reported = true;
+        }
+        let (_, _) = runs.step(2000, |_| waiting_view(false, false, Some(0), 2000));
+        assert_eq!(runs.list[0].tasks[0].status, TaskStatus::Done);
+        // A person's run keeps the old reading: exit 0 is done.
+        let mut runs = Runs { path: PathBuf::new(), list: vec![run_of(vec![new_task("a", &[])])] };
+        assert!(!runs.list[0].report_required);
+        let _ = runs.step(1000, |_| None);
+        {
+            let (t, _) = runs.task_mut("r1", "a").unwrap();
+            t.status = TaskStatus::Running;
+            t.session_id = Some("s-a".into());
+            t.started_at = 1000;
+        }
+        let (_, _) = runs.step(2000, |_| view(false, false, Some(0), 2000));
+        assert_eq!(runs.list[0].tasks[0].status, TaskStatus::Done);
+    }
+
+    #[test]
+    fn a_board_run_task_waiting_at_a_prompt_asks_the_person_after_a_minute_and_clears() {
+        let mut runs = Runs { path: PathBuf::new(), list: vec![board_run(vec![new_task("a", &[])])] };
+        let _ = runs.step(1_000, |_| None);
+        {
+            let (t, _) = runs.task_mut("rb", "a").unwrap();
+            t.status = TaskStatus::Running;
+            t.session_id = Some("s-a".into());
+            t.started_at = 1_000;
+        }
+        // Waiting at a prompt: the clock starts; at 59 s nothing is asked yet.
+        let _ = runs.step(2_000, |_| waiting_view(true, true, None, 2_000));
+        assert_eq!(runs.list[0].tasks[0].prompt_since, 2_000);
+        let _ = runs.step(60_900, |_| waiting_view(true, true, None, 60_900));
+        assert!(runs.list[0].tasks[0].needs_user.is_none(), "not yet a minute");
+        // A minute of it: the person is asked; the daemon puts the screen's line where the bare marker is.
+        let _ = runs.step(62_100, |_| waiting_view(true, true, None, 62_100));
+        assert_eq!(runs.list[0].tasks[0].needs_user.as_deref(), Some(PROMPT_WAITING));
+        // Working again: the question goes (it was never the agent's own), the clock resets.
+        let _ = runs.step(63_000, |_| waiting_view(true, false, None, 63_000));
+        assert!(runs.list[0].tasks[0].needs_user.is_none());
+        assert_eq!(runs.list[0].tasks[0].prompt_since, 0);
+        // A question the agent itself reported is never overwritten nor cleared by the prompt watch.
+        let _ = runs.step(64_000, |_| waiting_view(true, true, None, 64_000));
+        runs.task_mut("rb", "a").unwrap().0.needs_user = Some("which file?".into());
+        let _ = runs.step(130_000, |_| waiting_view(true, true, None, 130_000));
+        assert_eq!(runs.list[0].tasks[0].needs_user.as_deref(), Some("which file?"));
+        // A person's run never asks this way.
+        let mut plain = Runs { path: PathBuf::new(), list: vec![run_of(vec![new_task("a", &[])])] };
+        let _ = plain.step(1_000, |_| None);
+        {
+            let (t, _) = plain.task_mut("r1", "a").unwrap();
+            t.status = TaskStatus::Running;
+            t.session_id = Some("s".into());
+            t.started_at = 1_000;
+        }
+        let _ = plain.step(2_000, |_| waiting_view(true, true, None, 2_000));
+        let _ = plain.step(120_000, |_| waiting_view(true, true, None, 120_000));
+        assert!(plain.list[0].tasks[0].needs_user.is_none() && plain.list[0].tasks[0].prompt_since == 0);
+    }
+
 }

@@ -3,49 +3,77 @@ import { Show } from "solid-js";
 import { CommandBlock } from "./command-block";
 import { t } from "./i18n";
 import { Icon } from "./icons";
-import { connected, lockGo, lockShown, recheckAsked } from "./phone-state";
+import { lockView, type LockAction } from "./lock-view";
+import { ask, canAskComputer, ownFingerprint, connected, forgetDevice, justPaired, link, lockAskComputer, lockCancelAsk, lockGo, lockInfo, lockShown, now, recheckAsked } from "./phone-state";
 
-function words(face: string): { title: string; text: string } {
-  switch (face) {
-    case "enrol":
-      return { title: t("Set up the app lock"), text: t("Kelpie opens only after Face ID, a fingerprint or your phone's passcode. They stay on this phone: your computer only checks the signature.") };
-    case "unlock":
-      return { title: t("Kelpie is locked"), text: t("Verify that it is you to see your sessions.") };
-    case "desktop":
-      return { title: t("Press the button on the computer"), text: t("Setting up the app lock starts on your computer, so a copied phone key cannot do it. Press \"Reset this phone's lock\" next to this phone in Kelpie → Settings → Mobile, then set it up here within five minutes.") };
-    case "closed":
-      return { title: t("Reading without a passkey is off"), text: t("This computer does not allow reading on a page that cannot have a passkey. Open Kelpie through Tailscale, or change this in Kelpie → Settings → Mobile.") };
-    case "no_name":
-      return { title: t("A passkey needs a name"), text: t("This phone was paired at an address that is a number, and a passkey needs a name. Pair it again from Kelpie → Settings → Mobile, or turn the app lock off there.") };
-    case "broken":
-      return { title: t("Reset this phone's lock"), text: t("Your computer cannot check this phone's passkey. Press \"Reset this phone's lock\" in Kelpie → Settings → Mobile on the computer, then set up a new one here.") };
-    default:
-      return { title: t("Kelpie is locked"), text: t("Reaching your computer. It decides when this opens.") };
-  }
+function act(action: LockAction) {
+  if (action === "go") return void lockGo();
+  if (action === "ask") return void lockAskComputer();
+  void lockCancelAsk();
 }
 
+/** The lock screen: the state in a short title and one sentence, the one thing to do, and the small ways out that are always there. */
 export function LockScreen() {
   const s = () => lockShown();
-  const can = () => s().face === "unlock" || s().face === "enrol";
+  const v = () => lockView({
+    face: s().face,
+    asking: s().asking,
+    connected: connected(),
+    mayAsk: canAskComputer(),
+    asked: s().askedUntil !== null && now() < s().askedUntil!,
+    windowUntil: s().windowUntil,
+    askedUntil: s().askedUntil,
+    now: now(),
+    justPaired: justPaired(),
+    fingerprint: ownFingerprint(),
+  });
+  const repair = () => {
+    if (ask(t("Forget this pairing on this phone? You then scan a new pairing code from Kelpie on the computer."))) forgetDevice();
+  };
   return (
-    <div class="lock-screen" data-lock-screen={s().face}>
+    <div class="lock-screen" data-lock-screen={s().face} data-lock-asked={v().main?.action === "cancel" || v().second?.action === "cancel" ? "" : undefined}>
       {/* Waiting on the computer: the load bar says it is running, not frozen (brand.md). */}
-      <Show when={s().face === "unknown"}><div class="load-bar" /></Show>
+      <Show when={s().face === "unknown" || v().main?.action === "cancel"}><div class="load-bar" /></Show>
       <div class="lock-top">
         <span class="lock-icon"><Icon name="lock" size={36} /></span>
-        <h2>{words(s().face).title}</h2>
-        <p class="muted">{words(s().face).text}</p>
+        <Show when={v().step}><p class="lock-step" data-lock-step>{v().step}</p></Show>
+        <h2>{v().title}</h2>
+        <p class="muted">{v().text}</p>
+        <Show when={s().face === "enrol" && lockInfo().control_after}>
+          <p class="muted" data-lock-control-after>{t("Once it is set up, this phone may also see and control your computer's screen.")}</p>
+        </Show>
+        <Show when={v().countdown}><p class="lock-countdown" role="timer" data-lock-countdown>{v().countdown}</p></Show>
+        <Show when={v().key}>
+          {(key) => (
+            <div class="lock-key" data-lock-key>
+              <p class="muted">{key().hint}</p>
+              <p class="pair-key" data-lock-fingerprint>{key().fingerprint}</p>
+            </div>
+          )}
+        </Show>
       </div>
-      <Show when={can()}>
-        <button class="btn primary" data-lock-go disabled={s().asking || !connected()} onClick={() => void lockGo()}>
-          {s().asking ? t("Asking…") : s().face === "enrol" ? t("Set up") : t("Unlock")}
-        </button>
+      <Show when={v().main}>
+        {(main) => (
+          <button class={main().primary ? "btn primary lock-main" : "btn lock-main"} data-lock-go={main().action === "go" ? "" : undefined} data-lock-ask={main().action === "ask" ? "" : undefined} data-lock-cancel={main().action === "cancel" ? "" : undefined}
+            disabled={s().asking || !connected()} onClick={() => act(main().action)}>
+            {main().label}
+          </button>
+        )}
       </Show>
-      <Show when={can() && !connected()}><p class="muted" role="status">{t("Waiting for the connection to your computer.")}</p></Show>
+      <Show when={v().main && !connected()}><p class="muted" role="status">{t("Waiting for the connection to your computer.")}</p></Show>
       <Show when={s().error}><p class="muted err" role="status" data-lock-error>{s().error}</p></Show>
-      <Show when={s().face === "unlock"}>
-        <p class="muted lock-help">{t("Face ID was reset, or this is a new phone? Press \"Reset this phone's lock\" in Kelpie → Settings → Mobile on the computer.")}</p>
+      <Show when={v().second}>
+        {(second) => (
+          <button class="btn link-btn lock-second" data-lock-ask={second().action === "ask" ? "" : undefined} data-lock-cancel={second().action === "cancel" ? "" : undefined} disabled={s().asking || !connected()} onClick={() => act(second().action)}>
+            {second().label}
+          </button>
+        )}
       </Show>
+      <Show when={v().manual}><p class="muted lock-help" data-lock-manual>{v().manual}</p></Show>
+      <div class="lock-foot">
+        <Show when={v().reconnect}><button class="btn small" data-lock-reconnect onClick={() => link.kick()}>{t("Reconnect")}</button></Show>
+        <Show when={v().repair}><button class="btn small" data-lock-repair onClick={repair}>{t("Pair this phone again")}</button></Show>
+      </div>
     </div>
   );
 }

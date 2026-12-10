@@ -39,6 +39,7 @@ pub mod tailscale;
 mod translate;
 pub(crate) mod turn;
 mod verbs;
+mod voice;
 mod webauthn;
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -432,6 +433,8 @@ pub struct Mobile {
     revoked: broadcast::Sender<DeviceEvent>,
     /// How fast each device has been sending chat messages (see `allow_send`).
     send_rate: Mutex<HashMap<String, SendBucket>>,
+    /// How fast each device has been having speech turned into text (`voice`).
+    voice_rate: Mutex<HashMap<String, SendBucket>>,
     /// The desktop's Noise static key, once read from (or made in) the credential store.
     link_key: Mutex<Option<kelpie_link::Keypair>>,
     mac_key: Mutex<Option<[u8; 32]>>,
@@ -497,6 +500,11 @@ pub struct Mobile {
 pub fn fingerprint(pk: &[u8; 32]) -> String {
     let hex: String = Sha256::digest(pk).iter().take(8).map(|b| format!("{b:02X}")).collect();
     hex.as_bytes().chunks(4).map(|c| String::from_utf8_lossy(c).into_owned()).collect::<Vec<_>>().join(" ")
+}
+
+/// A paired device's key (base64url, as the record keeps it) as `fingerprint` shows it: the phone shows the same. Empty for a key that does not read.
+fn device_fingerprint(pk: &str) -> String {
+    kelpie_link::unb64(pk).ok().and_then(|k| <[u8; 32]>::try_from(k.as_slice()).ok()).map(|k| fingerprint(&k)).unwrap_or_default()
 }
 
 /// See `Mobile::note_flood`.
@@ -679,6 +687,7 @@ impl Mobile {
             in_flight: Arc::default(),
             revoked: broadcast::channel(16).0,
             send_rate: Mutex::new(HashMap::new()),
+            voice_rate: Mutex::new(HashMap::new()),
             link_key: Mutex::new(None),
             mac_key: Mutex::new(None),
             replies: Mutex::new(HashMap::new()),
@@ -1105,6 +1114,7 @@ impl Mobile {
         // Read before the store's lock is taken below: it takes it itself.
         let screen_status = self.screen_status();
         let relay = self.relay_status();
+        let lock_asks = self.lock_asks();
         let open: HashMap<String, Value> = self.connections.lock().iter().map(|(id, o)| (id.clone(), json!({"route": o.route, "since": o.since}))).collect();
         let c = self.config.lock();
         let running = self.running.lock();
@@ -1144,6 +1154,8 @@ impl Mobile {
             "dormant_days": c.dormant_days.unwrap_or(store::DEFAULT_DORMANT_DAYS),
             "tailscale": {"on": c.tailscale, "origin": running.as_ref().and_then(|r| r.ts_origin.clone()), "to_remove": c.tailscale_remove},
             "lock": {"on": options.on, "idle_s": options.idle_s, "recheck": options.recheck, "plain_read": options.plain_read},
+            // Phones that ask for the computer's button (`lock_ask`), oldest first: the desktop shows each until it is answered or ends.
+            "lock_asks": lock_asks.iter().filter_map(|a| c.devices.iter().find(|d| d.id == a.id).map(|d| json!({"id": a.id, "name": d.name, "at": a.at_ms, "expires_in": a.left_s, "fingerprint": device_fingerprint(&d.pk)}))).collect::<Vec<_>>(),
             "screen": screen_status,
             "relay": relay,
             "app": app,
@@ -1840,6 +1852,14 @@ fn record_ceiling(d: &Device, lock_on: bool, screen: &store::ScreenOptions) -> P
         Kind::Pwa if d.secure_origin && d.lock.is_some() && lock_on => Permission::Control,
         Kind::Pwa => Permission::Write,
     }
+}
+
+/// Whether a phone that has just set up its passkey is given control by itself: the person answered yes to "May phones see and control this
+/// computer's screen?" (`ScreenOptions::control`, verified when given), its record checks out, it has a passkey, it may not control yet, and its
+/// record may be raised that far now (`record_ceiling`: for a phone on the hosted app, the screen alone). Never past that ceiling, and never
+/// while the answer is no or not given.
+fn raised_by_passkey(d: &Device, lock_on: bool, screen: &store::ScreenOptions) -> bool {
+    screen.control == Some(true) && d.verified && d.lock.is_some() && d.permission < Permission::Control && record_ceiling(d, lock_on, screen) == Permission::Control
 }
 
 fn ceiling_refusal(d: &Device, permission: Permission) -> String {

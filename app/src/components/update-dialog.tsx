@@ -1,11 +1,11 @@
 // The update offer: release notes and when to install. Sessions keep running either way.
-import { Show, createEffect, createResource, createSignal } from "solid-js";
+import { Show, createEffect, createResource, createSignal, onMount } from "solid-js";
 import { store } from "../lib/store";
 import { t } from "../lib/i18n";
 import { LoadBar } from "./load-bar";
 import { daemon } from "../lib/ipc";
 import { isWindows } from "../lib/platform";
-import { available, daemonSurvivesUpdate, installUpdate, installWhenIdle, progress, setStopsDaemon, skipUpdate, whenIdle } from "../lib/updater";
+import { available, daemonSurvivesUpdate, installUpdate, installWhenIdle, progress, refreshOffer, setStopsDaemon, skipUpdate, whenIdle } from "../lib/updater";
 import { activeCount, heldText, updateMayInstall } from "../lib/transfers";
 import { Modal } from "./modal";
 
@@ -16,6 +16,8 @@ export default function UpdateDialog() {
   // has to stop for this one update.
   const [survives] = createResource(() => daemon<{ exe?: string }>("daemon.info").then((i) => daemonSurvivesUpdate(i.exe, !isWindows)).catch(() => true));
   const close = () => store.setOverlay(null);
+  // Show the newest release and its notes, not what the last check found.
+  onMount(() => void refreshOffer());
   // An update that stops the daemon would cut file transfers off: it waits for them, unless the person installs anyway
   // (the transfers then show Interrupted, with Resume).
   createEffect(() => setStopsDaemon(survives() === false));

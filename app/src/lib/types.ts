@@ -42,10 +42,14 @@ export interface SessionInfo {
   remote?: { dest: string; port?: number; config?: string; tmux: boolean } | null;
   /** The session whose agent opened this one with Kelpie's sub-session tools (daemon API 30+; absent: nobody's sub-session). */
   parent?: string;
+  /** This session is a fork of another session's conversation (daemon API 63+). */
+  forked_from?: { session: string; conversation: string; name?: string | null };
   /** How many sessions are above it (0 or absent: none). */
   depth?: number;
   /** What it last reported to its parent (absent until it does). */
   report?: SubReport;
+  /** Temporary read-only side question of `parent` (daemon API addition); hidden from ordinary session lists. */
+  side?: boolean;
 }
 
 /** A sub-session's last report: what its row shows. `auto`: Kelpie worked it out from the session's state (waiting for the user,
@@ -57,6 +61,23 @@ export interface SubReport {
   /** Wall-clock ms. */
   at: number;
   auto?: boolean;
+}
+
+/** A note on a sub-session family's shared board (`sub.board`). Paths are advisory claims, not locks. */
+export interface SubBoardPost {
+  seq: number;
+  from_id: string;
+  from_label: string;
+  text: string;
+  paths: string[];
+  /** Wall-clock ms. */
+  at: number;
+}
+
+/** The app/user view of one lead's shared board. */
+export interface SubBoard {
+  lead_id: string;
+  posts: SubBoardPost[];
 }
 
 /** The daemon's `page.open` event (API 35): an agent session asks this window to show a web page in its project. The daemon checked
@@ -180,7 +201,7 @@ export interface Tab {
   name?: string;
 }
 
-type RightPanel = "files" | "git" | "search" | "history" | "issues" | "turns" | "review" | "plan" | "saved" | "processes" | null;
+export type RightPanel = "files" | "git" | "search" | "history" | "issues" | "turns" | "review" | "plan" | "saved" | "processes" | "side" | null;
 
 export interface Workspace {
   tabs: Tab[];
@@ -229,8 +250,10 @@ export interface Settings {
   projectFilter: "all" | "running" | "attention";
   projectSort: "manual" | "recent";
   profiles: AgentProfile[];
-  /** Claude / Codex subscription usage in the status bar (reads the agents' own sign-in). */
+  /** Agents' plan usage in the status bar (reads the agents' own sign-in). */
   usageMeters: boolean;
+  /** Per agent kind, whether it has a chip in the status bar; an agent not listed has one when it has data. */
+  quotaAgents?: Record<string, boolean>;
   memoryMeter: boolean;
   /** Per-session cost cap in USD (0 = off): a session over it gets a red chip and an inbox entry. */
   costCap: number;
@@ -241,6 +264,8 @@ export interface Settings {
   density: "comfortable" | "compact";
   /** Interface (not terminal) text scale, 0.9 – 1.2. */
   uiScale: number;
+  /** Display masking for account names and e-mail addresses (screen sharing, demos). */
+  hideIdentity: boolean;
   /** First-run tips; `tipsSeen` holds the ids already dismissed. */
   tips: boolean;
   tipsSeen: string[];
@@ -248,6 +273,11 @@ export interface Settings {
   agentPermissions: "manual" | "yolo";
   /** Agent kinds left out of launchers. */
   hiddenAgents: string[];
+  /** Side questions: which agent answers ("same" = the focused session's agent when it can), per-agent model, and how many
+   *  recent output lines of the main session the question includes (0 = none, at most 200). */
+  sideQuestionAgent?: string;
+  sideQuestionModels?: Record<string, string>;
+  sideQuestionLines?: number;
   /** Agents saved from the ACP registry (Settings → Agent setup → Find more agents); sent to the daemon with the plugin agents. */
   registryAgents?: SavedRegistryAgent[];
   /** Stop finished background agents after `hibernateMinutes` idle; resume when shown again. */
@@ -276,7 +306,7 @@ export interface Settings {
   autoContinue: boolean;
   /** A short chime with desktop notifications. */
   notificationSound: boolean;
-  /** Look for a newer Kelpie on GitHub Releases (30 s after start, then every 6 hours). */
+  /** Look for a newer Kelpie on GitHub Releases (30 s after start, then every hour). */
   updateChecks: boolean;
   /** A release the user chose to skip; newer ones are offered again. */
   skippedUpdate?: string;
@@ -309,10 +339,12 @@ export interface Settings {
   daemonOnClose: "stop" | "keep";
   /** Ask before that stop when something still runs ("Don't ask again" turns it off). */
   askBeforeStop: boolean;
+  /** With automatic startup on, the window opens minimized at sign-in. The registration itself is the operating system's. */
+  startMinimized: boolean;
   /** Extra Claude Code / Codex sign-ins (lib/accounts.ts). */
   accounts: AgentAccount[];
   /** Account new sessions use, by agent; absent = the agent's default sign-in. */
-  activeAccounts: Partial<Record<"claude" | "codex", string>>;
+  activeAccounts: Partial<Record<"claude" | "codex" | "omp" | "agy" | "devin", string>>;
   /** `ssh -F` file for remote projects (empty: ssh's default, ~/.ssh/config). */
   sshConfig: string;
   /** Saved hosts logged in as root where starting Claude Code in Yolo mode (it then asks for
@@ -330,13 +362,16 @@ export interface Settings {
   integrations: { linear: boolean; jira: { url: string; email: string } | null; gitlabHosts: string[] };
 }
 
-/** A Claude Code or Codex sign-in kept in its own config home. */
+/** An agent sign-in Kelpie can start sessions on (lib/accounts.ts). */
 export interface AgentAccount {
   id: string;
-  agent: "claude" | "codex";
+  agent: "claude" | "codex" | "omp" | "agy" | "devin";
   label: string;
-  /** `CLAUDE_CONFIG_DIR` / `CODEX_HOME` for its sessions. */
+  /** The account's home (`CLAUDE_CONFIG_DIR` / `CODEX_HOME` / the omp profile dir) or, for the
+   *  machine-wide agents (agy/devin), its metadata folder. */
   dir: string;
+  /** Attached from an existing folder/profile: never created, seeded or deleted by Kelpie. */
+  external?: boolean;
 }
 
 export interface QuickCommand {
@@ -370,16 +405,26 @@ export interface UsageWindow {
   label: string;
   used_percent: number;
   resets_at: number | null;
+  /** The model a window is for ("Opus"), when it is not the whole agent's; older apps' cached windows have none. */
+  model?: string | null;
 }
 
 export interface ProviderUsage {
   windows: UsageWindow[];
   error: string | null;
+  /** The plan the provider names ("Pro", "max"), when it says. */
+  plan?: string | null;
+  /** When the numbers were current (ms), for a source that reports them rather than being asked (Claude Code's status
+   *  line, Antigravity's CLI run at most every 15 minutes). */
+  updated_at?: number | null;
 }
 
+/** `usage_fetch`: Claude and Codex always; other agents whose provider says its limits (gemini, agy, devin, copilot, cursor,
+ *  kimi), by agent kind, when the app has them. */
 export interface UsageReport {
   claude: ProviderUsage;
   codex: ProviderUsage;
+  [kind: string]: ProviderUsage | undefined;
 }
 
 /** A conversation's numbers from its transcript (app core `session_usage`). */
@@ -716,6 +761,17 @@ export interface MobileDevicePage {
   page_kind?: MobilePageKind | null;
 }
 
+/** A paired phone held at its app lock that asks the person to allow setting up its passkey (`lock_asks` in `mobile.status`, daemon API 61). Allow is
+ *  `mobile.reset_lock`, verified; Not now is `mobile.lock_ask_dismiss`. `at`: when it asked (ms); `expires_in`: seconds it still waits. */
+export interface MobileLockAsk {
+  id: string;
+  name: string;
+  at: number;
+  expires_in: number;
+  /** The phone's key as the pairing prompt showed it (four groups of four); the phone's waiting screen shows the same. */
+  fingerprint: string;
+}
+
 /** A phone waiting for the person to type its code (`pending` in `mobile.status`, and the `mobile.pair_request` event). */
 export interface MobilePairRequest {
   id: string;
@@ -775,6 +831,8 @@ export interface MobileScreenStatus {
   turn_used_month_mb?: number;
   turn?: string | null;
   doubted: boolean;
+  /** The answer to "May phones see and control this computer's screen?" (API 60): null while it was never given. */
+  control?: boolean | null;
 }
 
 /** `mobile.pair_start`'s answer. */

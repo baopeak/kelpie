@@ -26,7 +26,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use super::targets_win::{minimized, window_rect};
 use crate::geom::{self, Rect};
-use crate::input::{drag_step, key_events, keys_reach, press_reach, text_events, DragStep, KeyEvent, Reach, WindowFacts};
+use crate::input::{drag_step, key_events, keys_reach, press_reach, text_units, DragStep, KeyEvent, TextOpts, Reach, WindowFacts};
 use crate::states::InputPolicy;
 
 /// Where input goes now.
@@ -379,17 +379,14 @@ pub fn release(pressed: &mut Option<Held>) {
     }
 }
 
-/// The events of one typed unit (its key down and up): what goes in one `SendInput` call while typing.
-const TEXT_BATCH: usize = 2;
-
 /// Types text into the target, which must be the foreground window (brought there once if it is not): `NotFront` otherwise, and nothing typed.
 /// With the units typed so far.
 ///
 /// `SendInput` cannot name a window: keys go to whichever has the focus when Windows delivers them. So the foreground and its focus are looked
-/// at again right before every call, one unit (a character, Enter, a Tab) at a time, and typing stops the moment they moved: what remains of
+/// at again right before every call, one unit (a character, Enter, Shift+Enter, a Tab: `text_units`) at a time, and typing stops the moment they moved: what remains of
 /// the race is the time between that look and the call, and a program that moves its own focus from one of its windows to another in it
 /// (see `docs/architecture.md`).
-pub fn type_text(text: &str, g: &Geometry, policy: InputPolicy) -> (Outcome, usize) {
+pub fn type_text(text: &str, opts: TextOpts, g: &Geometry, policy: InputPolicy) -> (Outcome, usize) {
     if !policy.keys {
         return (Outcome::Refused, 0);
     }
@@ -399,8 +396,8 @@ pub fn type_text(text: &str, g: &Geometry, policy: InputPolicy) -> (Outcome, usi
             return (refusal(r), 0);
         }
     }
-    let events: Vec<INPUT> = text_events(text).into_iter().map(key).collect();
-    for (typed, unit) in events.chunks(TEXT_BATCH).enumerate() {
+    let units: Vec<Vec<INPUT>> = text_units(text, opts).into_iter().map(|u| u.into_iter().map(key).collect()).collect();
+    for (typed, unit) in units.iter().enumerate() {
         if let Some(h) = g.window {
             let r = keys_now(h);
             if r != Reach::Yes {
@@ -411,5 +408,5 @@ pub fn type_text(text: &str, g: &Geometry, policy: InputPolicy) -> (Outcome, usi
             return (Outcome::Blocked, typed);
         }
     }
-    (Outcome::Done, events.len() / TEXT_BATCH)
+    (Outcome::Done, units.len())
 }

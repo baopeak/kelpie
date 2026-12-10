@@ -51,6 +51,9 @@ impl Daemon {
 
     /// One status change of a session, from the ticker or a spec update.
     pub(super) fn observe(&self, info: &SessionInfo, now: Instant) {
+        if info.spec.side {
+            return;
+        }
         if let Some(ev) = self.notifier.observe(info, now) {
             self.raise(ev, true);
         }

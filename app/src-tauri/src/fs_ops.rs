@@ -393,6 +393,29 @@ fn fs_reveal_blocking(root: String, path: String) -> CmdResult<()> {
     result.map(|_| ()).map_err(err)
 }
 
+/// Opens the item itself in the file manager (a folder opens; a file is revealed like
+/// `fs_reveal`). `fs_reveal` selects inside the parent; this goes inside the folder.
+#[tauri::command]
+pub async fn fs_open(root: String, path: String) -> CmdResult<()> {
+    if crate::remote::is_remote(&root) {
+        return Err("files of a remote project are on the remote host".into());
+    }
+    crate::fs_ops::blocking(move || {
+        let full = guard(&root, &path)?;
+        if reveal_in_e2e(&full) {
+            return Ok(());
+        }
+        #[cfg(windows)]
+        let result = std::process::Command::new("explorer").arg(&full).spawn();
+        #[cfg(target_os = "macos")]
+        let result = std::process::Command::new("open").arg(&full).spawn();
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let result = crate::daemon_runtime::clean_env(&mut std::process::Command::new("xdg-open")).arg(&full).spawn();
+        result.map(|_| ()).map_err(err)
+    })
+    .await
+}
+
 /// Paths an end-to-end run asked to show in the file manager, oldest first (see `reveal_in_e2e`).
 static E2E_REVEALED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 

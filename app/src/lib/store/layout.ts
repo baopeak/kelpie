@@ -11,6 +11,7 @@ import { agentFolder, agentsAt, hostOf, isHostKeyError, layoutTarget, layoutTarg
 import { confirmRootStart } from "../root-user";
 import { LayoutNode, LayoutTemplate, Pane, SessionInfo, SessionKind, SessionTarget, Tab } from "../types";
 import { pulseSession } from "../reveal-pulse";
+import { activateForSession, activeAccount, isSwapAgent } from "../accounts";
 
 export function createLayout(ctx: StoreCtx) {
   const { state, sessions, setSessions, overlay, zoomed } = ctx;
@@ -119,6 +120,16 @@ export function createLayout(ctx: StoreCtx) {
     }
     const launch = ctx.deps.profileLaunch(kind, { account: opts.account });
     const target = opts.target ?? projectTarget(project);
+    // Machine-wide accounts (agy/devin): the sign-in is swapped before launch on this machine,
+    // never for a session that runs elsewhere.
+    if (isSwapAgent(kind)) {
+      if (target) {
+        delete launch.env?.KELPIE_ACCOUNT;
+      } else if ((state.settings.accounts ?? []).some((a) => a.agent === kind)) {
+        const id = opts.account === "default" ? null : opts.account ?? activeAccount(kind)?.id ?? null;
+        if (!(await activateForSession(kind, id))) return;
+      }
+    }
     // Saved passwords / passphrases are looked up by the session's own host, not the project's.
     const remoteEnv = target ? await targetEnv(target.dest) : {};
     const env = opts.env || Object.keys(remoteEnv).length ? { ...(launch.env ?? {}), ...remoteEnv, ...(opts.env ?? {}) } : launch.env;

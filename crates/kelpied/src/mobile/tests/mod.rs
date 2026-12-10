@@ -5,6 +5,7 @@ mod new_session;
 mod pr;
 mod relay;
 mod takeover;
+mod tasks;
 
 #[test]
 fn comparisons_and_hex() {
@@ -56,6 +57,30 @@ fn a_browser_device_may_be_given_control_only_once_paired_on_https_with_its_lock
     assert_eq!(record_ceiling(&d, true, &store::ScreenOptions::default()), Permission::Control);
     d.kind = Kind::App;
     assert_eq!(record_ceiling(&Device { secure_origin: false, lock: None, ..d }, false, &store::ScreenOptions::default()), Permission::Control, "the native app");
+}
+
+#[test]
+fn a_passkey_gives_control_by_itself_only_with_yes_to_the_screen_and_never_past_the_ceiling() {
+    let hosted = Device { alerts: None, push: None, lock: Some(passkey()), id: "d".into(), name: "n".into(), pk: String::new(), permission: Permission::Write, kind: Kind::Pwa, created_at: 0, last_seen: 0, mac: String::new(), secure_origin: true, secure_mac: String::new(), page: Some("https://kelpie-link-relay.example.workers.dev".into()), page_kind: Some(PageKind::Hosted), page_mac: String::new(), verified: true };
+    let yes = store::ScreenOptions { remote: true, control: Some(true), ..store::ScreenOptions::default() };
+    assert!(raised_by_passkey(&hosted, true, &yes), "yes, a passkey, the lock on and the screen allowed through the relay");
+    assert!(!raised_by_passkey(&hosted, true, &store::ScreenOptions { control: None, ..yes.clone() }), "not asked yet: as before");
+    assert!(!raised_by_passkey(&hosted, true, &store::ScreenOptions { control: Some(false), ..yes.clone() }), "no: as before, and an answer turned back to no stops it");
+    assert!(!raised_by_passkey(&Device { lock: None, ..hosted.clone() }, true, &yes), "never without a passkey");
+    assert!(!raised_by_passkey(&Device { verified: false, ..hosted.clone() }, true, &yes), "never for a record that does not verify");
+    assert!(!raised_by_passkey(&hosted, false, &yes), "the lock off: its ceiling is typing");
+    assert!(!raised_by_passkey(&hosted, true, &store::ScreenOptions { remote: false, ..yes.clone() }), "the screen off through the relay: its ceiling is typing");
+    let no_way = store::ScreenOptions { methods: store::ScreenMethods { tailscale: true, p2p: false, relay_turn: false, relay_ws: false }, ..yes.clone() };
+    assert!(!raised_by_passkey(&hosted, true, &no_way), "no way through the relay: its ceiling is typing");
+    assert!(!raised_by_passkey(&Device { permission: Permission::Control, ..hosted.clone() }, true, &yes), "it has it already");
+    // A page at this computer's own HTTPS origin: its own rule, the lock on and a passkey.
+    let page = Device { page: Some("https://desk.tail1234.ts.net:8443".into()), page_kind: Some(PageKind::Ts), ..hosted.clone() };
+    assert!(raised_by_passkey(&page, true, &store::ScreenOptions { remote: false, ..yes.clone() }), "the screen through the relay is not its way");
+    assert!(!raised_by_passkey(&page, false, &yes));
+    assert!(!raised_by_passkey(&Device { secure_origin: false, ..page.clone() }, true, &yes), "paired over plain HTTP: never");
+    for d in [&hosted, &page] {
+        assert!(!raised_by_passkey(d, true, &store::ScreenOptions::default()), "nothing chosen");
+    }
 }
 
 fn passkey() -> store::LockCredential {
@@ -276,7 +301,7 @@ fn rig() -> Rig {
     let (ctl_tx, ctl) = mpsc::channel(16);
     let conn = Conn {
         daemon: daemon.clone(), device: "phone".into(), name: "Phone".into(), id: 1, tx, out: out_tx, media: mpsc::channel(4).0, cursor: lanes::CursorSlot::default(), ctl: ctl_tx, media_locked: Arc::new(AtomicBool::new(false)), followed: HashMap::new(), watched: HashSet::new(), owed: HashSet::new(),
-        chat_at: HashMap::new(), waiting: Arc::new(AtomicUsize::new(0)), overflowed, cap: Permission::Control, route: "local", list: None, rev: 0, page_origin: None, legacy: false, lock_path: LockPath::Local, secure_page: None, resume: None, locked: false, lock_told: "none", relay_offer: None, _phone: None,
+        chat_at: HashMap::new(), waiting: Arc::new(AtomicUsize::new(0)), overflowed, cap: Permission::Control, route: "local", list: None, rev: 0, page_origin: None, legacy: false, lock_path: LockPath::Local, secure_page: None, resume: None, locked: false, lock_told: "none", lock_asked: false, relay_offer: None, voice: None, _phone: None,
     };
     Rig { daemon, conn, out, ctl, term, typed, chat, phone }
 }
@@ -298,6 +323,131 @@ impl Rig {
     async fn ask_write(&mut self, req: Value) -> Value {
         self.ask(Permission::Write, req).await
     }
+}
+
+/// The speech engine of a test: whether its model is installed, and what it was asked to read.
+#[derive(Default)]
+struct FakeSpeech {
+    installed: bool,
+    heard: parking_lot::Mutex<Vec<(String, Option<String>, Vec<u8>)>>,
+}
+
+#[async_trait::async_trait]
+impl crate::speech::Engine for FakeSpeech {
+    async fn models(&self, _dir: &std::path::Path) -> anyhow::Result<Vec<Value>> {
+        Ok(vec![json!({"id": "vi-zipformer", "installed": false}), json!({"id": "whisper-tiny", "installed": self.installed})])
+    }
+
+    async fn transcribe(&self, _dir: &std::path::Path, model: &str, language: Option<&str>, wav: &std::path::Path) -> anyhow::Result<String> {
+        self.heard.lock().push((model.to_string(), language.map(str::to_string), std::fs::read(wav)?));
+        Ok("run the tests then commit".into())
+    }
+}
+
+fn speech_rig(installed: bool) -> (Rig, Arc<FakeSpeech>) {
+    let r = rig();
+    let fake = Arc::new(FakeSpeech { installed, ..Default::default() });
+    r.daemon.speech.set_engine_for_test(Some(fake.clone()));
+    (r, fake)
+}
+
+fn pcm(bytes: usize) -> String {
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD.encode(vec![7u8; bytes])
+}
+
+fn piece(vid: &str, seq: u64, bytes: usize, last: bool) -> Value {
+    json!({"type": "voice", "op": "chunk", "vid": vid, "seq": seq, "pcm": pcm(bytes), "last": last})
+}
+
+/// A phone's speech: pieces in order, the last one answered with the text, read from a 16 kHz WAV with the model chosen in Settings, the WAV
+/// gone afterwards, and the audit log saying how long it was and never what was said.
+#[tokio::test]
+async fn a_phone_s_speech_comes_back_as_text_and_the_audit_log_has_its_length_only() {
+    let (mut r, fake) = speech_rig(true);
+    std::fs::write(r.daemon.data_dir.join("app-state.json"), r#"{"settings": {"voice": {"model": "whisper-tiny", "language": "vi"}}}"#).unwrap();
+    let info = r.ask_write(json!({"type": "voice", "op": "info"})).await;
+    assert_eq!((info["ready"].as_bool(), info["model"].as_str()), (Some(true), Some("whisper-tiny")), "{info}");
+    assert_eq!(r.ask_write(piece("v1", 0, crate::speech::MAX_CHUNK_BYTES, false)).await["type"], "ack");
+    let done = r.ask_write(piece("v1", 1, 32_000, true)).await;
+    assert_eq!(done["text"], "run the tests then commit", "{done}");
+    let total = crate::speech::MAX_CHUNK_BYTES + 32_000;
+    assert_eq!(done["seconds"].as_f64(), Some(((total as f64 / 32_000.0) * 10.0).round() / 10.0));
+    let heard = fake.heard.lock().clone();
+    assert_eq!(heard.len(), 1);
+    assert_eq!((heard[0].0.as_str(), heard[0].1.as_deref()), ("whisper-tiny", Some("vi")), "the model and language chosen in Settings");
+    assert_eq!(heard[0].2, crate::speech::wav_bytes(&vec![7u8; total]), "a 16 kHz mono WAV of what the phone sent");
+    let tmp = r.daemon.data_dir.join("voice-tmp");
+    assert_eq!(std::fs::read_dir(&tmp).unwrap().count(), 0, "the recording is removed once read");
+    let audit = r.daemon.mobile.audit_entries(50);
+    let lines: Vec<&Value> = audit["entries"].as_array().unwrap().iter().filter(|e| e["action"] == "voice").collect();
+    assert_eq!(lines.len(), 1, "one line per recording, none for its pieces or the info: {audit}");
+    assert!(lines[0]["summary"].as_str().unwrap().ends_with("s of speech"), "{}", lines[0]);
+    let all = audit.to_string();
+    assert!(!all.contains("run the tests") && !all.contains(&pcm(16)[..16]), "never what was said: {all}");
+    // A piece out of order, or of another recording, is refused; so is a recording with nothing in it, and an unknown op.
+    assert_eq!(code(&r.ask_write(piece("v2", 1, 1000, true)).await), Some("bad_request"));
+    assert_eq!(code(&r.ask_write(piece("v3", 0, 100, true)).await), Some("empty"));
+    assert_eq!(code(&r.ask_write(json!({"type": "voice", "op": "eval"})).await), Some("bad_request"));
+    assert_eq!(code(&r.ask_write(json!({"type": "voice", "op": "chunk", "vid": "v4", "seq": 0, "pcm": "not base64!", "last": true})).await), Some("bad_request"));
+    // Cancelled: the next piece of it has nothing to join.
+    assert_eq!(r.ask_write(piece("v5", 0, 1000, false)).await["type"], "ack");
+    assert_eq!(r.ask_write(json!({"type": "voice", "op": "cancel", "vid": "v5"})).await["type"], "ack");
+    assert_eq!(code(&r.ask_write(piece("v5", 1, 1000, true)).await), Some("bad_request"));
+}
+
+/// Speech goes into a box the person types in: a device that may only read is refused, and so is a locked phone.
+#[tokio::test]
+async fn speech_needs_a_device_that_may_type() {
+    let (mut r, fake) = speech_rig(true);
+    assert_eq!(code(&r.ask(Permission::Read, json!({"type": "voice", "op": "info"})).await), Some("read_only"));
+    assert_eq!(code(&r.ask(Permission::Read, piece("v1", 0, 32_000, true)).await), Some("read_only"));
+    assert!(fake.heard.lock().is_empty());
+    assert!(!Verb::Voice.passes_lock(), "nothing about speech passes the lock");
+    assert_eq!(Verb::Voice.needs(), Permission::Write);
+}
+
+/// Recordings a device may have turned into text: four at once, then one every ten seconds; a refused one is never read.
+#[tokio::test]
+async fn speech_is_rate_limited_per_device() {
+    let (mut r, fake) = speech_rig(true);
+    for n in 0..4 {
+        let done = r.ask_write(piece(&format!("r{n}"), 0, 16_000, true)).await;
+        assert_eq!(done["text"], "run the tests then commit", "{n}: {done}");
+    }
+    let refused = r.ask_write(piece("r5", 0, 16_000, true)).await;
+    assert_eq!(code(&refused), Some("rate_limited"), "{refused}");
+    assert_eq!(fake.heard.lock().len(), 4);
+}
+
+/// A piece over its size, or a recording over two minutes, is refused and dropped.
+#[tokio::test]
+async fn speech_is_capped_by_piece_and_by_length() {
+    let (mut r, fake) = speech_rig(true);
+    assert_eq!(code(&r.ask_write(piece("big", 0, crate::speech::MAX_CHUNK_BYTES + 2, false)).await), Some("too_long"));
+    let pieces = crate::speech::MAX_BYTES / crate::speech::MAX_CHUNK_BYTES;
+    for seq in 0..pieces as u64 {
+        assert_eq!(r.ask_write(piece("long", seq, crate::speech::MAX_CHUNK_BYTES, false)).await["type"], "ack", "{seq}");
+    }
+    let over = r.ask_write(piece("long", pieces as u64, crate::speech::MAX_CHUNK_BYTES, true)).await;
+    assert_eq!(code(&over), Some("too_long"), "{over}");
+    assert_eq!(code(&r.ask_write(piece("long", pieces as u64 + 1, 2, true)).await), Some("bad_request"), "the long one was dropped");
+    assert!(fake.heard.lock().is_empty());
+}
+
+/// No model installed on the computer: the phone is told to install one in Settings → Voice, already when it asks before recording;
+/// a computer without the speech engine says so too. Nothing is noted in the audit log.
+#[tokio::test]
+async fn without_a_model_or_an_engine_the_phone_is_told_where_to_get_one() {
+    let (mut r, fake) = speech_rig(false);
+    let info = r.ask_write(json!({"type": "voice", "op": "info"})).await;
+    assert_eq!(code(&info), Some("no_model"), "{info}");
+    assert!(info["message"].as_str().unwrap().contains("Settings → Voice"), "{info}");
+    let last = r.ask_write(piece("n1", 0, 16_000, true)).await;
+    assert_eq!(code(&last), Some("no_model"), "{last}");
+    assert!(fake.heard.lock().is_empty());
+    r.daemon.speech.set_engine_for_test(None);
+    assert_eq!(code(&r.ask_write(json!({"type": "voice", "op": "info"})).await), Some("no_speech_engine"));
 }
 
 /// The person's boost from a phone: what the window's session menu does, with what may be asked checked here.
@@ -1963,7 +2113,7 @@ fn other_conn(r: &Rig, device: &str, name: &str, id: u64) -> Conn {
     let (out, _out_rx) = mpsc::channel(16);
     Conn {
         daemon: r.daemon.clone(), device: device.into(), name: name.into(), id, tx, out, media: mpsc::channel(4).0, cursor: lanes::CursorSlot::default(), ctl: mpsc::channel(4).0, media_locked: Arc::new(AtomicBool::new(false)), followed: HashMap::new(), watched: HashSet::new(), owed: HashSet::new(),
-        chat_at: HashMap::new(), waiting: Arc::new(AtomicUsize::new(0)), overflowed, cap: Permission::Control, route: "local", list: None, rev: 0, page_origin: None, legacy: false, lock_path: LockPath::Local, secure_page: None, resume: None, locked: false, lock_told: "none", relay_offer: None, _phone: None,
+        chat_at: HashMap::new(), waiting: Arc::new(AtomicUsize::new(0)), overflowed, cap: Permission::Control, route: "local", list: None, rev: 0, page_origin: None, legacy: false, lock_path: LockPath::Local, secure_page: None, resume: None, locked: false, lock_told: "none", lock_asked: false, relay_offer: None, voice: None, _phone: None,
     }
 }
 

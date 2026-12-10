@@ -12,6 +12,9 @@ import { ctrlArmed, ctrlKey, pressKey, setCtrlArmed } from "./key-bar";
 import { cancelQueued, chat, chatPending, connected, discardChat, resumeChat, retryChat, screen, sendChat, sendText, stopChat, stopping, takeChat, setStopping } from "./phone-state";
 import { chipView, type PendingSend, type SendResult as ChatSendResult } from "./chat-send";
 import { history } from "./history";
+import { insertChip } from "./compose";
+import { QuickChips } from "./quick-chips";
+import { MicButton } from "./mic-button";
 import { store } from "./storage";
 import { t } from "./i18n";
 
@@ -40,9 +43,10 @@ export function Composer(props: { id: string; notice: string | null; setNotice: 
     else store.del(draftKey(props.id));
   };
 
-  const submit = async (anyway = false) => {
+  /** `chip`: a quick text sent as it is, the box left alone. */
+  const submit = async (anyway = false, chip?: string) => {
     if (latch.sending) return;
-    const check = checkSend(box.value);
+    const check = checkSend(chip ?? box.value);
     if (!check.ok) {
       props.setNotice(check.reason === "too_long" ? t("That is too long to send in one go ({n} characters at most).", { n: MAX_SEND_CHARS }) : null);
       return;
@@ -59,13 +63,14 @@ export function Composer(props: { id: string; notice: string | null; setNotice: 
     if (r.ok) {
       if (!secret) history.sent(check.text);
       // What was typed while it was on its way stays.
-      box.value = unsentRest(box.value, check.text);
+      if (chip === undefined) box.value = unsentRest(box.value, check.text);
       saveDraft();
       grow();
       setForce(false);
       // Someone else typed meanwhile, or a prompt came up: the text is on the prompt line, not sent.
       if (!r.entered) props.setNotice(t("Not sent: something else happened on the session first. The text is on the prompt line: press Enter to send it."));
     } else if (r.reason === "prompt") {
+      if (chip !== undefined) return props.setNotice(t("A prompt is waiting on this session: answer it first."));
       setForce(true);
       props.setNotice(t("A prompt is waiting on this session: answer it, or send the text anyway."));
     } else if (r.reason === "offline") {
@@ -115,6 +120,17 @@ export function Composer(props: { id: string; notice: string | null; setNotice: 
       setPaste(text);
     }
   };
+  /** A quick text at the caret. */
+  const putChip = (chip: string) => {
+    const r = insertChip(box.value, box.selectionStart, box.selectionEnd, chip);
+    box.value = r.value;
+    box.setSelectionRange(r.caret, r.caret);
+    history.edited();
+    saveDraft();
+    grow();
+    box.focus();
+  };
+
   const acceptPaste = () => {
     const text = paste();
     setPaste(null);
@@ -127,6 +143,7 @@ export function Composer(props: { id: string; notice: string | null; setNotice: 
 
   return (
     <div class="send">
+      <QuickChips onInsert={putChip} onSend={(chip) => void submit(false, chip)} disabled={!connected()} sendDisabled={sending()} />
       <Show when={paste() !== null}>
         <div class="confirm" role="alert">
           <span>{t("Paste {n} characters?", { n: paste()!.length })}</span>
@@ -142,6 +159,7 @@ export function Composer(props: { id: string; notice: string | null; setNotice: 
           onCompositionStart={() => guard.compositionStart()} onCompositionEnd={() => guard.compositionEnd()}
           onInput={() => { history.edited(); props.setNotice(null); saveDraft(); grow(); }}
         />
+        <MicButton onText={putChip} setNote={props.setNotice} />
         <button class="btn primary" disabled={sending() || !connected()} onClick={() => void submit(force())}>{force() ? t("Send anyway") : t("Send")}</button>
       </div>
       <Show when={props.notice}><div class="notice" role="status">{props.notice}</div></Show>
@@ -266,6 +284,15 @@ export function ChatComposer(props: { id: string; alive: boolean }) {
     if (box.value) store.set(chatDraftKey(props.id), box.value);
     else store.del(chatDraftKey(props.id));
   };
+  /** A quick text at the caret. */
+  const putChip = (chip: string) => {
+    const r = insertChip(box.value, box.selectionStart, box.selectionEnd, chip);
+    box.value = r.value;
+    box.setSelectionRange(r.caret, r.caret);
+    saveDraft();
+    grow();
+    box.focus();
+  };
   /** Puts a message's text back in the box, ahead of what is there. */
   const putBack = (text: string) => {
     box.value = box.value.trim() ? `${text}\n${box.value}` : text;
@@ -274,10 +301,11 @@ export function ChatComposer(props: { id: string; alive: boolean }) {
     box.focus();
   };
 
-  const submit = async () => {
+  /** `chip`: a quick text sent as it is, the box left alone. */
+  const submit = async (chip?: string) => {
     // Tapping again, or Enter from a keyboard, while this one is on its way does nothing.
     if (sending()) return;
-    const text = box.value;
+    const text = chip ?? box.value;
     setNotice(null);
     setSending(true);
     let r: ChatSendResult;
@@ -287,6 +315,7 @@ export function ChatComposer(props: { id: string; alive: boolean }) {
       setSending(false);
     }
     if (r.accepted) {
+      if (chip !== undefined) return;
       // What was typed while it was on its way stays; the text sent is not cleared if the person changed it.
       box.value = unsentRest(box.value, text);
       saveDraft();
@@ -359,6 +388,7 @@ export function ChatComposer(props: { id: string; alive: boolean }) {
         </div>
       </Show>
       <div class="send">
+        <QuickChips onInsert={putChip} onSend={(chip) => void submit(chip)} disabled={!props.alive} sendDisabled={sending() || !connected()} />
         <div class="send-row">
           {/* While the agent works, Stop sits with the box: one tap, without a bar of its own over the conversation. */}
           <Show when={busy()}>
@@ -370,6 +400,7 @@ export function ChatComposer(props: { id: string; alive: boolean }) {
             onKeyDown={onKeyDown} onCompositionStart={() => guard.compositionStart()} onCompositionEnd={() => guard.compositionEnd()}
             onInput={() => { setNotice(null); saveDraft(); grow(); }}
           />
+          <MicButton onText={putChip} setNote={setNotice} disabled={!props.alive} />
           <button class="btn primary" disabled={sending() || !connected() || !props.alive} onClick={() => void submit()}>{t("Send")}</button>
         </div>
         <Show when={notice()}><div class="notice" role="status">{notice()}</div></Show>

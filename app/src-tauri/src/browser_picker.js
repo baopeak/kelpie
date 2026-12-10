@@ -171,4 +171,17 @@
   };
   window.addEventListener("click", newWindowLink);
   window.addEventListener("auxclick", newWindowLink);
+
+  // Right-clicking selected page text opens Kelpie's menu in the parent window. Editable
+  // text keeps the browser's own editing menu; design mode owns clicks while picking.
+  window.addEventListener("contextmenu", (e) => {
+    if (window.top !== window || on) return;
+    const text = (getSelection()?.toString() || "").trim();
+    if (!text) return;
+    const el = (e.composedPath ? e.composedPath()[0] : e.target) || e.target;
+    const box = el && el.nodeType === 1 ? el : el?.parentElement;
+    if (box && (box.closest("input, textarea") || box.closest("[contenteditable]")?.isContentEditable)) return;
+    e.preventDefault();
+    send("selection", { text: text.slice(0, 20000), url: scrubUrl(location.href), title: document.title, x: e.clientX, y: e.clientY });
+  }, { capture: true });
 })();

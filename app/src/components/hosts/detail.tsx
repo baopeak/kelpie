@@ -9,6 +9,7 @@ import { Icon } from "../icons";
 import { LoadBar } from "../load-bar";
 import { t, errorText } from "../../lib/i18n";
 import { relTimeShort } from "../../lib/platform";
+import { shownSshTarget } from "../../lib/identity-mask";
 import { confirmDialog } from "../../lib/confirm-dialog";
 import { FilesPanes } from "../files/files-panes";
 import { HostForwards } from "./forwards";
@@ -76,7 +77,7 @@ export function HostDetail(props: { host: SshHost; onEdit: () => void; ctx: Host
       <div class="run-detail-head">
         <div style={{ flex: 1, "min-width": 0 }}>
           <h3><OsBadge os={h().os} size={24} /><span class="host-dot" style={{ background: h().color || "transparent" }} />{h().label}</h3>
-          <div class="run-objective mono">{hostAddress(h())}{h().jump ? ` ${t("via")} ${h().jump}` : ""} · {t("alias")} <b>{h().alias}</b></div>
+          <div class="run-objective mono">{hostAddress(h())}{h().jump ? ` ${t("via")} ${shownSshTarget(h().jump)}` : ""} · {t("alias")} <b>{h().alias}</b></div>
           <div class="run-task-meta">
             <span>{h().auth === "password" ? t("Password login") : h().identityFile ? t("Key {file}", { file: h().identityFile.split(/[\\/]/).pop() ?? "" }) : t("Key or agent")}</span>
             <Show when={h().lastConnected}><span>{t("connected {when}", { when: relTimeShort(h().lastConnected) })}</span></Show>

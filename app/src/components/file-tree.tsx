@@ -11,6 +11,11 @@ import { peekView } from "../lib/terminal-host";
 import type { DirEntry, Project } from "../lib/types";
 import { openContextMenu, type MenuItem } from "./context-menu";
 import { pathMenuItems } from "./path-menu";
+import { registerTreeReveal } from "../lib/tree-reveal";
+import { isMac } from "../lib/platform";
+import { isRemote } from "../lib/remote";
+import { openEntry } from "../lib/ipc";
+import { sendPathToAgent } from "../lib/send-to-agent";
 import { t } from "../lib/i18n";
 import { confirmDialog } from "../lib/confirm-dialog";
 import { refreshFiles } from "../lib/file-refresh";
@@ -38,6 +43,9 @@ interface Row { entry: DirEntry; depth: number; index: number; ignored: boolean 
 export interface FileTreeApi {
   collapseAll(): void;
   refresh(): void;
+  /** Expands every ancestor of `rel` (loading them as needed), selects the row and scrolls it
+   *  into view. Works for git-ignored entries too: the tree lists everything on disk. */
+  reveal(rel: string): Promise<void>;
 }
 
 export function FileTree(props: { project: Project; api?: (api: FileTreeApi) => void }) {
@@ -69,6 +77,23 @@ export function FileTree(props: { project: Project; api?: (api: FileTreeApi) => 
     return Object.keys(children).filter(open);
   };
 
+  const reveal = async (rel: string) => {
+    const parts = rel.replace(/\/+$/, "").split("/").filter(Boolean);
+    if (!parts.length) return;
+    let parent = "";
+    for (const part of parts.slice(0, -1)) {
+      if (!children[parent]) await load(parent);
+      const dir = parent ? `${parent}/${part}` : part;
+      setExpanded(dir, true);
+      parent = dir;
+    }
+    if (!children[parent]) await load(parent);
+    setSelected(parts.join("/"));
+    // Virtualized rows: scroll by row number, not scrollIntoView (the row may not exist yet).
+    const index = rows().findIndex((r) => r.entry.path === parts.join("/"));
+    if (index >= 0) scroller.scrollTop = Math.max(0, index * ROW_H - height() / 2);
+  };
+
   onMount(() => {
     void load("");
     props.api?.({
@@ -76,7 +101,10 @@ export function FileTree(props: { project: Project; api?: (api: FileTreeApi) => 
       refresh: () => {
         for (const d of shownDirs()) void load(d);
       },
+      reveal,
     });
+    const unregister = registerTreeReveal(props.project.id, reveal);
+    onCleanup(unregister);
     // A remote project has no watcher: its shown folders are polled while the window is shown.
     // One folder at a time: each read is an ssh connection, and a host limits how many it takes at once.
     onCleanup(watchTree(props.project, shownDirs, async (dirs) => {
@@ -156,7 +184,7 @@ export function FileTree(props: { project: Project; api?: (api: FileTreeApi) => 
     }
   };
 
-  const menuItems = (entry: DirEntry | null) => {
+  const menuItems = (entry: DirEntry | null, e?: MouseEvent) => {
     const dir = entry ? (entry.is_dir ? entry.path : parentOf(entry.path)) : "";
     const items: MenuItem[] = [
       { label: t("New File…"), run: () => { setExpanded(dir, true); setEditing({ dir, kind: "file" }); } },
@@ -167,6 +195,10 @@ export function FileTree(props: { project: Project; api?: (api: FileTreeApi) => 
         null,
         { label: t("Insert Path into Terminal"), run: () => { const v = focusedTerminal(); if (v) { v.paste(entry.path.includes(" ") ? `"${entry.path}" ` : entry.path + " "); v.focus(); } } },
         ...(entry.is_dir ? [{ label: t("Find in Folder…"), run: () => { setSearchFolder(entry.path); store.showRightPanel("search"); } }] : []),
+        ...(entry.is_dir && !isRemote(props.project)
+          ? [{ label: isMac ? t("Open in Finder") : t("Open in Explorer"), run: () => void openEntry(root(), entry.path).catch((err) => store.notify(String(err))) }]
+          : []),
+        ...(entry.is_dir && e ? [{ label: t("Send Path to Agent…"), run: () => sendPathToAgent(e, props.project.id, entry.path) }] : []),
         ...pathMenuItems(props.project, entry.path),
         null,
         { label: t("Rename…"), run: () => setEditing({ dir: parentOf(entry.path), kind: "rename", entry }) },
@@ -202,7 +234,7 @@ export function FileTree(props: { project: Project; api?: (api: FileTreeApi) => 
                   class={`tree-row${selected() === row.entry.path ? " selected" : ""}${row.ignored ? " ignored" : ""}${status() ? ` g-${status() === "•" ? "M" : status()}` : ""}`}
                   style={{ top: `${row.index * ROW_H}px`, "padding-left": `${8 + row.depth * 14}px` }}
                   onClick={() => activate(row.entry)}
-                  onContextMenu={(e) => { setSelected(row.entry.path); openContextMenu(e, menuItems(row.entry)); }}
+                  onContextMenu={(e) => { setSelected(row.entry.path); openContextMenu(e, menuItems(row.entry, e)); }}
                   title={row.entry.path}
                 >
                   <FileIcon entry={row.entry} open={!!expanded[row.entry.path]} />

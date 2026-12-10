@@ -98,7 +98,7 @@ export function HostEditor(props: { host: SshHost; onDone: (id?: string) => void
         <div class="drawer-card">
           <div class="drawer-port">{t("SSH on")} <input class="text-input mono" data-field="port" placeholder="22" value={h().port ?? ""} onInput={(e) => set("port", Number(e.currentTarget.value) || null)} /> {t("port")}</div>
           <div class="drawer-title">{t("Credentials")}</div>
-          <input class="text-input mono" data-field="user" placeholder={t("Username")} value={h().user} onInput={(e) => set("user", e.currentTarget.value)} />
+          <input class="text-input mono identity-mask" data-field="user" placeholder={t("Username")} value={h().user} onInput={(e) => set("user", e.currentTarget.value)} />
           <div class="seg">
             <button class={h().auth === "key" ? "on" : ""} onClick={() => set("auth", "key")}>{t("Key or agent")}</button>
             <button class={h().auth === "password" ? "on" : ""} data-auth="password" onClick={() => set("auth", "password")}>{t("Password")}</button>

@@ -82,3 +82,6 @@ objc2-local-authentication = { version = "0.3", default-features = false, featur
 # A phone's side of a peer to peer screen, for the broker's tests.
 [target.'cfg(windows)'.dev-dependencies]
 kelpie-rtc = { path = "../kelpie-rtc", features = ["test-phone"] }
+
+[build-dependencies]
+static_vcruntime.workspace = true

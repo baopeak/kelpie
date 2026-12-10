@@ -211,8 +211,11 @@ impl Daemon {
                     bail!("this needs the Kelpie app: phone access is decided in Kelpie → Settings → Mobile");
                 }
                 let next = self.mobile.requested_screen(&params)?;
-                if self.mobile.screen_options().widened_by(&next) {
-                    self.after_verifying(client, tx, id, &params, crate::user_presence::Prompt::RemoteScreen, move |me| {
+                let was = self.mobile.screen_options();
+                if was.widened_by(&next) {
+                    // Saying yes to phones controlling the screen is asked as that, whatever else it turns on with it.
+                    let prompt = if next.control == Some(true) && was.control != Some(true) { crate::user_presence::Prompt::ScreenControl } else { crate::user_presence::Prompt::RemoteScreen };
+                    self.after_verifying(client, tx, id, &params, prompt, move |me| {
                         let v = me.mobile.set_screen(next)?;
                         me.broadcast("mobile.updated", json!({}));
                         Ok(v)
@@ -233,6 +236,16 @@ impl Daemon {
                     Ok(json!(true))
                 })?;
                 return Ok(None);
+            }
+            // Not now, to a phone's request for the computer's button (`lock_ask`): it ends, and the phone hears. Saying no raises nothing, so it asks nobody.
+            "mobile.lock_ask_dismiss" => {
+                let device = param(&params, "id")?.as_str().unwrap_or_default().to_string();
+                let had = self.mobile.lock_ask_end(&device, false);
+                if had {
+                    self.broadcast("mobile.lock_ask", json!({"id": device, "change": "dismissed"}));
+                    self.broadcast("mobile.updated", json!({}));
+                }
+                json!(had)
             }
             // What phones did: newest first, and whether the log's hash chain holds. `action` keeps one kind of line only (the app reads
             // back the phones' starts, `session_new`, among a line for every key typed); left out, every kind as before. `from` says

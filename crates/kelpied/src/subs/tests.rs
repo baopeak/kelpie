@@ -400,7 +400,7 @@ fn decisions_and_modes_parse_exactly() {
         assert_eq!(m.as_str(), text);
     }
     assert_eq!(Mode::parse("yes"), None);
-    assert_eq!(SubPolicy::default(), SubPolicy { mode: Mode::Ask, max: 0 });
+    assert_eq!(SubPolicy::default(), SubPolicy { mode: Mode::Ask, max: 0, heartbeat_minutes: 10, board_parallel: 3, hint_min_tasks: 10 });
 }
 
 #[test]
@@ -572,6 +572,57 @@ fn automatic_texts_say_what_happened_and_what_the_parent_cannot_do() {
 }
 
 #[test]
+fn board_posts_read_cursors_limits_and_dropped() {
+    let mut boards = Boards::default();
+    let t0 = Instant::now();
+    assert!(boards.post("lead", "a", "A", "   ", vec![], t0, 1).is_err());
+    let (p1, overlaps) = boards.post("lead", "a", "A", "first", vec!["src".into()], t0, 1).unwrap();
+    assert_eq!((p1.seq, overlaps.len()), (1, 0));
+    let (p2, _) = boards.post("lead", "b", "B", "second", vec!["src/a.rs".into()], t0, 2).unwrap();
+    assert_eq!(p2.seq, 2);
+    let (posts, cursor, more, dropped) = boards.read("lead", 0);
+    assert_eq!((posts.len(), cursor, more, dropped), (2, 2, false, false));
+    let (posts, cursor, _, _) = boards.read("lead", 1);
+    assert_eq!((posts[0].seq, cursor), (2, 2));
+    assert!(boards.read("missing", 0).0.is_empty());
+    for i in 0..MAX_BOARD_POSTS {
+        boards.post("lead", &format!("c{i}"), "C", &format!("post {i}"), vec![], t0 + Duration::from_secs(61), 10 + i as u64).unwrap();
+    }
+    let (posts, _, _, dropped) = boards.read("lead", 1);
+    assert!(dropped, "a cursor before the oldest kept post is told so");
+    assert!(posts.len() <= MAX_BOARD_READ);
+}
+
+#[test]
+fn board_text_paths_rate_and_overlap_rules() {
+    let mut boards = Boards::default();
+    let t0 = Instant::now();
+    let long = "x".repeat(MAX_BOARD_TEXT + 20);
+    let (post, _) = boards.post("lead", "a", "A", &long, vec![" ./SRC/ ".into(), "".into()], t0, 1).unwrap();
+    assert!(post.text.chars().count() <= MAX_BOARD_TEXT);
+    let want = if cfg!(windows) { "src" } else { "SRC" };
+    assert_eq!(post.paths, vec![want]);
+    for i in 0..MAX_BOARD_POSTS_PER_MINUTE - 1 {
+        boards.post("lead", "a", "A", &format!("ok {i}"), vec![], t0, 2 + i as u64).unwrap();
+    }
+    assert!(boards.post("lead", "a", "A", "too fast", vec![], t0, 99).unwrap_err().contains("too many board posts"));
+    assert!(boards.post("lead", "a", "A", "later", vec![], t0 + Duration::from_secs(60), 100).is_ok());
+
+    assert!(paths_overlap("src", "src/a.rs"));
+    assert!(paths_overlap("src/a.rs", "src"));
+    assert!(!paths_overlap("src/a", "src/ab.rs"));
+    if cfg!(windows) {
+        assert!(paths_overlap("SRC", "src/a.rs"));
+    }
+    let mut boards = Boards::default();
+    boards.post("lead", "a", "A", "mine", vec!["src".into()], t0, 1).unwrap();
+    let (_, overlaps) = boards.post("lead", "a", "A", "mine again", vec!["src/a.rs".into()], t0, 2).unwrap();
+    assert!(overlaps.is_empty(), "the poster's own claims are not reported back");
+    let (_, overlaps) = boards.post("lead", "b", "B", "sibling", vec!["src/a.rs".into()], t0, 3).unwrap();
+    assert_eq!(overlaps.len(), 2, "both earlier claims by the other sender");
+}
+
+#[test]
 fn a_session_is_found_by_handle_id_or_name_like_the_command_line_does() {
     let list = [Named { handle: 4, id: "abc123", name: "api" }, Named { handle: 12, id: "abd999", name: "Fix-Issue" }, Named { handle: 7, id: "zzz", name: "" }];
     assert_eq!(find_session(&list, "12"), Ok(1));
@@ -586,7 +637,11 @@ fn a_session_is_found_by_handle_id_or_name_like_the_command_line_does() {
 fn quoted_names_cannot_break_out_of_their_line() {
     assert_eq!(label_text("a\"b\nc"), "a b c");
     assert!(label_text(&"n".repeat(200)).chars().count() <= 60);
-    let brief = child_brief("session \"api\"", "do x");
+    let brief = child_brief("session \"api\"", "do x", 10);
+    assert!(brief.contains("Report done or failed exactly once"), "{brief}");
+    assert!(brief.contains("at most every 10 minutes"), "{brief}");
+    let quiet = child_brief("session \"api\"", "do x", 0);
+    assert!(!quiet.contains("at most every"), "{quiet}");
     assert!(brief.contains("Task:\ndo x"));
     // Both shells: PowerShell does not know `$KELPIE_CLI` as an environment variable.
     assert!(brief.contains("\"$KELPIE_CLI\" sub report") && brief.contains("& $env:KELPIE_CLI sub report"), "{brief}");

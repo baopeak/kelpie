@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   ancestorsOf,
+  boardLeadOf,
   buildSessionTree,
   childrenOfSession,
   dispatchRequest,
@@ -90,6 +91,14 @@ describe("a family of sessions in one tab", () => {
     expect(["root", "b", "leaf", "alone"].map((id) => familyRoot(tree, id))).toEqual(["root", "root", "root", "alone"]);
     expect(familyOf(tree, list[0]).map((m) => `${m.s.id}:${m.depth}`)).toEqual(["root:0", "b:1", "leaf:2", "a:1"]);
     expect(familyOf(tree, list[4]).map((m) => m.s.id)).toEqual(["alone"]);
+  });
+
+  it("picks the board a session would use by default, including a nested lead", () => {
+    const list = [session("root"), session("child", { parent: "root" }), session("grand", { parent: "child" })];
+    const family = familyOf(buildSessionTree(list), list[0]);
+    expect(boardLeadOf(family, "root", "root")).toBe("root");
+    expect(boardLeadOf(family, "child", "root")).toBe("child");
+    expect(boardLeadOf(family, "grand", "root")).toBe("child");
   });
 
   it("treats a session whose parent is gone as its own root", () => {
@@ -245,8 +254,8 @@ describe("requests waiting for the user", () => {
 
 describe("policy and small helpers", () => {
   it("reads the policy keys and ignores a reply without them (an older daemon)", () => {
-    expect(toSubPolicy({ agents_control_others: true, sub_sessions: "ask", sub_max: 0, sub_auto_max: 2 })).toEqual({ sub_sessions: "ask", sub_max: 0, sub_auto_max: 2 });
-    expect(toSubPolicy({ sub_sessions: "allow", sub_max: 3.4, sub_auto_max: 4 })).toEqual({ sub_sessions: "allow", sub_max: 3, sub_auto_max: 4 });
+    expect(toSubPolicy({ agents_control_others: true, sub_sessions: "ask", sub_max: 0, sub_auto_max: 2 })).toEqual({ sub_sessions: "ask", sub_max: 0, sub_auto_max: 2, sub_heartbeat: 10, board_parallel: 3, hint_min_tasks: 10 });
+    expect(toSubPolicy({ sub_sessions: "allow", sub_max: 3.4, sub_auto_max: 4, sub_heartbeat: 5, board_parallel: 7 })).toEqual({ sub_sessions: "allow", sub_max: 3, sub_auto_max: 4, sub_heartbeat: 5, board_parallel: 7, hint_min_tasks: 10 });
     for (const bad of [null, {}, { agents_control_others: true }, { sub_sessions: "yes" }, { sub_sessions: 1 }]) expect(toSubPolicy(bad)).toBeNull();
   });
 

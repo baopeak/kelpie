@@ -1,4 +1,4 @@
-import { Match, Show, Switch, createEffect, createMemo, lazy, on, onMount } from "solid-js";
+import { ErrorBoundary, Match, Show, Switch, createEffect, createMemo, lazy, on, onMount } from "solid-js";
 import { errorText, t } from "../lib/i18n";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { store } from "../lib/store";
@@ -9,6 +9,7 @@ import { WorkspaceView } from "./workspace-view";
 import { RightPanel } from "./right-panel";
 import { StatusBar } from "./status-bar";
 import { Palette } from "./palette";
+import { OverlayFailed } from "./overlay-failed";
 import { Dashboard } from "./dashboard";
 import { mainViewCovered } from "../lib/page-cover";
 import { SettingsPage } from "./settings/settings-page";
@@ -25,6 +26,7 @@ import { bookmarks } from "../lib/chat-bookmarks";
 import { FloatingTerminal } from "./floating-terminal";
 import { LayoutMenuHost } from "./layout-menu";
 import { RunsPage } from "./runs-page";
+import { TasksPage } from "./tasks-page";
 import { RemoteDialog } from "./remote-dialog";
 import { RootUserDialogHost } from "./root-user-dialog";
 import { CloseDialogHost } from "./close-dialog";
@@ -42,9 +44,10 @@ import { initSessionUsage } from "../lib/session-usage";
 import { initReviewWatch } from "../lib/review-queue";
 import { initWorktreeSync } from "../lib/worktree-sync";
 import { setCovering } from "../lib/overlays";
-import { allViews, setFileLinkOpener, setLinkOpener } from "../lib/terminal-host";
+import { allViews, setFileLinkOpener, setFileLinkProber, setLinkOpener } from "../lib/terminal-host";
 import { openChatFile } from "./chat-open-file";
 import { sessionFiles } from "./path-menu";
+import { resolvePaths } from "../lib/path-resolve";
 import { isLocalUrl, openBrowser } from "../lib/browser";
 import "../lib/agent-web-pages";
 import "../lib/resource-pressure";
@@ -75,6 +78,7 @@ const ReviewWithDialog = lazy(() => import("./review-with-dialog"));
 const TryDialog = lazy(() => import("./try-dialog"));
 const UpdateDialog = lazy(() => import("./update-dialog"));
 const QuickAnswer = lazy(() => import("./quick-answer"));
+const SideQuestionDialog = lazy(() => import("./side-question-dialog"));
 const CostPage = lazy(() => import("./cost-page"));
 const PrioritiesPage = lazy(() => import("./priorities-page"));
 
@@ -176,6 +180,7 @@ export function App() {
       /* storage unavailable: the theme still applies once the state is loaded */
     }
     root.dataset.density = s.density ?? "comfortable";
+    root.dataset.hideIdentity = s.hideIdentity ? "1" : "";
     root.style.setProperty("--ui-scale", String(s.uiScale ?? 1));
     // The terminal area takes the terminal colour theme's background.
     const custom = findTerminalTheme(s.terminalTheme);
@@ -197,9 +202,15 @@ export function App() {
     // Dev-server links from terminals open next to the terminal.
     setLinkOpener((uri) => (store.state.settings.localhostInBrowser !== false && isLocalUrl(uri) && store.activeProject() ? openBrowser(uri, "right") : void openUrl(uri)));
     // A file path Ctrl/Cmd-clicked in a terminal: found from the session's folder, opened in its project's viewer.
-    setFileLinkOpener((sessionId, ref) => {
+    setFileLinkOpener((sessionId, ref, e) => {
       const files = sessionFiles(sessionId);
-      if (files) void openChatFile(files.project, ref, undefined, files.cwd);
+      if (files) void openChatFile(files.project, ref, undefined, files.cwd, e);
+    });
+    // Folder candidates in terminal text become links only when they exist in the project.
+    setFileLinkProber((sessionId, candidates) => {
+      const files = sessionFiles(sessionId);
+      if (!files) return Promise.resolve(candidates.map(() => null));
+      return resolvePaths(files.project.path, files.cwd, candidates);
     });
     // Files dropped from Explorer/Finder onto a terminal paste their (quoted) paths.
     void getCurrentWebview().onDragDropEvent((event) => {
@@ -236,12 +247,15 @@ export function App() {
         <StatusBar />
       </div>
       <ChatWaitNotice />
+      {/* A page that fails while drawn must not leave its overlay set with nothing to close it (see OverlayFailed). */}
+      <ErrorBoundary fallback={(error, reset) => <OverlayFailed error={error} close={() => { store.setOverlay(null); reset(); }} />}>
       <Switch>
         <Match when={store.overlay() === "dashboard"}><Dashboard /></Match>
         <Match when={store.overlay() === "settings"}><SettingsPage /></Match>
         <Match when={store.overlay() === "newsession"}><NewSessionMenu /></Match>
         <Match when={store.overlay() === "board"}><Board /></Match>
         <Match when={store.overlay() === "runs"}><RunsPage /></Match>
+        <Match when={store.overlay() === "tasks"}><TasksPage /></Match>
         <Match when={store.overlay() === "remote"}><RemoteDialog /></Match>
         <Match when={store.overlay() === "hosts"}><HostsPage /></Match>
         <Match when={store.overlay() === "worktree"}><WorktreeDialog /></Match>
@@ -250,12 +264,14 @@ export function App() {
         <Match when={store.overlay() === "review"}><ReviewWithDialog /></Match>
         <Match when={store.overlay() === "try"}><TryDialog /></Match>
         <Match when={store.overlay() === "answer"}><QuickAnswer /></Match>
+        <Match when={store.overlay() === "sidequestion"}><SideQuestionDialog /></Match>
         <Match when={store.overlay() === "cost"}><CostPage /></Match>
         <Match when={store.overlay() === "priorities"}><PrioritiesPage /></Match>
         <Match when={["palette", "quickopen", "jump"].includes(store.overlay() ?? "") && store.overlay()} keyed>
           {(o) => <Palette scope={o === "quickopen" ? "files" : o === "jump" ? "sessions" : "all"} />}
         </Match>
       </Switch>
+      </ErrorBoundary>
       <Show when={store.state.settings.floatingTerminal && store.state.floating?.open}>
         <FloatingTerminal />
       </Show>

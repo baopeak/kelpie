@@ -15,6 +15,11 @@ export interface Prompt {
   lasting?: string[];
 }
 
+/** One styled stretch of terminal text: length in UTF-16 units, foreground, background and attributes. */
+export type Run = [number, number, number, number];
+/** A row in a frame: `[index, text]` when unstyled, `[index, text, runs]` when styled. */
+export type ScreenRow = [number, string] | [number, string, unknown];
+
 /** What the daemon sends about a followed terminal session (`type: "screen"`). */
 export interface ScreenFrame {
   id: string;
@@ -22,7 +27,7 @@ export interface ScreenFrame {
   /** The acknowledged frame this one builds on; null: the whole view. */
   base: number | null;
   shift: number;
-  rows: [number, string][];
+  rows: ScreenRow[];
   height: number;
   cursor: [number, number] | null;
   prompt: Prompt | null;
@@ -37,6 +42,8 @@ export interface ScreenFrame {
 /** What the phone shows of a session: the rows and the facts that came with the last frame. */
 export interface ScreenView {
   rows: string[];
+  /** Parallel to rows; null where the row has the terminal's default style. */
+  styles: (Run[] | null)[];
   cursor: [number, number] | null;
   prompt: Prompt | null;
   waitingSince: number | null;
@@ -57,7 +64,7 @@ export const ACK_AFTER_MS = 250;
  *  whatever a frame says. Rows are shared between screens, so a screen costs little more than its changed rows. */
 export const HELD_FRAMES = 8;
 
-export const emptyView = (): ScreenView => ({ rows: [], cursor: null, prompt: null, waitingSince: null, title: null });
+export const emptyView = (): ScreenView => ({ rows: [], styles: [], cursor: null, prompt: null, waitingSince: null, title: null });
 
 export interface SyncDeps {
   /** Tells the daemon the phone holds frame `rev` of session `id`. */
@@ -66,6 +73,27 @@ export interface SyncDeps {
   refollow(id: string): void;
   setTimeout(fn: () => void, ms: number): unknown;
   clearTimeout(handle: unknown): void;
+}
+
+const utf16Length = (text: string) => text.length;
+
+/** Runs from the wire, clamped to their row's text; anything malformed means the row is unstyled. */
+export function validRuns(text: string, raw: unknown): Run[] | null {
+  if (!Array.isArray(raw) || raw.length === 0) return null;
+  const out: Run[] = [];
+  let at = 0;
+  for (const item of raw) {
+    if (!Array.isArray(item) || item.length !== 4 || !item.every((n) => Number.isInteger(n))) return null;
+    const [len, fg, bg, attrs] = item as number[];
+    if (len < 0) return null;
+    if (len === 0) continue;
+    const left = utf16Length(text) - at;
+    if (left <= 0) break;
+    const take = Math.min(len, left);
+    out.push([take, fg, bg, attrs]);
+    at += take;
+  }
+  return out.length ? out : null;
 }
 
 export class ScreenSync {
@@ -118,14 +146,26 @@ export class ScreenSync {
       this.deps.refollow(this.id);
       return false;
     }
-    const next = (m.base === null ? [] : this.held.get(m.base)!.rows).slice(m.shift);
+    const baseView = m.base === null ? undefined : this.held.get(m.base)!;
+    const next = (baseView?.rows ?? []).slice(m.shift);
+    const styles = (baseView?.styles ?? []).slice(m.shift);
     next.length = m.height;
-    for (let i = 0; i < next.length; i++) if (next[i] === undefined) next[i] = "";
-    for (const [i, text] of m.rows) if (i < next.length) next[i] = text;
+    styles.length = m.height;
+    for (let i = 0; i < next.length; i++) {
+      if (next[i] === undefined) next[i] = "";
+      if (styles[i] === undefined) styles[i] = null;
+    }
+    for (const row of m.rows) {
+      const [i, text, rawRuns] = row;
+      if (i < next.length) {
+        next[i] = text;
+        styles[i] = validRuns(text, rawRuns);
+      }
+    }
     // The daemon builds on `base` from now on: older screens are not needed. A whole frame says nothing about what it builds on:
     // it may have heard only an earlier acknowledgement, so nothing is let go for one, beyond the bound.
     if (m.base !== null) for (const k of [...this.held.keys()]) if (k < m.base) this.held.delete(k);
-    const view: ScreenView = { rows: next, cursor: m.cursor, prompt: m.prompt, waitingSince: m.waiting_since, title: m.title, wait: m.wait ?? null };
+    const view: ScreenView = { rows: next, styles, cursor: m.cursor, prompt: m.prompt, waitingSince: m.waiting_since, title: m.title, wait: m.wait ?? null };
     this.held.delete(m.rev);
     this.held.set(m.rev, view);
     // The first to arrive goes first.

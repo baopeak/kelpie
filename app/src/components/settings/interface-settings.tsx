@@ -6,6 +6,7 @@ import { NOTIFY_API } from "../../lib/notify-events";
 import { isCustomTheme, terminalThemes } from "../../lib/terminal-themes";
 import { openThemeEditor } from "../theme-editor";
 import { applySettings, Choice, SettingRow, Toggle } from "./setting-row";
+import { QuotaAgentToggles } from "../usage-meter";
 
 const PushSettings = lazy(() => import("./push-settings"));
 
@@ -79,6 +80,9 @@ export function AppearanceSettings() {
       <SettingRow id="ui-scale">
         <Choice value={s().uiScale} options={[[0.9, "90%"], [1, "100%"], [1.1, "110%"], [1.2, "120%"]]} onChange={(v) => store.setSettings({ uiScale: v })} />
       </SettingRow>
+      <SettingRow id="hide-identity">
+        <Toggle on={s().hideIdentity === true} onChange={(on) => store.setSettings({ hideIdentity: on })} />
+      </SettingRow>
       <SettingRow id="word-wrap">
         <Toggle on={s().wordWrap} onChange={(on) => store.setSettings({ wordWrap: on })} />
       </SettingRow>
@@ -131,6 +135,11 @@ export function UsageSettings() {
       <SettingRow id="usage-meters">
         <Toggle on={s().usageMeters} onChange={(on) => store.setSettings({ usageMeters: on })} />
       </SettingRow>
+      <Show when={s().usageMeters}>
+        <SettingRow id="usage-meter-agents" wide>
+          <QuotaAgentToggles />
+        </SettingRow>
+      </Show>
       <SettingRow id="cost-cap">
         <div class="inline-fields">
           <input class="text-input" type="number" min="0" step="1" style={{ width: "90px" }} value={s().costCap ?? 0} title={t("US dollars (0 = off)")}

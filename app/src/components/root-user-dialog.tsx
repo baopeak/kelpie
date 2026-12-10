@@ -9,6 +9,7 @@ import { remoteAddUser, type AddedUser, type HostCheck } from "../lib/remote";
 import { Icon } from "./icons";
 import { t, errorText } from "../lib/i18n";
 import { LoadBar } from "./load-bar";
+import { shownName } from "../lib/identity-mask";
 import { Modal } from "./modal";
 
 /** POSIX shell single quoting, for commands typed into a terminal on the host. */
@@ -202,7 +203,7 @@ function Guide(props: { host: SshHost; dialog: RootUserDialog }) {
         </div>
         <Show when={userHost() && check()}>
           <div class="remote-check" data-root-user-check>
-            <span class={verified(check(), name()) ? "ok" : "warn"}>{verified(check(), name()) ? t("logs in as {user} ✓", { user: check()!.user }) : t("logs in as {user}", { user: check()!.user })}</span>
+            <span class={verified(check(), name()) ? "ok" : "warn"}>{verified(check(), name()) ? t("logs in as {user} ✓", { user: shownName(check()!.user) }) : t("logs in as {user}", { user: shownName(check()!.user) })}</span>
             <span class={check()!.agents.includes("claude") ? "ok" : "warn"}>{check()!.agents.includes("claude") ? t("Claude Code ✓") : t("Claude Code missing")}</span>
             <span class={check()!.tmux ? "ok" : "muted-inline"}>{check()!.tmux ? t("tmux ✓") : t("tmux not installed")}</span>
             <Show when={!check()!.agents.includes("claude")}>

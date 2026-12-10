@@ -1,5 +1,6 @@
 import { Match, Show, Switch, createEffect, lazy, onCleanup, onMount } from "solid-js";
 import { store } from "../lib/store";
+import { sideSessionOf } from "../lib/side-questions";
 import { unwatchRoot, watchRoot } from "../lib/ipc";
 import { gitState } from "../lib/git-state";
 import { Explorer } from "./explorer";
@@ -18,6 +19,7 @@ const TurnTimeline = lazy(() => import("./turn-timeline"));
 const ReviewPanel = lazy(() => import("./review-panel"));
 const PlanPanel = lazy(() => import("./plan-panel"));
 const ProcessesPanel = lazy(() => import("./processes-panel"));
+const SidePanel = lazy(() => import("./side-panel").then((m) => ({ default: m.SidePanel })));
 
 export function RightPanel(props: { project: Project }) {
   const panel = () => store.workspace(props.project.id).rightPanel;
@@ -76,7 +78,7 @@ export function RightPanel(props: { project: Project }) {
 
   const savedCount = () => bookmarks.inProject(props.project.id).length;
 
-  const tab = (id: "files" | "git" | "history" | "issues" | "turns" | "review" | "plan" | "saved" | "processes", label: string) => (
+  const tab = (id: "files" | "git" | "history" | "issues" | "turns" | "review" | "plan" | "saved" | "processes" | "side", label: string) => (
     <button class={`ptab${panel() === id || (id === "files" && panel() === "search") ? " active" : ""}`} onClick={() => store.showRightPanel(id)}>
       {label}
       {id === "git" && gitState.status()?.files.length ? ` ${gitState.status()!.files.length}` : ""}
@@ -98,6 +100,7 @@ export function RightPanel(props: { project: Project }) {
         {tab("plan", t("Plan"))}
         {tab("saved", t("Saved"))}
         <Show when={store.daemonApi() >= PROCESS_API}>{tab("processes", t("Processes"))}</Show>
+        <Show when={sideSessionOf(store.focusedSession() ?? undefined)}>{tab("side", t("Side question"))}</Show>
       </div>
       <div class="panel-body">
         <Switch>
@@ -110,6 +113,7 @@ export function RightPanel(props: { project: Project }) {
           <Match when={panel() === "plan"}><PlanPanel project={props.project} /></Match>
           <Match when={panel() === "saved"}><BookmarksPanel project={props.project} /></Match>
           <Match when={panel() === "processes" && store.daemonApi() >= PROCESS_API}><ProcessesPanel project={props.project} /></Match>
+          <Match when={panel() === "side"}><SidePanel /></Match>
         </Switch>
       </div>
     </aside>

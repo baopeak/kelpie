@@ -25,7 +25,7 @@ impl Daemon {
         let view = |sid: &str| {
             self.by_id(sid).map(|e| {
                 let i = e.info();
-                SessionView { alive: i.alive, working: i.status == Status::Working, idle: i.status == Status::Idle, exit_code: i.exit_code, last_activity: i.last_activity, interrupted: i.interrupted }
+                SessionView { alive: i.alive, working: i.status == Status::Working, idle: i.status == Status::Idle, exit_code: i.exit_code, last_activity: i.last_activity, interrupted: i.interrupted, waiting: i.status == Status::Waiting }
             })
         };
         // The admission queue's answer for every ready task, worked out before the run list is locked for the step.
@@ -33,6 +33,37 @@ impl Daemon {
         // A task that became ready inside this step (its dependency just finished) was not asked about: it waits for the next.
         let gate = |ready: runs::Ready<'_>, _: &HashSet<String>| admission.get(&format!("{}/{}", ready.run, ready.task)).cloned().unwrap_or(runs::Gate::Later);
         let (actions, changed) = self.runs.lock().step_gated(now_millis(), view, gate);
+        // A board run task whose agent has waited at a prompt for a minute asks the person: the step only knows that
+        // it waits; what it asks is the screen's last line, read here where the sessions are (once per task — the
+        // step's bare marker is the tell that the line has not been put yet).
+        let waiting_bare: Vec<(String, String, String)> = {
+            let runs = self.runs.lock();
+            runs.list
+                .iter()
+                .filter(|r| r.status == runs::RunStatus::Running && r.report_required)
+                .flat_map(|r| {
+                    r.tasks
+                        .iter()
+                        .filter(|t| t.needs_user.as_deref() == Some(runs::PROMPT_WAITING))
+                        .filter_map(|t| t.session_id.clone().map(|sid| (r.id.clone(), t.id.clone(), sid)))
+                        .collect::<Vec<_>>()
+                })
+                .collect()
+        };
+        for (rid, tid, sid) in waiting_bare {
+            let line = self.by_id(&sid).and_then(|e| match e {
+                Entry::Term(s) => Some(s.screen_text()),
+                Entry::Chat(_) => None,
+            });
+            let line = line.and_then(|text| text.lines().rev().find(|l| !l.trim().is_empty()).map(|l| l.trim().chars().take(200).collect::<String>()));
+            let Some(line) = line else { continue };
+            let mut runs = self.runs.lock();
+            if let Some(t) = runs.get_mut(&rid).and_then(|r| r.tasks.iter_mut().find(|t| t.id == tid)) {
+                if t.needs_user.as_deref() == Some(runs::PROMPT_WAITING) {
+                    t.needs_user = Some(format!("{}: {}", runs::PROMPT_WAITING, line));
+                }
+            }
+        }
         self.runs_changed(&changed);
         for a in actions {
             // Said to the session that made the run, once; quick enough for the ticker.
@@ -78,6 +109,62 @@ impl Daemon {
     }
 
     /// Creates the task's worktree (when asked) and starts its agent with the task prompt.
+/// Antigravity asks to trust every new folder — the worktrees the board's implementers run in included — and even its
+/// skip-permissions flag does not answer that one. When the person already starts it skipping permissions, the run pre-trusts
+/// exactly its own worktree for exactly its session (`--settings` is never saved), merged into a `--settings` the launch
+/// already carries. Anything else — another agent (claude and codex key trust on the repository's main root, which the
+/// person has typically trusted), no worktree, or a launch that still asks permissions — is left as it is.
+fn agy_trust_settings(mut args: Vec<String>, task: &crate::runs::Task, cwd: &str) -> Vec<String> {
+    if task.kind != "agy" || !task.worktree {
+        return args;
+    }
+    let Some(preset) = crate::agents::preset_for("agy") else { return args };
+    if !crate::subs::args_skip_permissions("agy", preset.yolo, &args) {
+        return args;
+    }
+    let mut settings = String::new();
+    let mut at = None;
+    for (i, arg) in args.iter().enumerate() {
+        if arg == "--settings" {
+            at = Some((i, args.get(i + 1).cloned()));
+        } else if let Some(v) = arg.strip_prefix("--settings=") {
+            at = Some((i, Some(v.to_string())));
+        }
+    }
+    if let Some((i, Some(v))) = at {
+        let inline = v.trim_start();
+        if inline.starts_with('{') {
+            settings = inline.to_string();
+        } else if let Ok(read) = std::fs::read_to_string(&v) {
+            settings = read.trim().to_string();
+        } else {
+            // A settings file that cannot be read is the person's own: the agent starts exactly as they launched it.
+            return args;
+        }
+        if !settings.is_empty() && serde_json::from_str::<Value>(&settings).ok().and_then(|v| v.as_object().cloned()).is_none() {
+            return args;
+        }
+        let takes_value = !args[i].contains('=');
+        args.remove(i);
+        if takes_value && args.len() > i {
+            args.remove(i);
+        }
+    }
+    let mut merged: serde_json::Map<String, Value> = serde_json::from_str::<Value>(&settings).ok().and_then(|v| v.as_object().cloned()).unwrap_or_default();
+    let trusted = merged.entry("trustedWorkspaces".to_string()).or_insert_with(|| json!([]));
+    if !trusted.is_array() {
+        *trusted = json!([]);
+    }
+    let path = cwd.replace('\\', "/");
+    let arr = trusted.as_array_mut().expect("an array");
+    if !arr.iter().any(|p| p.as_str() == Some(path.as_str())) {
+        arr.push(json!(path));
+    }
+    args.push("--settings".to_string());
+    args.push(Value::Object(merged).to_string());
+    args
+}
+
     pub(super) fn start_task(&self, run_id: &str, task_id: &str) {
         let Some((run, task)) = self.runs.lock().get(run_id).and_then(|r| r.tasks.iter().find(|t| t.id == task_id).cloned().map(|t| (r.clone(), t))) else { return };
         // A run a program in a session made: its tasks are that session's sub-sessions, within the limits. The place held
@@ -115,9 +202,12 @@ impl Daemon {
             _ => Ok(None),
         };
         // The session id is the task's before its process starts: an agent that reports at once
-        // must find its task.
+        // must find its task. Every start is a new attempt: a fresh dispatch id, the old one remembered.
         let sid = uuid::Uuid::new_v4().to_string();
+        let mut dispatch = String::new();
         if let Ok((t, _)) = self.runs.lock().task_mut(run_id, task_id) {
+            crate::runs::redispatch(t);
+            dispatch = t.dispatch_id.clone().unwrap_or_default();
             t.session_id = Some(sid.clone());
         }
         let started = prepared.and_then(|wt| {
@@ -126,7 +216,8 @@ impl Daemon {
                 Some(h) => h.path.clone(),
                 None => wt.as_ref().map_or_else(|| run.cwd.clone(), |w| w.path.clone()),
             };
-            let prompt = runs::task_prompt(&run, &task, &self.exe);
+            let prompt = runs::task_prompt(&run, &task, &self.exe, self.subs.policy.read().heartbeat_minutes);
+            let task_args = Self::agy_trust_settings(task_args, &task, &cwd);
             let info = self.create_inner(
                 json!({
                     "id": sid,
@@ -138,8 +229,10 @@ impl Daemon {
                     "env": task.env,
                     "remote": task.host.as_ref().map(runs::TaskHost::remote),
                     "prompt": prompt,
+                    "dispatch_id": dispatch,
                 }),
                 lineage,
+                false,
             )?;
             Ok((info.spec.id, cwd, wt))
         });
@@ -177,7 +270,7 @@ impl Daemon {
         let view = |sid: &str| {
             self.by_id(sid).map(|e| {
                 let i = e.info();
-                SessionView { alive: i.alive, working: i.status == Status::Working, idle: i.status == Status::Idle, exit_code: i.exit_code, last_activity: i.last_activity, interrupted: i.interrupted }
+                SessionView { alive: i.alive, working: i.status == Status::Working, idle: i.status == Status::Idle, exit_code: i.exit_code, last_activity: i.last_activity, interrupted: i.interrupted, waiting: i.status == Status::Waiting }
             })
         };
         let (sessions, changed) = self.runs.lock().settle_interrupted_hosts(now_millis(), view);
@@ -308,28 +401,115 @@ impl Daemon {
             }
             "run.report" => {
                 let sid = params.get("session_id").and_then(Value::as_str).unwrap_or_default().to_string();
-                let failed = params.get("status").and_then(Value::as_str) == Some("failed");
+                let status = params.get("status").and_then(Value::as_str).unwrap_or_default();
+                let dispatch = params.get("dispatch_id").and_then(Value::as_str).map(str::to_string);
                 let summary = params.get("summary").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
                 let mut runs = self.runs.lock();
-                let (r, i) = runs.by_session(&sid).ok_or_else(|| anyhow!("this session is not running a task of any run"))?;
-                let t = &mut r.tasks[i];
-                t.status = if failed { TaskStatus::Failed } else { TaskStatus::Done };
-                t.reported = true;
-                if failed {
-                    t.error = summary.clone().or_else(|| Some("reported as failed".into()));
+                match runs.by_session(&sid) {
+                    Some((r, i)) => {
+                        let t = &mut r.tasks[i];
+                        // A report of an earlier attempt changes nothing: it is noted on the task and the answer says why.
+                        if let Some(d) = &dispatch {
+                            if t.dispatch_id.as_deref() != Some(d.as_str()) {
+                                let current = t.dispatch_id.clone().unwrap_or_default();
+                                let note: String = format!("attempt {d}: {status} — {}", summary.as_deref().unwrap_or("")).chars().take(300).collect();
+                                t.late_reports.push(note);
+                                while t.late_reports.len() > 5 {
+                                    t.late_reports.remove(0);
+                                }
+                                let rid = r.id.clone();
+                                drop(runs);
+                                self.runs_changed(&[rid]);
+                                return Ok(json!({"ignored": true, "reason": format!("this report is from an earlier attempt of the task ({d}); the current one is {current}")}));
+                            }
+                        }
+                        match status {
+                            // Progress and the question it waits on do not end the task.
+                            "progress" => {
+                                t.progress = summary.map(|s| s.chars().take(300).collect());
+                                let out = json!({"run": r.id, "task": t.id});
+                                let rid = r.id.clone();
+                                drop(runs);
+                                self.runs_changed(&[rid]);
+                                return Ok(out);
+                            }
+                            "needs_user" => {
+                                t.needs_user = summary.map(|s| s.chars().take(300).collect());
+                                let out = json!({"run": r.id, "task": t.id});
+                                let rid = r.id.clone();
+                                drop(runs);
+                                self.runs_changed(&[rid]);
+                                return Ok(out);
+                            }
+                            _ => {
+                                let failed = status == "failed";
+                                t.status = if failed { TaskStatus::Failed } else { TaskStatus::Done };
+                                t.reported = true;
+                                t.needs_user = None;
+                                if failed {
+                                    t.error = summary.clone().or_else(|| Some("reported as failed".into()));
+                                }
+                                t.summary = summary;
+                                t.finished_at = now_millis();
+                                let mut out = json!({"run": r.id, "task": t.id});
+                                let rid = r.id.clone();
+                                let tid = t.id.clone();
+                                let run_project = r.project_id.clone();
+                                drop(runs);
+                                self.runs_changed(std::slice::from_ref(&rid));
+                                // The report is the work's verdict: the seat's cost record. A session that only exits
+                                // never reaches this (its end is recorded where the exit ends the task instead).
+                                self.record_task_outcome(&rid, &tid, &sid);
+                                // Checks the report says it owes are recorded once it stands: one that is refused is told, and loses nothing.
+                                if let Some(owes) = self.report_owes(&sid, params, run_project) {
+                                    out["owes"] = owes;
+                                }
+                                return Ok(out);
+                            }
+                        }
+                    }
+                    None => {
+                        if let Some(d) = &dispatch {
+                            // The attempt this report belongs to: finished (reported already) or replaced by a retry.
+                            let mut found: Option<(usize, usize, bool)> = None;
+                            'outer: for (ri, r) in runs.list.iter().enumerate() {
+                                for (ti, t) in r.tasks.iter().enumerate() {
+                                    if t.dispatch_id.as_deref() == Some(d.as_str()) {
+                                        found = Some((ri, ti, true));
+                                        break 'outer;
+                                    }
+                                    if t.past_dispatches.iter().any(|p| p == d) || t.late_reports.iter().any(|l| l.contains(d.as_str())) {
+                                        found = Some((ri, ti, false));
+                                        break 'outer;
+                                    }
+                                }
+                            }
+                            if let Some((ri, ti, current)) = found {
+                                if current {
+                                    let t = &runs.list[ri].tasks[ti];
+                                    let status = match t.status {
+                                        TaskStatus::Done => "done",
+                                        TaskStatus::Failed => "failed",
+                                        _ => "finished",
+                                    };
+                                        bail!("this attempt already reported {status}");
+                                }
+                                let rid = runs.list[ri].id.clone();
+                                let t = &mut runs.list[ri].tasks[ti];
+                                let note: String = format!("attempt {d}: {status} — {}", summary.as_deref().unwrap_or("")).chars().take(300).collect();
+                                t.late_reports.push(note);
+                                while t.late_reports.len() > 5 {
+                                    t.late_reports.remove(0);
+                                }
+                                let current = t.dispatch_id.clone().unwrap_or_default();
+                                drop(runs);
+                                self.runs_changed(&[rid]);
+                                return Ok(json!({"ignored": true, "reason": format!("this report is from an earlier attempt of the task ({d}); the current one is {current}")}));
+                            }
+                        }
+                        bail!("this session is not running a task of any run");
+                    }
                 }
-                t.summary = summary;
-                t.finished_at = now_millis();
-                let mut out = json!({"run": r.id, "task": t.id});
-                let rid = r.id.clone();
-                let run_project = r.project_id.clone();
-                drop(runs);
-                self.runs_changed(&[rid]);
-                // Checks the report says it owes are recorded once it stands: one that is refused is told, and loses nothing.
-                if let Some(owes) = self.report_owes(&sid, params, run_project) {
-                    out["owes"] = owes;
-                }
-                return Ok(out);
             }
             other => bail!("unknown method {other}"),
         };

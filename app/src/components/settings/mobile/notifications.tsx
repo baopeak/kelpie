@@ -15,6 +15,7 @@ export interface MobileNotificationsCtx {
   setLock: (patch: Partial<NonNullable<MobileStatus["lock"]>>) => Promise<void>;
   busy: Accessor<boolean>;
   facts: () => OptionFacts;
+  answerControl: (yes: boolean) => Promise<void>;
   setChannel: (name: "ntfy" | "telegram", on: boolean) => unknown;
   setScreen: (patch: { remote?: boolean; methods?: Partial<NonNullable<MobileStatus["screen"]>["methods"]>; turn_session_mb?: number; turn_day_mb?: number; turn_month_mb?: number }) => Promise<void>;
   telegramWarning: () => string;
@@ -30,7 +31,7 @@ export interface MobileNotificationsCtx {
 const IDLE_SECONDS = [60, 300, 900, 1800, 3600];
 
 export function MobileNotifications(props: { ctx: MobileNotificationsCtx }) {
-  const { s, push, option, alertsOn, setLock, busy, facts, setChannel, setScreen, telegramWarning, telegram, telegramMode, setTelegramMode, bindingOpen, binding, now, boundAccount } = props.ctx;
+  const { s, push, option, alertsOn, setLock, busy, facts, setChannel, setScreen, answerControl, telegramWarning, telegram, telegramMode, setTelegramMode, bindingOpen, binding, now, boundAccount } = props.ctx;
   return (
     <>
       <Show when={s()}>
@@ -53,6 +54,7 @@ export function MobileNotifications(props: { ctx: MobileNotificationsCtx }) {
         <OptionRow id="mobile-lock-recheck" state={option("mobile-lock-recheck")} onChange={(recheck) => void setLock({ recheck })} />
         <OptionRow id="mobile-lock-plain" state={option("mobile-lock-plain")} onChange={(plain_read) => void setLock({ plain_read })} />
         <Show when={screenRemoteShown(store.daemonApi())}>
+          <OptionRow id="mobile-screen-control" state={option("mobile-screen-control")} onChange={(on) => void answerControl(on)} />
           <OptionRow id="mobile-screen-remote" state={option("mobile-screen-remote")} onChange={(remote) => void setScreen({ remote })}>
             <Show when={screenDoubtedNote(facts())}>{(note) => <div class="form-note warn-note" data-screen-doubted>{note()}</div>}</Show>
           </OptionRow>

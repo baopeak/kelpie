@@ -52,6 +52,7 @@ pub fn usage_agent(kind: &str) -> Option<UsageAgent> {
     match kind {
         "claude" => Some(UsageAgent::Claude),
         "codex" => Some(UsageAgent::Codex),
+        "agy" => Some(UsageAgent::Agy),
         _ => None,
     }
 }
@@ -77,6 +78,15 @@ pub fn find_transcript(agent: UsageAgent, root: &Path, id: &str, cwd: &str, hook
         UsageAgent::Codex => {
             let suffix = format!("-{id}.jsonl");
             kelpie_proto::usage::find_rollout_by_date(root, id, &suffix).or_else(|| kelpie_proto::usage::find_rollout(&root.join("sessions"), &suffix, 0))
+        }
+        UsageAgent::Agy => {
+            // `brain/<id>/.system_generated/logs/transcript.jsonl` under `~/.gemini/antigravity-cli` (the hook's own
+            // `transcriptPath` names transcript_full.jsonl there and is taken first, as Claude's is).
+            let hooked = hook_path
+                .filter(|p| !p.split(['/', '\\']).any(|part| part == ".."))
+                .map(PathBuf::from)
+                .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n == "transcript.jsonl" || n == "transcript_full.jsonl") && p.starts_with(root.join("brain")) && p.is_file());
+            hooked.or_else(|| Some(root.join("brain").join(id).join(".system_generated").join("logs").join("transcript.jsonl")).filter(|p| p.is_file()))
         }
         UsageAgent::Omp => None,
     }
@@ -221,6 +231,7 @@ impl UsageLedger {
             UsageAgent::Claude => "claude",
             UsageAgent::Codex => "codex",
             UsageAgent::Omp => "omp",
+            UsageAgent::Agy => "agy",
         };
         let mut changed = false;
         loop {
@@ -274,6 +285,40 @@ impl UsageLedger {
             sum.add(t);
         }
         sum
+    }
+
+    /// What every session of `agent` spent since `since` (ms), whichever project: the status bar's "measured by Kelpie" line
+    /// for an agent whose provider says no limit.
+    pub fn agent_since(&self, agent: &str, since: u64) -> Totals {
+        let mut sum = Totals::default();
+        for t in self.hours(|t| t.agent == agent).range(since / HOUR_MS..).map(|(_, t)| t) {
+            sum.add(t);
+        }
+        sum
+    }
+
+    /// Every agent with something counted.
+    pub fn agents(&self) -> Vec<String> {
+        let s = self.state.lock();
+        let mut out: Vec<String> = s.files.values().map(|t| t.agent.clone()).collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// Per agent, what it spent today (from `day_start`) and over the last seven days, for `usage.get`.
+    pub fn agents_json(&self, now: u64, day_start: u64) -> Value {
+        let week_start = now.saturating_sub(7 * 24 * HOUR_MS);
+        let one = |t: Totals| json!({"tokens": tokens(&t), "usd": t.cost, "unpriced": t.unpriced});
+        let map: serde_json::Map<String, Value> = self
+            .agents()
+            .into_iter()
+            .map(|a| {
+                let v = json!({"today": one(self.agent_since(&a, day_start)), "week": one(self.agent_since(&a, week_start))});
+                (a, v)
+            })
+            .collect();
+        Value::Object(map)
     }
 
     /// `project`'s 5-hour window at `now`.
@@ -506,6 +551,12 @@ mod tests {
         assert_eq!(again.session_totals("s").tokens_out, 15);
         assert!(!again.read(UsageAgent::Claude, &file, "s", "p"));
         assert_eq!(again.projects(), vec!["p".to_string()]);
+        // Per agent, whichever project: the whole conversation, and nothing for an agent that spent nothing.
+        assert_eq!((again.agents(), again.agent_since("claude", 0).tokens_out, again.agent_since("codex", 0).tokens_out), (vec!["claude".to_string()], 15, 0));
+        let at = kelpie_proto::usage::parse_iso_ms("2026-11-28T12:00:00Z").unwrap();
+        let agents = again.agents_json(at, at - 3 * H);
+        assert_eq!((agents["claude"]["today"]["tokens"].as_u64(), agents["claude"]["week"]["tokens"].as_u64()), (Some(215), Some(215)));
+        assert_eq!(again.agents_json(at + 8 * 24 * H, at)["claude"]["week"]["tokens"].as_u64(), Some(0), "older than a week");
         // Written anew (another conversation in the same file): counted afresh, not from the old offset.
         std::fs::write(&file, format!("{}\n", line("n1", 3))).unwrap();
         assert!(again.read(UsageAgent::Claude, &file, "s", "p"));

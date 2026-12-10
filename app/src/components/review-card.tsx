@@ -12,7 +12,7 @@ import { t } from "../lib/i18n";
 import "./review.css";
 
 /** Shows the worktree's diff against its base in the right panel. */
-function openReview(p: Project) {
+export function openReview(p: Project) {
   store.setOverlay(null);
   store.switchProject(p.id);
   store.showRightPanel("review");

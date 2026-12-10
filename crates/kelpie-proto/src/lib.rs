@@ -13,6 +13,7 @@ use std::io;
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
+pub mod claude_limits;
 pub mod command;
 pub mod durable;
 pub mod materialize;
@@ -148,7 +149,28 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// `projects.<id>.budget {day_usd?, day_tokens?, window_usd?, window_tokens?}|null`, `projects.<id>.pair {lead, sidekick}|null` and `models
 /// {tier: {agent: model|null}}`; `sub.spawn {role?: plan|implement|review}` may leave `agent` out for the pair's seat, `sub.pair` names the
 /// caller's project's pair, `sub.message {now?}` answers `held`, and a run task may have `reviews`. The user's only, but `sub.*`.
-pub const API_LEVEL: u32 = 54;
+/// 55: Antigravity (`agy`) is a first-class agent: an `agy` preset in `agent.presets`, the command gate's hooks in
+/// `~/.gemini/config/hooks.json` (the named entry `kelpie-gate`), and `gate.acquire` may carry the conversation's
+/// `conversation_id`, `transcript_path` and `model`, which the daemon records for the session. An older daemon has no
+/// `agy` preset and records nothing from the gate.
+/// 56: the per-project agent roster with fallback: `Seat` gains `effort` and `strong`, roles gain `research`,
+/// `policy.resources.set` takes `projects.<id>.roster {plan?, implement?, review?, research?}|null` (setting it mirrors the
+/// first plan/implement seats into `pair` for older clients) and `roster_only`, plus a machine-wide `default_roster`;
+/// `policy.roster {project}` (the user's) and `sub.roster` (a program's own project) answer the effective roster, its
+/// sources and the pick per role with why seats were skipped; `sub.spawn` with `role` and no `agent` uses the pick and
+/// may carry `effort` (codex, agy). An older daemon keeps the pair only.
+/// 61: a phone held at its app lock may ask the desktop for the computer's button: the phone's `lock_ask` and `lock_ask_cancel` (passing the lock),
+/// `can_ask` and `asked_s` in its lock info for the `desktop`, `broken` and `unlock` states, `window_s` while `enrol`; `lock_asks` in `mobile.status`,
+/// the `mobile.lock_ask` event and `mobile.lock_ask_dismiss {id}`. Allow is `mobile.reset_lock` as before. An older daemon has none of it.
+/// 62: typing text on the shared screen as the phone asks: `sc_text` may carry `nl: "shift_enter"` (a new line typed as Shift+Enter, so a chat
+/// box does not send early) and `enter: true` (Enter after the text, which sends it), passed on to the app's `screen.text` and its helper. An
+/// older daemon types a new line as Enter and nothing after, so the phone offers both only at 62.
+/// Also at 62: the phone's `voice {op: info | chunk | cancel}` (needs `write`): 16 kHz mono PCM in acknowledged pieces, turned into text by
+/// this computer's speech helper with the model chosen in Settings → Voice; the text goes back to the phone, never typed or sent by the daemon.
+/// 63: forking a conversation: `session.create` may carry `fork_from` (the Kelpie session whose conversation the new one
+/// copies), specs carry `forked_from {session, conversation, name}`, and `agent.presets` reports `fork` (Claude and Codex).
+/// An older daemon has none of it.
+pub const API_LEVEL: u32 = 63;
 /// Raised by a release that fixes a security problem in the daemon. Updates keep the previous
 /// daemon running with its sessions; an app whose level is higher keeps asking the user to switch
 /// (it never stops sessions by itself). Daemons that predate it report none: level 1.

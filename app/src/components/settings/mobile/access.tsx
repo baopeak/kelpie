@@ -2,7 +2,7 @@ import { Show, type Accessor, type Resource } from "solid-js";
 import { store } from "../../../lib/store";
 import { daemon } from "../../../lib/ipc";
 import { HOSTED_API, RELAY_API, TAILSCALE_API } from "../../../lib/attention";
-import { hostedPairing, hostedReason, mobileSummary, optionState, type OptionFacts, type OptionId } from "../../../lib/mobile-options";
+import { hostedPairing, hostedReason, mobileSummary, optionState, controlQuestion, type OptionFacts, type OptionId } from "../../../lib/mobile-options";
 import { t, errorText } from "../../../lib/i18n";
 import { OptionRow } from "../option-row";
 import { createRelayForm, RelayDetails } from "../mobile-relay-settings";
@@ -25,6 +25,7 @@ export interface MobileAccessCtx {
   advancedMatches: () => boolean;
   revokeAll: () => Promise<void>;
   facts: () => OptionFacts;
+  answerControl: (yes: boolean) => Promise<void>;
   trust: () => string | null;
   setTailscaleMode: (on: boolean) => Promise<void>;
   tailscale: Resource<TailscaleStatus | null>;
@@ -74,7 +75,7 @@ function tailscaleInstruction(s: TailscaleStatus): string {
 }
 
 export function MobileAccess(props: { ctx: MobileAccessCtx }) {
-  const { s, query, summary, showPhones, option, turnOn, run, shownError, hostedRefused, busy, useTailscaleInstead, reset, hasAccess, advancedMatches, revokeAll, facts, trust, setTailscaleMode, tailscale, checkTailscale, relay } = props.ctx;
+  const { s, query, summary, showPhones, option, turnOn, run, shownError, hostedRefused, busy, useTailscaleInstead, reset, hasAccess, advancedMatches, revokeAll, facts, answerControl, trust, setTailscaleMode, tailscale, checkTailscale, relay } = props.ctx;
   return (
     <>
       <Show when={s() && !query()}>
@@ -91,6 +92,16 @@ export function MobileAccess(props: { ctx: MobileAccessCtx }) {
       </Show>
       <OptionRow id="mobile-access" state={option("mobile-access")} onChange={(on) => void (on ? turnOn() : run(() => daemon("mobile.disable")))} />
       <Show when={shownError()}><div class="form-note error">{errorText(shownError())}</div></Show>
+      <Show when={controlQuestion(facts())}>
+        <div class="form-note" data-control-question>
+          <div><b>{t("May phones see and control this computer's screen?")}</b></div>
+          <div>{t("Yes: each phone you pair is given control once its app lock is set up on it, and the app lock and seeing the screen without Tailscale are turned on. Your computer asks you to verify first. No: phones read and type, and you can give one control later under Paired devices. You can change this answer in Settings → Mobile.")}</div>
+          <div class="inline-fields" style={{ "margin-top": "8px" }}>
+            <button class="btn primary" data-control-yes disabled={busy()} onClick={() => void answerControl(true)}>{t("Yes, allow")}</button>
+            <button class="btn" data-control-no disabled={busy()} onClick={() => void answerControl(false)}>{t("No")}</button>
+          </div>
+        </div>
+      </Show>
       <Show when={hostedRefused() && s()?.enabled && !s()!.relay?.on}>
         <div class="form-note warn-note" data-hosted-refused>
           {t("The relay did not make this computer's room, so phones cannot reach it yet. Try the relay's switch again later, or use Tailscale: it needs Tailscale on this computer and on the phone, and turns this network's listeners back on.")}

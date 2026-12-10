@@ -22,7 +22,7 @@ export const crashed = (prev: ExitState | undefined, next: SessionInfo) => !!pre
 export const chatResumable = (s: SessionInfo) => resumeKey(s) !== s.id;
 
 /** A sub-session `id` opened is still running. */
-export const hasLiveChildren = (id: string, sessions: Record<string, SessionInfo>) => Object.values(sessions).some((s) => s.parent === id && s.alive);
+export const hasLiveChildren = (id: string, sessions: Record<string, SessionInfo>) => Object.values(sessions).some((s) => !s.side && s.parent === id && s.alive);
 
 /** What a resume is counted against: the conversation, which a chat resumed in a new session keeps; else the session. */
 export const resumeKey = (s: SessionInfo) => (s.agent_session_id && s.agent_session_id !== "latest" ? s.agent_session_id : s.id);

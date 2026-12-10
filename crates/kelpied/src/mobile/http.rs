@@ -73,6 +73,7 @@ pub(super) fn sessions(daemon: &Daemon) -> Value {
     json!(daemon
         .list()
         .into_iter()
+        .filter(|s| !s.spec.side)
         .map(|s| {
             // The person's boost of it: until when (null: until its turn ends), so the phone shows and ends it.
             let boost = priorities.get(&s.spec.id).filter(|e| e.boosted);

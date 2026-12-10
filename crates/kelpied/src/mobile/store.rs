@@ -308,6 +308,11 @@ pub struct ScreenOptions {
     /// before, the checkbox did nothing: read, it stays on only with the relay WebSocket's, and the caps are the defaults.
     #[serde(default)]
     pub turn_chosen: bool,
+    /// The person's answer to "May phones see and control this computer's screen?", asked once phone access is on (`None`: not asked yet).
+    /// With yes, a phone that sets up its passkey is given control by itself where its record allows it (`Mobile::raise_after_passkey`). Only
+    /// a yes is sealed (the fourth form): a no taken out of the file only asks again, and a yes cannot be written in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub control: Option<bool>,
     /// HMAC-SHA256 (hex) over the fields above.
     #[serde(default)]
     pub mac: String,
@@ -341,7 +346,7 @@ fn relay_ws_month_mb() -> u32 {
 
 impl Default for ScreenOptions {
     fn default() -> ScreenOptions {
-        ScreenOptions { remote: false, methods: ScreenMethods::default(), relay_ws_kbps: RELAY_WS_KBPS, relay_ws_month_mb: RELAY_WS_MONTH_MB, p2p_chosen: false, turn_session_mb: TURN_SESSION_MB, turn_day_mb: TURN_DAY_MB, turn_month_mb: TURN_MONTH_MB, turn_chosen: false, mac: String::new() }
+        ScreenOptions { remote: false, methods: ScreenMethods::default(), relay_ws_kbps: RELAY_WS_KBPS, relay_ws_month_mb: RELAY_WS_MONTH_MB, p2p_chosen: false, turn_session_mb: TURN_SESSION_MB, turn_day_mb: TURN_DAY_MB, turn_month_mb: TURN_MONTH_MB, turn_chosen: false, control: None, mac: String::new() }
     }
 }
 
@@ -365,7 +370,7 @@ impl ScreenOptions {
     /// Whether going from `self` to `next` lets the screen go more ways than before: the person verifies that.
     pub fn widened_by(&self, next: &ScreenOptions) -> bool {
         let (a, b) = (self.methods, next.methods);
-        (next.remote && !self.remote) || (b.tailscale && !a.tailscale) || (b.p2p && !a.p2p) || (b.relay_turn && !a.relay_turn) || (b.relay_ws && !a.relay_ws) || next.relay_ws_kbps > self.relay_ws_kbps || next.relay_ws_month_mb > self.relay_ws_month_mb || next.turn_session_mb > self.turn_session_mb || next.turn_day_mb > self.turn_day_mb || next.turn_month_mb > self.turn_month_mb
+        (next.remote && !self.remote) || (b.tailscale && !a.tailscale) || (b.p2p && !a.p2p) || (b.relay_turn && !a.relay_turn) || (b.relay_ws && !a.relay_ws) || next.relay_ws_kbps > self.relay_ws_kbps || next.relay_ws_month_mb > self.relay_ws_month_mb || next.turn_session_mb > self.turn_session_mb || next.turn_day_mb > self.turn_day_mb || next.turn_month_mb > self.turn_month_mb || (next.control == Some(true) && self.control != Some(true))
     }
 }
 
@@ -591,9 +596,11 @@ fn options_input(o: &LockOptions) -> Vec<u8> {
 fn screen_input(o: &ScreenOptions) -> Vec<u8> {
     let m = o.methods;
     let fields = format!("{}|{}|{}|{}|{}|{}|{}", o.remote, m.tailscale, m.p2p, m.relay_turn, m.relay_ws, o.relay_ws_kbps, o.relay_ws_month_mb);
-    // Each later form says what was chosen in the build that brought it (the third: TURN and its caps, the second: peer to peer); options
-    // sealed in an earlier form verify as they were.
-    if o.turn_chosen {
+    // Each later form says what was chosen in the build that brought it (the fourth: phones may control the screen, the third: TURN and its
+    // caps, the second: peer to peer); options sealed in an earlier form verify as they were.
+    if o.control == Some(true) {
+        format!("kelpie-screen-options/4|{fields}|{}|{}|{}|{}|{}|control", o.p2p_chosen, o.turn_chosen, o.turn_session_mb, o.turn_day_mb, o.turn_month_mb).into_bytes()
+    } else if o.turn_chosen {
         format!("kelpie-screen-options/3|{fields}|{}|{}|{}|{}", o.p2p_chosen, o.turn_session_mb, o.turn_day_mb, o.turn_month_mb).into_bytes()
     } else if o.p2p_chosen {
         format!("kelpie-screen-options/2|{fields}|p2p_chosen").into_bytes()

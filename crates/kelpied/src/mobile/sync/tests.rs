@@ -3,15 +3,27 @@ use crate::session::SessionSpec;
 use serde_json::{json, Value};
 
 fn rows(lines: &[&str]) -> Vec<Row> {
-    lines.iter().map(|l| Row::new(Arc::from(*l))).collect()
+    lines.iter().map(|l| Row::new(Arc::from(*l), Vec::new())).collect()
 }
 
 fn view(lines: &[&str]) -> ScreenView {
-    ScreenView { lines: lines.iter().map(|l| l.to_string()).collect(), cursor: None, prompt: None, waiting_since: None, title: None, wait: None }
+    ScreenView { lines: lines.iter().map(|l| l.to_string()).collect(), styles: lines.iter().map(|_| Vec::new()).collect(), cursor: None, prompt: None, waiting_since: None, title: None, wait: None }
 }
 
 fn snapshot(lines: &[&str]) -> Snapshot {
     Snapshot::of(view(lines))
+}
+
+fn styled_snapshot(rows: &[(&str, Vec<Run>)]) -> Snapshot {
+    Snapshot::of(ScreenView {
+        lines: rows.iter().map(|(text, _)| text.to_string()).collect(),
+        styles: rows.iter().map(|(_, runs)| runs.clone()).collect(),
+        cursor: None,
+        prompt: None,
+        waiting_since: None,
+        title: None,
+        wait: None,
+    })
 }
 
 fn json_of(next: Result<Next, Lost>) -> Option<Value> {
@@ -53,7 +65,7 @@ fn a_scrolled_screen_costs_the_new_lines_only() {
 /// Rows with the same hash and different text (a collision) are still different rows.
 #[test]
 fn rows_are_compared_by_their_text_whatever_their_hashes() {
-    let forged = |text: &str| Row { hash: 7, text: Arc::from(text) };
+    let forged = |text: &str| Row { hash: 7, text: Arc::from(text), runs: Arc::from(Vec::<Run>::new()) };
     assert!(forged("a") != forged("b"));
     assert!(forged("a") == forged("a"));
     assert_eq!(diff(&[forged("a"), forged("b")], &[forged("a"), forged("c")]), (0, vec![1]));
@@ -104,10 +116,55 @@ fn a_phones_frame_does_not_wait_for_another_phones_slot() {
 }
 
 #[test]
+fn a_styled_row_serializes_with_its_runs_and_an_unstyled_one_as_before() {
+    let views = Views::default();
+    views.open("d", "s", 1, None);
+    let frame = json_of(views.frame("d", "s", 1, &styled_snapshot(&[("plain", Vec::new()), ("red", vec![(3, 1, -1, 0)])]), MAX_HEIGHT, Level::L0)).unwrap();
+    assert_eq!(frame["rows"], json!([[0, "plain"], [1, "red", [[3, 1, -1, 0]]]]));
+}
+
+#[test]
+fn a_colour_only_change_sends_the_row_again() {
+    let views = Views::default();
+    views.open("d", "s", 1, None);
+    let first = json_of(views.frame("d", "s", 1, &styled_snapshot(&[("same", vec![(4, 1, -1, 0)])]), MAX_HEIGHT, Level::L0)).unwrap();
+    views.ack("d", "s", 1, first["rev"].as_u64().unwrap());
+    let second = json_of(views.frame("d", "s", 1, &styled_snapshot(&[("same", vec![(4, 2, -1, 0)])]), MAX_HEIGHT, Level::L0)).unwrap();
+    assert_eq!(second["rows"], json!([[0, "same", [[4, 2, -1, 0]]]]), "{second}");
+    // Nothing beyond the colour changed: it is still a diff on the acknowledged frame.
+    assert_eq!(second["base"], first["rev"]);
+}
+
+#[test]
+fn a_frames_byte_budget_counts_the_runs() {
+    let text = "x".repeat(100);
+    let rows: Vec<String> = (0..100).map(|_| text.clone()).collect();
+    let plain: Vec<(&str, Vec<Run>)> = rows.iter().map(|r| (r.as_str(), Vec::new())).collect();
+    let styled: Vec<(&str, Vec<Run>)> = rows.iter().map(|r| (r.as_str(), vec![(100, 1, -1, 0)])).collect();
+    for (rows, more) in [(plain, false), (styled, true)] {
+        let views = Views::default();
+        views.open("d", "s", 1, None);
+        match views.frame("d", "s", 1, &styled_snapshot(&rows), MAX_HEIGHT, Level::L3) {
+            Ok(Next::Frame { more: got, .. }) => assert_eq!(got, more),
+            other => panic!("not a frame: {}", matches!(other, Ok(Next::Same))),
+        }
+    }
+}
+
+#[test]
+fn fitting_cuts_a_rows_runs_with_its_text() {
+    let (text, runs) = cut_styled("abcdef", &[(3, 1, -1, 0), (3, 2, -1, 0)], 4);
+    assert_eq!((text.as_str(), runs), ("abcd", vec![(3, 1, -1, 0), (1, 2, -1, 0)]));
+    // UTF-16 units, not bytes or scalar values: the emoji is one character and two units.
+    let (text, runs) = cut_styled("a🙂b", &[(4, 1, -1, 0)], 2);
+    assert_eq!((text.as_str(), runs), ("a🙂", vec![(3, 1, -1, 0)]));
+}
+
+#[test]
 fn rows_are_cut_to_a_frame() {
     let long = "x".repeat(MAX_ROW_CHARS * 2);
-    let cut = fit(vec![long.clone(), "short".into(), "é".repeat(MAX_ROW_CHARS + 1)]);
-    assert_eq!((cut[0].chars().count(), cut[1].as_str(), cut[2].chars().count()), (MAX_ROW_CHARS, "short", MAX_ROW_CHARS));
+    let cut = fit(vec![(long.clone(), Vec::new()), ("short".into(), Vec::new()), ("é".repeat(MAX_ROW_CHARS + 1), Vec::new())]);
+    assert_eq!((cut[0].0.chars().count(), cut[1].0.as_str(), cut[2].0.chars().count()), (MAX_ROW_CHARS, "short", MAX_ROW_CHARS));
     // A full screen of the longest rows still makes a frame under 64 KiB.
     let views = Views::default();
     views.open("d", "s", 1, None);

@@ -84,6 +84,29 @@ pub struct SessionSpec {
     /// session takes its place. Transient (cleared when the daemon starts); while it holds, the stop is not reported as an exit.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub switching: bool,
+    /// The dispatch this session works under (a run task's attempt, a sub-session's spawn): `KELPIE_DISPATCH_ID` of its
+    /// environment, and what its reports are matched by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dispatch_id: Option<String>,
+    /// This session is a fork of another session's conversation (daemon API 63).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forked_from: Option<ForkedFrom>,
+    /// A temporary read-only side-question session of `parent`; hidden from session lists and never resumed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub side: bool,
+}
+
+/// The conversation a fork was copied from: its Kelpie session, the agent-side conversation id
+/// and the session's label at fork time (for display when the original is gone).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ForkedFrom {
+    /// The parent Kelpie session's id.
+    pub session: String,
+    /// The parent agent conversation id the fork was copied from.
+    pub conversation: String,
+    /// The parent's label at fork time.
+    #[serde(default)]
+    pub name: Option<String>,
 }
 
 fn is_zero(n: &u8) -> bool {
@@ -210,6 +233,7 @@ pub struct Outgoing {
 /// The end of a session's screen as a remote view shows it (see `Session::screen_view`).
 pub struct ScreenView {
     pub lines: Vec<String>,
+    pub styles: Vec<Vec<crate::vt::Run>>,
     pub cursor: Option<(usize, usize)>,
     pub prompt: Option<crate::choices::Prompt>,
     pub waiting_since: Option<u64>,
@@ -464,7 +488,7 @@ pub const ACTIVITY_REBROADCAST_MS: u64 = 30_000;
 /// Variables Kelpie sets for the session itself: a session's own `env` cannot replace them (a stray entry would silently break
 /// the sub-session tools or point them at another session).
 pub fn is_injected_env(key: &str) -> bool {
-    matches!(key, "KELPIE_SESSION_ID" | "KELPIE_SESSION_TOKEN" | "KELPIE_SESSION_ENDPOINT" | "KELPIE_CLI")
+    matches!(key, "KELPIE_SESSION_ID" | "KELPIE_SESSION_TOKEN" | "KELPIE_SESSION_ENDPOINT" | "KELPIE_CLI" | "KELPIE_DISPATCH_ID")
 }
 
 pub fn now_millis() -> u64 {
@@ -540,6 +564,9 @@ impl Session {
         cmd.env("KELPIE_SESSION_ID", &spec.id);
         cmd.env(kelpie_proto::SESSION_TOKEN_ENV, crate::auth::session_token(&spec.id));
         cmd.env(kelpie_proto::SESSION_ENDPOINT_ENV, kelpie_proto::endpoint_key(&kelpie_proto::endpoint()));
+        if let Some(dispatch) = &spec.dispatch_id {
+            cmd.env("KELPIE_DISPATCH_ID", dispatch);
+        }
         for (k, v) in &launch.env {
             cmd.env(k, v);
         }
@@ -1162,6 +1189,7 @@ impl Session {
             let waiting = g.screen_prompt.is_some() || g.waiting_since.is_some();
             let view = ScreenView {
                 lines: tail.lines,
+                styles: tail.styles,
                 cursor: tail.cursor,
                 prompt: g.screen_prompt.clone(),
                 waiting_since: g.waiting_since,

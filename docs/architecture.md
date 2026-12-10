@@ -300,7 +300,9 @@ writing them.
 Priority: agent hooks → bell → prompt on screen → output activity.
 - Claude Code: launched with `--settings <kelpie hooks file>` (and `--session-id`, see above);
   every hook runs `kelpied hook claude`, which reports the event (and the Claude session id,
-  which changes on `/clear`) over the socket.
+  which changes on `/clear`) over the socket. The same file sets the status line to
+  `kelpied hook claude-status`, which keeps the plan limits and shows the person's own status line
+  (see "Plan usage sources").
   Its generated settings use compare-before-write and atomic replacement, so concurrent
   launches never expose truncated JSON to a newly-starting agent.
 - Codex: `-c notify=[kelpied, hook, codex]` (turn completion + thread id). Codex also runs
@@ -505,7 +507,7 @@ Turning access off is therefore not how to cut a phone off: `mobile.enable` stay
 
 - **Verb table** (`mobile/verbs.rs`, closed; least permission each): `list`, `hb`, `ack`, `sub`, `unsub`, `chat_sub`, and
   `push_info`, `push_sub`, `push_unsub`, `push_prefs`, `push_test` (refused `insecure` where `transport_cap` would not let a page type), and
-  `lock_challenge`, `lock_enrol`, `lock_unlock`, `lock_now`, `lock_touch`, `pr_get` (API 49) need
+  `lock_challenge`, `lock_enrol`, `lock_unlock`, `lock_now`, `lock_touch`, `lock_ask`, `lock_ask_cancel` (API 61), `pr_get` (API 49) need
   *read*; `input`, `key`, `answer`, `chat_answer`, `chat_send`, `chat_cancel`, `chat_stop`, `chat_resume`, `new_options`, `new_session`, `boost {id, boost: 30m|1h|2h|turn|off, replace?}` (API 52) need *write*; `pr_challenge`, `pr_merge` (API 49) need *control*, as a pane's takeover and the screen do (see "Merging a pull request" below);
   anything else is `unknown_verb`. The
   permission is read from the device's record on every message, so a revoked or downgraded device is
@@ -1125,6 +1127,24 @@ by the way it started on: a phone that comes back the other way ends it (`route_
 Through the relay `screens` names a window by its program, never its title (the list needs no Face ID). `screens` answers `paths` (auto, tailscale, p2p, relay_turn, relay, in that order: available or why not; `screen_access::screen_paths`) and `relay` (`{ours, host}`); `sc_start {target, via, recheck}` answers its `via`; the hello's `device.screen`
 says `ok` or why not (a hosted device below `control` is told what its raise waits on, `screen_remote_off`, `method_off`, `lock_off` or `no_passkey`,
 before `not_granted`); the audit line reads `monitor via relay`. A pane's takeover keeps `transport_cap`: never through the relay.
+
+**Phones may control the screen** (API 60): the answer to "May phones see and control this computer's screen?", which Settings asks once phone access
+is on while `screen.control` is null in `mobile.status`, is `ScreenOptions::control` (`mobile.set_screen {control}`). Yes is a widening, verified with
+its own prompt (`Prompt::ScreenControl`), and the app sends it with `remote: true` after turning the lock on (`controlCalls`); no, or turning it back
+off, needs nobody and turns nothing off. Only a yes is sealed, in `kelpie-screen-options/4` (a no taken out of the file only asks again). With yes, a
+phone that sets up its passkey (`lock_enrol`) is raised to `control` by `Mobile::raise_after_passkey` when `raised_by_passkey` holds: a verified record,
+a passkey, below `control`, and `record_ceiling` at `control` (for a hosted phone the screen only); the raise is `set_permission`'s, audited, and its
+connection starts again after the phone has the enrol's reply. `lock_info` says `control_after` while `enrol`, and the page says so.
+
+**A phone asks for the computer's button** (API 61, `Mobile::lock_ask`): a phone held at its lock in `desktop`, `broken` or `unlock` (its `lock_info` says
+`can_ask`) may send `lock_ask`, which passes the lock. It only asks: the request is kept in memory (one per device, 10 minutes, gone at a restart), audited
+`lock_asked`, broadcast as `mobile.lock_ask` and listed in `mobile.status` as `lock_asks` (with the device key's `fingerprint`, as the pairing prompt shows it), and the desktop shows "<phone> asks to set up its app lock" with
+Allow and Not now until it is answered, also once the window opens later. Allow is `mobile.reset_lock`, verified as always, which answers it (its audit line
+says the phone asked); Not now is `mobile.lock_ask_dismiss` (no prompt, audited `lock_ask_dismissed`); the phone's `lock_ask_cancel` takes it back
+(`lock_ask_cancelled`); the ticker's `lock_sweep` ends one that waited 10 minutes (`lock_ask_expired`). A new request is refused (`too_soon`) for 30 s after
+the last began or ended, and only a paired, verified device on a secure origin may ask (`not_paired`, `insecure`, `not_needed` otherwise). The phone hears
+`asked_s` while one waits and `window_s` (the window's seconds left) while `enrol`, so it shows the wait and a countdown; a connection is told again when
+either its state or whether it has asked changes. A copied key that asks gets a notice on the desktop and no further.
 
 **Peer to peer** (API 42, Windows, `crates/kelpie-rtc`, `screen/rtc.rs`; decision 2026-11-12, replacing "not WebRTC" below): the picture can leave the link for
 WebRTC data channels straight between the phone and this computer. The daemon is the answering peer (str0m 0.25 with SChannel DTLS, `wincrypto`; one UDP
@@ -1873,11 +1893,40 @@ A 100,000-file repository was not measured (building the fixture did not finish 
 | `agent_history.rs` | Lists past Claude / Codex / OMP conversations from their transcripts (`~/.claude/projects`, `~/.codex/sessions` incl. `.jsonl.zst`, `~/.omp/agent/sessions`). Only the first 512 KB of a file (plus Claude's tail for its latest title) is read; results are cached by mtime/size in `history-cache.json`. Prompt counts run on two background threads, resume from the last counted line of append-only files, and emit `agent-history-counted`. |
 | `session_export.rs` | Markdown export of one listed conversation (`agent_session_export {agent, id, cwd?, home?, title?, path}` → `{path, skipped, truncated}`; claude / codex / omp only). The transcript is found by id under the agent's own folder (`session_usage::resolve_in`, plus Codex `.jsonl.zst`), never through a path inside a transcript; it is streamed (lines over 32 MiB skipped, output capped at 16 MiB with a note) on a blocking thread. Each text piece passes `kelpie_proto::redact` before it is cut (tool input / output: 40 lines, 4,000 characters; only that much plus a 4 KiB margin is redacted) and fenced; structured tool input and JSON tool output (whole, or one JSON value per line) have every string redacted before serialising (JSON escapes hide line starts from the patterns; every number or string under a secret-named key, at any depth, is masked), then the text again: the ranges `kelpie_proto::redact::redact_ranges` finds in the text as written and as read with JSON escapes undone are merged and masked, then filtered once more. User / assistant text is contained (`contain`): every message (an entry's text) has its own heading, so a list or code block cannot run on into the next; `pulldown-cmark` (parse only, GFM tables / task lists / strikethrough like the app's `marked`) gives the ranges of fenced, indented and inline code, and every tag-like `<` (then a letter, `/`, `!` or `?`) outside them is escaped; the result is parsed again and must hold no raw HTML and leave a following heading a heading (escaping is redone by the new code ranges at most three times). A message left inside an open code fence (an interrupted reply), one with a fence `marked` would end early (its closer rule accepts the opener run followed by any mix of backticks and tildes, CommonMark's does not), one nested more than 100 blockquotes / lists deep (`marked` overflows its stack), or one that does not pass, is written whole as plain text in an outer fence longer than any backtick or tilde run in it. Escaping walks the sorted code ranges with a cursor (linear). The golden files, and `adversarial.md` (every hostile message from the reviews as an export writes it, rewritten by the ignored `bless` test and checked byte for byte), are rendered with `marked` by `app/src/lib/session-export-goldens.test.ts` (part of `pnpm test`; alone: `pnpm exec vitest run src/lib/session-export-goldens.test.ts`): every heading and `<details>` survives and no tag outside an allow-list, comment, processing instruction or declaration appears outside code. Thinking is dropped, images and attachments are named. OMP sessions are trees: only the active branch (leaf, or an off-branch entry's `activeLeafId`, back to the root by `parentId`, a root's parent being none or the session header) is exported; Claude (whose `parentUuid` chain also forks for parallel tool results) and Codex are exported in file order. LF line endings; written beside the chosen file through a uniquely named, newly created temporary file that is renamed over it and removed on any failure (refused for a relative path, a device path, the transcript itself, or a network account home). Conversation ids must be file-safe (no `:`, `..` or separators; the shared resolver checks this for usage too). Golden files: `app/src-tauri/tests/fixtures/session-export/` (synthetic), rewritten by the ignored `session_export::tests::bless` test. With `KELPIE_E2E`, `KELPIE_AGENT_CONFIG_HOME` also replaces the home under which OMP's sessions are read (list, usage, export). |
 | `session_usage.rs`, `usage_report.rs` | Context / tokens / cost of a conversation from its transcript (path resolution and the per-file aggregate cache; the Claude, Codex and OMP parsers, reverse tail and prices are `kelpie_proto::usage`, shared with the daemon) and the cost report for the Usage page. See "Context, tokens and cost". |
-| `usage.rs` | Claude (`api.anthropic.com/api/oauth/usage`) and Codex (`chatgpt.com/backend-api/wham/usage`) plan windows, using the agents' own OAuth sign-in. Tokens never leave this module; the webview gets percentages and reset times only. |
+| `usage.rs`, `usage/` | Plan windows per agent for the status bar's quota chips (`usage_fetch {claude_dir?, codex_dir?, manual?}`), from the sources in "Plan usage sources" below. Tokens never leave this module; the webview gets percentages, reset times, the plan and, for reported numbers, when they were current (`updated_at`). |
 | `sys_stats.rs` | Memory of the app + WebView tree, the daemon and its descendants (PID-reuse safe). |
 | `git.rs` | Status, branch summary, diffs, staging, commits, worktrees (`add` new or existing branch / `remove` / `prune`, file at a revision, commits only a detached HEAD reaches). |
 | `git_basics.rs` | Branch switcher (refused before git when another worktree holds the branch, the tree is dirty, an operation is in progress, or a detached HEAD has commits no ref reaches; hooks run as in a terminal), compact log (last 100), stash list with apply / drop. Branch names must be existing `refs/heads/` names that cannot read as options. A stash action names `stash@{N}` plus the commit the list showed and is refused when they no longer match (the stash is per repository, shared by worktrees); apply then uses the commit itself; after a drop the list is compared with the one taken just before (never git's message, which a remote host may translate), any other stash that went missing is stored back, and anything unconfirmed is an error naming the commit. |
 | `updater.rs` | Updates through `tauri-plugin-updater`: `latest.json` from GitHub Releases, verified with the minisign public key in `tauri.conf.json`. Install = download (signature checked) → installer (Windows, passive with restart; the app exits) or in-place bundle swap and restart (macOS; Linux: the AppImage, or a `.deb` through `pkexec dpkg -i`). The daemon is never stopped. Dev builds and `KELPIE_E2E` runs never check. Endpoint/key overrides and a dry install exist only with the `e2e-updater` feature. |
+
+### Plan usage sources
+
+Each source fails on its own; an error starting with `not signed in` or `no ` means there is nothing to read (the app shows
+no "!" for it, and an agent with Kelpie's own measure shows that). Every credential is only read: never refreshed, written
+or moved, and an expired one waits for the agent to renew it. Requests identify as Kelpie (`kelpie/<version>`), never as the
+vendor's CLI. The endpoints marked internal are not documented APIs (CodexBar uses the same ones) and may change.
+
+| Agent | Where the numbers come from | Credential read | Windows |
+|---|---|---|---|
+| Claude Code | Its status line input (`rate_limits`), kept by `kelpied hook claude-status` in `<data>/claude-limits/<key>.json` per config home (`kelpie_proto::claude_limits`). No request, no token. | none (plan from `oauthAccount` in `.claude.json`) | 5 h, week, gateway spend limit; a window past its reset is dropped |
+| Codex | `chatgpt.com/backend-api/wham/usage` (internal) | `$CODEX_HOME/auth.json` | 5 h, week, extra per-model limits |
+| Gemini CLI | Code Assist `loadCodeAssist` → `retrieveUserQuota` (internal) | `~/.gemini/oauth_creds.json` | daily per model |
+| Antigravity | `agy --log-file <temp> usage --json`, run by the app with no shell, no window and a 30 s limit, at most every 15 minutes (on Refresh: 30 s); the temporary log is removed | none (agy's own sign-in, inside agy) | per model group: 5 h, week |
+| Devin | `https://<devin_webapp_host>/api/<org>/billing/quota/usage` (internal; the host must be a `devin.ai` one) | `credentials.toml` (`%APPDATA%\devin`, else `$XDG_DATA_HOME/devin` or `~/.local/share/devin`), org from the CLI's `config.json` `devin.org_id` | day (unless hidden), week |
+| GitHub Copilot | `api.github.com/copilot_internal/user` (internal) | `COPILOT_GITHUB_TOKEN`, Windows Credential Manager entries naming `copilot-cli`, or a token in `$COPILOT_HOME/config.json` (`~/.copilot`); the macOS keychain is not read (it would ask for a password) | month: premium requests, chat |
+| Cursor | `cursor.com/api/usage-summary` (internal), the JWT as the `WorkosCursorSessionToken` cookie | `accessToken` of the CLI's `auth.json` (`$XDG_CONFIG_HOME/cursor`, `~/.config/cursor`, `~/.cursor`) while valid | billing cycle: total, Auto, API |
+| Kimi | `api.kimi.com/coding/v1/usages` (internal) | `access_token` of `credentials/kimi-code.json` in `$KIMI_CODE_HOME`, `~/.kimi-code` or `~/.kimi`, while valid | 5 h, week, month |
+
+**Claude's status line.** The `--settings` file Kelpie gives the Claude sessions it starts sets `statusLine` to
+`"<kelpied>" hook claude-status` (with `padding`, `refreshInterval` and `hideVimModeIndicator` copied from the person's user
+settings). That command keeps the limits (written only when they change or the record is a minute old), then runs the
+person's own status line, the first `statusLine` command of `<project>/.claude/settings.local.json`,
+`<project>/.claude/settings.json` and `<config home>/settings.json` (the project from the input's `workspace`), with the same
+input on stdin through the shell Claude Code uses (Git Bash, else PowerShell, on Windows; `/bin/sh` elsewhere), no window,
+for at most 10 s, and prints its output and ends with its code. Without one it prints nothing. No settings file of the person
+is written. The numbers exist only once a session has had an answer: the card says how old they are and dims the chip
+after an hour. The key of a config home is FNV-1a of its path (one separator style, lower case on Windows), so the hook
+(`CLAUDE_CONFIG_DIR`, else `~/.claude`) and the app (the active account's folder) find the same file.
 
 **Updates keep sessions running.** Windows cannot replace a running program, so the app
 (`daemon_runtime.rs`, release builds) starts the daemon from a copy in one of two fixed slots,
@@ -2505,24 +2554,39 @@ counts as the user's consent. Rules live in `crates/kelpied/src/subs.rs` (pure, 
     - **Command:** `commandWindows` is the PowerShell form, since Codex runs a hook through PowerShell on Windows.
     - **No `cmd` symbols:** the values hold none of `& | < > ^`, because a Codex that is a batch file is started through `cmd /c`.
     - **Checked with real Codex:** 0.169, `hooks/list`, started through `codex.CMD`.
-  - **Gemini and Devin (`gate_hooks.rs`):** read hooks only from their own files.
+  - **Gemini, Devin and Antigravity (`gate_hooks.rs`):** read hooks only from their own files.
     - **Where:** Gemini's `settings.json` in `$GEMINI_CLI_HOME/.gemini` or `~/.gemini`, `BeforeTool`/`AfterTool` on
       `run_shell_command`, timeout in ms. Devin's `%APPDATA%\devin\config.json` (Windows) or `~/.config/devin/config.json`,
-      `PreToolUse`/`PostToolUse` on `^exec$`.
+      `PreToolUse`/`PostToolUse` on `^exec$`. Antigravity's `~/.gemini/config/hooks.json`, `PreToolUse`/`PostToolUse` on
+      `^run_command$`, timeout in seconds.
     - **Writing:** Kelpie's group is recognised by its command and updated where it is. It is never moved, a group that is all
       Kelpie's is the only thing taken out, and a `.kelpie-backup` copy is kept. A file that is not plain JSON is left alone
-      (logged), and its keys come back sorted.
+      (logged), and its keys come back sorted. Antigravity's file is a map of named entries instead: Kelpie owns exactly the
+      entry `kelpie-gate`, replaced wholesale on each write and taken out whole, and every other entry is the person's.
     - **Who writes:** only the real daemon: not a debug build or a `KELPIE_DATA_DIR` daemon, unless `KELPIE_GATE_HOOK_FILES=1`.
     - **Removal:** the entries go with `KELPIE_COMMAND_GATE=0` and on uninstall (`kelpied gate-hooks off`, from the NSIS hook).
   - **The command line:** every entry runs the installed `kelpied` (`gate_hooks::stable_exe`, the folder a runtime slot's
     `source.txt` names), whose path stays the same across updates. It is run as `kelpied hook <cli>-gate` / `-gate-end` and
-    does nothing outside a Kelpie session. On Windows a bare path is used, or `. "path"` when it has spaces, since Gemini and
-    Codex run hooks with PowerShell `-Command`. Elsewhere the path is single-quoted. A test runs each form in PowerShell,
-    `cmd` and `sh`.
-  - **Only held:** these agents' commands are only held, never changed (`gate.acquire {rewrite: false}`). Codex needs `allow` to
+    does nothing outside a Kelpie session. On Windows Gemini's entry uses a bare path, or `. "path"` when it has spaces, since Gemini and
+    Codex run hooks with PowerShell `-Command`; Devin's path uses forward slashes, bare or single-quoted, because Devin runs
+    hooks through Git Bash. Elsewhere the path is single-quoted. A test runs each form in PowerShell, `cmd`, Git Bash and `sh`.
+  - **Only held:** these agents' commands are only held, never changed (`gate.acquire {rewrite: false}`) — except
+    Antigravity, whose `overwrite` changes the call's arguments without approving them (measured against the live CLI), so it
+    is rewritten like Claude: its answer is `{"decision": "allow"}` (required, and never `auto_approve`) with the changed
+    command in `overwrite.CommandLine` and a hold's note in `reason`. Codex needs `allow` to
     change one, and that is a decision Kelpie never makes. Codex also reads the note.
   - **Release:** `gate.release {call?}` (the after-tool hook) frees the command's share. Gemini and Devin name no call, so
-    theirs frees the session's grants.
+    theirs frees the session's grants. Antigravity names it (`toolCall.id`), as Claude does.
+  - **Antigravity's payload** is camelCase (`toolCall {id, name, args {CommandLine}}`, `conversationId`, `transcriptPath`,
+    `modelName`, `hookEventName`); on Windows `cmd` runs the hook (measured: the hook's parent is `cmd.exe`), so its command
+    line is a bare path or a double-quoted one. The pre-tool question carries the conversation id, transcript and model with
+    it, and the daemon records them for the session — the first report wins, because a subagent's hooks
+    (`invoke_subagent`, `/swarm`) fire inside the parent's session with the subagent's own conversation id and must not take
+    its resume target or ledger over (measured: the subagent's `conversationId` names a brain folder of its own). The ledger
+    then reads `brain/<id>/.system_generated/logs/transcript.jsonl`
+    under `~/.gemini/antigravity-cli`: every `PLANNER_RESPONSE` line's tokens, with no price guessed for the subscription-only
+    models. Outside a Kelpie session the hooks still answer `{"decision": "allow"}` / `{}` and exit, because Antigravity
+    requires a decision even from a hook that has nothing to say.
   - **Chat sessions (`Daemon::hold_chat_approval`):** an answer that approves a heavy shell command waits for the gate on a
     thread of its own, then is written.
     - **Where from:** the window's input (`ChatSession::approved_command`) and a phone's `chat_answer`. The phone is answered
@@ -2571,7 +2635,9 @@ counts as the user's consent. Rules live in `crates/kelpied/src/subs.rs` (pure, 
     first use after the last window ended, and lasts five hours (ccusage's blocks). Its burn rate is read over at least
     15 minutes.
   - **`usage.get {project?}`** (the user's) answers per project today, the window, the budget and the standing; per
-    session its spending and whether its cache has gone cold. `usage.changed` follows a read.
+    session its spending and whether its cache has gone cold; per agent kind (`agents`, any project) what it spent today
+    and over the last seven days, which the status bar's quota card shows as "measured by Kelpie". A daemon without
+    `agents` leaves that line out. `usage.changed` follows a read.
   - **Budgets** (`resource_policy::Budget` on a project: `day_usd`, `day_tokens`, `window_usd`, `window_tokens`):
     - `warn` at 80 %, `over` at 100 %, `pace` when the window's rate would spend its budget before the window ends;
     - over or pace: a background project's run tasks wait in the admission queue (`Capacity::budget`), unless boosted, and
@@ -2592,15 +2658,40 @@ counts as the user's consent. Rules live in `crates/kelpied/src/subs.rs` (pure, 
   - All three are the user's only. The window's view is the Priorities page (`components/orchestrator-view.tsx`), fed by
     `resources.changed` and `gate.holds`, with a status-bar meter.
 - **Lead/sidekick pairs and tier models** (`resource_policy::{Pair, Role}`, `daemon/sub_rpc.rs`, API 54):
-  - **Pair:** a project's `pair {lead: {agent, model?}, sidekick: {agent, model?}}`. `sub.spawn {role}` (`implement`:
-    sidekick; `plan`, `review`: lead) takes the seat's agent when none is named, and its model when the agent is the seat's.
-    `sub.pair` tells a session its project's pair, and `kelpie_agents` says it with the guide's advice.
+  - **Roster** (`resource_policy::{Roster, Seat, Role}`, API 56): a project's `roster` is an ordered list of seats per
+    role (`plan`, `implement`, `review`, `research`), a seat `{agent, model?, effort?, strong?}`. `sub.spawn {role}`
+    without an agent takes the first seat that is installed, not usage-limited and healthy (outcomes: its last three
+    judged tasks of the role did not all fail, though health never empties the last candidate); the reasons seats were
+    skipped are part of the error when none is left. `sub.roster` tells a session its project's effective roster with the
+    pick per role, `policy.roster {project}` the app's, and `kelpie_agents` says it with the guide's advice. A seat's
+    `effort` becomes the agent's effort args at spawn (`subs::effort_args`: Codex `model_reasoning_effort`, Antigravity
+    `--effort`; other agents have none). The effective seats per role fall through, in order: the project's roster, its
+    pair (below), the machine-wide `default_roster`, the built-in default filtered by what is installed — an empty list
+    falls through for that role alone. `roster_only` refuses agents not on the effective list when a role is named.
+    **Limits:** `agent_limits.rs` is the daemon's memory of which agent is usage-limited until when, set by the terminal
+    limit hook and the chat's `LimitLine::Stopped` (the reset time it carries, or now + 60 min when unknown), local
+    sessions only, never persisted. **Review rule:** when the review list did not come from the project's own roster, the
+    first available seat of another vendor than the implement pick is preferred; an explicit list keeps its order.
+    Budgets are not a pick filter: the existing enforcement at spawn stands. Setting a roster also fills `pair` from its
+    first plan and implement seats, so an older app still shows it; the old pair API is unchanged.
+  - **Pair:** a project's `pair {lead: {agent, model?}, sidekick: {agent, model?}}`. Without a roster, `sub.spawn {role}`
+    (`implement`: sidekick; `plan`, `review`, `research`: lead) takes the seat's agent when none is named, and its model
+    when the agent is the seat's. `sub.pair` keeps answering a session its project's pair, for an older MCP.
   - **Tier models:** `models {tier: {agent: model}}`: the model a sub-session or run task of that tier (its opener's, never
     above) starts with when it names none. Applied only at the start.
   - **Review loop:** a run task with `reviews: <task>` (it must depend on it) that fails for the first time sends its
     findings back. That task runs again with them added to its prompt, then the review again; a second failure stays.
-  - **Seat stats:** `sub_stats` records each sub-session's role, model, tokens and cost (from the ledger) with its outcome.
-    Per agent and per seat (`by_seat`) there is the cost per task done (`usd_per_done`).
+  - **Seat stats:** `sub_stats` records each sub-session's and each run task's outcome (`Outcome`): role, model, project
+    (run `project_id` else its folder), tokens and cost (from the ledger), minutes, and for an implement task how often a
+    review sent it back (`review_rounds`). Per agent (`by_agent`), per seat (`by_seat`) and per project-and-seat
+    (`seat_costs(project)`, None = machine-wide) there is the cost per task done: medians over the done outcomes only —
+    `median_usd_per_done` (None when nothing was priced, a subscription agent: tokens are the measure then),
+    `median_tokens_per_done`, `median_minutes`, `median_review_rounds`, with `finished`/`judged` counts and `done_share`.
+    `cost_hint` (pure, unit-tested) names a cheaper seat for a role when one's cost per done is lower by a fifth or more
+    with a done share not more than 0.1 below the pick's, over at least `hint_min_tasks` finished outcomes (a subs policy
+    key, default 10, clamped 1..100) — dollars when both seats are priced, tokens otherwise; the project's own figures
+    first, the machine-wide ones (and the hint says "on this computer") when the pick lacks them. `policy.roster` and
+    `sub.roster` carry `costs` and `hints` per role; `kelpie_agents` prints them. API 59.
 - **Automations** (`automations.rs`, `automation.*`, `automations.json`): hourly / daily /
   weekdays / weekly in local time (chrono). The ticker checks every 10 s and starts each due run on its own
   thread (never awaited: ten due runs cost the ticker about 2 ms); a run creates an ordinary session with
@@ -2798,7 +2889,15 @@ The Files tab and transfers run in the daemon (`crates/kelpied/src/files/`), so 
 |---|---|---|
 | Layouts | `app/src/lib/layout.ts` | A tab is a tree of n-ary splits (`children`, `sizes`) with pane leaves; grids are built from `{mode: rows\|cols, counts}`; saved layouts are templates (tree shape + session kind per leaf). Version-2 binary trees migrate on load. |
 | Accounts | `app/src-tauri/src/accounts.rs`, `lib/accounts.ts` | One config home per account under `<data>/accounts/<agent>/<id>`, passed as `CLAUDE_CONFIG_DIR` / `CODEX_HOME` to every launch (terminal, chat, automations, runs, one-shot AI actions); history and usage read each home. A stopped terminal session can move to another account (`account_transcript` copies the conversation, `session.set_env_restart` restarts it there; see "Notifications and limit actions"). |
-| Orchestration | `crates/kelpied/src/runs.rs` | A run is a task DAG (cycle-checked) persisted in `runs.json`. `Runs::step` starts ready tasks (deps done, approval given) as ordinary sessions, optionally in a new worktree; tasks end on `kelpied run report`, session exit, or idle after working (default 300 s). A run may carry `materialize` (ignored files its worktrees get) and a task records its `base` branch and what it `brought`; see "Cross-review and best-of-N". |
+| Orchestration | `crates/kelpied/src/runs.rs` | A run is a task DAG (cycle-checked) persisted in `runs.json`. `Runs::step` starts ready tasks (deps done, approval given) as ordinary sessions, optionally in a new worktree; tasks end on `kelpied run report`, session exit, or idle after working (default 300 s). A run may carry `materialize` (ignored files its worktrees get) and a task records its `base` branch and what it `brought`; see "Cross-review and best-of-N". Every start of a task is an attempt with a fresh `dispatch_id` (`d-` + 10 hex, `attempts` counting) set before the session is created, in the session's `KELPIE_DISPATCH_ID`; the id it replaces moves to `past_dispatches` (at most 10). `run.report`/`sub.report` and the CLI/MCP report commands carry it (themselves, from the environment) since API 57: a report naming an earlier attempt changes nothing — it is noted in `late_reports` (at most 5) and answered `{"ignored": true}` — a second done/failed of the same attempt errors "this attempt already reported <status>", and one without a dispatch id behaves as before. `run report progress|needs_user` update the task's `progress`/`needs_user` without ending it; a sub-session's report of another dispatch reaches its parent prefixed "(earlier attempt d-…)" with neither row nor outcome moved, and one outcome per session stands (`sub_stats` dedups by session id). The briefs carry the worker contract: report done/failed exactly once with evidence, progress at most every `sub_heartbeat` minutes (the subs policy key, default 10, 0 = the sentence is left out), `needs_user` instead of waiting at a prompt. Progress mail is always the kind that may wait: it never wakes a parent idle past its prompt cache. The board's tasks start with the launch catalogue's arguments and environment for their kind, and its runs end a task only on a report or the session's exit (`idle_done_secs` 0, `report_required` — an exit without a report fails); a board task whose session waits at a prompt for a minute gets `needs_user` with the screen's last line. An Antigravity worktree task whose launch already skips permissions gets a session-only `--settings` trusting exactly its worktree, merged into one the launch carries — never written to the person's settings. |
+| Task board | `crates/kelpied/src/board.rs`, `crates/kelpied/src/daemon/board_rpc.rs` | Cross-project work filing persisted in `tasks.json` (same store rules: atomic writes, a failed read disables the board and is never overwritten). A `BoardTask` is `k-<n>` (n monotonic in the file), with project id/name/cwd captured at filing, title (≤120), spec (≤ `subs::MAX_TASK`), template (`plan_implement_review` the default, or `single`), priority, deps (must exist, never a cycle), approval state, status `inbox|ready|dispatched|needs_you|done|failed|cancelled`, its dispatches (cap 20) and result. Caps: 500 rows, finished ones beyond the newest 200 dropped oldest first. Filing rule (owner decision): the person's tasks (app, CLI, phone) start ready unless held; an agent session's start in the inbox with `approve` forced and `created_by: session:<id>` — agents file at most 10 tasks an hour per session, and `task.approve|update|retry|cancel` are never agent-callable (auth.rs). The dispatcher runs in the run tick: ready tasks ordered by project tier/rank then priority then age, gated by deps all `done`, one dispatched per project, `board_parallel` dispatches machine-wide (a subs policy key, default 3, clamped 1..10, `daemon.set_policy`), and the project's budget standing not `over` (note "budget reached"); a dep failed or cancelled strands its dependents as `needs_you`. Dispatch builds a run through the same path as `run.create` (no creator): template `plan_implement_review` is plan (no file changes) → implement (`deps: [plan]`, `worktree: true`) → review (`deps: [implement]`, `reviews: implement`), each kind the roster pick for its role with the seat's model/effort in `args` (the review pick prefers a different agent than the implement pick unless the project set the review list); `single` is one implement task. No seat for a role → `needs_you` with the skip reasons. The run's ending maps back: Done → `done` with the review's (else implement's) summary and the implement task's branch; Failed → `failed`; Cancelled → `cancelled`; a running run with a task's `needs_user` → `needs_you`. Never merged, never finished: that is the person's. RPC `task.list` (owner and sessions), `task.add` (project = catalogue id, or an absolute folder for owner/CLI, or the catalogue name for agents), `task.approve|update|retry|cancel` (owner); every change broadcasts `task.changed`. Phone verbs `tasks` (read), `task_add`/`task_approve` (write permission, cid-deduped like a session start; phone-filed tasks are the person's) — the phone's list never carries the folder or the spec. CLI `kelpied task add|list|approve|retry|cancel` (and `task pick <id> <run>`); MCP `kelpie_task` (add/list only). API 58.
+  **Race** (API 59): `race: true` is valid with the `single` template only (a validation error otherwise); the dispatch is two
+  runs of one implement task each (`race_runs` holds the second; `run_id` the first), the first two seats the implement roster
+  can fill preferring two different agents — one seat only falls back to one run with the note "only one seat was available".
+  Each run holds a cap slot of its own. Followed together: while either runs the single-run question rules hold; both done →
+  `needs_you` with "pick the result: <branch> (<agent>) or …" and both summaries in the result; one done and the other failed →
+  `done` with the survivor; both failed → `failed`. `task.pick {id, run_id}` (owner only) makes the winner's summary and branch
+  the result, ends the task `done` and cancels the loser when it still runs; worktrees and branches are never deleted either way. |
 | Integrations | `app/src-tauri/src/integrations.rs` | Linear GraphQL, Jira REST (Cloud v3 `search/jql`, Server v2), GitLab REST v4. Tokens live in the OS keyring (`keyring`, service `Kelpie (<endpoint>)`) and never reach the webview. |
 | Browser panes | `app/src-tauri/src/browser.rs`, `browser_picker.js` | Tauri child webviews positioned over the pane (hidden while an overlay covers them). Design mode injects a picker; picks travel through a cancelled navigation to a sentinel URL, are redacted and size-capped, and the element screenshot uses the WebView2 DevTools protocol on Windows and the view's native snapshot on macOS and Linux (`browser/native_shot.rs`) (end-to-end tests also send trusted page input through the DevTools protocol, `browser_test_input`, dev / e2e builds only). A sized `window.open` opens as a window of its own on the pane's WebView2 environment; a phone may take a pane over (see Browser pane takeover). A pane opened for an agent while browser control is not `off` (`browser_open {agent: true}`: a pane with `openedBy`, created while the window's policy, or the agent call that creates it, says control is on) is made private when its webview is created (`incognito`: InPrivate on Windows, a non-persistent data store on macOS, an ephemeral context on Linux), and so are its sized popups. None of the person's sign-ins are there. On Windows all private panes share one InPrivate session (across projects and sessions), forgotten once the last of them closes; on macOS and Linux each pane has its own store (its sized popups share it), forgotten when it closes. A webview keeps what it was made with; Rust records what the platform made (on Windows read back from the WebView2 profile, `IsInPrivateModeEnabled`; unreadable counts as not private) in `Browsers` (`browser_private {labels}`), and the agents' site rule (private: any http(s) site; not private: loopback and `browser_sites`) and `kelpie_browser_tabs` (`private profile`, `isolated`) take it from there. With control `off` (the default) agent-opened preview tabs are ordinary pages, as before. |
 | Remote (SSH) | `app/src-tauri/src/remote.rs`, `agents.rs` `build_remote_launch` | The system OpenSSH client (on Windows `System32\OpenSSH`, never a Git Bash one from PATH): sessions run `ssh -t host` with a login shell, inside `tmux new-session -A` when available; files, search and git run as remote commands with quoted arguments. Commands never prompt: secrets come from askpass, anything else fails. |

@@ -7,7 +7,7 @@ import { uid } from "../platform";
 import { disposeView } from "../terminal-host";
 import { presetFor } from "../agents";
 import { SettingsSection } from "../settings-catalog";
-import { accountEnv } from "../accounts";
+import { accountArgs, accountEnv } from "../accounts";
 import { profileLaunchOf } from "../phone-launch";
 import { closeBrowser } from "../browser";
 import { AgentProfile, Pane, SessionInfo, SessionKind, Settings, Workspace } from "../types";
@@ -262,7 +262,9 @@ export function createLayoutFamily(ctx: StoreCtx) {
   /** `yolo: false`: without the Yolo flags (chat view asks Allow / Deny itself). */
   function profileLaunch(kind: SessionKind, opts: { yolo?: boolean; account?: string | null } = {}): { args: string[]; env?: Record<string, string> } {
     // Yolo applies to agents without an explicit per-agent permission choice.
-    return profileLaunchOf(state.settings, kind, presetFor(kind)?.yolo ?? [], accountEnv(kind, opts.account), opts.yolo !== false);
+    const launch = profileLaunchOf(state.settings, kind, presetFor(kind)?.yolo ?? [], accountEnv(kind, opts.account), opts.yolo !== false);
+    const pre = accountArgs(kind).filter((a) => !launch.args.includes(a));
+    return { args: [...pre, ...launch.args], env: launch.env };
   }
 
   /** Edits an agent profile in place (rows bound to it stay mounted); preset agents get one

@@ -1,6 +1,8 @@
 // Agents: permissions, which agent CLIs launchers show, per-agent arguments / permission mode /
 // environment, the agent for AI actions, hibernation and keep-awake.
 import { For, Show, createEffect, createSignal } from "solid-js";
+import { priorities, setDefaultRoster } from "../../lib/priorities";
+import { RosterEditor } from "../roster-editor";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { sessionLabel, store } from "../../lib/store";
 import { browserAudit, browserPolicySet, policyGet, subPolicySet, windowPolicySet } from "../../lib/ipc";
@@ -103,15 +105,63 @@ function AgentList() {
   );
 }
 
+
+/** Which agent answers side questions, at which model, and how much main-session output goes with one. */
+function SideQuestionSettings() {
+  const capable = (kind: string) => (agentPresets().find((p) => p.id === kind)?.read_only?.length ?? 0) > 0;
+  const agents = () => agentPresets();
+  const models = () => s().sideQuestionModels ?? {};
+  const setModel = (kind: string, model: string) => store.setSettings({ sideQuestionModels: { ...models(), [kind]: model.trim() } });
+  return (
+    <SettingRow id="side-questions" wide>
+      <div class="inline-fields" style={{ "align-items": "center", "flex-wrap": "wrap" }}>
+        <label class="field" style={{ "min-width": "190px" }}>
+          <span>{t("Agent")}</span>
+          <select class="text-input" value={s().sideQuestionAgent ?? "same"} onChange={(e) => store.setSettings({ sideQuestionAgent: e.currentTarget.value })}>
+            <option value="same">{t("Same as the session")}</option>
+            <For each={agents()}>
+              {(p) => <option value={p.id} disabled={!capable(p.id) || !p.installed} title={!capable(p.id) ? t("This agent has no read-only mode") : !p.installed ? t("not installed") : undefined}>{p.label}</option>}
+            </For>
+          </select>
+        </label>
+        <For each={agents().filter((p) => capable(p.id))}>
+          {(p) => (
+            <label class="field" style={{ "min-width": "130px" }}>
+              <span>{t("{agent} model", { agent: p.label })}</span>
+              <input class="text-input" value={models()[p.id] ?? (p.id === "claude" ? "haiku" : "")} placeholder={t("agent default")} onChange={(e) => setModel(p.id, e.currentTarget.value)} />
+            </label>
+          )}
+        </For>
+        <label class="field" style={{ width: "130px" }}>
+          <span>{t("Output lines")}</span>
+          <input class="text-input" type="number" min="0" max="200" value={s().sideQuestionLines ?? 0}
+            onChange={(e) => store.setSettings({ sideQuestionLines: Math.max(0, Math.min(200, Math.round(+e.currentTarget.value || 0))) })} />
+        </label>
+      </div>
+    </SettingRow>
+  );
+}
+
 /** The daemon's sub-session policy (it keeps it in policy.json, so it holds with the window closed). Every change is sent, then
  *  shown as the daemon answers. On a daemon below the API gate there is nothing to set: the note offers the restart. */
+function DefaultRosterSettings() {
+  const roster = () => priorities()?.policy.default_roster ?? undefined;
+  return (
+    <Show when={store.daemonApi() >= 56}>
+      <SettingRow id="default-roster">
+        <RosterEditor value={roster()} onSave={(r) => setDefaultRoster(r).then(() => true).catch(() => false)} />
+      </SettingRow>
+    </Show>
+  );
+}
+
 function SubSessionSettings() {
   const supported = () => store.daemonApi() >= SUB_SESSIONS_API;
   const [busy, setBusy] = createSignal(false);
   createEffect(() => {
     if (store.connected() && supported()) void policyGet().then((r) => setSubPolicy(toSubPolicy(r)), () => {});
   });
-  const send = async (patch: { sub_sessions?: "off" | "ask" | "allow"; sub_max?: number }) => {
+  const send = async (patch: { sub_sessions?: "off" | "ask" | "allow"; sub_max?: number; sub_heartbeat?: number; board_parallel?: number; hint_min_tasks?: number }) => {
     if (busy()) return;
     setBusy(true);
     try {
@@ -149,6 +199,39 @@ function SubSessionSettings() {
                   else void send({ sub_max: n });
                 }} />
             </Show>
+          </div>
+        </SettingRow>
+        <SettingRow id="sub-sessions-heartbeat">
+          <div class="inline-fields" style={{ "align-items": "center" }}>
+            <input class="text-input" type="number" min="0" max="1440" style={{ width: "80px" }} value={subPolicy()?.sub_heartbeat ?? 10}
+              title={t("How often a sub-session or run-task agent reports progress on long work, in minutes (0 = never)")}
+              onChange={(e) => {
+                const n = Math.max(0, Math.min(1440, Math.round(+e.currentTarget.value || 0)));
+                void send({ sub_heartbeat: n });
+              }} />
+            <span class="muted-inline">{t("minutes between progress reports (0 = none)")}</span>
+          </div>
+        </SettingRow>
+        <SettingRow id="hint-min-tasks">
+          <div class="inline-fields" style={{ "align-items": "center" }}>
+            <input class="text-input" type="number" min="1" max="100" style={{ width: "80px" }} value={subPolicy()?.hint_min_tasks ?? 10}
+              title={t("Finished tasks of one seat before its cost is evidence enough for a roster hint")}
+              onChange={(e) => {
+                const n = Math.max(1, Math.min(100, Math.round(+e.currentTarget.value || 10)));
+                void send({ hint_min_tasks: n });
+              }} />
+            <span class="muted-inline">{t("finished tasks before a cost hint")}</span>
+          </div>
+        </SettingRow>
+        <SettingRow id="board-parallel">
+          <div class="inline-fields" style={{ "align-items": "center" }}>
+            <input class="text-input" type="number" min="1" max="10" style={{ width: "80px" }} value={subPolicy()?.board_parallel ?? 3}
+              title={t("The most task-board dispatches running at the same time across all projects; one project never has more than one")}
+              onChange={(e) => {
+                const n = Math.max(1, Math.min(10, Math.round(+e.currentTarget.value || 1)));
+                void send({ board_parallel: n });
+              }} />
+            <span class="muted-inline">{t("task-board dispatches at once")}</span>
           </div>
         </SettingRow>
       </Show>
@@ -313,7 +396,9 @@ export function AgentSettings() {
       <SettingRow id="agent-list" wide>
         <AgentList />
       </SettingRow>
+      <SideQuestionSettings />
       <SubSessionSettings />
+      <DefaultRosterSettings />
       <BrowserAgentSettings />
       <WindowAgentSettings />
       <SettingRow id="ai-agent">

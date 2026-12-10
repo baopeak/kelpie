@@ -1,5 +1,5 @@
 import { daemon } from "../../../lib/ipc";
-import type { MobileDevicePage, MobileHostedFields, MobilePairRequest, MobileScreenStatus } from "../../../lib/types";
+import type { MobileDevicePage, MobileHostedFields, MobileLockAsk, MobilePairRequest, MobileScreenStatus } from "../../../lib/types";
 import type { RelayStatus } from "../mobile-relay-settings";
 
 export type MobilePermission = "read" | "write" | "control";
@@ -61,6 +61,8 @@ export interface MobileStatus extends Partial<MobileHostedFields> {
   relay?: RelayStatus;
   /** The screen without Tailscale (absent below `SCREEN_REMOTE_API`). */
   screen?: MobileScreenStatus;
+  /** Phones that ask to set up their app lock, oldest first (absent below `LOCK_ASK_API`). */
+  lock_asks?: MobileLockAsk[];
   /** This window is the verified Kelpie app: it may approve phones and raise what they may do. */
   app: boolean;
 }

@@ -37,7 +37,7 @@ const DISPLAY_EVERY: Duration = Duration::from_secs(2);
 
 enum InputCmd {
     Ops(Vec<Value>, Option<u64>),
-    Text(String, Option<u64>, u64),
+    Text(String, crate::input::TextOpts, Option<u64>, u64),
 }
 
 struct Shared {
@@ -161,7 +161,7 @@ impl Host {
             }
             "text" => {
                 let Some(text) = req["text"].as_str().and_then(crate::input::checked_text) else { return Some(Err("not text that can be typed".into())) };
-                match r.input.try_send(InputCmd::Text(text.to_string(), t, req["id"].as_u64().unwrap_or(0))) {
+                match r.input.try_send(InputCmd::Text(text.to_string(), crate::input::TextOpts::from_request(req), t, req["id"].as_u64().unwrap_or(0))) {
                     Ok(()) => None,
                     Err(_) => Some(Err("too much input waiting".into())),
                 }
@@ -576,7 +576,7 @@ fn input_loop(rx: Receiver<InputCmd>, shared: Arc<Mutex<Shared>>, outcomes: Send
             Err(RecvTimeoutError::Disconnected) => break,
         };
         if stopping.load(Ordering::SeqCst) {
-            if let InputCmd::Text(_, _, id) = cmd {
+            if let InputCmd::Text(_, _, _, id) = cmd {
                 emit(&out, json!({"id": id, "err": "the screen was stopped"}));
             }
             continue;
@@ -598,11 +598,11 @@ fn input_loop(rx: Receiver<InputCmd>, shared: Arc<Mutex<Shared>>, outcomes: Send
                     let _ = outcomes.send(o);
                 }
             }
-            InputCmd::Text(text, t, id) => {
+            InputCmd::Text(text, opts, t, id) => {
                 let reply = if !fresh(t, wall_ms()) {
                     json!({"id": id, "err": "it came too late"})
                 } else {
-                    match input_cg::type_text(&text, &g, p, &stopping) {
+                    match input_cg::type_text(&text, opts, &g, p, &stopping) {
                         (Outcome::Done, _) => json!({"id": id, "ok": true}),
                         (Outcome::Stopped, typed) => json!({"id": id, "err": format!("the screen was stopped after {typed} characters; the rest was not typed")}),
                         (Outcome::NotFront, 0) => {

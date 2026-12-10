@@ -72,7 +72,7 @@ export function createSessions(ctx: StoreCtx) {
   // ---------- sub-sessions ----------
   /** Which sessions nest under which, children in their stable order. Read only through `parent`, the ids and the order, so a
    *  status tick re-runs nothing here. */
-  const sessionTree = createMemo(() => buildSessionTree(Object.values(sessions), sessionSince));
+  const sessionTree = createMemo(() => buildSessionTree(Object.values(sessions).filter((s) => !s.side), sessionSince));
 
   /** Inbox entry of each open request, to mark it read when the request is gone. */
   const requestInbox = new Map<string, string>();

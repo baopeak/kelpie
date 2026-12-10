@@ -2,6 +2,7 @@
 // produced, and a previewed undo. Loaded only when the panel is opened.
 import { For, Match, Show, Switch, createEffect, createMemo, createResource, createSignal, onCleanup, onMount } from "solid-js";
 import { store, sessionLabel } from "../lib/store";
+import { visibleSessions } from "../lib/session-visibility";
 import { isAgentKind } from "../lib/agents";
 import { findPane } from "../lib/layout";
 import { relTimeShort } from "../lib/platform";
@@ -11,6 +12,8 @@ import {
   type PlanItem, type TurnFile, type TurnRecord, type UndoPlan,
 } from "../lib/checkpoints";
 import { Icon } from "./icons";
+import { openContextMenu } from "./context-menu";
+import { forkMenuItems } from "../lib/fork";
 import type { Project, SessionInfo } from "../lib/types";
 import "./turn-timeline.css";
 import { LoadBar } from "./load-bar";
@@ -26,7 +29,7 @@ export default function TurnTimeline(props: { project: Project }) {
   const [undoing, setUndoing] = createSignal<{ session: string; name: string; n: number } | null>(null);
 
   const sessions = createMemo(() =>
-    Object.values(store.sessions)
+    visibleSessions(Object.values(store.sessions))
       .filter((s) => s.project_id === props.project.id && isAgentKind(s.kind) && !s.remote)
       .sort((a, b) => b.last_activity - a.last_activity),
   );
@@ -62,6 +65,7 @@ export default function TurnTimeline(props: { project: Project }) {
   });
 
   const rows = createMemo(() => (turns() ? visibleTurns(turns()!) : []));
+  const latestTurnN = createMemo(() => Math.max(0, ...rows().filter((r) => r.kind === "turn").map((r) => r.n)));
   const prefix = createMemo(() => projectPrefix(turns()?.repo ?? null, props.project.path));
   const why = createMemo(() => turns()?.why ?? null);
 
@@ -120,7 +124,7 @@ export default function TurnTimeline(props: { project: Project }) {
                   <Switch>
                     <Match when={view() === "turns"}>
                       <For each={rows()} fallback={<Show when={!why()}><div class="muted">{t("No turns recorded yet. A snapshot is taken when the agent finishes each turn.")}</div></Show>}>
-                        {(rec) => <TurnRow project={props.project} session={s()} rec={rec} prefix={prefix()} onUndo={() => setUndoing({ session: s().id, name: sessionLabel(s()), n: rec.n })} />}
+                        {(rec) => <TurnRow project={props.project} session={s()} rec={rec} latest={rec.kind === "turn" && rec.n === latestTurnN()} prefix={prefix()} onUndo={() => setUndoing({ session: s().id, name: sessionLabel(s()), n: rec.n })} />}
                       </For>
                       <Show when={list().records.length}>
                         <div class="turns-foot muted">{t("The last 50 turns are kept. Snapshots live in this repository under refs/kelpie and never touch your index, branch or files.")}</div>
@@ -153,7 +157,7 @@ export default function TurnTimeline(props: { project: Project }) {
   );
 }
 
-function TurnRow(props: { project: Project; session: SessionInfo; rec: TurnRecord; prefix: string; onUndo: () => void }) {
+function TurnRow(props: { project: Project; session: SessionInfo; rec: TurnRecord; latest: boolean; prefix: string; onUndo: () => void }) {
   const [open, setOpen] = createSignal(false);
   const [files] = createResource(
     () => open() && props.rec.kind !== "baseline" && { id: props.session.id, n: props.rec.n },
@@ -180,7 +184,13 @@ function TurnRow(props: { project: Project; session: SessionInfo; rec: TurnRecor
 
   return (
     <div class={`turn-row ${props.rec.kind}`}>
-      <div class="turn-head" onClick={() => hasChanges() && setOpen((o) => !o)}>
+      <div
+        class="turn-head"
+        onClick={() => hasChanges() && setOpen((o) => !o)}
+        onContextMenu={(e) => {
+          if (props.rec.kind === "turn") openContextMenu(e, forkMenuItems(props.session, props.latest));
+        }}
+      >
         <span class="turn-n">#{props.rec.n}</span>
         <div class="history-text">
           <div class="history-title">

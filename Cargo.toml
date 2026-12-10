@@ -8,7 +8,7 @@ members = ["crates/kelpie-proto", "crates/kelpie-link", "crates/kelpied", "crate
 default-members = ["crates/kelpie-proto", "crates/kelpie-link", "crates/kelpied", "crates/kelpie-rtc", "app/src-tauri"]
 
 [workspace.package]
-version = "0.1.32"
+version = "0.1.45"
 edition = "2021"
 license = "MIT"
 
@@ -23,6 +23,9 @@ alacritty_terminal = "0.26"
 parking_lot = "0.12"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+# Build scripts of the shipped helper binaries: link the VC runtime into them, as tauri-build does for the
+# app, so a fresh Windows without the Visual C++ Redistributable can run them (the UCRT ships with Windows).
+static_vcruntime = "3"
 dirs = "6"
 uuid = { version = "1", features = ["v4", "serde"] }
 base64 = "0.22"

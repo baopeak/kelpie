@@ -252,5 +252,21 @@
   "this project's usage budget (": "hạn mức sử dụng của dự án này (",
   ") is spent until ": ") đã dùng hết, đến ",
   "; finish with the sessions you have, or ask the user to raise it on the Priorities page": "; hãy làm tiếp với các phiên đang có, hoặc nhờ người dùng nâng hạn mức ở trang Ưu tiên",
-  " tokens": " token"
+  " tokens": " token",
+  "not signed in with Google": "chưa đăng nhập bằng tài khoản Google",
+  "no Gemini CLI quota for this Google account (Code Assist Standard or Enterprise has one)": "tài khoản Google này không có hạn mức Gemini CLI (chỉ gói Code Assist Standard hoặc Enterprise có)",
+  "no Gemini CLI quota for this Google account (no Code Assist project)": "tài khoản Google này không có hạn mức Gemini CLI (không có dự án Code Assist)",
+  "no limits reported yet: they come with the next Claude Code session started in Kelpie": "chưa có hạn mức nào được báo: số liệu sẽ có khi bạn mở phiên Claude Code tiếp theo trong Kelpie",
+  "no limits reported since the last reset": "chưa có hạn mức nào được báo kể từ lần đặt lại gần nhất",
+  "no quota in Antigravity's answer": "câu trả lời của Antigravity không có hạn mức",
+  "Antigravity's quota is read while agy is in use": "Hạn mức của Antigravity được đọc trong lúc bạn đang dùng agy",
+  "no Antigravity CLI (agy) found": "không tìm thấy CLI của Antigravity (agy)",
+  "agy usage did not answer": "lệnh agy usage không trả lời",
+  "no quota on this Devin plan": "gói Devin này không có hạn mức",
+  "no quota in Devin's answer": "câu trả lời của Devin không có hạn mức",
+  "no Copilot subscription (it has ended)": "không có gói Copilot (gói đã hết hạn)",
+  "no limits on this Copilot plan": "gói Copilot này không có hạn mức",
+  "no limit on this Cursor plan": "gói Cursor này không giới hạn mức dùng",
+  "no limits in Cursor's answer": "câu trả lời của Cursor không có hạn mức",
+  "no limits in Kimi's answer": "câu trả lời của Kimi không có hạn mức"
 }

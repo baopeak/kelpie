@@ -6,11 +6,15 @@ import { For, Show, createEffect, createMemo, createSignal, on, onMount } from "
 import { store, sessionLabel } from "../lib/store";
 import { daemon } from "../lib/ipc";
 import { confirmDialog } from "../lib/confirm-dialog";
-import { t, formatTimeLeft } from "../lib/i18n";
+import { t, formatDuration } from "../lib/i18n";
 import { RESOURCES_API, RESOURCE_KINDS, type ResourceKind } from "../lib/resources";
 import { deliverNow, floorMb, gb, holds, live, loadLive, resetLive, runNow, type Held } from "../lib/orchestrator";
 import { usage } from "../lib/usage-ledger";
 import { runList } from "../lib/runs";
+import { boardCounts, boardTasks, BOARD_STATUS_LABEL, liveDispatches, loadTasks } from "../lib/board";
+import { loadRoster, ROSTER_ROLES, type RosterInfo, type SeatCost } from "../lib/priorities";
+import { costText } from "../lib/roster";
+import { openRuns } from "./runs-page";
 import { Icon } from "./icons";
 import type { SessionInfo } from "../lib/types";
 
@@ -51,7 +55,7 @@ export function HoldsList(props: { now: number }) {
           {(h: Held) => (
             <div class="orch-row" data-hold-id={h.id}>
               <code>{h.command}</code>
-              <span class="muted-inline">{t("{session}, waiting {time}: {why}", { session: sessionName(h.session), time: formatTimeLeft(Math.max(0, props.now - h.since)), why: h.why })}</span>
+              <span class="muted-inline">{t("{session}, waiting {time}: {why}", { session: sessionName(h.session), time: formatDuration(Math.max(0, props.now - h.since)), why: h.why })}</span>
               <button class="link-btn" title={t("Run it now, with the parallelism that fits, without waiting for room")} onClick={() => void runNow(h).catch((e) => store.notify(String(e)))}>{t("Run now")}</button>
             </div>
           )}
@@ -129,6 +133,115 @@ export function ResourceMeter() {
         <Show when={memory()}><Icon name="server" size={12} /> {t("{size} free", { size: gb(m()!.mem_avail_mb!) })}</Show>
         <Show when={holds().length}><span class="badge waiting" title={t("Commands the gate holds until there is room")}>{t("{n} held", { n: holds().length })}</span></Show>
       </span>
+    </Show>
+  );
+}
+
+/** The task board at a glance: counts per status and each live dispatch with its run tasks, linking to the board and the run. */
+export function BoardSummary(props: { now: number }) {
+  onMount(() => void loadTasks());
+  const dispatches = createMemo(() => liveDispatches(Object.values(boardTasks), runList()));
+  const counts = createMemo(() => boardCounts(Object.values(boardTasks)));
+  return (
+    <Show when={counts().length}>
+      <section class="orch-section">
+        <h3>
+          {t("Task board")}
+          {" · "}
+          <button class="link-btn" onClick={() => store.setOverlay("tasks")}>{t("Open the board")}</button>
+        </h3>
+        <div class="orch-row">
+          <For each={counts()}>
+            {([status, n]) => <span class="muted-inline">{t(BOARD_STATUS_LABEL[status])} {n}</span>}
+          </For>
+        </div>
+        <For each={dispatches()}>
+          {(d) => (
+            <div class="orch-row">
+              <button class="link-btn" onClick={() => openRuns(false, d.run_id)}>{d.title}</button>
+              <span class="muted-inline">{d.project}</span>
+              <For each={d.tasks}>
+                {(tk) => (
+                  <span class="muted-inline" title={tk.model ?? undefined}>
+                    {tk.role} · {tk.kind}{tk.model ? ` ${tk.model}` : ""} · {tk.status}
+                    <Show when={tk.started_at && !tk.finished_at}> {formatDuration(Math.max(0, props.now - tk.started_at!))}</Show>
+                  </span>
+                )}
+              </For>
+            </div>
+          )}
+        </For>
+      </section>
+    </Show>
+  );
+}
+
+/** Per project with work on the board or an open session: what each role would pick now, why seats were skipped, and the cost hints. */
+export function RosterPicks() {
+  const [infos, setInfos] = createSignal<Record<string, RosterInfo>>({});
+  const projects = createMemo(() => {
+    const ids = new Set<string>();
+    for (const task of Object.values(boardTasks)) ids.add(task.project_id);
+    for (const s of Object.values(store.sessions)) if (s.project_id) ids.add(s.project_id);
+    return [...ids].sort();
+  });
+  createEffect(on(projects, (ids) => {
+    for (const id of ids) {
+      if (!infos()[id]) void loadRoster(id).then((r) => setInfos((m) => ({ ...m, [id]: r }))).catch(() => undefined);
+    }
+  }));
+  return (
+    <Show when={projects().length}>
+      <section class="orch-section">
+        <h3>{t("Roster picks")}</h3>
+        <For each={projects()}>
+          {(id) => (
+            <div class="orch-row">
+              <span>{store.state.projects.find((p) => p.id === id)?.name ?? id}</span>
+              <Show when={infos()[id]} fallback={<span class="muted-inline">…</span>}>
+                {(info) => (
+                  <For each={ROSTER_ROLES}>
+                    {(role) => {
+                      const pick = () => info().picks[role];
+                      return (
+                        <span class="muted-inline">
+                          {t(role)}: {pick()?.seat ? pick()!.seat!.agent + (pick()!.seat!.model ? ` ${pick()!.seat!.model}` : "") : t("none")}
+                          <Show when={pick()?.seat == null && (pick()?.skipped.length ?? 0) > 0}>
+                            {" "}({pick()!.skipped.map((sk) => sk.reason).join("; ")})
+                          </Show>
+                          <For each={info().hints?.[role] ?? []}>{(h) => <span class="muted-inline"> — {h}</span>}</For>
+                        </span>
+                      );
+                    }}
+                  </For>
+                )}
+              </Show>
+            </div>
+          )}
+        </For>
+      </section>
+    </Show>
+  );
+}
+
+/** What each seat cost per finished task, machine-wide (daemon API 59). */
+export function SeatCosts() {
+  const [costs, setCosts] = createSignal<SeatCost[]>([]);
+  onMount(() => {
+    if (store.daemonApi() >= 59) void daemon<{ costs: SeatCost[] }>("usage.seat_costs", {}).then((r) => setCosts(r.costs ?? [])).catch(() => undefined);
+  });
+  return (
+    <Show when={costs().length}>
+      <section class="orch-section">
+        <h3>{t("Cost per finished task")}</h3>
+        <For each={costs()}>
+          {(c) => (
+            <div class="orch-row">
+              <span class="muted-inline">{c.role ?? "?"} · {costText(c)}</span>
+            </div>
+          )}
+        </For>
+      </section>
     </Show>
   );
 }

@@ -12,14 +12,15 @@ import { ChatSender, type PendingSend, type SendResult as ChatSendResult } from 
 import { NOTICE_SHOWN_MS, NoticeBoard, refusalText, type Notice } from "./notice";
 import { clearCache, loadList, loadScreen, saveList, saveScreen } from "./cache";
 import { canAct, dataAge, deriveConn, type ConnState } from "./conn-state";
-import { browserEnv, Link, linkCodec, type AlertPrefs, type ChatMsg, type ChatQueueMsg, type ChatRequestInfo, type ChatResolved, type DeviceInfo, type Hello, type Outcome, type SessionRow, type SessionsMsg } from "./link";
+import { browserEnv, Link, linkCodec, type AlertPrefs, type ChatMsg, type ChatQueueMsg, type ChatRequestInfo, type ChatResolved, type DeviceInfo, type Hello, type Outcome, type PhoneTaskRow, type SessionRow, type SessionsMsg } from "./link";
 import { browserCredentials, LockModel, type LockInfo, type Proof } from "./lock";
 import { pair, type HostedPairing, type PairSocket } from "./pair";
 import { currentPairing, forgetPairing, loadPairing, relayUrl, savePairing, seemsPaired } from "./pairing-store";
 import { HOSTED } from "./hosted";
-import type { Endpoint } from "./noise";
+import { fingerprint, type Endpoint } from "./noise";
 import { emptyView, ScreenSync, type Prompt, type ScreenFrame, type ScreenView } from "./screen-sync";
 import { forgetHistory } from "./history";
+import { VOICE_API, type VoicePort } from "./voice";
 import { discardKept, forgetGoneChats, goneChats, loadKept, saveKept, type GoneChat } from "./kept-messages";
 import { browserReloadEnv, ShellReload, SHELL_CHANGED } from "./shell-reload";
 import { labelOf } from "./inbox-order";
@@ -33,9 +34,9 @@ import { Alerts, browserAlerts, readAlertLink, type AlertsState } from "./push";
 import { locale, t } from "./i18n";
 import { TakeoverSession, type FrameMeta, type TakeoverState } from "./takeover";
 import { ScreenSession, type ScreenState } from "./screen";
-import { NEW_SESSION_API, PR_API, SCREEN_API, SCREEN_FLOW_API, SCREEN_P2P_API, SCREEN_REMOTE_API, SCREEN_TURN_API, TAKEOVER_API } from "../../src/lib/attention";
+import { LOCK_ASK_API, NEW_SESSION_API, PR_API, SCREEN_API, SCREEN_FLOW_API, SCREEN_P2P_API, SCREEN_REMOTE_API, SCREEN_TURN_API, TAKEOVER_API } from "../../src/lib/attention";
 import { challengeOutcome, DEFAULT_METHOD, mergeBlockWords, mergeOutcome, mergeRequestId, mergeRequestOf, type MergeMethod, type MergeRequest } from "./merge";
-import { pullView, type PullInfo, type PullView } from "./pull-line";
+import { pullViewAfterLoad, type PullInfo, type PullView } from "./pull-line";
 import { ScreenPeer, type OfferReply } from "./screen-rtc";
 import { newSessionRequest, optionsOutcome, sendStart, startOutcome, type OptionsResult, type StartResult } from "./start-session";
 
@@ -86,6 +87,13 @@ export function dismissNotice() {
 }
 
 export const canType = () => !!device()?.can_write;
+/** This phone may speak instead of typing: it may type, and the computer turns speech into text (`voice`). */
+export const canVoice = () => canType() && daemonApi() >= VOICE_API;
+export const voicePort: VoicePort = {
+  info: () => link.voiceInfo(),
+  chunk: (vid, seq, pcm, last) => link.voiceChunk(vid, seq, pcm, last),
+  cancel: (vid) => link.voiceCancel(vid),
+};
 /** The computer's feature level, from its last hello. */
 export const [daemonApi, setDaemonApi] = createSignal(0);
 /** This phone may take over the computer's browser panes here (a device given control, on this computer's HTTPS address, unlocked). */
@@ -166,7 +174,12 @@ export const [rtt, setRtt] = createSignal<number | null>(null);
 export const livePathNow = () => livePath(route(), PAGE_METHOD, location.hostname);
 
 /** How the app lock stands, for the views: whether what is behind it may be shown, and the state of its screen. */
-export const [lockShown, setLockShown] = createSignal<{ clear: boolean; face: string; asking: boolean; error: string | null; covered: boolean }>({ clear: false, face: "unknown", asking: false, error: null, covered: false });
+export const [lockShown, setLockShown] = createSignal<LockShown>({ clear: false, face: "unknown", asking: false, error: null, covered: false, mayAsk: false, windowUntil: null, askedUntil: null });
+/** `mayAsk`: the computer takes a request for its button from here (daemon API 61, `LOCK_ASK_API`). `windowUntil`, `askedUntil`: the window to set up a
+ *  passkey, and the request, by this page's clock. */
+interface LockShown { clear: boolean; face: string; asking: boolean; error: string | null; covered: boolean; mayAsk: boolean; windowUntil: number | null; askedUntil: number | null }
+/** This phone was paired in this page's life: setting up its passkey is shown as the pairing's second step. */
+export const [justPaired, setJustPaired] = createSignal(false);
 /** What the computer last said of the lock (its idle time and the re-check of dangerous approvals), for Settings. */
 export const [lockInfo, setLockInfo] = createSignal<LockInfo>({ state: "unknown" });
 
@@ -185,11 +198,26 @@ const lock = new LockModel({
   now: () => Date.now(),
   store,
 }, () => {
-  setLockShown({ clear: lock.clear(), face: lock.face, asking: lock.asking, error: lock.error, covered: lock.covered });
+  setLockShown(shownOf());
   setLockInfo(lock.lastInfo());
+  // Once it opens, the pairing's steps are done.
+  if (lock.face === "open") setJustPaired(false);
 });
+function shownOf(): LockShown {
+  return { clear: lock.clear(), face: lock.face, asking: lock.asking, error: lock.error, covered: lock.covered, mayAsk: lock.mayAsk(), windowUntil: lock.windowUntil, askedUntil: lock.askedUntil };
+}
 export const lockGo = () => lock.go();
-setLockShown({ clear: lock.clear(), face: lock.face, asking: false, error: null, covered: false });
+/** This phone's key as pairing showed it: the computer's dialog for a request shows the same, for the person to compare. */
+export const ownFingerprint = () => {
+  const p = currentPairing();
+  return p ? fingerprint(p.pub) : null;
+};
+/** The lock screen may offer to ask the computer: a state only it can help with, on a computer that takes the request. */
+export const canAskComputer = () => lockShown().mayAsk && daemonApi() >= LOCK_ASK_API;
+/** Asks the person at the computer to allow setting up this phone's passkey, and takes that back. */
+export const lockAskComputer = () => lock.askComputer();
+export const lockCancelAsk = () => lock.cancelAsk();
+setLockShown(shownOf());
 
 /** Seeing or controlling the computer asks for the passkey again after any time out of sight, even within the lock's grace (owner rule 2026-11-12):
  *  the lock screen comes back, and what was asked for opens once it is unlocked. */
@@ -250,7 +278,8 @@ const link = new Link(browserEnv(), () => {
   return p ? linkCodec(p) : null;
 }, {
   changed: () => recompute(),
-  locked(info: LockInfo) {
+  locked(info: LockInfo, api?: number) {
+    if (typeof api === "number") setDaemonApi(api);
     lock.told(info);
     // The computer ended any screen this phone saw when it locked: no grace (owner decision 2026-11-06).
     remoteScreens.locked();
@@ -407,7 +436,7 @@ const remoteScreens = new ScreenSession({
   targets: () => link.screens(),
   start: (target, via, recheck) => link.scStart(target, via, recheck, canP2p()),
   stop: (sc) => link.scStop(sc),
-  text: (sc, text, st) => link.scText(sc, text, st),
+  text: (sc, text, st, opts) => link.scText(sc, text, st, opts),
   rebind: (sc) => link.scRebind(sc),
   resume: (sc) => link.scResume(sc),
   input: (sc, ops, st) => link.scInput(sc, ops, st),
@@ -533,7 +562,7 @@ function scheduleView() {
     const sync = id ? syncs.get(id) : undefined;
     if (!sync) return;
     setScreen(sync.view);
-    saveScreen(sync.id, { at: Date.now(), rows: sync.view.rows, title: sync.view.title });
+    saveScreen(sync.id, { at: Date.now(), rows: sync.view.rows, styles: sync.view.styles, title: sync.view.title });
   };
   const saveData = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData;
   if (document.hidden || saveData) setTimeout(run, 100);
@@ -575,7 +604,7 @@ export function openSession(id: string, push = true) {
   // Until the first frame, the last screen this browser saw.
   if (!sync.view.rows.length) {
     void loadScreen(id).then((c) => {
-      if (c && openId() === id && !syncs.get(id)?.view.rows.length) setScreen({ ...emptyView(), rows: c.rows, title: c.title });
+      if (c && openId() === id && !syncs.get(id)?.view.rows.length) setScreen({ ...emptyView(), rows: c.rows, styles: c.styles ?? [], title: c.title });
     });
   }
   link.follow(id, "term");
@@ -734,6 +763,42 @@ export async function loadNewOptions(): Promise<OptionsResult> {
   return optionsOutcome(await link.newOptions());
 }
 
+export type PhoneTask = PhoneTaskRow;
+
+/** The phone's task-board sheet, open or not. */
+export const [tasksOpen, setTasksOpen] = createSignal(false);
+
+export type TasksResult = { ok: true; tasks: PhoneTask[] } | { ok: false; message: string };
+
+/** The computer's task board, as much of it as the phone shows. */
+export async function loadBoardTasks(): Promise<TasksResult> {
+  const o = await link.tasks();
+  if (o.t === "ack" || (o.t !== "error" && o.t !== "offline" && o.t !== "unknown" && Array.isArray((o as { tasks?: unknown }).tasks))) {
+    const rows = (o as { tasks?: PhoneTask[] }).tasks;
+    if (Array.isArray(rows)) return { ok: true, tasks: rows };
+  }
+  if (o.t === "error") return { ok: false, message: refusalText(o) };
+  if (o.t === "offline") return { ok: false, message: t("You are offline. Try again when the connection is back.") };
+  return { ok: false, message: t("No answer from your computer. Try again.") };
+}
+
+/** Files a task on the board as the person's own; the same `cid` twice is one filing. */
+export async function fileBoardTask(project: string, title: string, spec: string): Promise<{ ok: boolean; message?: string }> {
+  const o = await sendStart(() => link.taskAdd(project, title.trim(), spec.trim(), newCid()), (ms) => new Promise((done) => setTimeout(done, ms)));
+  if (o.t === "ack") return { ok: true };
+  if (o.t === "error") return { ok: false, message: refusalText(o) };
+  if (o.t === "offline") return { ok: false, message: t("You are offline. Try again when the connection is back.") };
+  return { ok: false, message: t("No answer from your computer. Try again.") };
+}
+
+/** Approves an inbox task (an agent's filing). */
+export async function approveBoardTask(id: string): Promise<{ ok: boolean; message?: string }> {
+  const o = await link.taskApprove(id);
+  if (o.t === "ack") return { ok: true };
+  if (o.t === "error") return { ok: false, message: refusalText(o) };
+  return { ok: false, message: t("No answer from your computer. Try again.") };
+}
+
 /** Starts `kind` in project `projectId` with the computer's settings for it and an optional first prompt, and opens the new session. Nothing is
  *  kept to send later: offline, it says so. */
 export async function startSession(projectId: string, kind: string, prompt: string): Promise<StartResult> {
@@ -754,7 +819,7 @@ export async function loadPull(project: string): Promise<void> {
   if (!canReadPulls() || !connected() || pullStates()[project]?.busy) return;
   const before = pullStates()[project]?.view;
   setPullStates((all) => ({ ...all, [project]: { view: before ?? { kind: "loading" }, busy: true } }));
-  const view = pullView(await link.prGet(project));
+  const view = pullViewAfterLoad(before, await link.prGet(project));
   setPullStates((all) => ({ ...all, [project]: { view, busy: false } }));
 }
 
@@ -923,6 +988,7 @@ export async function pairDevice(code: string, name: string): Promise<string | n
   setPairing(null);
   setPaired(true);
   link.start();
+  setJustPaired(true);
   // What the hosted app trusts, said once the pairing is made (and from the menu at any time).
   if (HOSTED) setTrustOpen(true);
   return null;

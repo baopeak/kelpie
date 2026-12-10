@@ -41,6 +41,14 @@
   --mono: ui-monospace, "SF Mono", "JetBrains Mono", Consolas, monospace;
   --ease: cubic-bezier(.2, .8, .2, 1);
   --header-h: 56px;
+
+  /* The terminal surface is always the desktop's dark terminal palette, in both phone themes. */
+  --term-bg: #141823;
+  --term-fg: #d7dce6;
+  --ansi-0: #1d202a; --ansi-1: #ff6b7a; --ansi-2: #8bd58b; --ansi-3: #f2c96d;
+  --ansi-4: #6cb6ff; --ansi-5: #c592ff; --ansi-6: #5fd7d7; --ansi-7: #c9d1d9;
+  --ansi-8: #5c6370; --ansi-9: #ff8f9c; --ansi-10: #a8e6a1; --ansi-11: #ffdd8a;
+  --ansi-12: #8fc8ff; --ansi-13: #d7b0ff; --ansi-14: #87e8e8; --ansi-15: #f4f6fa;
 }
 @media (prefers-color-scheme: light) {
   :root:not([data-theme="dark"]) {
@@ -163,8 +171,12 @@ a.btn { text-decoration: none; }
 .link-btn { flex: none; min-height: var(--tap); padding: 0 var(--s2); color: var(--accent-text); background: none; border: 0; font-size: var(--fs-sm); font-weight: 600; }
 .steps { margin: var(--s2) 0; padding-left: 22px; }
 .steps li { margin: 6px 0; }
-.scan-view { display: none; width: 100%; max-height: 50vh; border-radius: var(--r-md); background: #000; object-fit: cover; }
+/* The video plays underneath and the canvas on top shows its frames: Safari on an iPhone 15 Pro Max left the video element white. */
+.scan-view { display: none; position: relative; overflow: hidden; border-radius: var(--r-md); background: #000; }
 .scan-view.on { display: block; }
+.scan-view video { display: block; width: 100%; max-height: 50vh; object-fit: cover; }
+.scan-view canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.scan-info { margin: var(--s1) 0 0; font-size: var(--fs-xs); overflow-wrap: anywhere; }
 .notice { font-size: var(--fs-sm); color: var(--waiting-text); }
 @media (prefers-reduced-motion: reduce) { .btn { transition: none; } }
 
@@ -217,7 +229,13 @@ a.btn { text-decoration: none; }
 /* ---------- a session ---------- */
 .session { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .session.dim .screen, .session.dim .chat-log { opacity: .6; }
-.screen { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: var(--s3); font-family: var(--mono); font-size: calc(var(--term-size, 12px) * var(--text-scale)); line-height: 1.4; white-space: pre-wrap; word-break: break-word; touch-action: pan-x pan-y; }
+/* Information and actions are one band, distinct from the terminal card under it. */
+.session-top { flex: none; background: var(--surface); border-bottom: 1px solid var(--border-strong); box-shadow: 0 1px 2px rgba(0, 0, 0, .12); }
+.session-top:not(:has(*)) { display: none; }
+.screen { flex: 1; min-height: 0; overflow: auto; margin: var(--s2); padding: var(--s3); border: 1px solid #30384c; border-radius: var(--r-md); background: var(--term-bg); color: var(--term-fg); font-family: var(--mono); font-size: calc(var(--term-size, 12px) * var(--text-scale)); line-height: 1.4; white-space: pre-wrap; word-break: break-word; touch-action: pan-x pan-y; scrollbar-color: rgba(255, 255, 255, .28) var(--term-bg); }
+.screen::-webkit-scrollbar { width: 10px; height: 10px; }
+.screen::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .22); border: 3px solid var(--term-bg); border-radius: 8px; }
+.screen::-webkit-scrollbar-track { background: var(--term-bg); }
 /* Long lines left whole: the screen scrolls sideways. */
 :root[data-wrap="off"] .screen { white-space: pre; word-break: normal; }
 .needs { display: flex; align-items: center; gap: var(--s2); margin: var(--s3) var(--s3) 0; padding: var(--s3); border-radius: var(--r-md); background: color-mix(in srgb, var(--waiting) 16%, var(--surface)); font-size: var(--fs-sm); font-weight: 600; }
@@ -233,15 +251,15 @@ a.btn { text-decoration: none; }
 .prompt .muted, .perm .muted { margin-top: var(--s2); }
 
 /* The reply box and the keys a phone keyboard lacks. */
-.composer { border-top: 1px solid var(--border); padding: var(--s2) var(--s3) calc(var(--s2) + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: var(--s2); background: var(--bg); }
+.composer { border-top: 1px solid var(--border-strong); padding: var(--s2) var(--s3) calc(var(--s2) + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: var(--s2); background: var(--surface); box-shadow: 0 -8px 18px rgba(0, 0, 0, .16); }
 .keys { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin: 0 calc(-1 * var(--s3)); padding: 0 var(--s3); -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 24px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 24px), transparent); }
 .keys::-webkit-scrollbar { display: none; }
-.key { flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: var(--tap); min-height: var(--tap); padding: 0 var(--s3); border-radius: var(--r-md); border: 1px solid var(--border); background: var(--surface); font-family: var(--mono); font-size: var(--fs-md); font-weight: 600; }
+.key { flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: var(--tap); min-height: var(--tap); padding: 0 var(--s3); border-radius: var(--r-md); border: 1px solid var(--border); border-bottom-width: 3px; background: var(--surface-2); font-family: var(--mono); font-size: var(--fs-md); font-weight: 600; box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 7%, transparent); }
 .key:active:not(:disabled) { background: var(--surface-3); }
 .key.armed { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .send { display: flex; flex-direction: column; gap: 6px; }
 .send-row { display: flex; gap: var(--s2); align-items: flex-end; }
-.send textarea { flex: 1; resize: none; min-height: var(--tap); max-height: 140px; border-radius: 22px; padding: 10px var(--s4); }
+.send textarea { flex: 1; resize: none; min-height: var(--tap); max-height: 140px; border-radius: 22px; padding: 10px var(--s4); background: var(--bg); box-shadow: inset 0 1px 3px rgba(0, 0, 0, .18); }
 .send-row .btn.primary { border-radius: 22px; padding: 0 var(--s5); }
 .confirm { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; padding: var(--s2) var(--s2) var(--s2) var(--s3); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); }
 .confirm span { flex: 1 1 12em; font-size: var(--fs-sm); }
@@ -329,6 +347,31 @@ a.btn { text-decoration: none; }
 .chip-note { flex-basis: 100%; display: flex; align-items: center; gap: var(--s2); color: var(--waiting-text); font-size: var(--fs-sm); padding-bottom: 4px; }
 .chip-note span { flex: 1; }
 .chip-note .link-btn { font-weight: 600; }
+/* Quick texts over a text box (quick-chips.tsx): one row that scrolls sideways; a tap puts one in the box, holding one sends it. */
+.quick-chips { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin: 0 calc(-1 * var(--s3)); padding: 0 var(--s3); -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 24px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 24px), transparent); }
+.quick-chips::-webkit-scrollbar { display: none; }
+.quick-chip { flex: none; max-width: 70vw; min-width: var(--tap); min-height: var(--tap); padding: 0 14px; border-radius: var(--r-pill); border: 1px solid var(--border-strong); background: transparent; color: var(--text); font-size: var(--fs-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: pan-x; }
+.quick-chip.slash { color: var(--accent-text); border-color: color-mix(in srgb, var(--accent-text) 55%, var(--border-strong)); }
+.quick-chip:active:not(:disabled) { background: var(--surface-3); }
+.quick-chip:disabled { opacity: .5; }
+.quick-chip.edit { display: inline-flex; align-items: center; justify-content: center; min-width: var(--tap); padding: 0; color: var(--dim); background: var(--surface-2); }
+.chips-edit { display: flex; flex-direction: column; gap: var(--s2); }
+.chips-edit label { font-size: var(--fs-sm); }
+.chips-edit .actions { display: flex; gap: var(--s2); justify-content: flex-end; }
+/* A box's small tools: earlier text, paste from the phone, a new line, the microphone and how the text is typed. */
+.compose-tools { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; align-items: center; }
+.compose-tools::-webkit-scrollbar { display: none; }
+.compose-tools .btn { flex: none; min-height: 36px; min-width: 40px; padding: 0 10px; font-size: var(--fs-sm); }
+/* The microphone (mic-button.tsx): the time while recording, a cancel beside it, a spinner while the computer writes the text. */
+.mic { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+.mic-btn { gap: 6px; }
+.mic.live .mic-btn { background: var(--danger); color: #fff; }
+.mic-time { font-variant-numeric: tabular-nums; font-size: var(--fs-sm); }
+.mic-cancel { min-width: 36px; padding: 0; }
+.mic-status { font-size: var(--fs-xs); white-space: nowrap; }
+.spinner { width: 16px; height: 16px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.send-row .mic-btn { border-radius: 22px; }
 /* What waited when the chat stopped running: shown, copyable, until the person lets it go. */
 .kept-chips { padding: var(--s2) var(--s3) 0; border-top: 1px solid var(--border); }
 .kept-chips .chip { flex-wrap: wrap; padding: var(--s1) var(--s1) var(--s1) var(--s3); }
@@ -423,9 +466,12 @@ a.btn { text-decoration: none; }
 .takeover .keybar { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
 .takeover .keybar .btn { padding: 0 var(--s3); flex: none; font-family: var(--mono); font-size: var(--fs-sm); }
 .takeover-text { display: flex; gap: var(--s2); }
-/* The on-screen mouse: one compact row under the picture (it never covers it). */
-.screen-mouse { display: flex; gap: 6px; padding: 6px var(--s3) 0; overflow-x: auto; scrollbar-width: none; }
-.screen-mouse .btn { flex: 1 0 auto; padding: 0 var(--s2); }
+/* The on-screen mouse: one compact row floating over the bottom of the picture, see-through so the picture shows around it. */
+.screen-mouse { position: absolute; left: 50%; bottom: calc(var(--s2) + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 3; display: flex; gap: 4px; max-width: calc(100% - 2 * var(--s2)); padding: 4px; border-radius: var(--r-lg); background: rgba(15, 18, 26, .72); overflow-x: auto; scrollbar-width: none; }
+.screen-mouse::-webkit-scrollbar { display: none; }
+.screen-mouse .btn { flex: none; padding: 0 var(--s3); background: rgba(34, 39, 54, .85); color: #eceef3; border-color: rgba(255, 255, 255, .12); }
+.screen-mouse .btn.primary { background: var(--accent); color: var(--on-accent); }
+.screen-live.keyboard .screen-mouse { bottom: var(--s2); }
 .takeover-text .field { flex: 1; min-width: 0; }
 /* 16 px or more: Safari on the iPhone zooms the page into a smaller field, which would undo the screen's fit above the keyboard. */
 .screen-live .takeover-text .field { font-size: 16px; }
@@ -448,17 +494,69 @@ a.btn { text-decoration: none; }
 @keyframes screen-held { from { scale: .4; } to { scale: 1; } }
 .screen-canvas .screen-loupe { position: absolute; inset: auto; left: 0; top: 0; width: 110px; height: 110px; border-radius: 50%; border: 2px solid var(--accent); box-shadow: 0 2px 10px rgba(0, 0, 0, .6); pointer-events: none; }
 .screen-chip { position: absolute; left: 50%; top: 8px; transform: translateX(-50%); padding: 4px 12px; border-radius: 14px; background: var(--accent); color: var(--on-accent); font-size: 13px; white-space: nowrap; pointer-events: none; }
-.screen-help { position: absolute; left: 8px; right: 8px; top: 52px; z-index: 5; max-height: calc(100% - 60px); overflow-y: auto; box-shadow: var(--shadow-float); }
+.screen-help { position: absolute; left: 8px; right: 8px; top: 8px; z-index: 8; max-width: 520px; margin: 0 auto; max-height: calc(100% - 16px); overflow-y: auto; box-shadow: var(--shadow-float); }
 .screen-help table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .screen-help th, .screen-help td { text-align: left; vertical-align: top; padding: 6px 4px; border-top: 1px solid var(--border); }
 .screen-help th { font-weight: 600; width: 42%; }
-.screen-live { position: relative; }
+/* The picture takes the whole phone screen, over the app's header: the safe areas are kept for the notch and the rounded corners, the
+   page's sheets (z-index 10) and the lock's cover stay above it. Everything else is behind the round button. It is rendered under <body>
+   (screen-view.tsx), and the header is hidden while it shows, so that nothing the page draws can cover the round button. */
+.screen-live { position: fixed; inset: 0; z-index: 8; padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); background: #000; }
+.screen-stage { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+.screen-stage > .screen-canvas { position: absolute; inset: 0; }
+/* The round button: small, draggable anywhere, faded and smaller when left alone (screen-fab.ts). */
+.screen-fab { position: absolute; left: 0; top: 0; z-index: 7; width: 44px; height: 44px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; border: 1px solid rgba(255, 255, 255, .25); background: rgba(24, 28, 39, .82); color: #fff; box-shadow: 0 2px 10px rgba(0, 0, 0, .5); touch-action: none; user-select: none; -webkit-user-select: none; transition: opacity .3s ease, scale .3s ease; }
+.screen-fab { border: 2px solid var(--accent); }
+.screen-fab.faded { opacity: .6; scale: .86; }
+/* While the phone's keyboard is up, the menu is in the row over the text field instead. */
+.screen-fab.gone { display: none; }
+.screen-fab.open { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+/* The menu: a compact card over the picture (and over the round button, wherever it was left), its scrim closing it. Kept in the page
+   while closed (hidden). */
+.screen-menu-scrim { position: absolute; inset: 0; z-index: 5; background: rgba(5, 7, 12, .45); display: none; touch-action: none; }
+.screen-menu-scrim.open { display: block; }
+.screen-menu { position: absolute; left: var(--s2); right: var(--s2); bottom: calc(var(--s2) + env(safe-area-inset-bottom)); z-index: 8; max-width: 460px; max-height: calc(100% - 2 * var(--s2) - env(safe-area-inset-bottom)); margin: 0 auto; overflow-y: auto; overscroll-behavior: contain; display: none; flex-direction: column; gap: var(--s2); padding: var(--s3); border-radius: var(--r-lg); background: var(--surface); color: var(--text); box-shadow: var(--shadow-float); animation: fade-in .15s ease-out; }
+.screen-menu.open { display: flex; }
+.screen-menu-head { display: flex; align-items: center; gap: var(--s2); }
+.screen-menu-head .btn { flex: none; width: var(--tap); padding: 0; }
+.screen-menu-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s2); }
+.screen-menu-grid .btn.tile { flex-direction: column; gap: 4px; min-height: 68px; padding: var(--s2) 4px; font-size: var(--fs-xs); line-height: 1.2; text-align: center; white-space: normal; }
+.screen-menu-conn { display: flex; flex-direction: column; gap: 2px; border-top: 1px solid var(--border); padding-top: var(--s2); }
+.screen-menu-conn p { margin: 0; }
+.screen-menu-conn .screen-quality, .screen-menu-conn .screen-details { padding: 2px 0; }
+.screen-menu-conn .screen-way { font-size: var(--fs-sm); }
+.screen-menu > .btn.danger { width: 100%; }
+/* The keyboard: the key bar and the text field, shown only when asked for (the menu, or three fingers tapped). */
+.screen-keys { display: none; }
+.screen-keys.open { display: flex; }
+.screen-keys-close, .screen-keys .screen-type { flex: none; width: var(--tap); padding: 0; }
+/* One row over the text field: tabs at its start, then the keys, the quick texts or the text tools (screen-view.tsx). */
+.screen-keys.composer { gap: 6px; padding-top: 6px; }
+.screen-acc { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.screen-deck { flex: none; display: flex; gap: 2px; padding: 2px; border-radius: var(--r-md); background: var(--surface-2); }
+.screen-deck .btn { min-height: 34px; width: 36px; padding: 0; border: 0; background: transparent; color: var(--dim); box-shadow: none; }
+.screen-deck .btn.on { background: var(--surface); color: var(--accent); box-shadow: 0 1px 3px rgba(0, 0, 0, .18); }
+.screen-deck .btn.primary { background: var(--accent); color: var(--on-accent); }
+.screen-acc-row { flex: 1; min-width: 0; }
+.screen-acc-row > * { display: none; }
+.screen-acc-row[data-deck="keys"] > .keybar, .screen-acc-row[data-deck="quick"] > .screen-acc-quick, .screen-acc-row[data-deck="tools"] > .compose-tools { display: flex; }
+.screen-acc-row > .screen-acc-quick { display: none; }
+.screen-acc-row[data-deck="quick"] > .screen-acc-quick { display: block; }
+.screen-acc-quick .quick-chips { margin: 0; padding: 0; }
+.screen-acc .keybar .btn, .screen-acc .compose-tools .btn { min-height: 36px; }
+/* The keyboard's text box grows with its lines (up to 40% of what shows, set from the script); its buttons sit at its foot. Hidden, it is
+   masked like a password field while staying the phone's own text field. */
+.screen-keys .takeover-text { align-items: flex-end; }
+.screen-keys .takeover-text .field { resize: none; max-height: 40vh; overflow-y: auto; }
+.field.masked { -webkit-text-security: disc; }
+.screen-keys .keybar { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 24px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 24px), transparent); }
+.screen-keys .keybar::-webkit-scrollbar { display: none; }
 /* While the screen is open the page never scrolls or bounces: only the app's view of the picture moves (screen-page-guard.ts). */
 html:has(.screen-live), body:has(.screen-live) { overscroll-behavior: none; }
+body:has(.screen-live) #top { visibility: hidden; }
 main:has(.screen-live) { overscroll-behavior: none; }
-/* The keyboard is up: the screen fills what is left above it, and the lines under the picture make room for it. */
-.screen-live.keyboard { z-index: 20; background: var(--bg); }
-.screen-live.keyboard .screen-quality, .screen-live.keyboard .screen-details, .screen-live.keyboard .screen-way { display: none; }
+/* The phone's keyboard is up: the screen fills what is left above it (the visual viewport, set on the element). */
+.screen-live.keyboard .screen-keys { padding-bottom: var(--s2); }
 .screen-quality { margin: 0; padding: 4px 12px; font-size: 12px; min-height: 16px; }
 .screen-debug { position: absolute; left: 8px; bottom: 8px; margin: 0; padding: 6px 8px; max-width: calc(100% - 16px); border-radius: 6px; background: rgba(0, 0, 0, .7); color: #9fe; font-size: 11px; white-space: pre-wrap; word-break: break-all; pointer-events: none; }
 
@@ -472,3 +570,12 @@ main:has(.screen-live) { overscroll-behavior: none; }
 .load-bar::after { content: ""; position: absolute; inset: 0; width: 40%; background: var(--working); animation: load-sweep 1.4s cubic-bezier(.4, 0, .2, 1) infinite; }
 @keyframes load-sweep { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
 @media (prefers-reduced-motion: reduce) { .load-bar::after { animation-duration: 3s; } }
+
+/* ---------- lock screen: asking the computer, the pairing's second step, the small ways out (lock-screen.tsx) ---------- */
+.lock-screen .lock-step { font-size: var(--fs-sm); font-weight: 600; color: var(--accent-text); letter-spacing: .02em; }
+.lock-screen .lock-countdown { font-size: var(--fs-sm); font-variant-numeric: tabular-nums; color: var(--dim); }
+.lock-screen .lock-main { width: 100%; max-width: 360px; min-height: 52px; font-size: var(--fs-lg); }
+.lock-screen .lock-second { max-width: 360px; }
+.lock-screen .lock-foot { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--s2); margin-top: var(--s2); }
+.lock-screen .lock-foot .btn { font-size: var(--fs-sm); font-weight: 500; background: none; border: 1px solid var(--border); }
+.lock-screen .lock-key { display: flex; flex-direction: column; align-items: center; gap: var(--s1); margin-top: var(--s2); }

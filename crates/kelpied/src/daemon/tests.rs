@@ -1,5 +1,61 @@
 use super::*;
 
+fn agy_task(worktree: bool) -> crate::runs::Task {
+    serde_json::from_value(json!({"id": "implement", "title": "t", "prompt": "p", "kind": "agy", "worktree": worktree})).unwrap()
+}
+
+#[test]
+fn antigravitys_worktree_is_trusted_for_its_session_when_the_launch_skips_permissions() {
+    let args = vec!["--dangerously-skip-permissions".to_string()];
+    let out = Daemon::agy_trust_settings(args, &agy_task(true), "D:/proj-worktrees/x-implement");
+    let at = out.iter().position(|a| a == "--settings").expect("a --settings");
+    let settings: Value = serde_json::from_str(&out[at + 1]).unwrap();
+    assert_eq!(settings["trustedWorkspaces"], json!(["D:/proj-worktrees/x-implement"]));
+}
+
+#[test]
+fn the_trust_merges_into_a_settings_the_launch_already_carries() {
+    let args = vec![
+        "--dangerously-skip-permissions".to_string(),
+        "--settings".to_string(),
+        "{\"model\": \"gemini-4-hydrogen-low\"}".to_string(),
+    ];
+    let out = Daemon::agy_trust_settings(args, &agy_task(true), "D:/wt/x");
+    assert_eq!(out.iter().filter(|a| *a == "--settings").count(), 1, "one --settings, merged: {out:?}");
+    let at = out.iter().position(|a| a == "--settings").unwrap();
+    let settings: Value = serde_json::from_str(&out[at + 1]).unwrap();
+    assert_eq!(settings["model"], json!("gemini-4-hydrogen-low"), "what was there stays");
+    assert_eq!(settings["trustedWorkspaces"], json!(["D:/wt/x"]));
+}
+
+#[test]
+fn a_settings_file_that_cannot_be_read_or_is_not_an_object_is_kept_as_it_is() {
+    let missing = vec!["--dangerously-skip-permissions".to_string(), "--settings".to_string(), "D:/no/such/settings.json".to_string()];
+    let out = Daemon::agy_trust_settings(missing.clone(), &agy_task(true), "D:/wt/x");
+    assert_eq!(out, missing, "the launch is unchanged, nothing dropped");
+    let file = std::env::temp_dir().join(format!("kelpie-settings-{}.json", uuid::Uuid::new_v4()));
+    std::fs::write(&file, "[\"not an object\"]").unwrap();
+    let with_file = vec!["--dangerously-skip-permissions".to_string(), "--settings".to_string(), file.to_string_lossy().into_owned()];
+    let out = Daemon::agy_trust_settings(with_file.clone(), &agy_task(true), "D:/wt/x");
+    assert_eq!(out, with_file, "what is not an object is not merged into either");
+    let _ = std::fs::remove_file(&file);
+}
+
+#[test]
+fn nothing_is_trusted_when_the_launch_still_asks_or_the_agent_is_another_or_there_is_no_worktree() {
+    // Without the skip flag the person answers prompts anyway — and the trust question must not be pre-answered for them.
+    let plain = Daemon::agy_trust_settings(vec![], &agy_task(true), "D:/wt/x");
+    assert!(!plain.iter().any(|a| a == "--settings"), "{plain:?}");
+    // Claude and codex key trust on the repository's main root, which the worktree never needs.
+    let mut claude = agy_task(true);
+    claude.kind = "claude".into();
+    let cl = Daemon::agy_trust_settings(vec!["--dangerously-skip-permissions".to_string()], &claude, "D:/wt/x");
+    assert!(!cl.iter().any(|a| a == "--settings"));
+    // No worktree, nothing to trust.
+    let nowt = Daemon::agy_trust_settings(vec!["--dangerously-skip-permissions".to_string()], &agy_task(false), "D:/proj");
+    assert!(!nowt.iter().any(|a| a == "--settings"));
+}
+
 /// A panic after the prompt, or in it, is still an answer to the caller, and the next prompt may come up.
 #[tokio::test]
 async fn a_panic_around_the_prompt_still_answers_and_frees_the_screen() {
@@ -24,9 +80,387 @@ async fn a_panic_around_the_prompt_still_answers_and_frees_the_screen() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// ---------- dispatch ids ----------
+
+fn dispatched_run(d: &Daemon, sid: &str, dispatch: &str) {
+    let mut run = runs::build_run(
+        runs::NewRun {
+            name: "n".into(),
+            objective: String::new(),
+            cwd: std::env::temp_dir().to_string_lossy().into_owned(),
+            project_id: None,
+            tasks: vec![runs::NewTask {
+                id: Some("t1".into()),
+                title: "t".into(),
+                prompt: "do".into(),
+                kind: None,
+                args: vec![],
+                env: Default::default(),
+                deps: vec![],
+                approve: false,
+                worktree: false,
+                host: None,
+                reviews: None,
+                role: None,
+                model: None,
+            }],
+            idle_done_secs: None,
+            materialize: None,
+         report_required: None, },
+        "r1".into(),
+        now_millis(),
+    )
+    .unwrap();
+    run.tasks[0].status = TaskStatus::Running;
+    run.tasks[0].session_id = Some(sid.into());
+    run.tasks[0].dispatch_id = Some(dispatch.into());
+    run.tasks[0].attempts = 1;
+    d.runs.lock().list.push(run);
+}
+
+#[test]
+fn a_late_report_is_ignored_and_noted_and_the_current_attempts_is_taken() {
+    let (d, dir) = test_daemon("dispatch-late");
+    dispatched_run(&d, "s1", "d-current01");
+    // An earlier attempt's report: nothing changes but a note on the task.
+    let out = d.run_rpc("run.report", &json!({"session_id": "s1", "status": "done", "summary": "old work", "dispatch_id": "d-old99999"})).unwrap();
+    assert_eq!(out["ignored"], true);
+    assert!(out["reason"].as_str().unwrap().contains("earlier attempt"), "{out}");
+    assert!(out["reason"].as_str().unwrap().contains("d-current01"), "{out}");
+    {
+        let runs = d.runs.lock();
+        let t = &runs.list[0].tasks[0];
+        assert_eq!(t.status, TaskStatus::Running, "the task is untouched");
+        assert_eq!(t.late_reports.len(), 1);
+        assert!(t.late_reports[0].contains("d-old99999") && t.late_reports[0].contains("done"), "{}", t.late_reports[0]);
+    }
+    // Without a dispatch id everything is as before.
+    let out = d.run_rpc("run.report", &json!({"session_id": "s1", "status": "done", "summary": "real"})).unwrap();
+    assert!(out.get("ignored").is_none(), "{out}");
+    assert_eq!(d.runs.lock().list[0].tasks[0].status, TaskStatus::Done);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_current_dispatch_reports_done_and_a_second_one_errors() {
+    let (d, dir) = test_daemon("dispatch-once");
+    dispatched_run(&d, "s1", "d-current01");
+    d.run_rpc("run.report", &json!({"session_id": "s1", "status": "done", "summary": "x", "dispatch_id": "d-current01"})).unwrap();
+    // A second report of the same attempt: the task is finished, the error says so.
+    let err = d.run_rpc("run.report", &json!({"session_id": "s1", "status": "done", "summary": "x", "dispatch_id": "d-current01"})).unwrap_err().to_string();
+    assert!(err.contains("already reported done"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_report_of_a_replaced_attempt_is_ignored_even_without_a_live_session_match() {
+    let (d, dir) = test_daemon("dispatch-past");
+    dispatched_run(&d, "s1", "d-current01");
+    // Simulate a retry: the old dispatch moved to past_dispatches, the session id changed.
+    {
+        let mut runs = d.runs.lock();
+        let t = &mut runs.list[0].tasks[0];
+        t.past_dispatches.push("d-replaced".into());
+        t.session_id = Some("s2".into());
+    }
+    // The old attempt's session is gone from the tasks: no unfinished match, but the dispatch is known.
+    let out = d.run_rpc("run.report", &json!({"session_id": "sGONE", "status": "failed", "summary": "late", "dispatch_id": "d-replaced"})).unwrap();
+    assert_eq!(out["ignored"], true, "{out}");
+    assert_eq!(d.runs.lock().list[0].tasks[0].late_reports.len(), 1);
+    // An unknown session without a dispatch still errors as before.
+    let err = d.run_rpc("run.report", &json!({"session_id": "nobody", "status": "done", "summary": "x"})).unwrap_err().to_string();
+    assert!(err.contains("not running a task"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn progress_and_needs_user_notes_do_not_end_the_task() {
+    let (d, dir) = test_daemon("dispatch-progress");
+    dispatched_run(&d, "s1", "d-current01");
+    d.run_rpc("run.report", &json!({"session_id": "s1", "status": "progress", "summary": "halfway", "dispatch_id": "d-current01"})).unwrap();
+    d.run_rpc("run.report", &json!({"session_id": "s1", "status": "needs_user", "summary": "which file?", "dispatch_id": "d-current01"})).unwrap();
+    {
+        let runs = d.runs.lock();
+        let t = &runs.list[0].tasks[0];
+        assert_eq!(t.status, TaskStatus::Running, "still running");
+        assert_eq!(t.progress.as_deref(), Some("halfway"));
+        assert_eq!(t.needs_user.as_deref(), Some("which file?"));
+    }
+    // Finishing clears the question.
+    d.run_rpc("run.report", &json!({"session_id": "s1", "status": "done", "summary": "x", "dispatch_id": "d-current01"})).unwrap();
+    let runs = d.runs.lock();
+    let t = &runs.list[0].tasks[0];
+    assert_eq!(t.status, TaskStatus::Done);
+    assert!(t.needs_user.is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ---------- conversation forks ----------
+
+fn fork_parent(d: &Daemon, dir: &std::path::Path, handle: u32, id: &str, kind: &str, conv: Option<&str>, remote: bool) -> Arc<Session> {
+    let mut env = BTreeMap::new();
+    if conv.is_some() {
+        // Claude's transcript is looked for under the session's own config home.
+        let home = dir.join(format!("claude-home-{id}"));
+        let conv = conv.unwrap();
+        let file = home.join("projects").join("proj-x").join(format!("{conv}.jsonl"));
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, "{}\n").unwrap();
+        env.insert("CLAUDE_CONFIG_DIR".into(), home.to_string_lossy().into_owned());
+    }
+    let spec = SessionSpec {
+        id: id.into(),
+        kind: kind.into(),
+        cwd: dir.to_string_lossy().into_owned(),
+        env,
+        agent_session_id: conv.map(str::to_string),
+        remote: remote.then(|| crate::session::RemoteSpec { dest: "host".into(), port: None, config: None, tmux: false }),
+        ..Default::default()
+    };
+    let session = Session::new(handle, spec, 80, 24);
+    d.insert_for_test(Entry::Term(session.clone()));
+    session
+}
+
+fn child_spec(kind: &str) -> SessionSpec {
+    SessionSpec { id: "child".into(), kind: kind.into(), cwd: "/tmp/x".into(), ..Default::default() }
+}
+
+#[test]
+fn a_fork_records_where_it_came_from_and_names_the_copy() {
+    let (d, dir) = test_daemon("fork-ok");
+    fork_parent(&d, &dir, 1, "parent", "claude", Some("conv-parent"), false);
+    let mut spec = child_spec("claude");
+    let conv = d.prepare_fork(&mut spec, false, "parent").unwrap();
+    assert_eq!(conv, "conv-parent");
+    let ff = spec.forked_from.as_ref().expect("forked_from");
+    assert_eq!(ff.session, "parent");
+    assert_eq!(ff.conversation, "conv-parent");
+    assert_eq!(ff.name.as_deref(), Some("Claude Code"), "no name of its own: the label");
+    let own = spec.agent_session_id.as_deref().expect("a claude fork is named from the start");
+    assert_ne!(own, "conv-parent");
+    assert!(uuid::Uuid::parse_str(own).is_ok(), "{own}");
+    // Codex is not named: its hook reports the forked thread's id after the first turn.
+    fork_parent(&d, &dir, 2, "codex-parent", "codex", Some("thread-1"), false);
+    let mut spec = child_spec("codex");
+    assert_eq!(d.prepare_fork(&mut spec, false, "codex-parent").unwrap(), "thread-1");
+    assert!(spec.agent_session_id.is_none());
+    assert_eq!(spec.forked_from.as_ref().unwrap().conversation, "thread-1");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_fork_is_refused_without_a_conversation_to_copy() {
+    let (d, dir) = test_daemon("fork-refused");
+    // Unknown parent.
+    let err = d.prepare_fork(&mut child_spec("claude"), false, "nobody").unwrap_err().to_string();
+    assert!(err.contains("session nobody not found"), "{err}");
+    // A parent on another machine.
+    fork_parent(&d, &dir, 1, "remote-parent", "claude", Some("conv-1"), true);
+    let err = d.prepare_fork(&mut child_spec("claude"), false, "remote-parent").unwrap_err().to_string();
+    assert!(err.contains("another machine"), "{err}");
+    // An agent that cannot fork.
+    fork_parent(&d, &dir, 2, "omp-parent", "omp", Some("conv-2"), false);
+    let err = d.prepare_fork(&mut child_spec("omp"), false, "omp-parent").unwrap_err().to_string();
+    assert!(err.contains("cannot fork a conversation"), "{err}");
+    // A different agent than its original.
+    fork_parent(&d, &dir, 3, "claude-parent", "claude", Some("conv-3"), false);
+    let err = d.prepare_fork(&mut child_spec("codex"), false, "claude-parent").unwrap_err().to_string();
+    assert!(err.contains("same agent"), "{err}");
+    // No reported conversation id yet (none, or "latest").
+    fork_parent(&d, &dir, 4, "early-parent", "claude", None, false);
+    let err = d.prepare_fork(&mut child_spec("claude"), false, "early-parent").unwrap_err().to_string();
+    assert!(err.contains("finish one turn first"), "{err}");
+    fork_parent(&d, &dir, 5, "latest-parent", "codex", Some("latest"), false);
+    let err = d.prepare_fork(&mut child_spec("codex"), false, "latest-parent").unwrap_err().to_string();
+    assert!(err.contains("finish one turn first"), "{err}");
+    // A claude conversation never saved (no transcript file).
+    let unsaved = {
+        let spec = SessionSpec { id: "unsaved".into(), kind: "claude".into(), cwd: dir.to_string_lossy().into_owned(), agent_session_id: Some("conv-never".into()), ..Default::default() };
+        let session = Session::new(6, spec, 80, 24);
+        d.insert_for_test(Entry::Term(session.clone()));
+        session
+    };
+    drop(unsaved);
+    let err = d.prepare_fork(&mut child_spec("claude"), false, "unsaved").unwrap_err().to_string();
+    assert!(err.contains("finish one turn first"), "{err}");
+    // The child's own arguments picking the conversation.
+    let mut spec = child_spec("claude");
+    spec.args = vec!["--resume".into(), "other".into()];
+    let err = d.prepare_fork(&mut spec, false, "claude-parent").unwrap_err().to_string();
+    assert!(err.contains("own arguments"), "{err}");
+    // A Codex chat fork: terminal only.
+    fork_parent(&d, &dir, 7, "codex-chat-parent", "codex", Some("thread-9"), false);
+    let err = d.prepare_fork(&mut child_spec("codex"), true, "codex-chat-parent").unwrap_err().to_string();
+    assert!(err.contains("terminal view"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_restart_of_a_fork_without_a_turn_forks_again() {
+    // Claude: the copy's id was never saved (no turn yet), so the fork starts over from its original.
+    let ff = || crate::session::ForkedFrom { session: "parent".into(), conversation: "conv-parent".into(), name: None };
+    let spec = SessionSpec { id: "f".into(), kind: "claude".into(), cwd: "/x".into(), agent_session_id: Some("copy-id".into()), forked_from: Some(ff()), ..Default::default() };
+    assert_eq!(Daemon::resume_for(&spec), Resume::Fork { from: "conv-parent", new: Some("copy-id") });
+    // Codex: no thread id reported yet.
+    let spec = SessionSpec { id: "f".into(), kind: "codex".into(), cwd: "/x".into(), forked_from: Some(ff()), ..Default::default() };
+    assert_eq!(Daemon::resume_for(&spec), Resume::Fork { from: "conv-parent", new: None });
+    // A codex fork that reported its thread resumes it plainly.
+    let spec = SessionSpec { agent_session_id: Some("thread-new".into()), ..spec };
+    assert_eq!(Daemon::resume_for(&spec), Resume::Id("thread-new"));
+}
+
+#[test]
+fn the_lineage_handover_points_forks_at_the_continuing_session() {
+    let (d, dir) = test_daemon("fork-lineage");
+    fork_parent(&d, &dir, 1, "old", "claude", Some("conv-1"), false);
+    // A fork of "old".
+    let fork = {
+        let spec = SessionSpec {
+            id: "fork".into(),
+            kind: "claude".into(),
+            cwd: dir.to_string_lossy().into_owned(),
+            forked_from: Some(crate::session::ForkedFrom { session: "old".into(), conversation: "conv-1".into(), name: None }),
+            ..Default::default()
+        };
+        let session = Session::new(2, spec, 80, 24);
+        d.insert_for_test(Entry::Term(session.clone()));
+        session
+    };
+    // The session that continues "old"'s conversation (a view switch).
+    let new = {
+        let spec = SessionSpec { id: "new".into(), kind: "claude".into(), cwd: dir.to_string_lossy().into_owned(), ..Default::default() };
+        let session = Session::new(3, spec, 80, 24);
+        d.insert_for_test(Entry::Term(session.clone()));
+        session
+    };
+    d.hand_over_lineage("old", &new.info());
+    assert_eq!(fork.spec.lock().forked_from.as_ref().unwrap().session, "new");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn side_running(handle: u32, id: &str, parent: &str) -> Arc<Session> {
+    let (session, _typed) = crate::session::fake::running(handle, id, "claude");
+    {
+        let mut spec = session.spec.lock();
+        spec.parent = Some(parent.into());
+        spec.side = true;
+    }
+    session
+}
+
+#[test]
+fn side_questions_refuse_dead_remote_shell_and_unsupported_agents_before_spawning() {
+    let (d, dir) = test_daemon("side-refusals");
+    let (parent, _typed) = crate::session::fake::running(1, "parent", "claude");
+    d.insert_for_test(Entry::Term(parent.clone()));
+    let ask = |kind: &str| d.side_question(&json!({"parent_id": "parent", "kind": kind, "prompt": "what?"}));
+    assert!(ask("omp").unwrap_err().to_string().contains("no read-only mode"));
+    assert!(ask("nosuch").unwrap_err().to_string().contains("unknown agent"));
+
+    parent.spec.lock().remote = Some(crate::session::RemoteSpec { dest: "host".into(), ..Default::default() });
+    assert!(ask("claude").unwrap_err().to_string().contains("another machine"));
+    parent.spec.lock().remote = None;
+    crate::session::fake::exit(&parent);
+    assert!(ask("claude").unwrap_err().to_string().contains("not running"));
+
+    let (shell, _typed) = crate::session::fake::running(2, "shell-parent", "shell");
+    d.insert_for_test(Entry::Term(shell));
+    assert!(d.side_question(&json!({"parent_id": "shell-parent", "kind": "claude", "prompt": "what?"})).unwrap_err().to_string().contains("agent sessions"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn one_live_side_question_per_parent_is_enforced_before_spawning() {
+    let (d, dir) = test_daemon("side-single");
+    let (parent, _typed) = crate::session::fake::running(1, "parent", "claude");
+    d.insert_for_test(Entry::Term(parent));
+    d.insert_for_test(Entry::Term(side_running(2, "side", "parent")));
+    let err = d.side_question(&json!({"parent_id": "parent", "kind": "claude", "prompt": "what?"})).unwrap_err();
+    assert!(err.to_string().contains("already has a side question"), "{err}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_side_question_of_the_same_agent_inherits_the_parents_account_home() {
+    let parent = SessionSpec {
+        kind: "claude".into(),
+        env: BTreeMap::from([("CLAUDE_CONFIG_DIR".into(), "D:/accounts/parent".into())]),
+        ..Default::default()
+    };
+    let env = side_question_env(&json!({"env": {"CLAUDE_CONFIG_DIR": "D:/accounts/other", "CODEX_HOME": "D:/codex", "PATH": "bad"}}), &parent, "claude");
+    assert_eq!(env.get("CLAUDE_CONFIG_DIR").map(String::as_str), Some("D:/accounts/parent"));
+    assert_eq!(env.get("CODEX_HOME").map(String::as_str), Some("D:/codex"));
+    assert!(!env.contains_key("PATH"));
+}
+
+#[test]
+fn a_side_question_drops_every_environment_key_but_account_homes() {
+    let parent = SessionSpec { kind: "claude".into(), ..Default::default() };
+    let env = side_question_env(&json!({"env": {"CLAUDE_CONFIG_DIR": 5, "CODEX_HOME": "D:/codex", "KELPIE_SESSION_TOKEN": "secret", "PATH": "bad"}}), &parent, "codex");
+    assert_eq!(env, BTreeMap::from([("CODEX_HOME".to_string(), "D:/codex".to_string())]));
+}
+
+#[test]
+fn a_side_question_of_another_agent_uses_the_passed_account_home() {
+    let parent = SessionSpec {
+        kind: "claude".into(),
+        env: BTreeMap::from([("CLAUDE_CONFIG_DIR".into(), "D:/accounts/parent".into())]),
+        ..Default::default()
+    };
+    let env = side_question_env(&json!({"env": {"CODEX_HOME": "D:/accounts/codex-side"}}), &parent, "codex");
+    assert_eq!(env.get("CODEX_HOME").map(String::as_str), Some("D:/accounts/codex-side"));
+    assert!(!env.contains_key("CLAUDE_CONFIG_DIR"));
+}
+
+#[test]
+fn closing_a_parent_closes_its_side_question_first() {
+    let (d, dir) = test_daemon("side-close");
+    let (parent, _typed) = crate::session::fake::running(1, "parent", "claude");
+    d.insert_for_test(Entry::Term(parent));
+    d.insert_for_test(Entry::Term(side_running(2, "side", "parent")));
+    assert!(d.by_id("side").is_some());
+    d.close(1).unwrap();
+    assert!(d.by_id("parent").is_none() && d.by_id("side").is_none());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_side_question_ends_when_its_parent_process_ends() {
+    let (d, dir) = test_daemon("side-parent-exit");
+    let (parent, _typed) = crate::session::fake::running(1, "parent", "claude");
+    d.insert_for_test(Entry::Term(parent.clone()));
+    d.insert_for_test(Entry::Term(side_running(2, "side", "parent")));
+    crate::session::fake::exit(&parent);
+    d.close_ended_sides();
+    assert!(d.by_id("side").is_none(), "the temporary side session is closed with the parent's end");
+    assert!(d.by_id("parent").is_some(), "the ended parent itself stays as its closed row");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_side_question_is_not_restored_after_a_daemon_restart() {
+    let (d, dir) = test_daemon("side-restore");
+    let (parent, _typed) = crate::session::fake::running(1, "parent", "claude");
+    d.insert_for_test(Entry::Term(parent));
+    d.insert_for_test(Entry::Term(side_running(2, "side", "parent")));
+    d.persist(true);
+    drop(d);
+
+    let (again, _) = test_daemon_at(dir.clone());
+    again.restore();
+    assert!(again.by_id("parent").is_some(), "ordinary sessions restore");
+    assert!(again.by_id("side").is_none(), "the temporary side question never comes back");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 fn test_daemon(name: &str) -> (Arc<Daemon>, PathBuf) {
     let dir = std::env::temp_dir().join(format!("kelpie-{name}-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
+    (Daemon::with_secrets(dir.clone(), PathBuf::from("kelpied"), notify::Memory::new()), dir)
+}
+
+fn test_daemon_at(dir: PathBuf) -> (Arc<Daemon>, PathBuf) {
     (Daemon::with_secrets(dir.clone(), PathBuf::from("kelpied"), notify::Memory::new()), dir)
 }
 
@@ -280,8 +714,8 @@ fn repo_with_ignored(name: &str) -> (PathBuf, PathBuf) {
 }
 
 fn worktree_run(repo: &std::path::Path, ids: &[&str], materialize: Option<runs::Materialize>) -> runs::Run {
-    let task = |id: &str| runs::NewTask { id: Some(id.into()), title: id.into(), prompt: "p".into(), kind: None, args: vec![], env: BTreeMap::new(), deps: vec![], approve: false, worktree: true, host: None, reviews: None };
-    let new = NewRun { name: "Try".into(), objective: String::new(), cwd: repo.to_string_lossy().into_owned(), project_id: None, tasks: ids.iter().map(|i| task(i)).collect(), idle_done_secs: None, materialize };
+    let task = |id: &str| runs::NewTask { id: Some(id.into()), title: id.into(), prompt: "p".into(), kind: None, args: vec![], env: BTreeMap::new(), deps: vec![], approve: false, worktree: true, host: None, reviews: None, role: None, model: None };
+    let new = NewRun { name: "Try".into(), objective: String::new(), cwd: repo.to_string_lossy().into_owned(), project_id: None, tasks: ids.iter().map(|i| task(i)).collect(), idle_done_secs: None, materialize, report_required: None, };
     runs::build_run(new, "abcdef012345".into(), 0).unwrap()
 }
 
@@ -480,8 +914,8 @@ fn a_host_task_whose_session_came_back_interrupted_is_failed_and_released_before
     session.mark_interrupted(5);
     daemon.sessions.write().insert(7, Entry::Term(session));
     let host = runs::TaskHost { dest: "devbox".into(), port: None, config: None, path: "/srv/app".into() };
-    let task = |id: &str| runs::NewTask { id: Some(id.into()), title: id.into(), prompt: "p".into(), kind: None, args: vec![], env: BTreeMap::new(), deps: vec![], approve: false, worktree: false, host: Some(host.clone()), reviews: None };
-    let new = NewRun { name: "Hosted".into(), objective: String::new(), cwd: "/srv/app".into(), project_id: None, tasks: vec![task("a")], idle_done_secs: None, materialize: None };
+    let task = |id: &str| runs::NewTask { id: Some(id.into()), title: id.into(), prompt: "p".into(), kind: None, args: vec![], env: BTreeMap::new(), deps: vec![], approve: false, worktree: false, host: Some(host.clone()), reviews: None, role: None, model: None };
+    let new = NewRun { name: "Hosted".into(), objective: String::new(), cwd: "/srv/app".into(), project_id: None, tasks: vec![task("a")], idle_done_secs: None, materialize: None, report_required: None, };
     {
         let mut runs = daemon.runs.lock();
         runs.list.push(runs::build_run(new, "r1".into(), 0).unwrap());

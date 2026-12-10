@@ -86,7 +86,7 @@ export function createResume(ctx: StoreCtx) {
    *  resume them when shown, all now, or leave them for the Resume button. */
   function resumeInterrupted() {
     const mode = state.settings.resumeSessions ?? "shown";
-    const ids = Object.values(sessions).filter((s) => s.interrupted && !s.alive).map((s) => s.id);
+    const ids = Object.values(sessions).filter((s) => s.interrupted && !s.alive && !s.side).map((s) => s.id);
     if (!ids.length || mode === "off") return;
     if (mode === "all") {
       // Staggered: twenty agents starting in the same instant fight over disk and CPU.

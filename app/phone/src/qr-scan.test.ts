@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { chooseDetect, startScan, type FrameSource, type ScanEnv } from "./qr-scan";
+import { blankFrame, chooseDetect, orderCameras, paintPreview, startScan, type FrameSource, type ScanEnv, type ScanInfo } from "./qr-scan";
 
 const frame: FrameSource = { videoWidth: 4, videoHeight: 4 };
 const env = (over: Partial<ScanEnv> = {}): ScanEnv => ({
@@ -115,5 +115,105 @@ describe("the camera", () => {
     await seen;
     expect(tries).toBeGreaterThanOrEqual(2);
     scanner!.stop();
+  });
+});
+
+describe("a camera that shows no picture", () => {
+  const scene = () => {
+    const d = new Uint8ClampedArray(64 * 4);
+    for (let i = 0; i < d.length; i++) d[i] = (i * 37) % 256;
+    return d;
+  };
+
+  it("an all-white or all-black frame is blank, a real one is not", () => {
+    expect(blankFrame(new Uint8ClampedArray(64 * 4).fill(255))).toBe(true);
+    expect(blankFrame(new Uint8ClampedArray(64 * 4))).toBe(true);
+    expect(blankFrame(new Uint8ClampedArray(0))).toBe(true);
+    expect(blankFrame(scene())).toBe(false);
+  });
+
+  it("cameras to offer: back ones first, the plainest name first, a camera with no name numbered", () => {
+    const cams = [
+      { kind: "videoinput", deviceId: "triple", label: "Back Triple Camera" },
+      { kind: "videoinput", deviceId: "front", label: "Front Camera" },
+      { kind: "audioinput", deviceId: "mic", label: "iPhone Microphone" },
+      { kind: "videoinput", deviceId: "wide", label: "Back Camera" },
+      { kind: "videoinput", deviceId: "ultra", label: "Back Ultra Wide Camera" },
+      { kind: "videoinput", deviceId: "plain", label: "" },
+    ];
+    expect(orderCameras(cams).map((c) => c.id)).toEqual(["plain", "wide", "triple", "ultra", "front"]);
+    expect(orderCameras(cams)[0].label).toBe("Camera 5");
+  });
+
+  it("is let go for the next way of asking, and the one with a picture stays", async () => {
+    const asked: MediaTrackConstraints[] = [];
+    const stops: ReturnType<typeof vi.fn>[] = [];
+    const infos: ScanInfo[] = [];
+    const camera = async (c: MediaTrackConstraints) => {
+      asked.push(c);
+      const stop = vi.fn();
+      stops.push(stop);
+      return { getTracks: () => [{ stop }] } as unknown as MediaStream;
+    };
+    // White until the third way of asking (the first camera by id).
+    const scanner = await startScan(fakeVideo(), () => {}, env({
+      camera,
+      cameras: async () => [{ id: "wide", label: "Back Camera" }, { id: "triple", label: "Back Triple Camera" }, { id: "front", label: "Front Camera" }],
+      decoder: async () => () => null,
+      pixels: () => ({ data: asked.length >= 3 ? scene() : new Uint8ClampedArray(64 * 4).fill(255), width: 8, height: 8 }),
+      pictureWithinMs: 0,
+    }), (i) => infos.push(i));
+    await vi.waitFor(() => expect(infos.some((i) => i.picture === "ok")).toBe(true), { timeout: 3000 });
+    expect(asked.length).toBe(3);
+    expect(asked[1]).not.toHaveProperty("width");
+    expect(asked[2]).toEqual({ deviceId: { exact: "wide" } });
+    expect(stops[0]).toHaveBeenCalled();
+    expect(stops[1]).toHaveBeenCalled();
+    expect(stops[2]).not.toHaveBeenCalled();
+    expect(infos.at(-1)).toMatchObject({ picture: "ok", attempt: 3, of: 4 });
+    scanner!.stop();
+    expect(stops[2]).toHaveBeenCalled();
+  });
+
+  it("says so when no way of asking shows a picture, and keeps the last camera for the person to stop", async () => {
+    const infos: ScanInfo[] = [];
+    const s = stream();
+    const scanner = await startScan(fakeVideo(), () => {}, env({
+      camera: async () => s.value,
+      decoder: async () => () => null,
+      pixels: () => ({ data: new Uint8ClampedArray(64 * 4).fill(255), width: 8, height: 8 }),
+      pictureWithinMs: 0,
+    }), (i) => infos.push(i));
+    await vi.waitFor(() => expect(infos.some((i) => i.picture === "blank")).toBe(true), { timeout: 3000 });
+    expect(scanner).not.toBeNull();
+    scanner!.stop();
+  });
+
+});
+
+describe("the picture shown while scanning", () => {
+  it("draws each frame on the canvas at the video's shape, no wider than the preview, and stops when told", () => {
+    const video = { videoWidth: 0, videoHeight: 0 };
+    const drawn: number[][] = [];
+    const canvas = { width: 300, height: 150, getContext: () => ({ drawImage: (_s: unknown, ...a: number[]) => void drawn.push(a) }) };
+    const queued: (() => void)[] = [];
+    const cancelled: number[] = [];
+    let ids = 0;
+    const stop = paintPreview(video, canvas as never, (f) => (queued.push(f), ++ids), (id) => void cancelled.push(id));
+    queued.shift()!();
+    expect(drawn).toEqual([]);
+    video.videoWidth = 480;
+    video.videoHeight = 640;
+    queued.shift()!();
+    expect([canvas.width, canvas.height]).toEqual([480, 640]);
+    video.videoWidth = 1920;
+    video.videoHeight = 1080;
+    queued.shift()!();
+    expect([canvas.width, canvas.height]).toEqual([1280, 720]);
+    expect(drawn).toEqual([[0, 0, 480, 640], [0, 0, 1280, 720]]);
+    stop();
+    expect(cancelled).toEqual([4]);
+    queued.shift()!();
+    expect(drawn.length).toBe(2);
   });
 });

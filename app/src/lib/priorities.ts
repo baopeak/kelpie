@@ -33,12 +33,53 @@ export interface Pair {
   sidekick: { agent: string; model?: string };
 }
 
-interface ProjectPolicy {
+/** One seat of a roster (daemon API 56): the agent and, when set, its model and effort. `strong` marks a seat that can be
+ *  trusted with exploration and pushback. */
+export interface Seat {
+  agent: string;
+  model?: string;
+  effort?: string;
+  strong?: boolean;
+}
+
+export type RosterRole = "plan" | "implement" | "review" | "research";
+export const ROSTER_ROLES: readonly RosterRole[] = ["plan", "implement", "review", "research"];
+
+/** The agents a role tries, in order: the first seat that can takes the task. */
+export type Roster = Partial<Record<RosterRole, Seat[]>>;
+
+/** What `policy.roster`/`sub.roster` answer: the effective seats per role, where each list comes from, and the pick now. */
+export interface SeatCost {
+  role?: string | null;
+  agent: string;
+  model?: string | null;
+  finished: number;
+  judged: number;
+  done_share?: number | null;
+  median_tokens_per_done?: number | null;
+  median_usd_per_done?: number | null;
+  median_minutes?: number | null;
+  median_review_rounds?: number | null;
+}
+
+export interface RosterInfo {
+  roster: Record<RosterRole, Seat[]>;
+  sources: Record<RosterRole, "project" | "pair" | "default" | "builtin">;
+  roster_only: boolean;
+  picks: Record<RosterRole, { seat: Seat | null; skipped: { seat: Seat; reason: string }[] }>;
+  /** What each seat cost in this project, per role, and a hint when another seat does it cheaper (daemon API 59). */
+  costs?: Partial<Record<RosterRole, SeatCost[]>>;
+  hints?: Partial<Record<RosterRole, string[]>>;
+}
+
+export interface ProjectPolicy {
   tier: Tier;
   rank: number;
   reserve?: Reserve | null;
   budget?: Budget | null;
   pair?: Pair | null;
+  roster?: Roster | null;
+  roster_only?: boolean;
 }
 
 interface SessionPolicy {
@@ -71,6 +112,8 @@ export interface Priorities {
     switches?: Record<Tier, { rewrite: boolean; demote: boolean; park: boolean }>;
     /** Per tier and agent, the model new sub-sessions and run tasks start with when they name none. */
     models?: Partial<Record<Tier, Record<string, string>>>;
+    /** The roster a project without one of its own uses (daemon API 56). */
+    default_roster?: Roster | null;
   };
   effective: Record<string, Effective>;
   boosted: string[];
@@ -93,8 +136,12 @@ export function applyPriorities(p: Priorities | null) {
 export const loadPriorities = () => daemon<Priorities>("policy.resources.get");
 export const setSessionPriority = (id: string, change: { tier?: Tier | "project"; boost?: BoostLength | "off"; replace?: string; reserve?: Reserve | null }) =>
   daemon<Priorities>("session.priority.set", { id, ...change });
-export const setProjectPolicy = (id: string, change: { tier?: Tier; rank?: number; reserve?: Reserve | null; budget?: Budget | null; pair?: Pair | null }) =>
+export const setProjectPolicy = (id: string, change: { tier?: Tier; rank?: number; reserve?: Reserve | null; budget?: Budget | null; pair?: Pair | null; roster?: Roster | null; roster_only?: boolean }) =>
   daemon<Priorities>("policy.resources.set", { projects: { [id]: change } });
+/** The machine-wide roster, for a project that sets none (null clears it). */
+export const setDefaultRoster = (roster: Roster | null) => daemon<Priorities>("policy.resources.set", { default_roster: roster });
+/** The effective roster of a project: seats per role, their sources, the pick now and why seats were skipped. */
+export const loadRoster = (project: string) => daemon<RosterInfo>("policy.roster", { project });
 /** The model a tier's new sub-sessions of `agent` start with (null: the agent's own). */
 export const setTierModel = (tier: Tier, agent: string, model: string | null) => daemon<Priorities>("policy.resources.set", { models: { [tier]: { [agent]: model } } });
 export type TierSwitch = "rewrite" | "demote" | "park";

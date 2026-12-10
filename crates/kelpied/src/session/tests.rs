@@ -1,6 +1,27 @@
 use super::*;
 
 #[test]
+fn forked_from_survives_serde_and_old_specs_without_it_still_load() {
+    let spec = SessionSpec {
+        id: "s".into(),
+        kind: "claude".into(),
+        cwd: "/x".into(),
+        forked_from: Some(ForkedFrom { session: "p".into(), conversation: "c".into(), name: Some("n".into()) }),
+        ..Default::default()
+    };
+    let text = serde_json::to_string(&spec).unwrap();
+    assert!(text.contains("\"forked_from\""), "{text}");
+    let back: SessionSpec = serde_json::from_str(&text).unwrap();
+    assert_eq!(back, spec);
+    // None: the field is absent, and an old spec without it loads.
+    let plain = SessionSpec { forked_from: None, ..spec.clone() };
+    assert!(!serde_json::to_string(&plain).unwrap().contains("forked_from"));
+    let old = serde_json::json!({"id": "s", "kind": "claude", "cwd": "/x"});
+    let loaded: SessionSpec = serde_json::from_value(old).unwrap();
+    assert!(loaded.forked_from.is_none());
+}
+
+#[test]
 fn a_session_that_proved_itself_ignores_reports_without_the_token() {
     let (s, _rx) = limited_session(1);
     assert!(s.accepts_report(false, false), "nobody has proved anything yet");
@@ -568,4 +589,27 @@ fn an_enter_that_would_land_on_something_else_is_not_sent() {
     s.tick(Instant::now());
     assert_eq!(rx.next_within(50), Some(b"y".to_vec()));
     assert_eq!(rx.next_within(600), None, "the delayed Enter found another prompt and stayed away");
+}
+
+#[test]
+fn the_dispatch_id_env_is_kelpies_own() {
+    assert!(is_injected_env("KELPIE_DISPATCH_ID"));
+    assert!(is_injected_env("KELPIE_SESSION_ID"));
+    assert!(!is_injected_env("PATH"));
+}
+
+#[test]
+fn the_side_flag_defaults_off_and_round_trips_only_when_on() {
+    let spec = SessionSpec { id: "s".into(), kind: "claude".into(), cwd: ".".into(), ..Default::default() };
+    assert!(!spec.side);
+    let plain = serde_json::to_value(&spec).unwrap();
+    assert!(plain.get("side").is_none(), "the wire shape is unchanged for ordinary sessions");
+    let mut side = spec.clone();
+    side.side = true;
+    let wire = serde_json::to_value(&side).unwrap();
+    assert_eq!(wire["side"], true);
+    let back: SessionSpec = serde_json::from_value(wire).unwrap();
+    assert!(back.side);
+    let missing: SessionSpec = serde_json::from_value(plain).unwrap();
+    assert!(!missing.side, "old state and old clients mean an ordinary session");
 }

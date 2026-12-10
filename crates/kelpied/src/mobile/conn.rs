@@ -59,8 +59,12 @@ pub(super) struct Conn {
     pub(super) locked: bool,
     /// How its lock stands, as it was last told.
     pub(super) lock_told: &'static str,
+    /// Whether it was last told that its request for the computer's button waits (`lock_ask`).
+    pub(super) lock_asked: bool,
     /// A token for the relay, sent once after the hello (`relay`).
     pub(super) relay_offer: Option<String>,
+    /// A recording coming in to be turned into text (`voice`).
+    pub(super) voice: Option<voice::Upload>,
     pub(super) _phone: Option<crate::load::PhoneGuard>,
 }
 
@@ -97,7 +101,7 @@ impl Conn {
         let window = match Verb::parse(name) {
             Some(v @ (Verb::Input | Verb::Key)) if v.needs() <= granted => Some(INPUT_DEDUPE),
             // A merge keeps its own turn and reply (`Conn::pr_verb`): it is answered after this returns.
-            Some(v @ (Verb::Answer | Verb::ChatAnswer | Verb::NewSession)) if v.needs() <= granted => Some(ANSWER_DEDUPE),
+            Some(v @ (Verb::Answer | Verb::ChatAnswer | Verb::NewSession | Verb::TaskAdd | Verb::TaskApprove)) if v.needs() <= granted => Some(ANSWER_DEDUPE),
             _ => None,
         };
         let cid = window.and(req.get("cid").and_then(Value::as_str).filter(|c| !c.is_empty() && c.len() <= 64));
@@ -137,7 +141,8 @@ impl Conn {
         }
         // Looking at what may be started changes nothing, and a start is noted by its handler (`session_new`), which knows the agent and the project.
         // A challenge for a merge changes nothing either, and a merge is noted by its own handler (`pr_merge`), from the thread that carries it out.
-        if matches!(name, "new_options" | "new_session" | "pr_challenge" | "pr_merge") {
+        // Speech is noted by its handler (`voice`), once per recording and by its length only.
+        if matches!(name, "new_options" | "new_session" | "pr_challenge" | "pr_merge" | "voice") {
             return;
         }
         let id = req["id"].as_str().unwrap_or_default();
@@ -159,6 +164,9 @@ impl Conn {
         }
         if name == "sc_text" {
             return self.screen_text(granted, req, tag);
+        }
+        if name == "voice" {
+            return self.voice(granted, req, tag);
         }
         if name == "sc_rtc_offer" {
             return self.screen_offer(granted, req, tag);
@@ -603,6 +611,43 @@ impl Conn {
                 return options.map(Some).map_err(|(code, message)| refuse(code, message));
             }
             Verb::NewSession => return self.new_session(req).await.map(Some),
+            Verb::Tasks => {
+                // What the phone's list needs of each task, and nothing else: never the folder or the spec.
+                let tasks = self.daemon.task_rpc("task.list", &json!({})).map_err(|e| refuse("board", format!("{e:#}")))?;
+                let rows: Vec<Value> = tasks
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|t| {
+                        json!({
+                            "id": t["id"], "project_id": t["project_id"], "project_name": t["project_name"],
+                            "title": t["title"], "status": t["status"], "priority": t["priority"],
+                            "note": t["note"], "dispatches": t["dispatches"].as_array().map_or(0, Vec::len),
+                            "summary": t["result"]["summary"], "branch": t["result"]["branch"],
+                        })
+                    })
+                    .collect();
+                return Ok(Some(json!({"type": "tasks", "tasks": rows})));
+            }
+            Verb::TaskAdd => {
+                req["cid"].as_str().filter(|c| !c.is_empty() && c.len() <= 64).ok_or_else(|| refuse("bad_request", "missing cid"))?;
+                let project = req["project"].as_str().filter(|p| !p.is_empty() && p.len() <= 256).ok_or_else(|| refuse("bad_request", "missing project"))?;
+                let title = req["title"].as_str().filter(|t| !t.trim().is_empty() && t.len() <= 200).ok_or_else(|| refuse("bad_request", "missing title"))?;
+                let spec = req["spec"].as_str().filter(|s| !s.trim().is_empty() && s.len() <= 8000).ok_or_else(|| refuse("bad_request", "missing spec"))?;
+                // A phone's task is the person's own: ready at once, as filing it in the window is.
+                let filed = self
+                    .daemon
+                    .task_rpc("task.add", &json!({"project": project, "title": title, "spec": spec}))
+                    .map_err(|e| refuse("bad_request", format!("{e:#}").lines().next().unwrap_or("refused").to_string()))?;
+                self.daemon.mobile.audit(&self.device, "task_add", &format!("{}: {}", filed["id"].as_str().unwrap_or_default(), crate::mobile::audit::text_summary(title)));
+                return Ok(Some(json!({"type": "ack", "result": "ok", "id": filed["id"]})));
+            }
+            Verb::TaskApprove => {
+                let id = req["task"].as_str().filter(|t| !t.is_empty() && t.len() <= 32).ok_or_else(|| refuse("bad_request", "missing task"))?;
+                self.daemon.task_rpc("task.approve", &json!({"id": id})).map_err(|e| refuse("bad_request", format!("{e:#}").lines().next().unwrap_or("refused").to_string()))?;
+                self.daemon.mobile.audit(&self.device, "task_approve", id);
+                return Ok(Some(json!({"type": "ack", "result": "ok"})));
+            }
             Verb::Boost => {
                 let (id, _) = self.entry(req)?;
                 let boost = req["boost"].as_str().filter(|b| matches!(*b, "30m" | "1h" | "2h" | "turn" | "off")).ok_or_else(|| refuse("bad_request", "boost is 30m, 1h, 2h, turn or off"))?;
@@ -616,7 +661,7 @@ impl Conn {
                 };
             }
             // Answered later, off this connection's loop, by `Conn::pr_verb`.
-            Verb::PrGet | Verb::PrChallenge | Verb::PrMerge => return Err(refuse("bad_request", "not here")),
+            Verb::PrGet | Verb::PrChallenge | Verb::PrMerge | Verb::Voice => return Err(refuse("bad_request", "not here")),
             Verb::PushInfo => {
                 self.secure_transport()?;
                 let (daemon, device) = (self.daemon.clone(), self.device.clone());
@@ -672,8 +717,16 @@ impl Conn {
             Verb::LockEnrol => {
                 let (daemon, device, req, page) = (self.daemon.clone(), self.device.clone(), req.clone(), self.secure_page.clone());
                 let told = daemon.clone();
-                let resume = tokio::task::spawn_blocking(move || daemon.mobile.lock_enrol(&device, &req, page.as_deref())).await.map_err(|_| refuse("not_kept", "That did not finish."))??;
+                let (resume, raised) = tokio::task::spawn_blocking(move || {
+                    let resume = daemon.mobile.lock_enrol(&device, &req, page.as_deref())?;
+                    Ok::<_, Refusal>((resume, daemon.mobile.raise_after_passkey(&device)))
+                })
+                .await
+                .map_err(|_| refuse("not_kept", "That did not finish."))??;
                 told.broadcast("mobile.device_changed", json!({"id": self.device, "name": self.name, "change": "lock_enrolled", "permission": null}));
+                if let Some(event) = raised {
+                    told.broadcast("mobile.device_changed", event.json());
+                }
                 told.broadcast("mobile.updated", json!({}));
                 self.resume = Some(resume.clone());
                 return Ok(Some(json!({"type": "ack", "result": "ok", "resume": resume})));
@@ -683,6 +736,32 @@ impl Conn {
                 let resume = tokio::task::spawn_blocking(move || daemon.mobile.lock_unlock(&device, &req)).await.map_err(|_| refuse("not_kept", "That did not finish."))??;
                 self.resume = Some(resume.clone());
                 return Ok(Some(json!({"type": "ack", "result": "ok", "resume": resume})));
+            }
+            // Asks the person at the desktop to open the window for a passkey: only where the computer is the one way on, and only asking (`Mobile::lock_ask`).
+            Verb::LockAsk => {
+                let m = &self.daemon.mobile;
+                let gate = m.lock_gate(&self.device, self.lock_path, self.resume.as_deref());
+                let state = m.lock_state(&self.device, self.lock_path, gate, self.secure_page.as_deref());
+                if !self.lock_path.passkey() || !matches!(state, "desktop" | "broken" | "unlock") {
+                    return Err(refuse("not_needed", "This phone does not need the computer for its passkey now."));
+                }
+                if m.lock_ask(&self.device)? {
+                    self.daemon.broadcast("mobile.lock_ask", json!({"id": self.device, "name": self.name, "change": "asked"}));
+                    self.daemon.broadcast("mobile.updated", json!({}));
+                }
+                self.lock_asked = true;
+                return Ok(Some(json!({"type": "ack", "result": "ok", "lock": m.lock_info(&self.device, state, self.secure_page.as_deref())})));
+            }
+            Verb::LockAskCancel => {
+                let m = &self.daemon.mobile;
+                if m.lock_ask_end(&self.device, true) {
+                    self.daemon.broadcast("mobile.lock_ask", json!({"id": self.device, "name": self.name, "change": "cancelled"}));
+                    self.daemon.broadcast("mobile.updated", json!({}));
+                }
+                self.lock_asked = false;
+                let gate = m.lock_gate(&self.device, self.lock_path, self.resume.as_deref());
+                let state = m.lock_state(&self.device, self.lock_path, gate, self.secure_page.as_deref());
+                return Ok(Some(json!({"type": "ack", "result": "ok", "lock": m.lock_info(&self.device, state, self.secure_page.as_deref())})));
             }
             Verb::LockNow => {
                 if self.lock_path.passkey() {
@@ -835,6 +914,7 @@ impl Conn {
         self.locked = gate == Gate::Locked;
         self.media_locked.store(self.locked, Ordering::SeqCst);
         self.lock_told = m.lock_state(&self.device, self.lock_path, gate, self.secure_page.as_deref());
+        self.lock_asked = m.lock_asked(&self.device).is_some();
         let cap = if gate == Gate::ReadOnly { self.cap.min(Permission::Read) } else { self.cap };
         // Control only while it holds (`Mobile::control_now`): the phone offers takeover from what it hears here, and says why not from `control`.
         // The reason goes by what this connection may do with the lock's gate applied: one held to reading over plain HTTP hears `plain_page`.
@@ -878,13 +958,15 @@ impl Conn {
         let m = &daemon.mobile;
         let gate = m.lock_gate(&self.device, self.lock_path, self.resume.as_deref());
         let state = m.lock_state(&self.device, self.lock_path, gate, self.secure_page.as_deref());
-        if state == self.lock_told {
+        let asked = m.lock_asked(&self.device).is_some();
+        if state == self.lock_told && asked == self.lock_asked {
             return None;
         }
         if gate != Gate::Locked {
             return Some(self.hello(device, record).await);
         }
         self.lock_told = state;
+        self.lock_asked = asked;
         if !self.locked {
             self.locked = true;
         self.media_locked.store(true, Ordering::SeqCst);
@@ -948,8 +1030,8 @@ pub(super) async fn client(daemon: Arc<Daemon>, mut wire: Wire, generation: Arc<
     let mut conn = Conn {
         daemon: daemon.clone(), device: device.id.clone(), name: device.name.clone(), id, tx, out: lanes.bulk.clone(), media: lanes.media.clone(), cursor: lanes.cursor.clone(), ctl: lanes.ctl.clone(), media_locked: Arc::new(AtomicBool::new(false)),
         followed: HashMap::new(), watched: HashSet::new(), owed: HashSet::new(), chat_at: HashMap::new(), waiting, overflowed,
-        cap, route, list: None, rev: 0, page_origin: peer.origin.clone(), legacy, lock_path, secure_page, resume: first["resume"].as_str().filter(|r| r.len() <= 64).map(str::to_string), locked: false, lock_told: "",
-        relay_offer: daemon.mobile.relay_grant(&device, &first), _phone: Some(daemon.mobile.load.phone()),
+        cap, route, list: None, rev: 0, page_origin: peer.origin.clone(), legacy, lock_path, secure_page, resume: first["resume"].as_str().filter(|r| r.len() <= 64).map(str::to_string), locked: false, lock_told: "", lock_asked: false,
+        relay_offer: daemon.mobile.relay_grant(&device, &first), voice: None, _phone: Some(daemon.mobile.load.phone()),
     };
     // The device's older connection, if any, is told it was replaced.
     let replaced = Arc::new(Notify::new());

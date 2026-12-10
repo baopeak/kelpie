@@ -467,7 +467,10 @@ async fn request(app: &AppHandle, method: &str, params: Value) -> Result<Value, 
         }
         "screen.text" => {
             let h = app.state::<Screens>().helper.lock().clone().ok_or("the screen has ended")?;
-            ask(&h, json!({"cmd": "text", "sc": params["sc"], "text": params["text"], "t": params["t"]})).await.map(|_| json!(true))
+            // A new line as Shift+Enter and Enter after the text, when the phone asked (`nl`, `enter`: daemon API 62).
+            let mut cmd = json!({"cmd": "text", "sc": params["sc"], "text": params["text"], "t": params["t"]});
+            kelpie_screen::input::TextOpts::from_request(&params).to_request(&mut cmd);
+            ask(&h, cmd).await.map(|_| json!(true))
         }
         _ => Err(format!("unknown request {method}")),
     }

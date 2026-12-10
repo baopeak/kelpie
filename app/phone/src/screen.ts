@@ -652,7 +652,8 @@ export interface Frame {
 
 /** What a gesture did, for the page to show and buzz: a click, a double click, a right click, a drag picked up. */
 export type Feel = "click" | "double" | "right" | "drag";
-export type GestureOut = { ops: ScOp[]; view?: View; feel?: Feel };
+/** `keyboard`: three fingers tapped together, which asks the page for its keyboard (nothing goes to the computer). */
+export type GestureOut = { ops: ScOp[]; view?: View; feel?: Feel; keyboard?: true };
 
 /** The gain's factor for a finger moving at `speed` (screen pixels a millisecond), along `TRACKPAD_CURVE`. */
 export function accel(speed: number): number {
@@ -682,7 +683,7 @@ const NONE: GestureOut = { ops: [] };
  *   (`tick`). A pinch zooms around the fingers.
  * - Both: a second tap soon after a tap, near it, clicks again at the first tap's point (a double click, never two places); two fingers
  *   moving together scroll, or zoomed in move the phone's view (nothing is sent); two fingers pinching zoom the phone's view (nothing is
- *   sent) and pan it; two fingers tapped together right-click.
+ *   sent) and pan it; two fingers tapped together right-click; three fingers tapped together open the page's keyboard (nothing is sent).
  */
 export class Gestures {
   mode: "trackpad" | "direct" = "trackpad";
@@ -697,7 +698,9 @@ export class Gestures {
   private touches = new Map<number, { x: number; y: number; x0: number; y0: number; t0: number; xn?: number; yn?: number }>();
   /** The finger a one-finger gesture follows: another one that lands during it is ignored. */
   private first: number | null = null;
-  private state: "idle" | "press" | "point" | "drag" | "scroll1" | "two" | "two_up" | "scroll2" | "pinch" = "idle";
+  private state: "idle" | "press" | "point" | "drag" | "scroll1" | "two" | "two_up" | "scroll2" | "pinch" | "three" = "idle";
+  /** Three fingers down: one of them moved past the slop, so lifting them is no tap. */
+  private threeMoved = false;
   private pinch0 = { d: 0, view: null as View | null, mid: { x: 0, y: 0 }, anchor: { x: 0, y: 0 } };
   /** Direct touch, zoomed in: since when the finger is near an edge, and the last edge pan's time (null: not near one). */
   private edge: { since: number; last: number } | null = null;
@@ -788,6 +791,11 @@ export class Gestures {
       // A cursor out of the picture shown (zoomed away from it) is not chased: the pinch goes around the fingers.
       this.pinch0 = { d: p.d, view: f.view, mid: p.mid, anchor: this.mode === "trackpad" && shown ? c : p.mid };
     }
+    // A third finger while two rest still (nothing scrolled or zoomed yet): a three-finger tap, if they all lift without moving.
+    else if (this.touches.size === 3 && this.state === "two") {
+      this.state = "three";
+      this.threeMoved = false;
+    }
     return NONE;
   }
 
@@ -810,6 +818,10 @@ export class Gestures {
     }
     was.x = t.x;
     was.y = t.y;
+    if (this.state === "three") {
+      if (Math.hypot(t.x - was.x0, t.y - was.y0) > TAP_SLOP) this.threeMoved = true;
+      return NONE;
+    }
     const s = scaleOf(f.el, f.srcW, f.srcH, f.view) || 1;
     if (this.state === "press") {
       const far = Math.hypot(t.x - was.x0, t.y - was.y0);
@@ -985,6 +997,11 @@ export class Gestures {
       this.lastTap = again ? null : { time, x: was.x0, y: was.y0, at, b, mode: this.mode };
       return { ops: [{ k: "click", x: at.x, y: at.y, b }], feel: b === "right" ? "right" : again ? "double" : "click" };
     }
+    if (state === "three") {
+      // The fingers lift one by one: the tap is said once the last one is up, and only if none of them moved.
+      if (this.touches.size) return NONE;
+      return this.threeMoved ? NONE : { ops: [], keyboard: true };
+    }
     if (state === "two") {
       // One of two fingers lifted without moving: a right click once the other one is lifted too.
       this.state = this.touches.size ? "two_up" : "idle";
@@ -1033,6 +1050,12 @@ export type Reply =
   | { t: "unknown" };
 
 type Translate = (text: string, vars?: Record<string, string | number>) => string;
+
+/** How a text is typed on the computer (`sc_text`): a new line as Shift+Enter, Enter after it. */
+export interface TextOpts {
+  nl?: "shift_enter";
+  enter?: true;
+}
 const fillIn: Translate = (s, vars) => (vars ? s.replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m)) : s);
 
 export interface ScreenPort {
@@ -1040,7 +1063,8 @@ export interface ScreenPort {
   /** `via`: the way chosen (null: the computer does not offer a choice). `recheck`: the passkey assertion a start through the relay needs. */
   start(target: string, via: ViaId | null, recheck?: Record<string, unknown>): Promise<Reply>;
   stop(sc: string): Promise<Reply>;
-  text(sc: string, text: string, st: number): Promise<Reply>;
+  /** `opts`: how its new lines are typed and whether Enter follows (`sc_text {nl, enter}`, API 62); left out, as before. */
+  text(sc: string, text: string, st: number, opts?: TextOpts): Promise<Reply>;
   rebind(sc: string): Promise<Reply>;
   resume(sc: string): void;
   input(sc: string, ops: ScOp[], st: number): void;
@@ -1661,11 +1685,11 @@ export class ScreenSession {
   }
 
   /** Text into the focused field: said as sent or not sent, never sent twice. */
-  async type(text: string): Promise<boolean> {
+  async type(text: string, opts?: TextOpts): Promise<boolean> {
     if (!this.live() || !this.state?.sc || !text) return false;
     this.flush();
     this.patch({ text: "sending" });
-    const r = await this.port.text(this.state.sc, text, this.port.serverNow());
+    const r = await this.port.text(this.state.sc, text, this.port.serverNow(), opts);
     const ok = r.t === "ack" && r.result === "sent";
     // A Mac that has not allowed Kelpie to control it: the line over the picture says so, as for a tap it refused.
     this.patch(r.t === "error" && r.code === "no_accessibility" ? { text: "not_sent", remote: "blocked" } : { text: ok ? "sent" : "not_sent" });

@@ -17,7 +17,7 @@ use serde_json::Value;
 use super::ffi::*;
 use super::targets_mac;
 use crate::geom::{self, Rect};
-use crate::input::{drag_step, keys_reach, mac_key_events, mac_text, press_reach, DragStep, MacTyped, Reach, WindowFacts};
+use crate::input::{drag_step, keys_reach, mac_key_events, mac_text_with, press_reach, DragStep, MacTyped, Reach, TextOpts, WindowFacts, MAC_FLAG_SHIFT};
 use crate::states::InputPolicy;
 
 /// Where input goes now.
@@ -370,7 +370,7 @@ pub fn release(pressed: &mut Option<Held>) {
 /// Types text into the target, which must have the keys (raised once if it has not): `NotFront` otherwise, and nothing typed. With the
 /// characters typed so far: the focus is looked at again before each one, and typing stops the moment it moved, or the stream is stopping
 /// (`Stopped`).
-pub fn type_text(text: &str, g: &Geometry, policy: InputPolicy, stopping: &AtomicBool) -> (Outcome, usize) {
+pub fn type_text(text: &str, opts: TextOpts, g: &Geometry, policy: InputPolicy, stopping: &AtomicBool) -> (Outcome, usize) {
     if !policy.keys {
         return (Outcome::Refused, 0);
     }
@@ -387,7 +387,7 @@ pub fn type_text(text: &str, g: &Geometry, policy: InputPolicy, stopping: &Atomi
         }
     }
     let s = Source::new();
-    let typed = mac_text(text);
+    let typed = mac_text_with(text, opts);
     for (n, unit) in typed.iter().enumerate() {
         if stopping.load(Ordering::SeqCst) {
             return (Outcome::Stopped, n);
@@ -400,6 +400,7 @@ pub fn type_text(text: &str, g: &Geometry, policy: InputPolicy, stopping: &Atomi
         }
         let ok = match *unit {
             MacTyped::Key(code) => key(&s, code, true, 0) && key(&s, code, false, 0),
+            MacTyped::ShiftKey(code) => key(&s, code, true, MAC_FLAG_SHIFT) && key(&s, code, false, MAC_FLAG_SHIFT),
             MacTyped::Char(units, len) => unicode(&s, &units[..len]),
         };
         if !ok {

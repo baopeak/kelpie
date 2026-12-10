@@ -457,10 +457,11 @@ Every picture below comes from the real app with demo projects. A picture marked
 - [Past conversations](docs/user-guide.md#past-conversations) of Claude Code, Codex and OMP can be searched and resumed in a terminal or in chat view.
 
 **Agents**
-- Kelpie knows [23 agent CLIs](docs/user-guide.md#agents), including Claude Code, Codex, OMP, Gemini, Cursor, OpenCode and GitHub Copilot, and it can add agents from the Agent Client Protocol registry.
+- Kelpie knows [24 agent CLIs](docs/user-guide.md#agents), including Claude Code, Codex, OMP, Gemini, Cursor, OpenCode, Antigravity and GitHub Copilot, and it can add agents from the Agent Client Protocol registry.
 - [Chat view](docs/user-guide.md#everyday-use) continues the same conversation with tool cards, approvals, an agent map, saved replies and pictures.
-- [Several accounts](docs/user-guide.md#several-claude-code--codex-accounts) of Claude Code or Codex can be used side by side, and a session can move to another account when it reaches its usage limit.
+- [Several accounts](docs/user-guide.md#several-accounts-per-agent) of each agent can be used side by side, with Antigravity and Devin switched at the machine-wide sign-in, and a session can move to another account when it reaches its usage limit.
 - [Sub-sessions](docs/user-guide.md#sub-sessions) let an agent open other agent sessions, with your approval and within limits you set, and its report can list the checks it still owes you.
+- [Side questions](docs/user-guide.md#side-questions) ask a temporary read-only agent beside a running session; only the part you insert reaches the main conversation.
 - [Hand-off, hibernation, compact and restart](docs/user-guide.md#agents) keep long conversations healthy.
 
 **Attention and cost**
@@ -476,6 +477,8 @@ Every picture below comes from the real app with demo projects. A picture marked
 
 **Planning and automation**
 - [Orchestration runs](docs/user-guide.md#orchestration-runs) start agent tasks in order of their dependencies.
+- The [Tasks board](docs/user-guide.md#task-board) files work for any project — yours, an agent's waiting for your approval — and dispatches it as runs the project roster's picks execute: plan, implement in a worktree, cross-vendor review, or two agents racing the same brief for you to pick the winner.
+- The [roster](docs/user-guide.md#sub-sessions) seats an agent per role and project, and Kelpie records what each seat cost per finished task and hints when another seat does the same work cheaper without doing it worse.
 - The [Plan tab](docs/user-guide.md#specs-and-tasks-the-plan-tab) reads, ticks and runs the checklists in your repository.
 - [Automations](docs/user-guide.md#automations) start agents or approved commands on a schedule or when a file, commit, check or worktree changes.
 - [Issue trackers](docs/user-guide.md#issue-trackers-and-gitlab) connect Linear, Jira and GitLab to new sessions and worktrees.

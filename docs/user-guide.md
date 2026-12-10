@@ -33,10 +33,11 @@ finds them on your PATH (Windows) or through your login shell (macOS, Linux: app
 the desktop do not see the PATH your shell profile sets, so each agent starts through
 `$SHELL -l`, or the account's shell when `SHELL` is not set).
 
-**Updates.** Kelpie looks for a newer release on GitHub 30 s after it starts and every 6 hours
+**Updates.** Kelpie looks for a newer release on GitHub 30 s after it starts and every hour
 (Settings → About → **Check for updates**, or **Check now**). A notice says so once per release, and
 a newer release stays as *Update x.y.z* in the status bar; its dialog shows the release notes, with **Install now**,
-**Install when idle** (as soon as no session is working) and **Skip this version**. Updates are
+**Install when idle** (as soon as no session is working) and **Skip this version**. Opening the dialog and
+installing look again, so an older install goes straight to the newest release. Updates are
 signed; Kelpie installs nothing else. Installing restarts only the app: every session keeps
 running and is there when Kelpie reopens (running an installer by hand over a running Kelpie works
 the same way). The one exception is the first update from Kelpie 0.1.x, whose session daemon
@@ -52,6 +53,8 @@ sessions come back interrupted and agents resume their conversation (Settings �
 and transfers show Interrupted, with Resume. To keep everything going with the window closed (automations, scheduled
 runs, phone and Telegram access, file copies), set Settings → Session Daemon → *When Kelpie closes* to **Keep it
 running in the background**. Updates never stop the daemon, whichever you choose.
+
+**Starting when you sign in.** Settings → Session Daemon → *Start Kelpie when you sign in* opens Kelpie after you log in; it starts or attaches to the session daemon as usual. *Start minimized* makes that window open minimized instead of coming to the front. Kelpie refreshes the registration each time it starts, so an update or a moved install keeps pointing at the right executable: a current-user Startup entry on Windows, a Launch Agent on macOS, or an autostart entry on Linux. There is no background-only startup mode because Kelpie has no tray icon to make a hidden app visible again.
 
 ## First start, Kip and tips
 
@@ -78,7 +81,10 @@ their name and shortcut when you hover them.
    last activity. Badges show
    sessions that need you (amber), are working (blue) or finished unread (green). The chevron
    folds a project (a folded repository shows how many worktrees it has); the toolbar filters
-   (all / running / needs you) and sorts (manual / recent). A repository's worktrees sit under it,
+   (all / running / needs you) and sorts (manual / recent). In the manual order, drag a project row
+   onto another one to put it before or after that project (a line shows where it lands; Escape
+   cancels); worktrees move among the worktrees of their repository, and *Move up* / *Move down* in
+   the row's menu do the same one step at a time. A repository's worktrees sit under it,
    one line each, with `*`, ↑ (not pushed) and ↓ (behind) only when they apply; the branch is in
    the tooltip when it differs from the name. With more than four worktrees the sidebar lists the
    open one, those with running sessions or sessions that need you and those with uncommitted or
@@ -95,7 +101,7 @@ their name and shortcut when you hover them.
    *folder missing*; a folder git no longer lists stays, marked *not a worktree*; both have
    *Remove from sidebar* in their menu. Worktrees created outside Kelpie later are not added by
    themselves: use the repository's *Add existing worktrees*. Right-click a session to rename it inline, mark it unread, restart or resume it,
-   continue it in chat view or stop it; right-click a project for worktrees, rename, reorder.
+   fork its conversation, continue it in chat view or stop it; right-click a project for worktrees, rename, reorder.
    Switch projects with a click or `Alt+1…9` (`⌘1…9`); `‹ ›` (or `Alt+Shift+←/→`,
    `⌘⌥←/→`) go back and forward through recently focused panes, across projects.
 4. **Search everything** (`Ctrl+Shift+P` / `⌘⇧P`): recent items, sessions that need you,
@@ -232,13 +238,49 @@ exportable: other ACP agents keep their history where Kelpie cannot read it.
 
 ### Usage and memory
 
-The status bar shows Claude and Codex plan usage (5 h and weekly windows, amber from 80 %, red
-and a notice at 100 %) and Kelpie's memory (app + WebView, daemon, sessions). Usage is read with
-the agents' own sign-in (`~/.claude/.credentials.json` or the macOS keychain, and
-`~/.codex/auth.json`); tokens stay in Kelpie's Rust core and are sent only to the vendor's usage
-endpoint, identifying as Kelpie. When a refresh fails (e.g. the endpoint's rate limit) the last
-values stay shown, dimmed, with the reason in the tooltip. Both meters can be turned off in
-Settings → Usage & Resources.
+The status bar shows one usage chip per agent, so that you can pace your work across agents. After the agent's
+icon come two thin rows: the plan's shortest window on top (normally the 5-hour one, `5h`) and the weekly one below
+(`W`; an agent with other windows shows their own short labels, such as `D` for a daily quota). Each row has a small
+bar, the percent used and the time until that window resets (`2h10`, `4d21h`, `45m`). An agent with a single window
+shows one row; per-model limits stay in the card. A thin mark on each bar shows the even pace: where usage would
+stand now if the window were spent evenly until its reset. A bar that reaches past the mark is being spent faster
+than that, and when it is ahead by 10 points or more the mark turns amber. From 80 % a row turns amber and the chip
+gets a triangle; from 95 % it turns red with an octagon, and at 100 % a notice says so. Hover or click a chip for
+its card: every window as a bar with its pace mark and reset time, the even pace next to your own share ("Even pace
+now: 46 % · you: 34 %"), and for a window spent faster than even pace how long before the reset it would run out
+at that rate. The card also lists per-model limits where the provider has them (Claude's weekly model limits, Codex's extra limits), the plan, the account in use (a picker
+when you have several; right-click the chip for the account menu as before), what Kelpie measured from the
+agent's transcripts today and over the last 7 days, where the numbers come from and how fresh they are, and a
+Refresh button. Agents with no limit Kelpie can read (OMP, or an agent whose source answered nothing it understands)
+show what Kelpie measured instead, labelled as such: it is not a limit. When the bar is narrow, the chips that do not fit fold
+into a "+N" chip, coloured by the worst of what it hides.
+
+Where the numbers come from:
+
+- **Claude Code**: its own status line. Claude Code passes a status line the plan's 5-hour and weekly limits after
+  each answer; the Claude sessions Kelpie starts get a status line from Kelpie that keeps them and then shows your
+  own status line exactly as before (from your user or project settings; Kelpie never edits them). Kelpie reads no
+  Claude token for this. The numbers therefore come only once a Claude Code session started in Kelpie has had an
+  answer: the card says when they were reported, and after an hour without a session the chip is dimmed. Sessions
+  started outside Kelpie do not report. A custom status line also hides some of Claude Code's footer hints
+  (such as `? for shortcuts`), as it does when you set one yourself.
+- **Antigravity**: its own CLI, `agy usage --json`, at most every 15 minutes (Refresh runs it sooner). It asks no
+  model and starts no conversation; Kelpie reads no Antigravity token.
+- **Codex, Gemini CLI, Devin, GitHub Copilot, Cursor and Kimi**: the agent's own sign-in (`~/.codex/auth.json`,
+  `~/.gemini/oauth_creds.json`, the Devin CLI's `credentials.toml`, the Copilot CLI's credential, the Cursor CLI's
+  `auth.json`, the Kimi CLI's `kimi-code.json`), sent only to that vendor's usage endpoint. Tokens stay in Kelpie's
+  Rust core and are never refreshed or rewritten by Kelpie: an expired one waits until you use the agent again.
+  Gemini CLI has a quota only with Code Assist Standard or Enterprise. Copilot's login is read from Windows
+  Credential Manager or the CLI's plain-text config, not from the macOS keychain (that would ask for your password).
+  Several of these endpoints are the vendors' internal ones and may change; the full list is in the architecture
+  document's "Plan usage sources".
+
+An agent appears only when it is installed or has limits; one that is not signed in stays quiet. When a refresh
+fails (e.g. the endpoint's rate limit) the last values stay shown, dimmed, with the reason in the card.
+
+Which agents have a chip: by default the ones with data; choose per agent with **Choose agents…** in the card
+or in Settings → Usage & Resources → Agents in the status bar. The meters and the memory meter can be turned
+off there too. Kelpie's memory (app + WebView, daemon, sessions) sits next to them.
 
 ### Priorities
 
@@ -280,8 +322,8 @@ an agent can neither raise itself nor lower another.
 
 The limit on running agents is worked out from the computer's memory (about 17 on 8 GB), and can be set lower.
 
-**Heavy commands an agent runs** on this computer pass a gate before they start: Claude Code's, Codex's, Gemini's and
-Devin's, and those you approve in a chat session. Examples
+**Heavy commands an agent runs** on this computer pass a gate before they start: Claude Code's, Codex's, Gemini's,
+Devin's and Antigravity's, and those you approve in a chat session. Examples
 are a Rust or web build, a test suite, a package install, a Docker build, video or image rendering.
 - When the computer has room, the command runs as written.
 - When it does not, Kelpie gives the command fewer parallel jobs (`cargo build` becomes `cargo build -j 2`).
@@ -289,10 +331,12 @@ are a Rust or web build, a test suite, a package install, a Docker build, video 
   - Kelpie does not change commands in Claude's auto or dontAsk mode, nor a command it cannot change for sure.
   - The share of CPU and memory follows the ranking: a boosted session's build gets more than a background one's.
 - If even one job does not fit, the command waits up to 90 seconds, then runs anyway (with one job where it can).
-- Only Claude Code's commands are given fewer jobs; the other agents' commands, and an approval in a chat, can only wait.
+- Only Claude Code's and Antigravity's commands are given fewer jobs (Antigravity's hook changes a command without
+  approving it); the other agents' commands, and an approval in a chat, can only wait.
 - Codex is given Kelpie's hook for each session it starts, and your Codex files are not changed. Codex runs it once you
   trust it in its `/hooks` view, and you do that once.
-- For Gemini and Devin, Kelpie adds its hook to the agent's own settings file, next to yours. It keeps a copy of the file as
+- For Gemini, Devin and Antigravity, Kelpie adds its hook to the agent's own settings file, next to yours (Antigravity's
+  `~/.gemini/config/hooks.json` gets exactly one named entry, `kelpie-gate`). It keeps a copy of the file as
   it was, and the hook does nothing outside Kelpie. Uninstalling Kelpie takes the hook out again.
 - Two heavy disk writers, or two GPU jobs, take turns.
 - The agent is told what changed and why. Kelpie never approves a command for you: your permission prompts and rules
@@ -341,9 +385,18 @@ and per 5-hour window. The window starts at the first use after a quiet one, as 
   clock automations are skipped with the reason.
 - A spent budget also refuses the project's new sub-sessions. A session that is working is never stopped.
 
-**Lead and sidekick** (after Devin's Fusion): give a project a pair on the Priorities page ("Pair…"), a lead agent and
-model that plans and reviews, and a cheaper sidekick that implements.
-- An agent that opens a sub-session with the role "implement" gets the sidekick; "plan" and "review" get the lead.
+**The roster: which agents do the work** (on the Priorities page, "Roster…" on a project; the machine-wide default in
+Settings → Agents). Each role — plan, implement, review and research — is an ordered list of seats, and a seat is an
+agent, an optional model, an optional effort (Codex and Antigravity have one) and whether it is **strong**.
+- An agent that opens a sub-session for a role gets the first seat that is installed, not usage-limited and has not
+  failed its last three tasks of that role; `kelpie_agents` says which seat that is and why the seats before it were
+  skipped. Naming the agent yourself still works, unless *Only these agents* is on and it is not on the roster.
+- A review is preferably read by another vendor than the implementation, unless the project's own review list says
+  otherwise.
+- A **strong** implement pick tells the lead a shorter brief is fine and pushback is worth weighing; a weak one needs a
+  detailed, self-contained brief.
+- The older **lead/sidekick pair** still works: a project that has only a pair plans, reviews and researches with the
+  lead and implements with the sidekick, and setting a roster keeps the pair filled in for an older app.
 - The New run page has a **Plan → Implement → Review** template. A failed review sends its findings back to the sidekick
   once; after that, it is yours to decide.
 - Kelpie records what each seat cost per task done, and `kelpie_agents` shows it.
@@ -386,6 +439,25 @@ snapshot takes over a second twice in a row (on an otherwise idle machine) is sw
 session daemon restarts, with a notice; turn it on again in the panel. Other git tools can see the
 `refs/kelpie` refs (`git log --all`, graph tools), and a `git push --mirror` would send them. Line endings of
 a restored file follow your git settings and can differ from before; Kelpie says so in the dialog.
+
+### Forking a conversation
+
+A fork is a copy of an agent's conversation that continues on its own: the original keeps running
+untouched, and the fork knows everything that was said up to the conversation's latest turn. Claude
+Code and Codex can be forked; right-click a session of any other agent and the fork entries say why
+they cannot. Right-click a session in the sidebar, a turn in the **Turns** panel, or an answer in
+chat view, and pick **Fork here** (the fork opens in the same folder) or **Fork into a new
+worktree** (it branches from the current commit and opens there, so the copy can try its own
+changes; uncommitted changes are not copied — Kelpie says when there were any). A fork away from
+the conversation's latest turn is not offered, because the copy always takes the whole conversation.
+
+The fork opens in the same view as its original — a terminal fork in the terminal, a chat fork in
+chat view — except a fork of a Codex chat, which opens in the terminal view. It is named after the
+original with *(fork)*, and a line above it says where it was copied from: click the name to jump
+to the original, or **Compare** to see the two side by side — for a fork in its own worktree,
+Compare opens the worktree's diff instead, because what matters there is what the fork changed.
+Forking needs the conversation's id, so a brand-new session asks you to finish one turn first; it
+is not available for sessions on another machine.
 
 ### Review and Finish
 
@@ -520,6 +592,23 @@ that is still starting, an older shell) takes no multi-line text, since every li
 Paste or drop a picture: a terminal UI gets its path (the picture is saved to a temporary file), a
 chat view gets the picture itself.
 
+### Side questions
+
+`Ctrl+Shift+Q` (`⌘⌥S` on macOS), the **Side question** button in the composer, the `?` in a running agent pane, or
+**Ask a side question…** in the right-click menu of a selection in a terminal, editor or diff asks a question
+beside the session instead of interrupting it. The question opens in a small dialog; a selection is quoted with
+its source, and Settings → Agents → *Side questions* can add the main session's recent output lines to it.
+
+Kelpie starts one temporary side session in the same folder with a read-only agent (Claude Code's plan mode,
+Codex's read-only sandbox, or Gemini's approval plan mode; the setting chooses the same agent when it can, or a
+fixed supporting one and its model). The answer appears in the right panel's **Side question** tab while the
+main agent keeps working. Asking again sends a follow-up to the same side session. Select part of the answer and
+use **Insert into main conversation** to put it into the main session's composer as an unsent draft; nothing else
+is ever typed into the main session. **Close side question** ends it, and closing or ending the main session ends
+it too. Side questions do not appear in ordinary session lists, are not sub-sessions the main agent can see or
+control, and never resume after the session daemon restarts. They are not offered for shells or sessions on
+another machine.
+
 ### Quick commands
 
 Settings → Quick Commands saves commands and prompts. *Terminal* types into the focused shell
@@ -585,9 +674,9 @@ or fails (see Activity and notifications).
 
 ### Agents
 
-Besides Claude Code, Codex and OMP, Kelpie knows 20 more agent CLIs (Gemini, Cursor CLI,
+Besides Claude Code, Codex and OMP, Kelpie knows 21 more agent CLIs (Gemini, Cursor CLI,
 OpenCode, GitHub Copilot, Grok, Qwen Code, Droid, Aider, Amp, Goose, Kimi, Crush, Cline, Kiro,
-Continue, Devin, Auggie, CodeBuddy, Mistral Vibe, Pi). Installed ones appear in the launchers;
+Continue, Devin, Antigravity, Auggie, CodeBuddy, Mistral Vibe, Pi). Installed ones appear in the launchers;
 Settings → Agents shows them all, hides ones you do not want and edits their arguments and
 environment. **Permissions: Yolo** starts agents with their skip-permission flags (agents
 with their own permission mode set keep it). The new-session dialog takes an optional **first
@@ -611,7 +700,7 @@ prompt**; for a terminal it is a startup command.
 
 Right-click a terminal for copy / paste / select all / clear, **Copy Context** (the last 400
 lines as text), **Appearance…**, splits, your quick commands and hand-offs. `Ctrl/⌘+click` on an address opens it; on a file path
-(`src/a.ts:42`, `D:\w\x.py`, or a bare `name.py`) it opens the file in Kelpie's viewer at that line, looked for from session's folder, then the project's, then by its name in the project. Resting the pointer on a link shows a reminder of the key. Right-click a path for *Open*, *Copy Relative*, *Copy Path*, *Copy Name* and *Reveal in Explorer*, or an address for *Open Link* and *Copy Link*. Settings → Terminal → *Colour
+(`src/a.ts:42`, `D:\w\x.py`, or a bare `name.py`) it opens the file in Kelpie's viewer at that line, looked for from session's folder, then the project's, then by its name in the project. A folder path (`output/build/`) becomes a link once Kelpie has confirmed it exists on disk — a plain `and/or` or `km/h` never does — and clicking it reveals the folder in the file tree; hold `Shift` for the OS file manager instead. Git-ignored paths are found too: the lookup asks the disk before the index. Resting the pointer on a link shows a reminder of the key. Right-click a path for *Open*, *Copy Relative*, *Copy Path*, *Copy Name* and *Reveal in Explorer*, or an address for *Open Link* and *Copy Link*. Settings → Terminal → *Colour
 theme* offers Dracula, Nord, One Dark, Tokyo Night, Catppuccin, Gruvbox, Solarized, GitHub
 Light, Monokai, Material Dark, Ayu Dark and Light, Rosé Pine and Rosé Pine Dawn, Everforest Dark,
 Kanagawa and Night Owl (agents are told the same colours when they ask); *Cursor style* is block,
@@ -795,12 +884,18 @@ the app state is made.
 ### Files
 
 Besides the editor and markdown preview, CSV / TSV files open as a sortable, filterable
-table, PDFs in a viewer, Jupyter notebooks with their outputs, and Mermaid diagrams (`.mmd`
-files and ```` ```mermaid ```` blocks in markdown). `Alt+Z` toggles word wrap. A file view zooms from 25 % to 500 %: the **−** and
+table, PDFs in a viewer, Jupyter notebooks with their outputs, Mermaid diagrams (`.mmd`
+files and ```` ```mermaid ```` blocks in markdown), and video (mp4, m4v, webm, mov, mkv) and
+audio (mp3, wav, m4a, aac, ogg, opus, flac) in a player: the bar says duration, resolution
+and size, space pauses, the arrows seek five seconds, F fills the screen — while the player
+has the focus. A format the system cannot play says so and offers to open the file with its
+default app; media of a project on an SSH host cannot play yet. `Alt+Z` toggles word wrap. A file view zooms from 25 % to 500 %: the **−** and
 **+** in its bar, the percentage to go back to 100 %, or Ctrl (⌘ on a Mac) + wheel and a
 trackpad pinch over it. Images grow from the size they fit at, and text and tables are laid
-out again at the zoom. A PDF keeps its own viewer's zoom. Right-click a
-folder → **Find in Folder…** searches only there. A project's menu opens it in VS Code,
+out again at the zoom. A PDF keeps its own viewer's zoom. In a markdown preview,
+right-click selected text for **Send to agent…** — the agent gets the source lines the selection
+maps to — **Add comment**, which saves a review note on the first selected line, or **Copy**. Right-click a
+folder for **Find in Folder…** (searches only there), **Open in Explorer**/**Finder** (a local project), **Send Path to Agent…** (the agent gets the folder as an `@`-mention) and the path copies. The explorer filter and **Go to file** (Ctrl+Shift+O, ⌘P on a Mac) list folders along with files — a folder reveals in the tree — and a query written as a path matches like one: `items/261208/listen` finds that folder first, a trailing `/` lists folders only, and a pasted path (even a git-ignored or absolute one inside the project) is resolved on disk and pinned first as *Exact path* when it exists. The search index skips `node_modules`, `__pycache__` and Python virtualenvs; a file inside them is still found by its exact path. A project's menu opens it in VS Code,
 Cursor, Windsurf, Zed, Sublime Text or IntelliJ IDEA when installed (the first four Kelpie finds on
 this computer are listed).
 
@@ -912,14 +1007,35 @@ or only with its **Resume** button. Agents continue the same conversation (Claud
 again below their old output. Kelpie names each new Claude Code conversation itself, so even two
 Claude sessions in one folder — or on an SSH host — each come back to their own conversation.
 
-### Several Claude Code / Codex accounts
+### Several accounts per agent
 
-Settings → Accounts adds sign-ins: each account gets its own config folder
-(`<data>/accounts/<agent>/<id>`, used as `CLAUDE_CONFIG_DIR` / `CODEX_HOME`) and you sign in
-once in a terminal Kelpie opens there. The *active* account per agent is used by new sessions,
-chat view, automations and AI actions; running sessions keep theirs. Right-click a usage meter
-to switch; each account has its own meter. The new-session dialog can pick an account, and the
-Sessions panel lists the conversations of every account and resumes each with its own.
+Settings → Accounts adds sign-ins for all five agents, in two ways. Claude Code, Codex and OMP
+carry their account **per session**: each account gets its own config folder
+(`<data>/accounts/<agent>/<id>`, used as `CLAUDE_CONFIG_DIR` / `CODEX_HOME`, or for OMP as the
+profile name in `OMP_PROFILE`) and you sign in once in a terminal Kelpie opens there. Two
+sessions of the same agent can sit side by side on different accounts, each keeping its own.
+Antigravity and Devin instead keep **one sign-in for the whole computer** — the CLI, the IDE
+and every other app share it — so Kelpie switches it before a session starts: it saves the
+current sign-in into the OS credential store under the account it belongs to, writes the target
+account's in its place, and switches back the same way. Only one of their accounts is in use at
+a time, the change is machine-wide, and a running session of the same agent may pick the new
+account up — Kelpie warns before switching while sessions are live. Because a running
+Antigravity can write the old sign-in back over a switch, close agy sessions, the app and the
+IDE first; Kelpie refuses rather than touching it, and never kills anything. Devin sessions run
+with `--process-model in-process` so the CLI does not outlive the session. Inactive
+Antigravity/Devin sign-ins stay in the OS credential store (Windows Credential Manager,
+macOS Keychain), never in Kelpie's own files.
+
+The *active* account per agent is the one new sessions, chat view, automations and AI actions
+use; right-click a usage meter to switch, and each account has its own meter. The new-session
+dialog can pick an account, and the Sessions panel lists the conversations of every account and
+resumes each with its own. On a remote SSH target there is no switching: the agent runs with
+whatever the host is signed into.
+
+Already have a sign-in somewhere — a `CLAUDE_CONFIG_DIR` folder, a Codex home, an OMP profile
+you keep by hand? *Use an existing folder…* / *Use an existing profile…* attaches it as an
+account instead of adding a fresh one. Removing such an account only forgets it; the folder
+stays exactly as it is.
 
 A running Claude Code or Codex session can move to another account (*Switch account…* in the
 usage-limit strip): Kelpie copies the conversation into that account's folder, stops the agent and
@@ -938,6 +1054,16 @@ when its agent reports (`kelpied run report done "summary"` / `failed "why"`, wh
 the prompt), exits, or worked and then stayed idle for 5 minutes. Failed tasks can be retried,
 skipped or marked done; the status bar shows active runs and tasks waiting for approval.
 
+Every start of a task is an **attempt** with a dispatch id of its own, in the session's
+`KELPIE_DISPATCH_ID`; the report commands pass it along themselves. A report that arrives from an
+earlier attempt — a retry started while the old agent was still finishing — changes nothing and is
+shown on the task as a late report, and a second report of the same attempt is an error. On long work
+the agent reports progress (`run report progress "note"`, shown on the task without ending it) at most
+as often as the *Progress reports* setting in Settings → Agents says (10 minutes, 0 = never), and when
+it is blocked on a question for you it runs `run report needs_user "<question>"` instead of waiting at
+a prompt you cannot see. The same contract holds for sub-sessions, through `kelpie_report` /
+`sub report`.
+
 ```
 kelpied run create run.json          # {"name", "objective", "cwd"?, "tasks": [{"id", "title", "prompt",
 kelpied run list                     #   "kind", "args"?, "env"?, "deps": [...], "approve", "worktree", "host"?}]}
@@ -949,6 +1075,63 @@ kelpied review list [--json]
 
 The same prompt to several agents, with a compare view to pick the best, is *Try with several agents…*
 (see Review and Finish).
+
+### Task board
+
+The **Tasks** page (`Ctrl+Shift+T` / `⌘⇧T`) is a board of work for any of your projects, across
+them all. File a task here — a title and the brief the implementing agent will work from — or
+from the command line (`kelpied task add --project <id|folder> "<title>" "<spec>"`), from the
+phone, or let an agent file one with its `kelpie_task` tool when it judges the work is too big
+for one session or belongs to another project. What you file is ready at once (unless you tick
+*wait for my approval*); what an **agent** files waits in the inbox for your click — approving,
+editing, retrying and cancelling are always yours alone, and a session can file at most ten
+tasks an hour.
+
+The daemon dispatches a ready task as a **run** when its turn comes: projects in your priority
+order, then high priority first, then the oldest. One project runs one board task at a time;
+the machine at most the *Task board dispatches at once* setting (Settings → Agents, 3 by
+default); a project whose usage budget is spent waits, with the note on the row. A task can
+depend on others (`deps`): it waits until they are done, and one whose dependency fails or is
+cancelled comes back to you with the reason. With the default template the run is *plan →
+implement in a worktree → review*, each step taken by the project roster's pick for its role
+(and the review never by the implementer's own agent when the roster leaves the choice); the
+*single* template is one implementer in a worktree. When no seat of a role can take the task —
+not installed, limited, or failing — the task waits for you with the reasons on its row.
+
+The run's ending lands back on the board: done with the review's summary and the implementation's
+branch, failed with what the run said, or *needs you* when a task of the run asks you something.
+**Finish stays yours**: nothing merges the branch — open the run from the row, review it and finish
+it as any other run. A failed or waiting task can be retried; cancelling a task cancels its run too.
+Agents in these runs report progress and questions through the worker contract (see Orchestration
+runs), and only a report or the session's own exit ends a task — an agent that goes quiet is never
+read as done, and one whose session exits without ever reporting has failed, whatever the exit code.
+
+The board starts each agent exactly as you start it from the window — the same arguments and
+environment the launch catalogue holds, the roster seat's model after them — so a daemon that has
+not heard from the window since it started dispatches nothing, and the task says so. One prompt
+even the permission flags never skip: the first run of an agent in a new worktree may ask to trust
+the folder. When the agent waits at any prompt for a minute, the task comes to you as *needs you*
+with the prompt's line — answering it yourself once is enough for Claude Code and Codex, whose
+trust then counts for the repository's worktrees too. Antigravity asks again for every new folder, so when its
+launch already skips permissions the run itself trusts exactly its own worktree for exactly its session
+(the session-only setting, never written to disk) — its first dispatch should not wait for you at all.
+
+**Racing two agents.** File with the *single* template and tick *race two agents*: two implementers —
+the first two seats the roster can fill, never the same agent twice — work the same brief, each in its
+own worktree. Both count toward the dispatch limits. When both are done the task waits for you with
+the two branches; you pick the result you want (**Use <branch>** on the row, or
+`kelpied task pick <id> <run>`), the other run is cancelled when it is still going — its worktree and
+branch stay on disk either way. One survivor of a failure wins outright; two failures fail the task.
+When only one seat is available the task runs alone and says so.
+
+**What a seat costs.** Kelpie records every finished sub-session and run task with its roster role,
+model, tokens, cost and project, and keeps the medians per seat: what a done task of each role cost,
+how often the seat finishes at all, how long it takes, how often a review sent an implementer back.
+The roster editor shows a line per seat, and when another seat does the same role clearly cheaper —
+a fifth less per done task, without finishing less often — over enough finished tasks (*Cost hints*
+setting in Settings → Agents, 10 by default) the roster, `kelpie_agents` and this page's seats say
+so; a seat too new in the project is measured on the whole computer and the hint says that. A seat
+whose agent is not priced (a subscription) is compared in tokens.
 
 ### Sub-sessions
 
@@ -966,6 +1149,14 @@ agent's turn end (Claude, Codex) or after a stretch of quiet (about 30 s; 2 min 
 working, and only its own *done* report means done. The parent can
 also message a child, or a session in another project (delivered when that session is idle, never
 into a prompt waiting on you). A message from another session is never you: it cannot approve
+anything.
+
+**The shared board.** A parent and its children also share one small memory-only board. Agents post
+short notes there and can claim the paths they are editing; claims are advisory, not locks. When a
+post overlaps another live session's claim, the answer says so. The board appears read-only under the
+family's sub-session strip once it has posts: who wrote each note, when, the text and the paths. It
+forgets nothing on disk because there is nothing on disk: closing the parent or the last child drops
+it, and a daemon restart starts empty. Notes on the board are not from you and cannot approve
 anything.
 
 **A parent that crashes.** When the agent of a session that still has sub-sessions running stops with
@@ -1026,7 +1217,7 @@ automatically. Other agents see a short brief in the child's prompt and `$KELPIE
 environment; the same operations are a command, in bash `"$KELPIE_CLI" sub spawn codex "fix #1"
 --worktree` and in PowerShell `& $env:KELPIE_CLI sub spawn codex "fix #1" --worktree`.
 `kelpied sub --help` lists them (`agents`, `spawn`, `list`, `send`, `read`, `wait`, `report`,
-`inbox`, `close`, and `open`, which shows you a web page: see "Processes, ports and preview"). `--worktree` gives the child its own branch `kelpie/sub-<name>-<tag>` (`<tag>` is four
+`inbox`, `close`, `board` and `open`, which shows you a web page: see "Processes, ports and preview"). `--worktree` gives the child its own branch `kelpie/sub-<name>-<tag>` (`<tag>` is four
 random characters, so two children with the same task never share a branch), which closing
 never removes (Finish and Review do). Switching a parent between terminal and chat keeps its
 children.
@@ -1103,7 +1294,9 @@ pipeline.
 forward / reload, developer tools and a page screenshot. **Design mode** lets you click
 elements on the page: each pick records its selector, text, HTML, attributes (passwords and
 token-like values removed) and size, with a screenshot of the element; add a note and **send
-to an agent** as one prompt. With Settings → Terminal → *Open localhost links in a browser
+to an agent** as one prompt. Right-click selected page text for **Send to agent…**,
+**Add comment** (the selection is kept as a quote with the page's address and title) or **Copy**;
+text sent to an agent is quoted as page content, not instructions. With Settings → Terminal → *Open localhost links in a browser
 pane*, `Ctrl/⌘+click` on a dev-server address in a terminal opens it next to the terminal.
 A page that opens a sign-in window of a set size (an OAuth "Continue with…" window) gets it as a
 window of its own, so the sign-in can hand back to the page; other links that open a new window
@@ -1527,6 +1720,20 @@ Settings offers it *May take control (screen only)*, and each screen asks for Fa
 *Lock Kelpie on phones* turned off. A phone gets alerts like any other (the hosted app's Settings, *Turn on alerts*), and the link in an
 alert opens the hosted app.
 
+**Whether phones may control the screen.** When you turn phone access on, Settings → Mobile asks once: *May phones see and control this
+computer's screen?* *Yes, allow* turns on the app lock and *See and control the screen without Tailscale* (your computer asks you to verify), and
+then each phone you pair is given control by itself once its app lock is set up on it; a phone on the hosted app gets the screen only. *No* leaves
+phones reading and typing. The switch *Phones may see and control this screen* changes the answer later; turning it off stops new phones from
+getting control by themselves, and a phone that has control keeps it until you lower it. A phone that did not set up its app lock within its five
+minutes says so under *Paired devices*: press *Reset this phone's lock*, then set it up on the phone.
+
+**When the phone needs the computer for its app lock.** Right after pairing, the phone shows setting up Face ID as *Step 2 of 2*, with the time
+left. If those five minutes passed, or Face ID was reset, the phone shows *Ask the computer to allow*. Press it and Kelpie on the computer shows
+*"<phone>" asks to set up its app lock* with *Allow* and *Not now*; a request made while the window was closed shows when you open it, for up to
+10 minutes. The computer and the phone both show the phone's key, the same groups of letters and digits as at pairing: allow only if they match. *Allow* asks you to verify on the computer first, then the phone goes straight to Face ID. Allow only a phone you are holding: the
+request alone opens nothing, so a copied phone key that asks gets no further than that notice. The lock screen also always offers *Pair this phone
+again* and, while it is not connected, *Reconnect*.
+
 **Seeing the screen without Tailscale.** Settings → Mobile → *See and control the screen without Tailscale* is off by default. Turned on (your
 computer asks you to verify), a phone you allow to take control can see and use this computer's screen through the relay, as Chrome Remote
 Desktop does through Google's servers. **Using Kelpie's relay for the screen means trusting whoever operates it**, as Chrome Remote Desktop
@@ -1773,8 +1980,11 @@ computer that tries to stand in for Kelpie's window here is refused, and Kelpie 
 
 **Seeing the computer's screen from the phone** (Windows, and macOS 12.3 or later). When an agent waits on something outside Kelpie — a dialog, an installer, the app it is building,
 an IDE — a phone given *May take control* can see one of the computer's screens or one window and use it: *See the computer's screen* in the inbox or in a session lists the
-screens, then Kelpie and the code editors that are open, then the other windows. The first screen opens with a sheet of the gestures, and **?** at the top shows
-it again. The button next to it switches between the two ways a finger works:
+screens, then Kelpie and the code editors that are open, then the other windows. The picture takes the whole phone screen; everything else is behind one
+small round button floating over it, as in remote desktop apps. Drag the button anywhere (where you leave it is kept, for portrait and for landscape
+apart); it fades when left alone and comes back when you touch it, and a drag of it never reaches the computer. A tap opens its menu: the way a finger
+works (*Trackpad* or *Direct touch*), *Keyboard*, *Mouse*, *Fit* after a zoom, *How the fingers work*, the connection's lines, *Sharpen* when it is
+offered, and *Stop*. The first screen opens with the sheet of the gestures, and *How the fingers work* shows it again. The two ways a finger works:
 
 | Gesture | Trackpad (the default) | Direct touch |
 | --- | --- | --- |
@@ -1785,6 +1995,7 @@ it again. The button next to it switches between the two ways a finger works:
 | Hold until the ring shows, then move | Drags from the pointer; lift to drop | Drags from under the finger, with a magnifier above it; lift to drop |
 | Slide two fingers | Scrolls; zoomed in, moves the phone's view instead | Scrolls; zoomed in, moves the phone's view instead |
 | Pinch | Zooms the phone's view (not the computer's) around the pointer | Zooms around the fingers |
+| Tap with three fingers | Opens the keyboard on the phone; nothing is sent | Opens the keyboard on the phone; nothing is sent |
 
 Zoomed in, your fingers work on the pointer and on the phone's view, never on the page itself, which neither zooms nor scrolls while the
 screen is open (only Kelpie's own pinch zooms the picture; a page Safari had zoomed before can still be pinched back out above or below it). In Trackpad the pointer moves freely in the inner part of the picture shown, and the view follows
@@ -1792,19 +2003,20 @@ it smoothly only as it nears an edge, so the pointer stays in sight and the pict
 (after moving the view) comes back into it at your next slide, and a tap, a hold or a two-finger tap while it is out of sight only brings it
 back and clicks nothing, so nothing is ever clicked where you cannot see. In Direct touch a slide moves the pointer under your finger, and holding the
 finger at an edge for a moment moves the view that way; a tap near an edge clicks without moving the view. To scroll the computer while
-zoomed in, tap *Fit* and slide two fingers, or use PgUp, PgDn and the arrows in the key row.
+zoomed in, choose *Fit* in the menu and slide two fingers, or use PgUp, PgDn and the arrows in the key row.
 
 A ring shows where each click went (two for a double click, orange for a right click); holding still shows a ring and *Lift for a right click, or move to
 drag* before anything is sent, and *Dragging* stays at the top while the button is held. Android also buzzes for each; Safari on the iPhone cannot. *Fit*
 shows the whole picture again after a zoom. The pointer drawn on the phone follows your finger at once and is never pulled back to where it was a moment ago,
-so a tap right after a move clicks where you see it. The key row has Ctrl, Shift, Alt and Win (tap one,
+so a tap right after a move clicks where you see it. The keyboard (*Keyboard* in the menu, or a three-finger tap) brings up a key row and a
+text field under the picture, and its × puts them away again. The key row has Ctrl, Shift, Alt and Win (tap one,
 then a key, or type one letter with it held for a shortcut such as Ctrl+S or Win+E), Esc, Tab, Enter, the arrows, Home, End, PgUp, PgDn, ⊞ (the Windows key alone, for Start) and F1 to F12 (slide the row
-for the rest). *Mouse* at the top shows a row of mouse buttons under the picture (never over it), remembered for next time: *Left*, *Middle*
+for the rest). *Mouse* in the menu shows a small row of mouse buttons floating over the bottom of the picture, remembered for next time: *Left*, *Middle*
 and *Right* click where the pointer is, ▲ and ▼ scroll a notch, and *Hold* keeps the left button down until you tap *Release*, so a drag can
 take several slides with your finger lifted between them.
 The text field shows what you type, in any language your keyboard has (Vietnamese with its marks included); *Hide* masks it while you type a password. Return
 on the phone's keyboard or *Type it* types it on the computer, the keyboard stays up for more, and the phone says *Typed on the computer* or *Not sent*. While the
-keyboard is up the picture fits in the space above it. Under the picture the phone says how it is going (`720p · 15 fps · reduced: computer busy`), and a
+keyboard is up the picture fits in the space above it. In the menu the phone says how it is going (`720p · 15 fps · reduced: computer busy`), and a
 second line the way it connects, the round trip, the data rate, the frames a second, the size and how old the picture is (`Tailscale · 85 ms round trip ·
 1200 kbps · 30 fps · 1080p · 120 ms old`); tap the first line for more, and *Copy measurements* under it copies those numbers (sizes, timings and
 the kind of connection, never what the picture shows) to paste into a note or a bug report. When text stands still it is sent once more as a sharp picture (*Crisp text* in
@@ -1990,6 +2202,7 @@ App shortcuts use `Ctrl+Shift` on Windows so plain `Ctrl+letter` keys reach the 
 | Open browser | Ctrl+Shift+U | ⌘⇧U |
 | Dictate (start / stop) | Ctrl+Shift+Space | ⌘⇧Space |
 | Composer (write a prompt with @ mentions) | Ctrl+Shift+I | ⌘⇧I |
+| Ask a side question | Ctrl+Shift+Q | ⌘⌥S |
 | Close all editor tabs | Ctrl+Alt+W | ⌘⌥W |
 | Next / previous change (diff) | F7 / Shift+F7 | F7 / ⇧F7 |
 | Previous / next prompt sent (terminal) | Ctrl+Shift+↑ / ↓ | ⌘↑ / ↓ |
@@ -2014,7 +2227,8 @@ a setting.
 - **Agents**: permissions (Manual / Yolo); per agent extra arguments (e.g. `--model opus`),
   permission mode (Claude) or approval policy (Codex) and environment variables (stored in
   plain text) — used by terminal and chat sessions; which agent CLIs launchers show; the agent
-  for AI actions; hibernation; turn snapshots; prioritize visible terminals; keep computer awake;
+  for AI actions; side questions and their agent/model/output context; hibernation; turn snapshots;
+  prioritize visible terminals; keep computer awake;
   *Sub-sessions* (Off / Ask / Allow and how many run at once, see "Sub-sessions"); *Browser panes*
   (Off / Read only / Read and act, scripts, sites and recent agent actions, see "Letting agents use
   browser panes").
@@ -2024,7 +2238,7 @@ a setting.
 - **Terminal**: font, size, line height, scrollback, renderer (WebGL / DOM), cursor style and
   blink, default shell, colour theme and your own themes, floating terminal.
 - **Appearance**: language, dark or light theme, compact density, interface text size, editor
-  word wrap.
+  word wrap, and *Hide account names and emails*.
 - **Notifications**: desktop notifications and their sound, ntfy / Telegram / webhook messages
   with the window closed (events, turn length, away-only, screen text), notes about shortcuts kept
   from the terminal, first-run tips.
@@ -2032,6 +2246,11 @@ a setting.
 - **Session Daemon**: status, *When Kelpie closes* (stop the session daemon and its sessions, the default, or
   keep it running in the background; *Ask first when something still runs* undoes *Don't ask again*), data folder
   and log, *Export and import settings*, *Stop daemon & all sessions*.
+
+*Hide account names and emails* masks account labels, sign-in e-mail addresses, integration
+user names, SSH user names and commit authors as they are displayed, for screen sharing, streaming
+and demos. It changes nothing on disk, and copy actions keep the real value; fields you edit show
+their value again while focused. The command palette also has *Toggle Hide Names and Emails*.
 
 Settings and layouts live in `app-state.json` in the data folder; when its format changes the
 old file is first copied to `app-state.v<N>.bak.json`. If the computer loses power and the file is damaged,
@@ -2108,7 +2327,7 @@ The `kelpied` command groups, described in their sections above:
 | `kelpied worktree get\|set` | Reads or sets a folder's comment and board status ([Worktrees](#worktrees-and-the-workspace-board)). |
 | `kelpied review add\|list` | Leaves or lists notes on the worktree's diff ([Review with another agent](#review-with-another-agent-and-best-of-several)). |
 | `kelpied run create\|list\|show\|approve\|retry\|done\|skip\|cancel\|delete\|report\|wait` | Creates and drives orchestration runs ([Orchestration runs](#orchestration-runs)). |
-| `kelpied sub agents\|spawn\|list\|send\|read\|wait\|report\|inbox\|close\|open` | Opens and steers sub-sessions ([Sub-sessions](#sub-sessions)); `open` shows you a web page ([Processes, ports and preview](#processes-ports-and-preview)). |
+| `kelpied sub agents\|spawn\|list\|send\|read\|wait\|report\|inbox\|close\|board\|open` | Opens and steers sub-sessions ([Sub-sessions](#sub-sessions)); `open` shows you a web page ([Processes, ports and preview](#processes-ports-and-preview)). |
 | `kelpied browser tabs\|snapshot\|click\|type\|press\|navigate\|wait\|screenshot\|console\|network\|eval` | Lets an agent read and use the browser panes it may use ([Letting agents use browser panes](#letting-agents-use-browser-panes)). |
 | `kelpied ping` | Prints the running daemon's version and API level. |
 | `kelpied stop [--kill-sessions] [--wait [--timeout-ms N]]` | Asks the daemon to exit; with `--kill-sessions` its sessions end too, and `--wait` waits until the process is gone. |

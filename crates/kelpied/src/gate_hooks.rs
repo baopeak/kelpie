@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 
 /// Agents whose files Kelpie writes the gate's entries into.
-pub const FILE_AGENTS: [&str; 2] = ["gemini", "devin"];
+pub const FILE_AGENTS: [&str; 3] = ["gemini", "devin", "agy"];
 
 /// Where an agent keeps the hooks, the events for before and after a tool, and its shell tool's matcher and timeout.
 struct Target {
@@ -49,6 +49,13 @@ fn target(cli: &str, env: &dyn Fn(&str) -> Option<String>) -> Option<Target> {
             before: "PreToolUse",
             after: "PostToolUse",
             matcher: "^exec$",
+            timeout: 120,
+        },
+        "agy" => Target {
+            file: env("GEMINI_CLI_HOME").filter(|h| !h.is_empty()).map(PathBuf::from).or_else(home)?.join(".gemini").join("config").join("hooks.json"),
+            before: "PreToolUse",
+            after: "PostToolUse",
+            matcher: "^run_command$",
             timeout: 120,
         },
         _ => return None,
@@ -123,19 +130,38 @@ pub fn windows_command(exe: &str, args: &str, shell: WinShell) -> String {
     }
 }
 
-/// The command for this platform. On Windows the shell is the one `cli` runs its hooks with: bash for Devin, PowerShell for
-/// the rest.
-fn command_for(cli: &str, exe: &str, args: &str) -> String {
-    if cfg!(windows) {
-        windows_command(exe, args, if cli == "devin" { WinShell::Bash } else { WinShell::PowerShell })
+/// A command line that runs `exe` with `args` for Devin on Windows, whose hooks Git Bash runs there.
+pub fn devin_windows_command(exe: &str, args: &str) -> String {
+    windows_command(exe, args, WinShell::Bash)
+}
+
+/// A command line that runs `exe` with `args` through `cmd` on Windows, which is how Antigravity runs hooks there
+/// (measured: the hook's parent is `cmd.exe`). `cmd` knows no call operator, so a path with spaces is double-quoted.
+pub fn cmd_windows_command(exe: &str, args: &str) -> String {
+    let exe = exe.replace('/', "\\");
+    if exe.chars().all(|c| c.is_ascii_alphanumeric() || "\\:._-".contains(c)) {
+        format!("{exe} {args}")
     } else {
+        format!("\"{exe}\" {args}")
+    }
+}
+
+/// The command for `cli` on this platform.
+fn command_for(cli: &str, exe: &str, args: &str, windows: bool) -> String {
+    if !windows {
         posix_command(exe, args)
+    } else if cli == "devin" {
+        devin_windows_command(exe, args)
+    } else if cli == "agy" {
+        cmd_windows_command(exe, args)
+    } else {
+        windows_command(exe, args, WinShell::PowerShell)
     }
 }
 
 /// `doc` with Kelpie's gate entries for `cli` (`exe`: the daemon's path) put in, or taken out when `exe` is none. Kelpie's group
 /// keeps its place in the list; only a group that is all Kelpie's is taken out. Returns whether anything changed.
-fn apply(doc: &mut Value, t: &Target, cli: &str, exe: Option<&str>) -> bool {
+fn apply(doc: &mut Value, t: &Target, cli: &str, exe: Option<&str>, windows: bool) -> bool {
     let before = doc.clone();
     let Some(root) = doc.as_object_mut() else { return false };
     if exe.is_none() && !root.contains_key("hooks") {
@@ -152,7 +178,7 @@ fn apply(doc: &mut Value, t: &Target, cli: &str, exe: Option<&str>) -> bool {
         let ours = |g: &Value| g["hooks"].as_array().is_some_and(|hs| !hs.is_empty() && hs.iter().all(|h| h["command"].as_str().is_some_and(|c| is_ours(c, cli))));
         match exe {
             Some(exe) => {
-                let entry = json!({ "matcher": t.matcher, "hooks": [{ "type": "command", "command": command_for(cli, exe, &format!("hook {cli}-{suffix}")), "timeout": if suffix == "gate" { t.timeout } else { t.timeout / 12 } }] });
+                let entry = json!({ "matcher": t.matcher, "hooks": [{ "type": "command", "command": command_for(cli, exe, &format!("hook {cli}-{suffix}"), windows), "timeout": if suffix == "gate" { t.timeout } else { t.timeout / 12 } }] });
                 match groups.iter().position(ours) {
                     Some(i) => groups[i] = entry,
                     None => groups.push(entry),
@@ -173,9 +199,32 @@ fn apply(doc: &mut Value, t: &Target, cli: &str, exe: Option<&str>) -> bool {
     *doc != before
 }
 
+/// `doc` with Kelpie's entry for Antigravity put in, or taken out when `exe` is none. Antigravity's `hooks.json` is a map of
+/// named entries, not one `hooks` object: Kelpie owns exactly the entry named `kelpie-gate`, replaced wholesale on each write,
+/// and every other entry is the person's. Returns whether anything changed.
+fn apply_named(doc: &mut Value, t: &Target, cli: &str, exe: Option<&str>, windows: bool) -> bool {
+    let before = doc.clone();
+    let Some(root) = doc.as_object_mut() else { return false };
+    match exe {
+        Some(exe) => {
+            let entry = |suffix: &str, timeout: u64| {
+                json!([{ "matcher": t.matcher, "hooks": [{ "type": "command", "command": command_for(cli, exe, &format!("hook {cli}-{suffix}"), windows), "timeout": timeout }] }])
+            };
+            let mut owned = serde_json::Map::new();
+            owned.insert(t.before.into(), entry("gate", t.timeout));
+            owned.insert(t.after.into(), entry("gate-end", t.timeout / 12));
+            root.insert("kelpie-gate".into(), Value::Object(owned));
+        }
+        None => {
+            root.remove("kelpie-gate");
+        }
+    }
+    *doc != before
+}
+
 /// Puts Kelpie's gate entries for `cli` into `file` (or takes them out), as [`apply`] does. A file that does not exist is
 /// made only to add entries.
-fn update(file: &Path, t: &Target, cli: &str, exe: Option<&str>) -> std::io::Result<bool> {
+fn update(file: &Path, t: &Target, cli: &str, exe: Option<&str>, windows: bool) -> std::io::Result<bool> {
     let text = match std::fs::read_to_string(file) {
         Ok(text) => Some(text),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -194,7 +243,8 @@ fn update(file: &Path, t: &Target, cli: &str, exe: Option<&str>) -> std::io::Res
             }
         },
     };
-    if !apply(&mut doc, t, cli, exe) {
+    let changed = if cli == "agy" { apply_named(&mut doc, t, cli, exe, windows) } else { apply(&mut doc, t, cli, exe, windows) };
+    if !changed {
         return Ok(false);
     }
     if let Some(text) = &text {
@@ -238,7 +288,7 @@ pub fn ensure(kind: &str, hook_exe: &Path, env: &dyn Fn(&str) -> Option<String>)
     let Some(t) = target(kind, &env) else { return };
     let enabled = crate::gate::enabled();
     let exe = stable_exe(hook_exe).to_string_lossy().into_owned();
-    match update(&t.file, &t, kind, enabled.then_some(exe.as_str())) {
+    match update(&t.file, &t, kind, enabled.then_some(exe.as_str()), cfg!(windows)) {
         Ok(true) => tracing::info!(file = %t.file.display(), agent = kind, on = enabled, "command gate hooks updated"),
         Ok(false) => {}
         Err(e) => tracing::warn!(file = %t.file.display(), "command gate hooks not written: {e}"),
@@ -252,7 +302,7 @@ pub fn remove_all() -> Vec<PathBuf> {
     FILE_AGENTS
         .iter()
         .filter_map(|cli| target(cli, &env).map(|t| (cli, t)))
-        .filter(|(cli, t)| update(&t.file, t, cli, None).unwrap_or(false))
+        .filter(|(cli, t)| update(&t.file, t, cli, None, cfg!(windows)).unwrap_or(false))
         .map(|(_, t)| t.file)
         .collect()
 }
@@ -278,24 +328,24 @@ mod tests {
         let theirs = r#"{"model":"x","hooks":{"PreToolUse":[{"matcher":"^exec$","hooks":[{"type":"command","command":"./mine.sh"}]}],"Stop":[{"hooks":[{"type":"command","command":"say done"}]}]}}"#;
         std::fs::write(&file, theirs).unwrap();
         let target = t(file.clone());
-        assert!(update(&file, &target, "devin", Some("C:/k/a/kelpied.exe")).unwrap());
+        assert!(update(&file, &target, "devin", Some("C:/k/a/kelpied.exe"), true).unwrap());
         let doc: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
         assert_eq!(doc["model"], "x");
         assert_eq!(doc["hooks"]["Stop"][0]["hooks"][0]["command"], "say done");
-        let ours = command_for("devin", "C:/k/a/kelpied.exe", "hook devin-gate");
+        let ours = command_for("devin", "C:/k/a/kelpied.exe", "hook devin-gate", true);
         assert_eq!(pre_commands(&file), vec!["./mine.sh".to_string(), ours]);
-        assert_eq!(doc["hooks"]["PostToolUse"][0]["hooks"][0]["command"], command_for("devin", "C:/k/a/kelpied.exe", "hook devin-gate-end"));
+        assert_eq!(doc["hooks"]["PostToolUse"][0]["hooks"][0]["command"], command_for("devin", "C:/k/a/kelpied.exe", "hook devin-gate-end", true));
         assert_eq!(std::fs::read_to_string(dir.join("config.json.kelpie-backup")).unwrap(), theirs, "the file as it was, kept");
         // Again: nothing to do.
-        assert!(!update(&file, &target, "devin", Some("C:/k/a/kelpied.exe")).unwrap());
+        assert!(!update(&file, &target, "devin", Some("C:/k/a/kelpied.exe"), true).unwrap());
         // The person adds a hook after Kelpie's; a new daemon path changes Kelpie's where it is, and the person's stays second.
         let mut doc: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
         doc["hooks"]["PreToolUse"].as_array_mut().unwrap().push(json!({"matcher": "^exec$", "hooks": [{"type": "command", "command": "./later.sh"}]}));
         std::fs::write(&file, doc.to_string()).unwrap();
-        assert!(update(&file, &target, "devin", Some("C:/k/b/kelpied.exe")).unwrap());
-        assert_eq!(pre_commands(&file), vec!["./mine.sh".to_string(), command_for("devin", "C:/k/b/kelpied.exe", "hook devin-gate"), "./later.sh".to_string()]);
+        assert!(update(&file, &target, "devin", Some("C:/k/b/kelpied.exe"), true).unwrap());
+        assert_eq!(pre_commands(&file), vec!["./mine.sh".to_string(), command_for("devin", "C:/k/b/kelpied.exe", "hook devin-gate", true), "./later.sh".to_string()]);
         // Off: only Kelpie's entries go.
-        assert!(update(&file, &target, "devin", None).unwrap());
+        assert!(update(&file, &target, "devin", None, true).unwrap());
         assert_eq!(pre_commands(&file), vec!["./mine.sh".to_string(), "./later.sh".to_string()]);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -306,16 +356,16 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("settings.json");
         std::fs::write(&file, "{ // a comment\n}").unwrap();
-        assert!(!update(&file, &t(file.clone()), "gemini", Some("k")).unwrap());
+        assert!(!update(&file, &t(file.clone()), "gemini", Some("k"), true).unwrap());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "{ // a comment\n}");
         let none = dir.join("absent.json");
-        assert!(!update(&none, &t(none.clone()), "gemini", None).unwrap());
+        assert!(!update(&none, &t(none.clone()), "gemini", None, true).unwrap());
         assert!(!none.exists());
-        assert!(update(&none, &t(none.clone()), "gemini", Some("k")).unwrap(), "made to add entries");
+        assert!(update(&none, &t(none.clone()), "gemini", Some("k"), true).unwrap(), "made to add entries");
         // A file with no hooks at all is not touched to take entries out.
         let plain = dir.join("plain.json");
         std::fs::write(&plain, r#"{"b":1,"a":2}"#).unwrap();
-        assert!(!update(&plain, &t(plain.clone()), "gemini", None).unwrap());
+        assert!(!update(&plain, &t(plain.clone()), "gemini", None, true).unwrap());
         assert_eq!(std::fs::read_to_string(&plain).unwrap(), r#"{"b":1,"a":2}"#);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -333,6 +383,20 @@ mod tests {
     }
 
     #[test]
+    fn devin_hooks_on_windows_use_forward_slashes_for_git_bash() {
+        assert_eq!(devin_windows_command("C:\\Users\\X\\AppData\\Local\\Kelpie\\kelpied.exe", "hook devin-gate"), "C:/Users/X/AppData/Local/Kelpie/kelpied.exe hook devin-gate");
+        assert_eq!(devin_windows_command("C:\\Program Files\\Kelpie\\kelpied.exe", "hook devin-gate"), "'C:/Program Files/Kelpie/kelpied.exe' hook devin-gate");
+        assert_eq!(command_for("gemini", "C:\\k\\kelpied.exe", "hook gemini-gate", true), "C:\\k\\kelpied.exe hook gemini-gate");
+
+        let mut doc = json!({"hooks":{"PreToolUse":[{"matcher":"^exec$","hooks":[{"type":"command","command":"C:\\k\\kelpied.exe hook devin-gate","timeout":120}]}],"PostToolUse":[]}});
+        let target = t(PathBuf::new());
+        assert!(apply(&mut doc, &target, "devin", Some("C:\\k\\kelpied.exe"), true));
+        let pre = doc["hooks"]["PreToolUse"].as_array().unwrap();
+        assert_eq!(pre.len(), 1);
+        assert_eq!(pre[0]["hooks"][0]["command"], "C:/k/kelpied.exe hook devin-gate");
+    }
+
+    #[test]
     fn hook_commands_run_in_each_shell() {
         let bare = "C:/Users/me/AppData/Local/Kelpie/kelpied.exe hook gemini-gate";
         assert_eq!(windows_command("C:/Users/me/AppData/Local/Kelpie/kelpied.exe", "hook gemini-gate", WinShell::PowerShell), bare);
@@ -342,6 +406,59 @@ mod tests {
         assert_eq!(windows_command("C:\\Program Files\\Kelpie\\kelpied.exe", "hook x", WinShell::PowerShell), ". \"C:\\Program Files\\Kelpie\\kelpied.exe\" hook x");
         assert_eq!(windows_command("C:\\Program Files\\Kelpie\\kelpied.exe", "hook x", WinShell::Bash), "'C:/Program Files/Kelpie/kelpied.exe' hook x");
         assert_eq!(posix_command("/opt/it's/kelpied", "hook x"), "'/opt/it'\\''s/kelpied' hook x");
+        assert_eq!(cmd_windows_command("C:\\k\\kelpied.exe", "hook agy-gate"), "C:\\k\\kelpied.exe hook agy-gate");
+        assert_eq!(cmd_windows_command("C:\\Program Files\\Kelpie\\kelpied.exe", "hook agy-gate"), "\"C:\\Program Files\\Kelpie\\kelpied.exe\" hook agy-gate");
+    }
+
+    #[test]
+    fn antigravity_has_its_own_named_entry_replaced_wholesale() {
+        let dir = std::env::temp_dir().join(format!("kelpie-gate-hooks-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("hooks.json");
+        let theirs = r#"{"my-linter":{"PostToolUse":[{"matcher":"run_command","hooks":[{"type":"command","command":"./lint.sh"}]}]},"kelpie-gate":{"enabled":false,"PreToolUse":"the person's own edit goes with the next write"}}"#;
+        std::fs::write(&file, theirs).unwrap();
+        let target = Target { matcher: "^run_command$", ..t(file.clone()) };
+        assert!(update(&file, &target, "agy", Some("C:\\Program Files\\Kelpie\\kelpied.exe"), true).unwrap());
+        let doc: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(doc["my-linter"]["PostToolUse"][0]["hooks"][0]["command"], "./lint.sh", "every other entry untouched");
+        let owned = &doc["kelpie-gate"];
+        assert_eq!(owned["PreToolUse"][0]["matcher"], "^run_command$");
+        assert_eq!(owned["PreToolUse"][0]["hooks"][0]["command"], "\"C:\\Program Files\\Kelpie\\kelpied.exe\" hook agy-gate");
+        assert_eq!(owned["PreToolUse"][0]["hooks"][0]["timeout"], 120);
+        assert_eq!(owned["PostToolUse"][0]["hooks"][0]["command"], "\"C:\\Program Files\\Kelpie\\kelpied.exe\" hook agy-gate-end");
+        assert_eq!(owned["PostToolUse"][0]["hooks"][0]["timeout"], 10);
+        assert!(owned.get("enabled").is_none(), "the entry is Kelpie's wholesale");
+        assert_eq!(std::fs::read_to_string(dir.join("hooks.json.kelpie-backup")).unwrap(), theirs, "the file as it was, kept");
+        // Again: nothing to do.
+        assert!(!update(&file, &target, "agy", Some("C:\\Program Files\\Kelpie\\kelpied.exe"), true).unwrap());
+        // Off: only the named entry goes.
+        assert!(update(&file, &target, "agy", None, true).unwrap());
+        let doc: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert!(doc.get("kelpie-gate").is_none());
+        assert!(doc.get("my-linter").is_some());
+        // Off again: nothing to do.
+        assert!(!update(&file, &target, "agy", None, true).unwrap());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Git Bash, without trusting a `bash` on PATH (it may be WSL's System32\bash.exe).
+    #[cfg(windows)]
+    fn find_git_bash() -> Option<PathBuf> {
+        let program_files = std::env::var("ProgramFiles").unwrap_or_else(|_| "C:\\Program Files".into());
+        let candidate = PathBuf::from(program_files).join("Git").join("bin").join("bash.exe");
+        if candidate.exists() {
+            return Some(candidate);
+        }
+        let out = std::process::Command::new("git").arg("--exec-path").output().ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let exec_path = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim().to_string());
+        let candidate = exec_path.join("..").join("..").join("..").join("bin").join("bash.exe");
+        if candidate.exists() {
+            return Some(candidate);
+        }
+        None
     }
 
     #[test]
@@ -353,11 +470,11 @@ mod tests {
         let old = r#"{"hooks":{"PreToolUse":[{"matcher":"^exec$","hooks":[{"type":"command","command":"C:\\Users\\me\\kelpied.exe hook devin-gate","timeout":120}]}]}}"#;
         std::fs::write(&file, old).unwrap();
         let target = t(file.clone());
-        assert!(update(&file, &target, "devin", Some("C:/k/a/kelpied.exe")).unwrap());
+        assert!(update(&file, &target, "devin", Some("C:/k/a/kelpied.exe"), true).unwrap());
         let commands = pre_commands(&file);
-        assert_eq!(commands, vec![command_for("devin", "C:/k/a/kelpied.exe", "hook devin-gate")], "one entry, the new command");
+        assert_eq!(commands, vec![command_for("devin", "C:/k/a/kelpied.exe", "hook devin-gate", true)], "one entry, the new command");
         assert!(!commands[0].contains('\\'), "no bare backslashes: {}", commands[0]);
-        assert!(!update(&file, &target, "devin", Some("C:/k/a/kelpied.exe")).unwrap(), "then nothing to do");
+        assert!(!update(&file, &target, "devin", Some("C:/k/a/kelpied.exe"), true).unwrap(), "then nothing to do");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -370,8 +487,10 @@ mod tests {
         #[cfg(windows)]
         {
             let src = PathBuf::from(std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into())).join("System32").join("where.exe");
-            // Git Bash, as Devin runs hooks through it; not `C:\Windows\System32\bash.exe`, which is WSL.
-            let git_bash = std::env::var("ProgramFiles").ok().map(|p| PathBuf::from(p).join("Git").join("bin").join("bash.exe")).filter(|p| p.is_file());
+            let git_bash = find_git_bash();
+            if git_bash.is_none() {
+                eprintln!("Git Bash not found; skipping the Devin hook form check");
+            }
             for exe in [src.clone(), dir.join("where.exe")] {
                 if exe != src {
                     std::fs::copy(&src, &exe).unwrap();
@@ -384,10 +503,16 @@ mod tests {
                     assert!(cmd.status.success(), "cmd ran {line}");
                 }
                 if let Some(bash) = &git_bash {
-                    let line = windows_command(&exe.to_string_lossy(), "where", WinShell::Bash);
-                    let sh = std::process::Command::new(bash).args(["-c", &line]).output().unwrap();
-                    assert!(sh.status.success(), "Git Bash ran {line}: {}", String::from_utf8_lossy(&sh.stderr));
+                    let devin_line = devin_windows_command(&exe.to_string_lossy(), "where");
+                    let out = std::process::Command::new(bash).args(["-c", &devin_line]).output().unwrap();
+                    assert!(out.status.success(), "Git Bash ran {devin_line}: {}", String::from_utf8_lossy(&out.stderr));
                 }
+                // agy hands the line to cmd as it is written, so it goes onto cmd's tail verbatim (raw_arg);
+                // argv quoting would add a pair of quotes cmd then mangles.
+                use std::os::windows::process::CommandExt;
+                let cmd_line = cmd_windows_command(&exe.to_string_lossy(), "where");
+                let cmd = std::process::Command::new("cmd").arg("/C").raw_arg(&cmd_line).output().unwrap();
+                assert!(cmd.status.success(), "cmd ran {cmd_line}: {}", String::from_utf8_lossy(&cmd.stderr));
             }
         }
         #[cfg(unix)]

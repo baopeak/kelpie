@@ -15,6 +15,9 @@ import { Icon } from "./icons";
 import { baseExtensions, languageFor } from "../lib/codemirror";
 import { isMac } from "../lib/platform";
 import { CsvView, MermaidView, NotebookView, PdfView, renderMermaidBlocks } from "./rich-viewers";
+import { mediaKind } from "../lib/media-kind";
+import { lazy } from "solid-js";
+const MediaView = lazy(() => import("./media-view"));
 import type { FileContent, Project } from "../lib/types";
 import { msg, t } from "../lib/i18n";
 import { confirmDialog } from "../lib/confirm-dialog";
@@ -23,7 +26,10 @@ import { openContextMenu } from "./context-menu";
 import { LoadBar } from "./load-bar";
 import { ZOOM_MAX, ZOOM_MIN, zoomByWheel, zoomStep } from "../lib/viewer-zoom";
 import { selectionSource } from "../lib/composer-state";
+import { lexMarkdownBlocks } from "../lib/checkpoints";
+import { markdownSelectionLines } from "../lib/markdown-selection";
 import { sendSelectionToAgent } from "../lib/send-to-agent";
+import { openSideQuestion, sideQuestionTarget } from "../lib/side-questions";
 
 const EDIT_LIMIT = 5 << 20; // larger files open read-only (first 5 MiB)
 const RECHECK_MS = 5000;
@@ -33,10 +39,11 @@ const IMAGE_EXT: Record<string, string> = { png: "image/png", jpg: "image/jpeg",
 
 const ext = (path: string) => path.split(".").pop()?.toLowerCase() ?? "";
 
-type Kind = "image" | "pdf" | "markdown" | "csv" | "notebook" | "mermaid" | "text";
+type Kind = "image" | "pdf" | "markdown" | "csv" | "notebook" | "mermaid" | "media" | "text";
 
 function kindOf(path: string): Kind {
   const e = ext(path);
+  if (mediaKind(path)) return "media";
   if (IMAGE_EXT[e]) return "image";
   if (e === "pdf") return "pdf";
   if (e === "md" || e === "markdown") return "markdown";
@@ -61,7 +68,7 @@ export function FileViewer(props: { project: Project; path: string; line?: numbe
   const kind = () => kindOf(props.path);
   // Opening at a line (search hit, go to file) means the source.
   const [mode, setMode] = createSignal<"rendered" | "source">(RENDERED[kindOf(props.path)] && !props.line ? "rendered" : "source");
-  const rendered = () => kind() === "image" || kind() === "pdf" || (!!RENDERED[kind()] && mode() === "rendered");
+  const rendered = () => kind() === "image" || kind() === "pdf" || kind() === "media" || (!!RENDERED[kind()] && mode() === "rendered");
   const [version, setVersion] = createSignal(0);
   // Zoom of what the viewer shows (1 = as it fits): buttons, and Ctrl (⌘ on a Mac) + wheel or a trackpad pinch over the content.
   // A PDF has its own viewer, with its own zoom.
@@ -113,11 +120,12 @@ export function FileViewer(props: { project: Project; path: string; line?: numbe
               <Switch>
                 <Match when={kind() === "image"}><ImageView project={at().project} path={at().path} zoom={zoom()} /></Match>
                 <Match when={kind() === "pdf"}><PdfView project={at().project} path={at().path} /></Match>
+                <Match when={kind() === "media"}><MediaView project={at().project} path={at().path} /></Match>
                 {/* Laid out again at the zoom, as a browser's own zoom does: lines wrap to the width, and the view scrolls. */}
                 <Match when={true}>
                   <div class="viewer-zoomed" style={{ zoom: zoom() }}>
                     <Switch>
-                      <Match when={kind() === "markdown"}><MarkdownView project={at().project} path={at().path} /></Match>
+                      <Match when={kind() === "markdown"}><MarkdownView project={at().project} path={at().path} canComment={!outside()} /></Match>
                       <Match when={kind() === "csv"}><CsvView project={at().project} path={at().path} /></Match>
                       <Match when={kind() === "notebook"}><NotebookView project={at().project} path={at().path} /></Match>
                       <Match when={kind() === "mermaid"}><MermaidView project={at().project} path={at().path} /></Match>
@@ -169,14 +177,24 @@ function ImageView(props: { project: Project; path: string; zoom: number }) {
   );
 }
 
-function MarkdownView(props: { project: Project; path: string }) {
-  const [html, setHtml] = createSignal("");
+function MarkdownView(props: { project: Project; path: string; canComment: boolean }) {
+  const [blocks, setBlocks] = createSignal<{ line: number; endLine: number; html: string }[]>([]);
   const [loading, setLoading] = createSignal(true);
+  const [drafting, setDrafting] = createSignal<number | null>(null);
+  const [draftText, setDraftText] = createSignal("");
+  const [draftQuote, setDraftQuote] = createSignal("");
   let el!: HTMLDivElement;
+
   const load = async () => {
     const f = await readFile(props.project.path, props.path, 4 << 20).catch(() => null);
-    const raw = await marked.parse(f?.text ?? "", { gfm: true, async: true });
-    setHtml(DOMPurify.sanitize(raw));
+    const lexed = lexMarkdownBlocks(f?.text ?? "");
+    setBlocks(
+      lexed.blocks.map((b) => {
+        const one = [b.token] as typeof b.token[] & { links?: unknown };
+        one.links = lexed.links;
+        return { line: b.line, endLine: b.endLine, html: DOMPurify.sanitize(marked.parser(one, { gfm: true }) as string) };
+      }),
+    );
     setLoading(false);
     if (el.querySelector("code.language-mermaid")) void renderMermaidBlocks(el);
   };
@@ -196,10 +214,73 @@ function MarkdownView(props: { project: Project; path: string }) {
     const href = a.getAttribute("href") ?? "";
     if (/^https?:/i.test(href) && (isMac ? e.metaKey : e.ctrlKey)) void openUrl(href);
   };
+
+  /** Selected rendered text maps back through the block wrappers to markdown source lines. */
+  const menu = (e: MouseEvent) => {
+    const sel = window.getSelection();
+    const range = markdownSelectionLines(el, sel);
+    const text = sel?.toString() ?? "";
+    if (!range || !text.trim()) return;
+    const at = new MouseEvent("contextmenu", { clientX: e.clientX, clientY: e.clientY });
+    const selection = { text, path: props.path, startLine: range.startLine, endLine: range.endLine };
+    openContextMenu(e, [
+      { label: t("Send to agent…"), run: () => sendSelectionToAgent(at, props.project.id, selection) },
+      ...(props.canComment
+        ? [{
+            label: t("Add comment"),
+            run: () => {
+              setDraftQuote(text);
+              setDraftText("");
+              setDrafting(range.startLine);
+            },
+          }]
+        : []),
+      null,
+      { label: t("Copy"), run: () => void writeText(text) },
+    ]);
+  };
+
+  const saveNote = () => {
+    const line = drafting();
+    const note = draftText().trim();
+    if (line && note) {
+      const first = (draftQuote().split("\n").find((l) => l.trim()) ?? "").trim().slice(0, 200);
+      store.addNote(props.project.id, { path: props.path, line, side: "new", text: first, note });
+      store.notify(t("Added a review note. Send it to an agent from any diff."));
+    }
+    setDrafting(null);
+    setDraftText("");
+    setDraftQuote("");
+  };
+
   return (
     <>
       <LoadBar when={loading()} />
-      <div class="markdown" ref={el} innerHTML={html()} onClick={onClick} />
+      <div class="markdown" ref={el} onClick={onClick} onContextMenu={menu}>
+        <For each={blocks()}>
+          {(b) => (
+            <>
+              <div data-line={b.line} data-end-line={b.endLine} innerHTML={b.html} />
+              <Show when={drafting() === b.line}>
+                <div class="md-note-input">
+                  <textarea
+                    class="commit-box"
+                    placeholder={t("What should change here?")}
+                    value={draftText()}
+                    ref={(ta) => queueMicrotask(() => ta.focus())}
+                    onInput={(ev) => setDraftText(ev.currentTarget.value)}
+                    onKeyDown={(ev) => {
+                      if (ev.key === "Escape") setDrafting(null);
+                      if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) saveNote();
+                    }}
+                  />
+                  <button class="btn primary" onClick={saveNote}>{t("Add note")}</button>
+                </div>
+              </Show>
+            </>
+          )}
+        </For>
+      </div>
     </>
   );
 }
@@ -360,6 +441,7 @@ function TextEditor(props: { project: Project; path: string; line?: number; focu
       ]),
       null,
       { label: t("Send Selection to Agent…"), run: () => sendSelectionToAgent(at(), props.project.id, sel) },
+      ...(sideQuestionTarget(props.project.id) ? [{ label: t("Ask a side question…"), run: () => openSideQuestion(sideQuestionTarget(props.project.id)!.id, sel) }] : []),
     ]);
   };
 

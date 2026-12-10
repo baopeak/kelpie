@@ -304,6 +304,7 @@ def see(phone, row):
 
 def type_on_phone(phone, text):
     page = phone.page
+    ps.screen_keys(page)  # the key bar and the text field show once asked for, from the round button's menu
     box = page.locator("[data-screen-text]").first
     if ARGS.video and len(text) > 1:
         box.fill("")
@@ -476,7 +477,7 @@ def scenario(d, pw):
         before = front_app()
         if ARGS.video:
             start_clip(phone)
-        page.click("[data-screen-mode]")
+        ps.screen_menu(page, "[data-screen-mode]")
         check("…the mode switches to direct touch", "Direct" in page.locator("[data-screen-mode]").inner_text())
         pause()
         box = page.locator(".screen-canvas").bounding_box()
@@ -489,6 +490,7 @@ def scenario(d, pw):
         type_on_phone(phone, TYPED)
         check("5. the phone says the text was typed", bool(until(lambda: phone.has("[data-text-result=sent]"), 10)), page.locator("[data-text-result]").all_inner_texts())
         pause()
+        ps.screen_keys(page)
         page.click(".keybar [data-mod=meta]")
         pause(0.8)
         type_on_phone(phone, "s")
@@ -506,11 +508,12 @@ def scenario(d, pw):
         print("        quality: " + page.locator(".screen-quality").inner_text().strip())
 
         # 6. Stop, then the hotkey.
-        page.click("[data-screen-stop]")
+        ps.screen_menu(page, "[data-screen-stop]")
         check("6. Stop ends the screen", bool(page.wait_for_selector("[data-screen-ended]", timeout=5000)))
         page.click("[data-screen-ended] .btn")
         row = picker(phone)
         check("…it is seen again", see(phone, row))
+        ps.screen_keys(page)
         for m in ("ctrl", "alt", "shift"):
             page.click(f".keybar [data-mod={m}]")
         type_on_phone(phone, "k")

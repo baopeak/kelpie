@@ -10,6 +10,7 @@
 //!   kelpied review add <file>:<line> "<text>" [--old] [--base REF]    a review note on this worktree's diff
 //!   kelpied review list [--json]
 //!   kelpied run create|list|show|approve|retry|done|skip|cancel|delete|report|wait …  (see `run`)
+//!   kelpied task add|list|approve|retry|cancel …                     the cross-project task board
 //!   kelpied browser tabs|snapshot|click|type|press|navigate|wait|screenshot|console|network|eval …  (see `browser`)
 //!
 //! `<session>` is a handle number, a session id (or its prefix) or a session name.
@@ -32,6 +33,17 @@ fn take_flag(args: &mut Vec<String>, name: &str) -> bool {
     let before = args.len();
     args.retain(|a| a != name);
     args.len() != before
+}
+
+/// `--name <value>` out of the arguments, when present.
+fn take_value(args: &mut Vec<String>, name: &str) -> Option<String> {
+    let i = args.iter().position(|a| a == name)?;
+    if i + 1 >= args.len() {
+        return None;
+    }
+    let v = args.remove(i + 1);
+    args.remove(i);
+    Some(v)
 }
 
 fn str_of<'a>(v: &'a Value, key: &str) -> &'a str {
@@ -245,7 +257,7 @@ pub async fn review(args: &[String]) -> Result<()> {
 ///   kelpied run show <run> [--json]
 ///   kelpied run approve|retry|done|skip <run> <task>
 ///   kelpied run cancel|delete <run>
-///   kelpied run report done|failed [summary…]  from inside a task's agent session
+///   kelpied run report done|failed|progress|needs_user [--dispatch <id>] [summary…]  from inside a task's agent session
 ///   kelpied run wait <run> [--timeout-ms N]      until the run has finished
 pub async fn run(args: &[String]) -> Result<()> {
     let mut args = args.to_vec();
@@ -325,11 +337,22 @@ pub async fn run(args: &[String]) -> Result<()> {
             c.call(&format!("run.{sub}"), json!({"id": arg(0, "a run id")?})).await?;
         }
         "report" => {
-            let status = arg(0, "done or failed")?;
-            anyhow::ensure!(status == "done" || status == "failed", "usage: kelpied run report done|failed [summary…]");
+            let status = arg(0, "done, failed, progress or needs_user")?;
+            anyhow::ensure!(matches!(status.as_str(), "done" | "failed" | "progress" | "needs_user"), "usage: kelpied run report done|failed|progress|needs_user [summary…]");
+            let dispatch_flag = take_value(&mut args, "--dispatch");
             let session = std::env::var("KELPIE_SESSION_ID").map_err(|_| anyhow!("run this from inside the task's agent session (KELPIE_SESSION_ID is not set)"))?;
             let summary = args[1..].join(" ");
-            let r = c.call("run.report", json!({"session_id": session, "status": status, "summary": summary})).await?;
+            // The attempt this session works under, when it is known: a report of an attempt replaced by a retry changes nothing.
+            let dispatch = dispatch_flag.or_else(|| std::env::var("KELPIE_DISPATCH_ID").ok()).filter(|d| !d.is_empty());
+            let mut params = json!({"session_id": session, "status": status, "summary": summary});
+            if let Some(d) = dispatch {
+                params["dispatch_id"] = json!(d);
+            }
+            let r = c.call("run.report", params).await?;
+            if r["ignored"].as_bool() == Some(true) {
+                println!("ignored: {}", r["reason"].as_str().unwrap_or("an earlier attempt"));
+                return Ok(());
+            }
             println!("reported {status} for task {} of run {}", str_of(&r, "task"), &str_of(&r, "run")[..8.min(str_of(&r, "run").len())]);
         }
         "wait" => {
@@ -456,8 +479,8 @@ fn parse_sub(args: &[String]) -> Result<(&'static str, Value, bool)> {
     let number = |v: Option<String>, flag: &str| v.map(|n| n.parse::<u64>().map_err(|_| anyhow!("{flag} takes a whole number"))).transpose();
     let parsed = match sub.as_str() {
         "spawn" => {
-            let text = "spawn [--name N] [--cwd DIR] [--worktree] [--model M] [--role plan|implement|review] <agent|-> \"<task>\"";
-            let (lead, task, mut opts) = text_command(&mut args, 1, &["--name", "--cwd", "--model", "--role"], &["--worktree", "--json"])?;
+            let text = "spawn [--name N] [--cwd DIR] [--worktree] [--model M] [--effort E] [--role plan|implement|review|research] <agent|-> \"<task>\"";
+            let (lead, task, mut opts) = text_command(&mut args, 1, &["--name", "--cwd", "--model", "--role", "--effort"], &["--worktree", "--json"])?;
             json_out |= opts.remove("json").is_some();
             if lead.is_empty() || task.is_empty() {
                 return Err(usage(text));
@@ -482,7 +505,7 @@ fn parse_sub(args: &[String]) -> Result<(&'static str, Value, bool)> {
             ("kelpie_message", params)
         }
         "report" => {
-            let (lead, summary, mut opts) = text_command(&mut args, 1, &["--owes"], &["--json"])?;
+            let (lead, summary, mut opts) = text_command(&mut args, 1, &["--owes", "--dispatch"], &["--json"])?;
             json_out |= opts.remove("json").is_some();
             if lead.is_empty() || summary.is_empty() {
                 return Err(usage("report [--owes kind:what:closes_by]… <progress|done|failed|blocked|needs_user> <summary…>"));
@@ -491,11 +514,44 @@ fn parse_sub(args: &[String]) -> Result<(&'static str, Value, bool)> {
             if let Some(owes) = opts.remove("owes") {
                 params["owes"] = json!(owes.as_array().into_iter().flatten().filter_map(Value::as_str).map(parse_owes).collect::<Result<Vec<_>>>()?);
             }
+            if let Some(d) = opts.remove("dispatch").and_then(|v| v.as_str().map(str::to_string)).or_else(|| std::env::var("KELPIE_DISPATCH_ID").ok()).filter(|d| !d.is_empty()) {
+                params["dispatch_id"] = json!(d);
+            }
             ("kelpie_report", params)
         }
         other => {
             json_out |= take_flag(&mut args, "--json");
             match other {
+                "board" => {
+                    let action = if args.is_empty() { String::new() } else { args.remove(0) };
+                    let own = take_flag(&mut args, "--own");
+                    match action.as_str() {
+                        "post" => {
+                            let mut paths = Vec::new();
+                            while let Some(path) = take_value(&mut args, "--path") {
+                                paths.push(path);
+                            }
+                            let text = args.join(" ");
+                            if text.trim().is_empty() {
+                                return Err(usage("board post [--path P]… [--own] \"<text>\""));
+                            }
+                            let mut params = json!({"text": text, "paths": paths});
+                            if own {
+                                params["board"] = json!("own");
+                            }
+                            ("kelpie_board_post", params)
+                        }
+                        "read" => {
+                            let since = number(take_opt(&mut args, "--since"), "--since")?;
+                            let mut params = json!({"since": since});
+                            if own {
+                                params["board"] = json!("own");
+                            }
+                            ("kelpie_board_read", params)
+                        }
+                        _ => return Err(usage("board post|read …")),
+                    }
+                }
                 "list" => ("kelpie_sessions", json!({"scope": if take_flag(&mut args, "--all") { "all" } else { "children" }})),
                 "read" => {
                     let lines = number(take_opt(&mut args, "--lines"), "--lines")?;
@@ -539,6 +595,87 @@ pub async fn sub(args: &[String]) -> Result<()> {
         println!("{}", serde_json::to_string_pretty(&out.data)?);
     } else {
         println!("{}", out.text);
+    }
+    Ok(())
+}
+
+/// `kelpied task …`: the cross-project task board, for scripts and for filing work without the window.
+/// The params of `task add` from its words and flags, pure so the parsing is tested without a daemon.
+fn parse_task_add(args: &[String]) -> Result<Value> {
+    let mut args = args.to_vec();
+    let project = take_opt(&mut args, "--project").ok_or_else(|| anyhow!("missing --project <id|path>"))?;
+    let template = take_opt(&mut args, "--template");
+    let priority = take_opt(&mut args, "--priority");
+    let hold = take_flag(&mut args, "--hold");
+    let race = take_flag(&mut args, "--race");
+    let title = args.first().cloned().ok_or_else(|| anyhow!("usage: kelpied task add --project <id|path> [--template single|plan_implement_review] [--priority low|normal|high] [--hold] \"<title>\" \"<spec>\""))?;
+    let spec = args.get(1).cloned().ok_or_else(|| anyhow!("task add takes the spec as its second argument"))?;
+    let mut params = json!({"project": project, "title": title, "spec": spec});
+    if let Some(t) = template {
+        params["template"] = json!(t);
+    }
+    if let Some(p) = priority {
+        params["priority"] = json!(p);
+    }
+    if hold {
+        params["approve"] = json!(true);
+    }
+    if race {
+        params["race"] = json!(true);
+    }
+    Ok(params)
+}
+
+pub async fn task(args: &[String]) -> Result<()> {
+    let mut args = args.to_vec();
+    let json_out = take_flag(&mut args, "--json");
+    let sub = if args.is_empty() { String::new() } else { args.remove(0) };
+    let mut c = Client::connect().await?;
+    match sub.as_str() {
+        "add" => {
+            let params = parse_task_add(&args)?;
+            let r = c.call("task.add", params).await?;
+            if json_out {
+                println!("{}", serde_json::to_string_pretty(&r)?);
+            } else {
+                println!("{}  [{}]  {}", str_of(&r, "id"), str_of(&r, "status"), str_of(&r, "title"));
+            }
+        }
+        "list" => {
+            let project = take_opt(&mut args, "--project");
+            let mut params = json!({});
+            if let Some(p) = project {
+                params["project"] = json!(p);
+            }
+            let list = c.call("task.list", params).await?;
+            if json_out {
+                println!("{}", serde_json::to_string_pretty(&list)?);
+                return Ok(());
+            }
+            for t in list.as_array().into_iter().flatten() {
+                println!(
+                    "{:<6} {:<11} {:<7} {:<14} {}{}",
+                    str_of(t, "id"),
+                    str_of(t, "status"),
+                    str_of(t, "priority"),
+                    str_of(t, "project_name"),
+                    str_of(t, "title"),
+                    t["note"].as_str().map(|n| format!("  — {n}")).unwrap_or_default()
+                );
+            }
+        }
+        "pick" => {
+            let id = args.first().cloned().ok_or_else(|| anyhow!("missing a task id"))?;
+            let run = args.get(1).cloned().ok_or_else(|| anyhow!("usage: kelpied task pick <id> <run>"))?;
+            c.call("task.pick", json!({"id": id, "run_id": run})).await?;
+            println!("{id}: done");
+        }
+        "approve" | "retry" | "cancel" => {
+            let id = args.first().cloned().ok_or_else(|| anyhow!("missing a task id"))?;
+            c.call(&format!("task.{sub}"), json!({"id": id})).await?;
+            println!("{id}: {}", match sub.as_str() { "approve" => "approved", "retry" => "retried", _ => "cancelled" });
+        }
+        _ => bail!("usage: kelpied task add|list|approve|retry|cancel|pick …"),
     }
     Ok(())
 }
@@ -686,6 +823,21 @@ pub async fn browser(args: &[String]) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn task_add_parses_its_flags_and_defaults() {
+        let v = |args: &[&str]| parse_task_add(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        let full = v(&["--project", "web", "--template", "single", "--priority", "high", "--hold", "the title", "the spec"]).unwrap();
+        assert_eq!(
+            full,
+            json!({"project": "web", "title": "the title", "spec": "the spec", "template": "single", "priority": "high", "approve": true})
+        );
+        let plain = v(&["--project", "web", "t", "s"]).unwrap();
+        assert_eq!(plain, json!({"project": "web", "title": "t", "spec": "s"}), "absent flags leave no keys: no hold, defaults server-side");
+        assert!(v(&["t", "s"]).is_err(), "the project is required");
+        assert!(v(&["--project", "web"]).is_err(), "the title is required");
+        assert!(v(&["--project", "web", "t"]).is_err(), "the spec is required");
+    }
+
     use super::*;
 
     fn parse(line: &str) -> Result<(&'static str, Value, bool)> {
@@ -745,12 +897,25 @@ mod tests {
         assert_eq!(parse("inbox").unwrap().0, "kelpie_inbox");
         assert_eq!(parse("close 4").unwrap().1, json!({"session": "4"}));
         assert_eq!(parse("open http://localhost:5173/").unwrap(), ("kelpie_open_page", json!({"url": "http://localhost:5173/", "title": null}), false));
+        assert_eq!(parse("board post --path src/a.rs --path src working here").unwrap(), ("kelpie_board_post", json!({"text": "working here", "paths": ["src/a.rs", "src"]}), false));
+        assert_eq!(parse("board post --own note").unwrap().1["board"], "own");
+        assert_eq!(parse("board read --since 4 --own").unwrap(), ("kelpie_board_read", json!({"since": 4, "board": "own"}), false));
         assert_eq!(words(&["open", "--title", "The studio", "https://example.com", "--json"]).unwrap(), ("kelpie_open_page", json!({"url": "https://example.com", "title": "The studio"}), true));
     }
 
 
     fn words(args: &[&str]) -> Result<(&'static str, Value, bool)> {
         parse_sub(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn a_report_carries_the_dispatch_flag_or_the_sessions_own() {
+        assert_eq!(parse("report --dispatch d-abc1234567 done shipped it").unwrap().1, json!({"status": "done", "summary": "shipped it", "dispatch_id": "d-abc1234567"}), "the explicit flag");
+        // The environment of a session spawned under a dispatch, as the brief says.
+        std::env::set_var("KELPIE_DISPATCH_ID", "d-env0000001");
+        assert_eq!(parse("report done shipped it").unwrap().1["dispatch_id"], "d-env0000001");
+        std::env::remove_var("KELPIE_DISPATCH_ID");
+        assert!(parse("report done shipped it").unwrap().1.get("dispatch_id").is_none(), "nothing without either");
     }
 
     #[test]

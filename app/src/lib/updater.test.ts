@@ -46,7 +46,7 @@ describe("updater", () => {
     expect(daemonSurvivesUpdate("/tmp/.mount_KelpieAb12/usr/bin/kelpied", true)).toBe(false);
   });
 
-  it("checks every six hours", () => {
-    expect(CHECK_EVERY_MS).toBe(6 * 3600 * 1000);
+  it("checks every hour", () => {
+    expect(CHECK_EVERY_MS).toBe(3600 * 1000);
   });
 });

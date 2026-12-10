@@ -712,6 +712,7 @@ def step_gestures(rig, phone):
 
 
 def type_on_phone(phone, text):
+    ps.screen_keys(phone.page)  # the text field shows once the keyboard is asked for, from the round button's menu
     phone.page.fill("[data-screen-text]", text)
     phone.js("document.querySelector('[data-screen-type]').click()")
     return phone.wait("document.querySelector('[data-text-result]')?.dataset.textResult === 'sent' || document.querySelector('[data-text-result]')?.dataset.textResult", 10)
@@ -994,7 +995,7 @@ def step_mouse(rig, phone):
     fit(phone)
     if not phone.js("!!document.querySelector('[data-screen-mouse]')"):
         phone.js("document.querySelector('[data-screen-mouse-toggle]').click()")
-    check("the Mouse button shows the mouse buttons under the picture", phone.wait("(() => { const m = document.querySelector('[data-screen-mouse]')?.getBoundingClientRect(); const b = document.querySelector('.screen-canvas').getBoundingClientRect(); return !!m && m.top >= b.bottom - 1; })()", 5))
+    check("the Mouse button shows the mouse buttons over the bottom of the picture", phone.wait("(() => { const m = document.querySelector('[data-screen-mouse]')?.getBoundingClientRect(); const b = document.querySelector('.screen-canvas').getBoundingClientRect(); return !!m && m.height > 0 && m.top >= b.top && m.bottom <= b.bottom + 1; })()", 5))
     press = lambda what: phone.js("(w) => document.querySelector(`[data-mouse=\"${w}\"]`).click()", what)
     put_cursor(rig, phone, *in_window(rig, 400, 400 + 60), tol=10)
     for what, kind in (("left", "click_any"), ("middle", "middle_any"), ("right", "right")):

@@ -31,6 +31,7 @@ use crate::session::{json_out, now_millis, Answer, AnswerError, By, ClientTx, Se
 use crate::status::{hook_event_failed, hook_event_limited, hook_event_status, turn_event};
 
 mod admission_gate;
+mod board_rpc;
 mod automation;
 mod gate_rpc;
 mod browser_rpc;
@@ -237,6 +238,13 @@ pub struct Daemon {
     /// What the automations that events set off need to remember (see `daemon/automation.rs`).
     auto_rt: automation::Runtime,
     runs: Mutex<Runs>,
+    /// The cross-project task board (`board.rs`), stepped in the same tick as the runs.
+    /// Lock order: `board` is always the outermost — `board` may be held while `runs`, `priorities` or the usage
+    /// ledger are taken (the dispatcher's gates read them), never the other way round; nothing that holds `runs`,
+    /// `priorities` or the ledger may take `board`.
+    board: Mutex<crate::board::Board>,
+    /// `task.add` per session in the last hour (the agent rate limit), in memory only.
+    task_adds: Mutex<std::collections::HashMap<String, Vec<u64>>>,
     pub mobile: crate::mobile::Mobile,
     /// The OS verification of the person (one prompt at a time).
     pub presence: crate::user_presence::Presence,
@@ -270,6 +278,8 @@ pub struct Daemon {
     transcripts: Mutex<HashMap<String, String>>,
     /// The person's ranking of projects and sessions, boosts and reservations (`policy.resources.*`, `resource-policy.json`).
     priorities: Mutex<crate::resource_policy::Policy>,
+    /// Which agents are at their usage limit until when (memory only; the roster's pick skips them).
+    agent_limits: Mutex<crate::agent_limits::AgentLimits>,
     /// Heavy commands the command gate let through and that have not ended, by `session/call` (`gate.acquire`).
     gate: Mutex<HashMap<String, gate_rpc::Granted>>,
     /// Browsing hosts and this computer, and the transfer queue (`sftp.*`, `local.*`, `xfer.*`).
@@ -284,6 +294,8 @@ pub struct Daemon {
     pub takeover: crate::takeover::Broker,
     /// Phones that see this computer's screen (`screen`).
     pub screen: crate::screen::Broker,
+    /// Phones' speech turned into text (`speech`, the phone's `voice`).
+    pub speech: crate::speech::Speech,
     /// This daemon, for threads that outlive a call.
     me: std::sync::Weak<Daemon>,
 }
@@ -320,10 +332,16 @@ struct CreateParams {
     /// Its programs may act only on this session through `kelpied` (see `auth`).
     #[serde(default)]
     restricted: bool,
+    /// The dispatch this session works under (the daemon's own: a run task's attempt, a sub-session's spawn).
+    #[serde(default)]
+    dispatch_id: Option<String>,
     /// The session this one replaces (a conversation moved between terminal and chat view): it takes over that session's place
     /// among the sub-sessions. Only the user's connections can set it (a program in a session cannot, see `parse_create`).
     #[serde(default)]
     lineage_from: Option<String>,
+    /// Fork of this Kelpie session's conversation (daemon API 63): the new session continues a copy of it.
+    #[serde(default)]
+    fork_from: Option<String>,
 }
 
 /// Where a new session stands among the sub-sessions (parent, depth, last report): the lineage the daemon gives a spawn, else that
@@ -335,6 +353,32 @@ fn place_among_subs(lineage: Option<(String, u8)>, replaced: Option<&SessionSpec
         (None, Some(old)) => (old.parent.clone(), old.depth, old.report.clone().filter(|r| !r.auto)),
         (None, None) => (None, 0, None),
     }
+}
+
+/// Environment a side question may inherit: only an account's config home, never the rest of a
+/// caller-supplied environment. A side agent of the parent's own kind stays on the parent's account.
+fn side_question_env(params: &Value, parent_spec: &SessionSpec, kind: &str) -> BTreeMap<String, String> {
+    let mut env = BTreeMap::new();
+    if let Some(passed) = params.get("env").and_then(Value::as_object) {
+        for key in ["CLAUDE_CONFIG_DIR", "CODEX_HOME"] {
+            if let Some(Value::String(value)) = passed.get(key) {
+                env.insert(key.to_string(), value.clone());
+            }
+        }
+    }
+    if kind == parent_spec.kind {
+        let home = match kind {
+            "claude" => Some("CLAUDE_CONFIG_DIR"),
+            "codex" => Some("CODEX_HOME"),
+            _ => None,
+        };
+        if let Some(key) = home {
+            if let Some(value) = parent_spec.env.get(key) {
+                env.insert(key.to_string(), value.clone());
+            }
+        }
+    }
+    env
 }
 
 fn default_kind() -> String {
@@ -422,6 +466,8 @@ impl Daemon {
                 automations: Mutex::new(Automations::load(&data_dir)),
                 auto_rt: automation::Runtime::new(),
                 runs: Mutex::new(Runs::load(&data_dir)),
+                board: Mutex::new(crate::board::Board::load(&data_dir)),
+                task_adds: Mutex::new(std::collections::HashMap::new()),
                 mobile: crate::mobile::Mobile::load_with(&data_dir, secrets.clone(), destinations.clone()),
                 presence: crate::user_presence::Presence::default(),
                 awake: Awake::new(),
@@ -439,6 +485,7 @@ impl Daemon {
                 usage: Arc::new(crate::usage_ledger::UsageLedger::open(Some(data_dir.join("usage-ledger.json")))),
                 transcripts: Mutex::new(HashMap::new()),
                 priorities: Mutex::new(crate::resource_policy::Policy::open(Some(data_dir.join("resource-policy.json")))),
+                agent_limits: Mutex::new(crate::agent_limits::AgentLimits::default()),
                 gate: Mutex::new(HashMap::new()),
                 files,
                 providers: crate::provider::Providers::default(),
@@ -446,6 +493,7 @@ impl Daemon {
                 window: Arc::new(crate::window_agent::State::new(policy.window, &data_dir)),
                 takeover: crate::takeover::Broker::default(),
                 screen: crate::screen::Broker::default(),
+                speech: crate::speech::Speech::new(&data_dir),
                 me: weak,
                 data_dir,
                 exe,
@@ -467,6 +515,36 @@ impl Daemon {
         }
         spec.agent_session_id = Some(uuid::Uuid::new_v4().to_string());
         true
+    }
+
+    /// Checks that session `from_id`'s conversation can be forked into `spec` and arranges the
+    /// fork: `spec.forked_from`, the copy's own conversation id for Claude, and the parent
+    /// conversation id the fork flags are built from (returned).
+    fn prepare_fork(&self, spec: &mut SessionSpec, chat: bool, from_id: &str) -> Result<String> {
+        anyhow::ensure!(spec.agent_session_id.is_none(), "fork_from cannot be combined with agent_session_id");
+        let parent = self.by_id(from_id).ok_or_else(|| anyhow!("session {from_id} not found"))?;
+        let pspec = parent.spec();
+        anyhow::ensure!(pspec.remote.is_none(), "Forking is not available for sessions on another machine");
+        anyhow::ensure!(pspec.kind == spec.kind, "a fork starts the same agent as its original");
+        let label = agents::preset_for(&spec.kind).map(|pr| pr.label).unwrap_or(spec.kind.as_str());
+        anyhow::ensure!(agents::preset_for(&spec.kind).is_some_and(|pr| pr.fork), "{label} cannot fork a conversation");
+        anyhow::ensure!(!chat || spec.kind == "claude", "Codex forks open in the terminal view");
+        let conv = pspec
+            .agent_session_id
+            .as_deref()
+            .filter(|id| !id.is_empty() && *id != "latest")
+            .ok_or_else(|| anyhow!("{label} has not reported its conversation id yet: finish one turn first"))?;
+        if spec.kind == "claude" {
+            anyhow::ensure!(agents::claude_conversation_saved(conv, &pspec.env), "{label} has not reported its conversation id yet: finish one turn first");
+            anyhow::ensure!(!agents::claude_args_pick_conversation(&spec.args), "this session's own arguments choose its conversation; Kelpie cannot fork it");
+        }
+        let name = pspec.name.clone().filter(|n| !n.is_empty()).or_else(|| Some(label.to_string()));
+        spec.forked_from = Some(crate::session::ForkedFrom { session: pspec.id.clone(), conversation: conv.to_string(), name });
+        if spec.kind == "claude" {
+            // Claude forks continue under an id Kelpie chooses (`--session-id`), known from the start.
+            spec.agent_session_id = Some(uuid::Uuid::new_v4().to_string());
+        }
+        Ok(conv.to_string())
     }
 
     /// What `restart` resumes: the known conversation, else (agents that report no id) the
@@ -497,9 +575,18 @@ impl Daemon {
             // Claude saves a conversation only with its first turn: `--resume` of one never
             // saved fails, so that session starts it under the same id.
             Some(id) if spec.kind == "claude" && !agents::claude_conversation_saved(id, &spec.env) => {
-                if agents::claude_args_pick_conversation(&spec.args) { Resume::None } else { Resume::New(id) }
+                // A fork that never had a turn forks again from its original: there is no conversation of its own to resume.
+                if let Some(ff) = &spec.forked_from {
+                    Resume::Fork { from: &ff.conversation, new: Some(id) }
+                } else if agents::claude_args_pick_conversation(&spec.args) {
+                    Resume::None
+                } else {
+                    Resume::New(id)
+                }
             }
             Some(id) => Resume::Id(id),
+            // A Codex fork whose new thread id was never reported (no turn yet) forks again from its original.
+            None if spec.kind == "codex" && spec.forked_from.is_some() => Resume::Fork { from: &spec.forked_from.as_ref().unwrap().conversation, new: None },
             None if !matches!(spec.kind.as_str(), "claude" | "codex")
                 && agents::preset_for(&spec.kind).is_some_and(|p| !p.resume_latest.is_empty()) =>
             {
@@ -760,7 +847,7 @@ impl Daemon {
         self.broadcast_event(event, params, None);
     }
 
-    fn broadcast_event(&self, event: &str, params: Value, closed_session: Option<&str>) {
+    fn broadcast_event(&self, event: &str, params: Value, closed_session: Option<(&str, bool)>) {
         use crate::auth::EventVisibility;
         // Resolve session policy before locking clients, just as notes_changed does.
         // Callers must release session-map guards before publishing an event.
@@ -822,6 +909,11 @@ impl Daemon {
         self.sessions.read().get(&handle).cloned().ok_or_else(|| anyhow!("no session {handle}"))
     }
 
+    /// Whether `id` is a live or remembered side-question session (for auth filtering).
+    pub(crate) fn session_is_side(&self, id: &str) -> bool {
+        self.by_id(id).is_some_and(|e| e.spec().side)
+    }
+
     pub fn by_id(&self, id: &str) -> Option<Entry> {
         self.sessions.read().values().find(|e| e.spec().id == id).cloned()
     }
@@ -855,6 +947,10 @@ impl Daemon {
             }
         }
         for saved in self.store.load_sessions() {
+            // Side questions are temporary: a daemon restart never brings one back.
+            if saved.spec.side {
+                continue;
+            }
             let handle = self.next_handle.fetch_add(1, Ordering::Relaxed);
             if saved.chat {
                 let chat = ChatSession::new(handle, SessionSpec { switching: false, ..saved.spec.clone() });
@@ -951,13 +1047,19 @@ impl Daemon {
             if now.duration_since(last_run_tick) >= Duration::from_secs(1) {
                 last_run_tick = now;
                 self.run_tick();
+                self.board_tick();
                 self.priority_sweep();
-                self.mobile.lock_sweep();
+                // A phone's request for the computer's button that ended unanswered leaves the desktop's notice.
+                if self.mobile.lock_sweep() {
+                    self.broadcast("mobile.lock_ask", json!({"change": "expired"}));
+                    self.broadcast("mobile.updated", json!({}));
+                }
             }
             // Mail between sessions: one look a second, and nothing but a lock when nobody has any.
             if now.duration_since(last_mail_tick) >= Duration::from_secs(1) {
                 last_mail_tick = now;
                 self.deliver_mail();
+                self.close_ended_sides();
                 self.sub_quiet_check(now);
                 self.flush_handovers();
             }
@@ -1061,7 +1163,7 @@ impl Daemon {
                     if prev == Some(Status::Working) && matches!(info.status, Status::Idle | Status::Waiting) && !info.chat {
                         self.broadcast("session.turn", turn_event(&info.spec.id, "turn_end", &Value::Null, info.spec.agent_session_id.as_deref()));
                     }
-                    if info.spec.parent.is_some() {
+                    if info.spec.parent.is_some() && !info.spec.side {
                         self.sub_status_changed(&entry, &info, now);
                     }
                 }
@@ -1195,6 +1297,8 @@ impl Daemon {
                         "yolo": p.yolo,
                         "resume_latest": !p.resume_latest.is_empty(),
                         "acp": p.acp,
+                        "fork": p.fork,
+                        "read_only": p.read_only,
                         "installed": installed.contains(&p.id),
                         // How this agent fared as a sub-session (null before any finished): routing hints.
                         "outcomes": outcomes.iter().find(|s| s.agent == p.id),
@@ -1248,6 +1352,7 @@ impl Daemon {
                 }
                 out
             }
+            m if m.starts_with("task.") => self.task_rpc(m, &params)?,
             m if m.starts_with("note.") => self.note_rpc(m, &params)?,
             m if m.starts_with("owed.") => self.owed_rpc(m, &params)?,
             m if m.starts_with("pr.") => return self.pr_rpc(tx, id, m, params),
@@ -1255,7 +1360,7 @@ impl Daemon {
             m if m.starts_with("resources.") => self.resource_rpc(m, &params)?,
             m if m.starts_with("usage.") => self.usage_rpc(m, &params)?,
             "gate.holds" | "gate.run_now" => self.gate_user_rpc(method, &params)?,
-            m if m.starts_with("policy.resources.") || m == "session.priority.set" => self.priority_rpc(m, &params)?,
+            m if m.starts_with("policy.resources.") || m == "policy.roster" || m == "session.priority.set" => self.priority_rpc(m, &params)?,
             // Undo, its preview and drop wait for the repository's snapshots and run git: they
             // answer from their own thread so this client's other requests are not held up.
             m @ ("checkpoint.undo_plan" | "checkpoint.undo" | "checkpoint.drop") => {
@@ -1379,8 +1484,11 @@ fn load_policy(data_dir: &std::path::Path) -> Policy {
         agents_control_others: get("agents_control_others").and_then(Value::as_bool).unwrap_or(true),
         auto_continue: get("auto_continue").and_then(Value::as_bool).unwrap_or(true),
         sub: crate::subs::SubPolicy {
+            heartbeat_minutes: get("sub_heartbeat").and_then(Value::as_u64).unwrap_or(10) as u32,
             mode: get("sub_sessions").and_then(Value::as_str).and_then(crate::subs::Mode::parse).unwrap_or_default(),
             max: get("sub_max").and_then(Value::as_u64).map_or(0, |n| n.min(u64::from(crate::subs::MAX_SUB_CAP)) as u32),
+            board_parallel: get("board_parallel").and_then(Value::as_u64).map_or(3, |n| n.clamp(1, 10) as u32),
+            hint_min_tasks: get("hint_min_tasks").and_then(Value::as_u64).map_or(10, |n| n.clamp(1, 100) as u32),
         },
         browser: crate::browser_agent::Policy::from_file(file.as_ref()),
         window: crate::window_agent::Policy::from_file(file.as_ref()),
@@ -1407,6 +1515,9 @@ fn save_policy(data_dir: &std::path::Path, policy: &Policy) {
     file["auto_continue"] = json!(policy.auto_continue);
     file["sub_sessions"] = json!(policy.sub.mode.as_str());
     file["sub_max"] = json!(policy.sub.max);
+    file["sub_heartbeat"] = json!(policy.sub.heartbeat_minutes);
+    file["board_parallel"] = json!(policy.sub.board_parallel);
+    file["hint_min_tasks"] = json!(policy.sub.hint_min_tasks);
     policy.browser.write_into(&mut file);
     policy.window.write_into(&mut file);
     if let Err(e) = crate::persist::save_state(&path, file.to_string().as_bytes()) {

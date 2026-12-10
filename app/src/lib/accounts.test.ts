@@ -4,7 +4,7 @@ const settings: { accounts: unknown[]; activeAccounts: Record<string, string> } 
 vi.mock("./store", () => ({ store: { state: { settings } }, sessionLabel: () => "label" }));
 vi.mock("./ipc", () => ({ daemon: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
-vi.mock("./platform", () => ({ uid: () => "id" }));
+vi.mock("./platform", () => ({ uid: () => "id", isMac: false, isWindows: true }));
 vi.mock("./confirm-dialog", () => ({ confirmDialog: vi.fn() }));
 
 const { switchRefusal } = await import("./accounts");
@@ -30,5 +30,55 @@ describe("switchRefusal", () => {
   it("refuses the account the session is already on", () => {
     expect(switchRefusal(session({ env: { CLAUDE_CONFIG_DIR: work.dir } }), work)).toContain("already");
     expect(switchRefusal(session(), null)).toContain("already");
+  });
+});
+
+
+const { homeEnv, envHome, accountEnv, sessionAccount, sessionHome, accountArgs, isSwapAgent } = await import("./accounts");
+
+describe("homeEnv / envHome carry the home of claude, codex and omp sessions", () => {
+  it("claude and codex get their config dir variable, omp the profile's base name", () => {
+    expect(homeEnv("claude", "C:/accts/claude/work")).toEqual({ CLAUDE_CONFIG_DIR: "C:/accts/claude/work" });
+    expect(homeEnv("codex", "C:/accts/codex/work")).toEqual({ CODEX_HOME: "C:/accts/codex/work" });
+    expect(homeEnv("omp", "C:/Users/u/.omp/profiles/work")).toEqual({ OMP_PROFILE: "work" });
+    expect(homeEnv("devin", "C:/data/accounts/devin/work")).toBeUndefined();
+  });
+
+  it("envHome reads them back, omp by the account whose profile name matches", () => {
+    expect(envHome("claude", { CLAUDE_CONFIG_DIR: "x" })).toBe("x");
+    const ompAcct = { id: "o1", agent: "omp", label: "Work", dir: "C:/Users/u/.omp/profiles/work" } as const;
+    settings.accounts = [ompAcct];
+    expect(envHome("omp", { OMP_PROFILE: "work" })).toBe(ompAcct.dir);
+    expect(envHome("omp", {})).toBeUndefined();
+    expect(envHome("devin", { KELPIE_ACCOUNT: "x" })).toBeUndefined();
+  });
+});
+
+describe("accountEnv and sessionAccount for swap agents", () => {
+  const devinWork = { id: "dw", agent: "devin", label: "Work", dir: "C:/data/accounts/devin/dw" } as const;
+  it("a devin session carries only the KELPIE_ACCOUNT label", () => {
+    settings.accounts = [devinWork];
+    settings.activeAccounts = { devin: "dw" };
+    expect(accountEnv("devin", "dw")).toEqual({ KELPIE_ACCOUNT: "dw" });
+    expect(accountEnv("devin")).toEqual({ KELPIE_ACCOUNT: "dw" });
+    expect(accountEnv("devin", "default")).toEqual({ KELPIE_ACCOUNT: "default" });
+    expect(isSwapAgent("devin")).toBe(true);
+    expect(isSwapAgent("claude")).toBe(false);
+  });
+
+  it("sessionAccount labels the running session; sessionHome stays undefined", () => {
+    settings.accounts = [devinWork];
+    expect(sessionAccount({ kind: "devin", env: { KELPIE_ACCOUNT: "dw" } } as never)?.id).toBe("dw");
+    expect(sessionAccount({ kind: "devin", env: { KELPIE_ACCOUNT: "default" } } as never)).toBeNull();
+    expect(sessionHome({ kind: "devin", env: { KELPIE_ACCOUNT: "dw" } } as never)).toBeUndefined();
+    expect(sessionHome({ kind: "omp", env: { OMP_PROFILE: "nope" } } as never)).toBeUndefined();
+  });
+
+  it("accountArgs prepends the in-process model only once devin has accounts", () => {
+    settings.accounts = [];
+    expect(accountArgs("devin")).toEqual([]);
+    settings.accounts = [devinWork];
+    expect(accountArgs("devin")).toEqual(["--process-model", "in-process"]);
+    expect(accountArgs("claude")).toEqual([]);
   });
 });

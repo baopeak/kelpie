@@ -16,7 +16,36 @@ use crate::fs_ops::{err, home, CmdResult};
 const MARKER: &str = ".kelpie-account";
 
 fn valid_agent(agent: &str) -> CmdResult<()> {
-    if matches!(agent, "claude" | "codex") { Ok(()) } else { Err(format!("accounts are not supported for {agent}")) }
+    if matches!(agent, "claude" | "codex" | "omp" | "devin") {
+        return Ok(());
+    }
+    if agent == "agy" {
+        // Linux Secret Service attributes of keyring-rs differ from go-keyring's (unverified): not offered.
+        return if cfg!(target_os = "linux") { Err("accounts are not supported for agy on Linux".into()) } else { Ok(()) };
+    }
+    Err(format!("accounts are not supported for {agent}"))
+}
+
+/// Agents whose sign-in is swapped in the one machine-wide store, rather than carried per process.
+pub(crate) fn is_swap_agent(agent: &str) -> bool {
+    matches!(agent, "agy" | "devin")
+}
+
+/// OMP profile names double as folder names under `~/.omp/profiles`.
+fn valid_omp_name(id: &str) -> CmdResult<()> {
+    let ok = !id.is_empty()
+        && id.len() <= 64
+        && id.chars().next().is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '_' || c == '-');
+    if !ok {
+        return Err("invalid profile name".into());
+    }
+    // Windows reserved names cannot be folders.
+    let stem = id.split('.').next().unwrap_or_default().to_uppercase();
+    if matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL") || (stem.starts_with("COM") || stem.starts_with("LPT")) && stem[3..].chars().all(|c| c.is_ascii_digit()) && !stem[3..].is_empty() {
+        return Err("invalid profile name".into());
+    }
+    Ok(())
 }
 
 fn valid_id(id: &str) -> CmdResult<()> {
@@ -37,8 +66,16 @@ fn account_dir(agent: &str, id: &str) -> PathBuf {
 fn default_home(agent: &str) -> PathBuf {
     match agent {
         "claude" => std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).unwrap_or_else(|| home().join(".claude")),
-        _ => std::env::var_os("CODEX_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".codex")),
+        "codex" => std::env::var_os("CODEX_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".codex")),
+        // OMP's default profile keeps its agent dir directly under ~/.omp.
+        "omp" => home().join(".omp"),
+        _ => PathBuf::new(),
     }
+}
+
+/// An omp account's profile dir (`~/.omp/profiles/<name>`); its agent dir is `<dir>/agent`.
+fn omp_profile_dir(id: &str) -> PathBuf {
+    home().join(".omp").join("profiles").join(id)
 }
 
 /// Makes `CODEX_HOME/config.toml` keep the login in `auth.json` (not the OS keyring), so the
@@ -73,12 +110,55 @@ pub(crate) fn seed_account(agent: &str, dir: &Path, src: &Path) -> CmdResult<()>
 /// agent behaves the same; logins and history do not.
 fn create_blocking(agent: &str, id: &str) -> CmdResult<String> {
     valid_agent(agent)?;
+    if is_swap_agent(agent) && id == "default" {
+        return Err("invalid account id".into());
+    }
+    if agent == "omp" {
+        valid_omp_name(id)?;
+        let dir = omp_profile_dir(id);
+        std::fs::create_dir_all(dir.join("agent")).map_err(err)?;
+        kelpie_proto::durable::write(&dir.join(MARKER), format!("{agent}\n").as_bytes()).map_err(err)?;
+        // Shared instructions carry over; auth and settings do not (they live in agent.db).
+        let (from, to) = (home().join(".omp").join("agent").join("AGENTS.md"), dir.join("agent").join("AGENTS.md"));
+        if from.is_file() && !to.exists() {
+            let _ = std::fs::copy(&from, &to);
+        }
+        return Ok(dir.to_string_lossy().into_owned());
+    }
     valid_id(id)?;
     let dir = account_dir(agent, id);
     std::fs::create_dir_all(&dir).map_err(err)?;
     kelpie_proto::durable::write(&dir.join(MARKER), format!("{agent}\n").as_bytes()).map_err(err)?;
+    if is_swap_agent(agent) {
+        // agy / devin accounts hold only their `account.json` metadata: the sign-in lives in
+        // the OS credential store's slot for this account.
+        return Ok(dir.to_string_lossy().into_owned());
+    }
     seed_account(agent, &dir, &default_home(agent))?;
     Ok(dir.to_string_lossy().into_owned())
+}
+
+/// `account_attach`: an existing claude/codex config folder or omp profile name, listed as an
+/// account without Kelpie creating or seeding anything (and therefore never trashed by it).
+fn attach_blocking(agent: &str, target: &str) -> CmdResult<String> {
+    valid_agent(agent)?;
+    if is_swap_agent(agent) {
+        return Err(format!("{agent} accounts cannot be attached: the sign-in is machine-wide"));
+    }
+    if agent == "omp" {
+        valid_omp_name(target)?;
+        return Ok(omp_profile_dir(target).to_string_lossy().into_owned());
+    }
+    let dir = std::fs::canonicalize(target).map_err(|_| format!("{target} is not a folder"))?;
+    if !dir.is_dir() {
+        return Err(format!("{target} is not a folder"));
+    }
+    Ok(dir.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+pub async fn account_attach(agent: String, target: String) -> CmdResult<String> {
+    crate::fs_ops::blocking(move || attach_blocking(&agent, &target)).await
 }
 
 #[tauri::command]
@@ -86,24 +166,40 @@ pub async fn account_create(agent: String, id: String) -> CmdResult<String> {
     crate::fs_ops::blocking(move || create_blocking(&agent, &id)).await
 }
 
-/// Moves a Kelpie-created account home to the trash (logins and history with it).
+/// Moves a Kelpie-created account home to the trash (logins and history with it). agy/devin:
+/// the credential-store slot goes with it; removing the account that owns the live sign-in
+/// first switches to the default when it has one, else the sign-in is left ownerless in place.
 #[tauri::command]
 pub async fn account_remove(agent: String, id: String) -> CmdResult<()> {
     crate::fs_ops::blocking(move || {
         valid_agent(&agent)?;
-        valid_id(&id)?;
-        let dir = account_dir(&agent, &id);
-        if !dir.exists() {
-            return Ok(());
+        if agent == "omp" {
+            valid_omp_name(&id)?;
+        } else {
+            valid_id(&id)?;
         }
+        let dir = if agent == "omp" { omp_profile_dir(&id) } else { account_dir(&agent, &id) };
         // `.erka-account`: created before the rename (the data migration renames it, but a
         // folder it could not reach still counts).
-        if !dir.join(MARKER).is_file() && !dir.join(".erka-account").is_file() {
+        if dir.exists() && !dir.join(MARKER).is_file() && !dir.join(".erka-account").is_file() {
             return Err("not a Kelpie account folder".into());
+        }
+        if is_swap_agent(&agent) {
+            let live = crate::account_swap::live_store(&agent);
+            let slots = crate::account_swap::slot_store();
+            let config = (agent == "devin").then(crate::account_swap::devin_config_path);
+            crate::account_swap::remove_live_owner_with(&accounts_root(), &agent, &id, config.as_deref(), live.as_ref(), slots.as_ref())?;
+        }
+        if !dir.exists() {
+            return Ok(());
         }
         trash::delete(&dir).or_else(|_| std::fs::remove_dir_all(&dir)).map_err(err)
     })
     .await
+}
+
+pub(crate) fn accounts_root() -> PathBuf {
+    kelpie_proto::data_dir().join("accounts")
 }
 
 #[derive(Serialize, Default, Debug, PartialEq)]
@@ -114,6 +210,13 @@ pub struct AccountStatus {
     plan: Option<String>,
     /// The config home in use (for display).
     home: String,
+    /// Swap agents: this account is the one signed in machine-wide right now.
+    #[serde(default)]
+    live: bool,
+    /// The agent keeps its sign-in in a form Kelpie cannot inspect (OMP's agent.db): the
+    /// signed_in flag is only "files of a sign-in exist".
+    #[serde(default)]
+    unknown: bool,
 }
 
 /// Claims of a JWT, without verifying it (only to show which account this is).
@@ -127,8 +230,33 @@ fn read_json(path: &Path) -> Option<Value> {
     serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
 }
 
+/// macOS keeps Claude Code's login in the keychain instead of the credentials file: service
+/// `Claude Code-credentials`, or with a custom `CLAUDE_CONFIG_DIR` that name plus `-` and the
+/// first 8 hex digits of the SHA-256 of the directory path. Read only to say whether an account is signed in.
+#[cfg(target_os = "macos")]
+fn claude_keychain_json(dir: &Path) -> Option<Value> {
+    use sha2::Digest as _;
+    let service = if dir == home().join(".claude") {
+        "Claude Code-credentials".to_string()
+    } else {
+        let hash = sha2::Sha256::digest(dir.to_string_lossy().as_bytes());
+        let hex: String = hash.iter().take(4).map(|b| format!("{b:02x}")).collect();
+        format!("Claude Code-credentials-{hex}")
+    };
+    let out = std::process::Command::new("security").args(["find-generic-password", "-s", &service, "-w"]).output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    serde_json::from_str(String::from_utf8_lossy(&out.stdout).trim()).ok()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn claude_keychain_json(_dir: &Path) -> Option<Value> {
+    None
+}
+
 fn claude_status(dir: &Path) -> AccountStatus {
-    let creds = read_json(&dir.join(".credentials.json")).or_else(|| crate::usage::claude_keychain_json(dir));
+    let creds = read_json(&dir.join(".credentials.json")).or_else(|| claude_keychain_json(dir));
     let oauth = creds.as_ref().map(|c| &c["claudeAiOauth"]);
     let signed_in = oauth.and_then(|o| o["accessToken"].as_str()).is_some_and(|t| !t.is_empty())
         || oauth.and_then(|o| o["refreshToken"].as_str()).is_some_and(|t| !t.is_empty());
@@ -136,7 +264,7 @@ fn claude_status(dir: &Path) -> AccountStatus {
     let profile = read_json(&dir.join(".claude.json")).or_else(|| (dir == default_home("claude")).then(|| read_json(&home().join(".claude.json"))).flatten());
     let email = profile.as_ref().and_then(|p| p["oauthAccount"]["emailAddress"].as_str()).map(str::to_string);
     let plan = oauth.and_then(|o| o["subscriptionType"].as_str()).map(str::to_string);
-    AccountStatus { signed_in, email: email.filter(|_| signed_in), plan, home: dir.to_string_lossy().into_owned() }
+    AccountStatus { signed_in, email: email.filter(|_| signed_in), plan, home: dir.to_string_lossy().into_owned(), ..Default::default() }
 }
 
 fn codex_status(dir: &Path) -> AccountStatus {
@@ -151,7 +279,56 @@ fn codex_status(dir: &Path) -> AccountStatus {
         .and_then(|c| c["https://api.openai.com/auth"]["chatgpt_plan_type"].as_str())
         .map(str::to_string)
         .or_else(|| (api_key && !oauth).then(|| "api key".to_string()));
-    AccountStatus { signed_in: oauth || api_key, email, plan, home: dir.to_string_lossy().into_owned() }
+    AccountStatus { signed_in: oauth || api_key, email, plan, home: dir.to_string_lossy().into_owned(), ..Default::default() }
+}
+
+fn omp_status(dir: &Path) -> AccountStatus {
+    // OMP keeps auth inside agent.db (possibly sealed): Kelpie cannot say as whom, only that
+    // a sign-in's files exist.
+    let signed_in = dir.join("agent").join("agent.db").is_file();
+    AccountStatus { signed_in, unknown: true, home: dir.to_string_lossy().into_owned(), ..Default::default() }
+}
+
+/// agy/devin: the sign-in is the live one when this account owns it, else the account's slot.
+/// `id`: the account id ("default" for the agent's own sign-in), derived from the folder name.
+fn swap_status(agent: &str, id: &str) -> AccountStatus {
+    use crate::account_swap::{live_store, read_meta, read_owner, slot_store, Owner};
+    let root = accounts_root();
+    // A state file that cannot be read means nothing is reported as live: assuming an owner
+    // here could capture into the wrong slot later.
+    let owner = read_owner(&root, agent).unwrap_or(Owner::Nobody);
+    let mine = match (&owner, id) {
+        (Owner::Default, "default") => true,
+        (Owner::Account(o), _) if o == id => true,
+        _ => false,
+    };
+    let live = live_store(agent);
+    let slots = slot_store();
+    let present = if mine { live.read().unwrap_or(None).is_some() } else { slots.get(agent, id).unwrap_or(None).is_some() };
+    let owner = if id == "default" { Owner::Default } else { Owner::Account(id.to_string()) };
+    let meta = read_meta(&root, agent, &owner);
+    let mut email = meta["email"].as_str().map(str::to_string);
+    let mut plan = meta["plan"].as_str().map(str::to_string);
+    // The live Devin sign-in can say as whom: ask its CLI once per credential change and keep
+    // the answer in the account's metadata.
+    if agent == "devin" && mine && present {
+        if let Some(bytes) = live.read().unwrap_or(None) {
+            if let Some((e, p)) = crate::account_swap::devin_auth_status(&bytes) {
+                email = e.or(email);
+                plan = p.or(plan);
+                let (e, p) = (email.clone(), plan.clone());
+                let _ = crate::account_swap::write_meta(&root, agent, &owner, |m| {
+                    if let Some(e) = e {
+                        m.insert("email".into(), serde_json::Value::String(e));
+                    }
+                    if let Some(p) = p {
+                        m.insert("plan".into(), serde_json::Value::String(p));
+                    }
+                });
+            }
+        }
+    }
+    AccountStatus { signed_in: present, email: email.filter(|_| present), plan, home: String::new(), live: mine, ..Default::default() }
 }
 
 /// Whether the account (`dir` = its home; none = the agent's default) is signed in.
@@ -159,8 +336,70 @@ fn codex_status(dir: &Path) -> AccountStatus {
 pub async fn account_status(agent: String, dir: Option<String>) -> CmdResult<AccountStatus> {
     crate::fs_ops::blocking(move || {
         valid_agent(&agent)?;
+        if is_swap_agent(&agent) {
+            let id = dir
+                .as_deref()
+                .filter(|d| !d.is_empty())
+                .and_then(|d| Path::new(d).file_name().map(|n| n.to_string_lossy().into_owned()))
+                .unwrap_or_else(|| "default".into());
+            return Ok(swap_status(&agent, &id));
+        }
         let dir = dir.filter(|d| !d.is_empty()).map(PathBuf::from).unwrap_or_else(|| default_home(&agent));
-        Ok(if agent == "claude" { claude_status(&dir) } else { codex_status(&dir) })
+        Ok(match agent.as_str() {
+            "claude" => claude_status(&dir),
+            "omp" => omp_status(&dir),
+            _ => codex_status(&dir),
+        })
+    })
+    .await
+}
+
+/// The account the machine-wide sign-in currently belongs to ("default" or an id), for the UI.
+#[tauri::command]
+pub async fn account_live(agent: String) -> CmdResult<Option<String>> {
+    crate::fs_ops::blocking(move || {
+        valid_agent(&agent)?;
+        if !is_swap_agent(&agent) {
+            return Err(format!("{agent} accounts are not machine-wide"));
+        }
+        Ok(Some(match crate::account_swap::read_owner(&accounts_root(), &agent)? {
+            crate::account_swap::Owner::Default => "default".into(),
+            crate::account_swap::Owner::Account(id) => id,
+            crate::account_swap::Owner::Nobody => return Ok(None),
+        }))
+    })
+    .await
+}
+
+/// Puts the machine-wide sign-in of a swap agent onto an account (`id`: none = the default).
+#[tauri::command]
+pub async fn account_activate(agent: String, id: Option<String>) -> CmdResult<()> {
+    crate::fs_ops::blocking(move || {
+        valid_agent(&agent)?;
+        if !is_swap_agent(&agent) {
+            return Err(format!("{agent} accounts do not need switching: their sign-in is per session"));
+        }
+        let live = crate::account_swap::live_store(&agent);
+        let slots = crate::account_swap::slot_store();
+        let config = (agent == "devin").then(crate::account_swap::devin_config_path);
+        crate::account_swap::activate_with(&accounts_root(), &agent, id.as_deref(), config.as_deref(), live.as_ref(), slots.as_ref())
+    })
+    .await
+}
+
+/// Like [`account_activate`], but leaves the live store empty so the agent's own login starts
+/// fresh on the target account.
+#[tauri::command]
+pub async fn account_prepare_sign_in(agent: String, id: Option<String>) -> CmdResult<()> {
+    crate::fs_ops::blocking(move || {
+        valid_agent(&agent)?;
+        if !is_swap_agent(&agent) {
+            return Err(format!("{agent} accounts do not need switching: their sign-in is per session"));
+        }
+        let live = crate::account_swap::live_store(&agent);
+        let slots = crate::account_swap::slot_store();
+        let config = (agent == "devin").then(crate::account_swap::devin_config_path);
+        crate::account_swap::prepare_sign_in_with(&accounts_root(), &agent, id.as_deref(), config.as_deref(), live.as_ref(), slots.as_ref())
     })
     .await
 }
@@ -256,6 +495,9 @@ const MAX_FILES: usize = 2000;
 /// start of the file, left by an earlier switch) is replaced; with `apply` off nothing is written.
 fn transcript_move(agent: &str, from: &Path, to: &Path, cwd: &str, id: &str, apply: bool) -> CmdResult<TranscriptMove> {
     valid_agent(agent)?;
+    if !matches!(agent, "claude" | "codex") {
+        return Err("only Claude Code and Codex conversations can move between accounts".into());
+    }
     if !crate::agent_history::valid_id(id) {
         return refused("this session has no conversation to move yet");
     }
@@ -551,5 +793,65 @@ mod tests {
         for bad in ["", "..", "a/b", "a\\b", "a b"] {
             assert!(valid_id(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn omp_profile_names_follow_the_rules() {
+        for good in ["work", "a", "9lives", "corp.dev", "my-team_2"] {
+            assert!(valid_omp_name(good).is_ok(), "{good}");
+        }
+        for bad in ["", "Work", "-lead", ".hidden", "_x", "a b", "a/b", "con", "COM1", "lpt9.txt"] {
+            assert!(valid_omp_name(bad).is_err(), "{bad}");
+        }
+        assert!(valid_omp_name(&"a".repeat(65)).is_err());
+        // Reserved only with digits after the prefix: com1x and com are fine folder names.
+        assert!(valid_omp_name("com1x").is_ok());
+        assert!(valid_omp_name("com").is_ok());
+    }
+
+    #[test]
+    fn omp_create_writes_into_a_profile_dir_and_refuses_bad_names() {
+        // Redirect the home so the test never touches the real ~/.omp.
+        let root = std::env::temp_dir().join(format!("kelpie-omp-home-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let key = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+        let prev = std::env::var_os(key);
+        std::env::set_var(key, &root);
+        let r = create_blocking("omp", "work");
+        let r2 = create_blocking("omp", "Work");
+        match prev {
+            Some(v) => std::env::set_var(key, v),
+            None => std::env::remove_var(key),
+        }
+        let dir = r.unwrap();
+        assert!(dir.replace('\\', "/").contains(".omp/profiles/work"), "{dir}");
+        let d = PathBuf::from(&dir);
+        assert!(d.join("agent").is_dir());
+        assert!(d.join(MARKER).is_file());
+        // No auth is seeded: agent.db must not exist.
+        assert!(!d.join("agent").join("agent.db").exists());
+        assert!(r2.is_err());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn omp_attach_accepts_a_profile_name_without_creating_anything() {
+        let root = std::env::temp_dir().join(format!("kelpie-omp-home-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let key = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+        let prev = std::env::var_os(key);
+        std::env::set_var(key, &root);
+        let r = attach_blocking("omp", "sideproj");
+        match prev {
+            Some(v) => std::env::set_var(key, v),
+            None => std::env::remove_var(key),
+        }
+        let dir = r.unwrap();
+        assert!(dir.replace('\\', "/").ends_with(".omp/profiles/sideproj"), "{dir}");
+        // Attach creates nothing, not even the profile dir.
+        assert!(!root.join(".omp").exists());
+        assert!(attach_blocking("omp", "Bad Name").is_err());
+        assert!(attach_blocking("agy", "x").is_err());
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

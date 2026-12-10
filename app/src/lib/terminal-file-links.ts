@@ -41,21 +41,26 @@ function cellsOf(line: IBufferLine, cols: number): Cell[] {
 }
 
 /** The file links on buffer row `y` (1-based, as xterm asks), found in the whole wrapped line it belongs to; both ends 1-based and
- *  inclusive. */
-export function fileLinksAt(rows: Cell[][], first: number, y: number): { ref: FileRef; text: string; start: { x: number; y: number }; end: { x: number; y: number } }[] {
+ *  inclusive. `maybeDir` marks a folder candidate: it becomes a link only once the caller's probe says it exists. */
+export function fileLinksAt(rows: Cell[][], first: number, y: number): { ref: FileRef; text: string; maybeDir?: boolean; start: { x: number; y: number }; end: { x: number; y: number } }[] {
   const { text, at } = rowsText(rows);
   return findFileRefs(text)
     .map((r) => {
       const a = at[r.start];
       const b = at[r.end - 1];
-      return { ref: { path: r.path, ...(r.line ? { line: r.line } : {}) }, text: r.text, start: { x: a.col + 1, y: first + a.row }, end: { x: b.col + 1, y: first + b.row } };
+      return { ref: { path: r.path, ...(r.line ? { line: r.line } : {}) }, text: r.text, ...(r.maybeDir ? { maybeDir: true } : {}), start: { x: a.col + 1, y: first + a.row }, end: { x: b.col + 1, y: first + b.row } };
     })
     .filter((l) => l.start.y <= y && l.end.y >= y);
 }
 
+/** At most this many folder candidates of one line are checked: a link is looked for on every
+ *  hover, and a probe is a round trip to the disk (VS Code's per-line cap, for the same reason). */
+const MAX_PROBES_PER_LINE = 10;
+
 /** An xterm link provider for file paths: `activate` gets each click (the modifier check is the caller's), `hover` the link under the
- *  pointer and then null. */
-export function fileLinkProvider(term: Terminal, on: { activate: (e: MouseEvent, ref: FileRef) => void; hover: (ref: FileRef | null) => void }): ILinkProvider {
+ *  pointer and then null. `probe` says which folder candidates exist (one batch for the line); without it, or past the line's cap,
+ *  folder candidates never become links — unlike file candidates, which keep their click-and-toast behaviour. */
+export function fileLinkProvider(term: Terminal, on: { activate: (e: MouseEvent, ref: FileRef) => void; hover: (ref: FileRef | null) => void; probe?: (candidates: string[]) => Promise<(unknown | null)[]> }): ILinkProvider {
   return {
     provideLinks(y, callback) {
       const buffer = term.buffer.active;
@@ -68,15 +73,25 @@ export function fileLinkProvider(term: Terminal, on: { activate: (e: MouseEvent,
         const line = buffer.getLine(r);
         if (line) rows.push(cellsOf(line, term.cols));
       }
-      const links: ILink[] = fileLinksAt(rows, first + 1, y).map((l) => ({
+      const found = fileLinksAt(rows, first + 1, y);
+      const link = (l: (typeof found)[number]): ILink => ({
         range: { start: l.start, end: l.end },
         text: l.text,
         decorations: { pointerCursor: true, underline: true },
         activate: (e) => on.activate(e, l.ref),
         hover: () => on.hover(l.ref),
         leave: () => on.hover(null),
-      }));
-      callback(links.length ? links : undefined);
+      });
+      const dirs = found.filter((l) => l.maybeDir).slice(0, MAX_PROBES_PER_LINE);
+      const answer = (list: typeof found) => callback(list.length ? list.map(link) : undefined);
+      if (!dirs.length || !on.probe) return answer(found.filter((l) => !l.maybeDir));
+      void on
+        .probe(dirs.map((d) => d.text))
+        .then((res) => {
+          const exists = new Set(dirs.filter((_, i) => res?.[i]).map((d) => d.text));
+          answer(found.filter((l) => !l.maybeDir || exists.has(l.text)));
+        })
+        .catch(() => answer(found.filter((l) => !l.maybeDir)));
     },
   };
 }

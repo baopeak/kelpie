@@ -232,6 +232,14 @@ fn github_origin(folder: &str) -> Result<Option<String>, String> {
     if !dir.is_dir() {
         return Err("The project's folder is not on this computer any more.".to_string());
     }
+    // A plain folder is not a repository at all: like a project kept locally, it has no pull request
+    // to look for, and this is not an error to show.
+    match git(dir, &["rev-parse", "--is-inside-work-tree"]) {
+        Ok(inside) if inside.trim() == "true" => {}
+        Ok(_) => return Ok(None),
+        Err(why) if why.contains("not a git repository") => return Ok(None),
+        Err(why) => return Err(without_folder(&why, folder)),
+    }
     // The remotes' names first: a missing `origin` is told apart by what git lists, not by the words of its error.
     let names = git(dir, &["remote"]).map_err(|why| without_folder(&why, folder))?;
     if !names.lines().any(|name| name.trim() == "origin") {

@@ -15,7 +15,7 @@ import { HOSTED_API, SCREEN_REMOTE_API, TAILSCALE_API } from "../../lib/attentio
 import { t, errorText } from "../../lib/i18n";
 import { isMac } from "../../lib/platform";
 import {
-  deviceMethodLabel, hostedTrust, mobileSummary, newSetup, offerNewRoom, optionState, telegramChoice, turnOnAccess, withConnection, withNewerConnections, type ConnectionNews, type MobileRoute, type OptionFacts, type OptionId,
+  controlCalls, controlQuestion, deviceMethodLabel, hostedTrust, mobileSummary, newSetup, offerNewRoom, optionState, telegramChoice, turnOnAccess, withConnection, withNewerConnections, type ConnectionNews, type MobileRoute, type OptionFacts, type OptionId,
   type PairMethodId,
 } from "../../lib/mobile-options";
 import { pushChanged, pushRevision, type PushState, type TelegramMode } from "../../lib/push-config";
@@ -32,6 +32,7 @@ import { MobileNotifications } from "./mobile/notifications";
 import { MobileAdvanced } from "./mobile/advanced";
 import { settingsQuery } from "./setting-row";
 import { confirmDialog } from "../../lib/confirm-dialog";
+import { shownName } from "../../lib/identity-mask";
 
 /** The rows under Advanced. */
 const ADVANCED = ["mobile-lan", "mobile-network", "mobile-tls", "mobile-screen", "mobile-screen-ways", "mobile-devices"];
@@ -173,8 +174,23 @@ export function MobileSettings() {
         throw e;
       }
     });
-    // After `run` has read the status again, which has the relay's page now.
-    if (hosted) openChooser("relay");
+    // After `run` has read the status again, which has the relay's page now. The question about the screen comes first: the chooser would cover it.
+    if (hosted && controlQuestion(facts())) setChooserAfterAnswer(true);
+    else if (hosted) openChooser("relay");
+  };
+  // A new setup's choice of way, held until the question about the screen is answered.
+  const [chooserAfterAnswer, setChooserAfterAnswer] = createSignal(false);
+  // The answer to "May phones see and control this computer's screen?", from the question or its switch. Yes is verified by the daemon (`mobileSecure`).
+  const answerControl = async (yes: boolean) => {
+    const now = s();
+    if (!now) return;
+    await run(async () => {
+      for (const call of controlCalls(yes, now)) await mobileSecure(call.method, call.params);
+    });
+    if (chooserAfterAnswer() && !controlQuestion(facts())) {
+      setChooserAfterAnswer(false);
+      openChooser("relay");
+    }
   };
   // Instead of the relay: this network's listeners back on, which Tailscale mode needs running, then Tailscale mode (the person verifies).
   const useTailscaleInstead = () =>
@@ -296,7 +312,7 @@ export function MobileSettings() {
   const boundAccount = () => {
     const tg = push()?.config.telegram;
     const id = tg?.user_id ?? "";
-    return tg?.user_name ? `${tg.user_name} (${id})` : id;
+    return shownName(tg?.user_name ? `${tg.user_name} (${id})` : id);
   };
   const setTelegramMode = async (mode: TelegramMode) => {
     if (mode === "approve_low") {
@@ -359,9 +375,9 @@ export function MobileSettings() {
   return (
     <>
       <LoadBar when={busy()} />
-      <MobileAccess ctx={{ s, query, summary, showPhones, option, turnOn, run, shownError, hostedRefused, busy, useTailscaleInstead, reset, hasAccess, advancedMatches, revokeAll, facts, trust, setTailscaleMode, tailscale, checkTailscale, relay }} />
+      <MobileAccess ctx={{ s, query, summary, showPhones, option, turnOn, run, shownError, hostedRefused, busy, useTailscaleInstead, reset, hasAccess, advancedMatches, revokeAll, facts, answerControl, trust, setTailscaleMode, tailscale, checkTailscale, relay }} />
       <MobilePairing ctx={{ s, guideStep, guidePage, closeGuide, qr, now, busy, pairInGuide, error, guide, chooser, setChooser, facts, goFix, choose, openChooser, setQr }} />
-      <MobileNotifications ctx={{ s, push, option, alertsOn, setLock, busy, facts, setChannel, setScreen, telegramWarning, telegram, telegramMode, setTelegramMode, bindingOpen, binding, now, boundAccount }} />
+      <MobileNotifications ctx={{ s, push, option, alertsOn, setLock, busy, facts, setChannel, setScreen, answerControl, telegramWarning, telegram, telegramMode, setTelegramMode, bindingOpen, binding, now, boundAccount }} />
       <MobileAdvanced ctx={{ s, query, advancedMatches, advanced: (el) => { advanced = el; }, advancedOpen, advancedForced, setAdvancedWanted, option, enable, busy, hotkeyError, setHotkeyError, macPermissions, permissionError, setPermissionError, facts, setScreen, roomOffer, makeRoom, setRoomOffer, setPermission, screenRemoteOn, resetLock, unpair, hasAccess, reset, run, audit, loadAudit, deviceName }} />
     </>
   );

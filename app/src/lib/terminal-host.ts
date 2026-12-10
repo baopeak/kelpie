@@ -18,6 +18,7 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { isCtrlLeftClickReport } from "./terminal-mouse";
 import { attachTerminal, b64ToBytes, daemon, detachTerminal, sendInput } from "./ipc";
 import { isMac } from "./platform";
 import { resolveAppearance, type Appearance, type AppearanceOverrides } from "./terminal-appearance";
@@ -59,8 +60,12 @@ export const setLinkOpener = (fn: (uri: string) => void) => (openLink = fn);
 /** Follows a link from a terminal's menu, the way a Ctrl/Cmd+click would. */
 export const openTerminalLink = (uri: string) => openLink(uri);
 /** Opens a Ctrl/Cmd-clicked file path in the session's project (the app resolves it against the session's folder). */
-let openFileLink: (sessionId: string, ref: FileRef) => void = () => {};
-export const setFileLinkOpener = (fn: (sessionId: string, ref: FileRef) => void) => (openFileLink = fn);
+let openFileLink: (sessionId: string, ref: FileRef, e?: MouseEvent) => void = () => {};
+export const setFileLinkOpener = (fn: (sessionId: string, ref: FileRef, e?: MouseEvent) => void) => (openFileLink = fn);
+/** Says which folder candidates of a terminal line exist in the session's project (the app batches
+ *  them through the path resolver). */
+let probeFileLinks: (sessionId: string, candidates: string[]) => Promise<(unknown | null)[]> = (_id, cs) => Promise.resolve(cs.map(() => null));
+export const setFileLinkProber = (fn: (sessionId: string, candidates: string[]) => Promise<(unknown | null)[]>) => (probeFileLinks = fn);
 /** Other sessions that receive what is typed into a session (a tab with broadcast input on). */
 let inputFanout: (sessionId: string) => number[] = () => [];
 export const setInputFanout = (fn: (sessionId: string) => number[]) => (inputFanout = fn);
@@ -75,6 +80,8 @@ export class TermView {
   readonly fit = new FitAddon();
   readonly search = new SearchAddon();
   private webgl: WebglAddon | null = null;
+  /** The GPU reset count this view's glyphs were last drawn for (see `gpuResets`). */
+  private glyphsFor = gpuResets;
   handle: number | null = null;
   /** Subscribed to the daemon (set at the start of attach so effects never double-attach). */
   attached = false;
@@ -150,8 +157,9 @@ export class TermView {
       leave: () => this.hoverLink({ url: null }),
     }));
     this.term.registerLinkProvider(fileLinkProvider(this.term, {
-      activate: (e, ref) => modified(e) && openFileLink(this.sessionId, ref),
+      activate: (e, ref) => modified(e) && openFileLink(this.sessionId, ref, e),
       hover: (ref) => this.hoverLink({ file: ref }),
+      probe: (candidates) => probeFileLinks(this.sessionId, candidates),
     }));
     this.term.onData((d) => this.input(d));
     this.term.onBinary((d) => this.input(d, true));
@@ -224,6 +232,9 @@ export class TermView {
     // While a raw replay is written, xterm re-answers old queries; drop only those replies,
     // never the user's keystrokes.
     if (this.suppressReplies > 0 && isTerminalReply(data)) return;
+    // Ctrl+click on a link Kelpie opens: a program reading the mouse (Claude Code's fullscreen
+    // mode) would open it a second time, so it does not get that click.
+    if (!isMac && (this.hoveredUrl || this.hoveredFile) && isCtrlLeftClickReport(data)) return;
     void sendInput(this.handle, data, binary);
     // Keystrokes and pastes only: a terminal's own replies belong to that terminal.
     if (!isTerminalReply(data)) {
@@ -328,9 +339,18 @@ export class TermView {
       });
       this.term.loadAddon(addon);
       this.webgl = addon;
+      // A new renderer reuses the shared glyph images, which a GPU reset since may have wiped.
+      this.redrawGlyphs();
     } catch {
       this.webgl = null; // DOM renderer fallback
     }
+  }
+
+  /** Draws the text again after a GPU reset (no-op otherwise; the DOM renderer keeps no glyph images). */
+  redrawGlyphs() {
+    if (!this.webgl || this.glyphsFor === gpuResets) return;
+    this.glyphsFor = gpuResets;
+    this.term.clearTextureAtlas();
   }
 
   releaseWebgl() {
@@ -477,6 +497,16 @@ function parkingLot(): HTMLDivElement {
 }
 
 const views = new Map<string, TermView>();
+
+// A GPU reset (display turned off and on, sleep, driver update) wipes the glyph images the WebGL
+// renderer keeps. xterm restores its WebGL context but reuses those images, so panes then draw
+// cell backgrounds and no text. Each restore counts as a reset; views draw their glyphs again
+// once xterm's own restore handler has run.
+let gpuResets = 0;
+document.addEventListener("webglcontextlost", () => void gpuResets++, true);
+document.addEventListener("webglcontextrestored", () => setTimeout(() => {
+  for (const v of views.values()) v.redrawGlyphs();
+}), true);
 const parked: string[] = [];
 
 export function getView(sessionId: string, settings: Settings): TermView {

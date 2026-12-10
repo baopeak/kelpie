@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { store } from "../../../lib/store";
 import { daemon, mobileSecure, screenOpenPermission } from "../../../lib/ipc";
 import { LOCK_API, SCREEN_API, TAKEOVER_API } from "../../../lib/attention";
-import { connectionLine, deviceMethodLabel, groupDevices, macPermissionRows, optionState, pageKindLabel, permissionChoices, permissionLabel, screenMethodRows, screenRemoteShown, screenUsageLine, TURN_CAP_MAX, TURN_CAP_MIN, TURN_CAPS, turnUsageLine, type OptionFacts, type OptionId, type PhoneGroup } from "../../../lib/mobile-options";
+import { connectionLine, deviceMethodLabel, lockSetupHint, groupDevices, macPermissionRows, optionState, pageKindLabel, permissionChoices, permissionLabel, screenMethodRows, screenRemoteShown, screenUsageLine, TURN_CAP_MAX, TURN_CAP_MIN, TURN_CAPS, turnUsageLine, type OptionFacts, type OptionId, type PhoneGroup } from "../../../lib/mobile-options";
 import { formatRelative, t, errorText } from "../../../lib/i18n";
 import type { MacPermissions } from "../../../lib/types";
 import { Icon } from "../../icons";
@@ -62,6 +62,10 @@ export function MobileAdvanced(props: { ctx: MobileAdvancedCtx }) {
       <Show when={d.passkey}> · {t("app lock set up")}</Show>
       <Show when={d.lock_reset}> · {t("may set up a passkey")}</Show>
       <Show when={d.kind === "pwa" && d.secure_origin && !d.may_control && d.page_kind !== "hosted" && store.daemonApi() >= TAKEOVER_API}> · {t("may take control once its app lock is set up and on")}</Show>
+      {/* The hosted app may control the screen only with a passkey of its own: without this line a second phone just lacks the choice. Past its set-up window the hint below says what to do instead. */}
+      <Show when={d.page_kind === "hosted" && screenRemoteOn() && !d.passkey && !d.may_control && !lockSetupHint(d, store.daemonApi(), !!s()?.lock?.on)}> · {t("may control the screen once its app lock is set up on the phone")}</Show>
+      {/* Held at its lock with no passkey and no time left to set one up: without this line the phone is a dead end the row does not explain. */}
+      <Show when={lockSetupHint(d, store.daemonApi(), !!s()?.lock?.on)}>{(hint) => <span data-lock-setup-hint> · {hint()}</span>}</Show>
     </>
   );
   const deviceControls = (d: MobileDevice, grouped: boolean) => (
