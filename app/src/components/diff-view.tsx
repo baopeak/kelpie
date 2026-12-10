@@ -130,7 +130,13 @@ export function DiffView(props: { project: Project; path: string; staged: boolea
   const openDraft = (side: "new" | "old") => (line: number, text: string, e: MouseEvent) => {
     const r = box.getBoundingClientRect();
     setNoteText("");
-    setDraft({ line, side, text, x: Math.min(e.clientX - r.left + 12, r.width - 320), y: e.clientY - r.top + 8 });
+    setDraft({
+      line,
+      side,
+      text,
+      x: Math.max(8, Math.min(e.clientX - r.left + 12, r.width - 336)),
+      y: Math.max(8, Math.min(e.clientY - r.top + 8, r.height - 160)),
+    });
     queueMicrotask(() => box.querySelector<HTMLTextAreaElement>(".note-draft textarea")?.focus());
   };
 
@@ -202,7 +208,7 @@ export function DiffView(props: { project: Project; path: string; staged: boolea
     <div class="viewer" ref={box}>
       <LoadBar when={loading()} />
       <div class="viewer-bar">
-        <span class="path">&lrm;{props.path}</span>
+        <span class="path" title={props.path}>&lrm;{props.path}</span>
         <span style={{ color: "var(--text-faint)" }}>{props.rev ? t("Before ↔ after turn #{n}", { n: props.rev.n }) : props.base ? t("{base} ↔ working tree", { base: props.base }) : props.staged ? t("HEAD ↔ index") : t("HEAD ↔ working tree")}{info() ? ` · ${info() === "new" ? t("new file") : t("deleted")}` : ""}</span>
         <div class="toggles">
           <button class="icon-btn" title={t("Previous change (Shift+F7)")} onClick={() => jump(false)}><Icon name="up" size={14} /></button>

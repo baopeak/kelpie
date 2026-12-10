@@ -345,20 +345,20 @@ export function FilePane(props: {
       </div>
       <Show when={ask()} keyed>{(a) => <AskRow ask={a} onClose={() => setAsk(null)} />}</Show>
       <Show when={error()}><div class="form-note error" data-pane-error>{error()}</div></Show>
-      <div class="files-head">
-        {header("name", t("Name"))}
-        {header("size", t("Size"))}
-        {header("mtime", t("Modified"))}
-        <Show when={entries()?.some((e) => e.mode != null)}>{header("mode", t("Permissions"))}</Show>
-        <Show when={host() !== null}>{header("owner", t("Owner"))}</Show>
-      </div>
       <div class="files-list" tabIndex={0} onKeyDown={onKey} data-files-list>
+        <div class="files-head">
+          {header("name", t("Name"))}
+          {header("size", t("Size"))}
+          {header("mtime", t("Modified"))}
+          <Show when={entries()?.some((e) => e.mode != null)}>{header("mode", t("Permissions"))}</Show>
+          <Show when={host() !== null}>{header("owner", t("Owner"))}</Show>
+        </div>
         <Show when={entries()} fallback={<div class="muted">{t("Loading…")}</div>}>
           <For each={shown()} fallback={<div class="muted">{filter() ? t("Nothing matches the filter.") : t("Empty folder. Drop files here to copy them in.")}</div>}>
             {(e) => (
               <div class={`files-row${sel().picked.includes(e.name) ? " on" : ""}${e.readable_name ? "" : " unreadable"}`} data-entry={e.name}
                 draggable={e.readable_name}
-                title={e.readable_name ? (e.link_target ? `→ ${e.link_target}` : "") : t("This name is not readable text on the host, so Kelpie cannot copy it")}
+                title={e.readable_name ? (e.link_target ? `${e.name} → ${e.link_target}` : e.name) : t("This name is not readable text on the host, so Kelpie cannot copy it")}
                 onDragStart={(ev) => {
                   if (!sel().picked.includes(e.name)) setSel({ picked: [e.name], anchor: e.name });
                   ev.dataTransfer?.setData(DRAG_TYPE, JSON.stringify({ end: host(), dir: dir(), names: sel().picked } satisfies DragFiles));

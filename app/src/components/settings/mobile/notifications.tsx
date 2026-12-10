@@ -69,7 +69,7 @@ export function MobileNotifications(props: { ctx: MobileNotificationsCtx }) {
             <Show when={telegram()}>
               <div class="inline-fields" style={{ "align-items": "center" }}>
                 <span>{t("Telegram gets")}</span>
-                <select class="text-input" data-telegram-mode value={telegramMode()} disabled={busy()} onChange={(e) => {
+                <select class="text-input" style={{ width: "auto", flex: "1 1 220px", "max-width": "100%" }} data-telegram-mode value={telegramMode()} disabled={busy()} onChange={(e) => {
                   const select = e.currentTarget;
                   // Back to what holds now when the person did not go on (nothing else redraws it then).
                   void setTelegramMode(select.value as TelegramMode).then(() => { select.value = telegramMode(); });
@@ -86,11 +86,11 @@ export function MobileNotifications(props: { ctx: MobileNotificationsCtx }) {
               <Show when={telegramMode() === "approve_low"}><div class="form-note warn-note" data-telegram-warning>{telegramWarning()}</div></Show>
               <Show when={bindingOpen()}>
                 <div class="form-note" data-telegram-bind>
-                  {t("From the Telegram account that will approve, send this within {n} s in the chat set in Settings → Notifications (your chat with the bot, or the group):", { n: Math.max(0, Math.round((binding()!.until - now()) / 1000)) })}
-                  {" "}
-                  <span class="mono" data-telegram-bind-command>{binding()!.command}</span>
-                  {" "}
-                  <button class="btn mini" data-telegram-bind-copy onClick={() => void navigator.clipboard?.writeText(binding()!.command)}>{t("Copy")}</button>
+                  <div>{t("From the Telegram account that will approve, send this within {n} s in the chat set in Settings → Notifications (your chat with the bot, or the group):", { n: Math.max(0, Math.round((binding()!.until - now()) / 1000)) })}</div>
+                  <div class="inline-fields" style={{ "margin-top": "6px" }}>
+                    <span class="mono" data-telegram-bind-command>{binding()!.command}</span>
+                    <button class="btn mini" data-telegram-bind-copy onClick={() => void navigator.clipboard?.writeText(binding()!.command)}>{t("Copy")}</button>
+                  </div>
                 </div>
               </Show>
               <Show when={push()?.telegram?.approving && !bindingOpen()}>

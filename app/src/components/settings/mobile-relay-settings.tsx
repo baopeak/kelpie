@@ -85,14 +85,14 @@ export function RelayDetails(props: { status: RelayStatus; form: RelayForm; busy
         <>
           <div class="inline-fields relay-field">
             <label class="muted-inline" for="relay-url">{t("Relay address")}</label>
-            <input id="relay-url" class="text-input mono" style={{ width: "340px" }} data-relay-url value={address()} placeholder={s().default_url} spellcheck={false} onInput={(e) => props.form.setUrl(e.currentTarget.value)} />
+            <input id="relay-url" class="text-input mono" data-relay-url value={address()} placeholder={s().default_url} spellcheck={false} onInput={(e) => props.form.setUrl(e.currentTarget.value)} />
             <Show when={custom()}><button class="link-btn" data-relay-default onClick={() => props.form.setUrl(s().default_url)}>{t("Use Kelpie's relay")}</button></Show>
           </div>
           <Show when={custom()}><div class="form-note">{t("Another relay: one you run yourself, or someone you trust runs. It sees what Kelpie's relay would, and nothing more.")}</div></Show>
           <Show when={needsKey()}>
             <div class="inline-fields relay-field">
               <label class="muted-inline" for="relay-key">{t("Registration key")}</label>
-              <input id="relay-key" class="text-input" style={{ width: "340px" }} type="password" autocomplete="off" data-relay-key value={props.form.key()} onInput={(e) => props.form.setKey(e.currentTarget.value)} />
+              <input id="relay-key" class="text-input" type="password" autocomplete="off" data-relay-key value={props.form.key()} onInput={(e) => props.form.setKey(e.currentTarget.value)} />
             </div>
             <div class="form-note">{t("Whoever runs the relay gives you this key. It is needed once, to make this computer's room there, and is kept in this computer's credential store.")}</div>
           </Show>

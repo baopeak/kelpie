@@ -58,8 +58,8 @@ export function BudgetEditor(props: { value: Budget | null | undefined; used: Pr
       </span>
     }>
       <span class="reserve-edit">
-        <input type="number" min="0" step="0.5" placeholder={t("$ a day")} value={day()} onInput={(e) => setDay(e.currentTarget.value)} aria-label={t("Dollars a day")} />
-        <input type="number" min="0" step="0.5" placeholder={t("$ a 5-hour window")} value={win()} onInput={(e) => setWin(e.currentTarget.value)} aria-label={t("Dollars a 5-hour window")} />
+        <input type="number" min="0" step="0.5" style={{ width: "112px" }} placeholder={t("$ a day")} value={day()} onInput={(e) => setDay(e.currentTarget.value)} aria-label={t("Dollars a day")} />
+        <input type="number" min="0" step="0.5" style={{ width: "148px" }} placeholder={t("$ a 5-hour window")} value={win()} onInput={(e) => setWin(e.currentTarget.value)} aria-label={t("Dollars a 5-hour window")} />
         <button class="btn small" onClick={() => void props.onSave(mergeBudget(readBudget(day(), win()), props.value)).then((ok) => ok && setOpen(false))}>{t("Save")}</button>
         <Show when={props.value}><button class="btn small" onClick={() => void props.onSave(null).then((ok) => ok && setOpen(false))}>{t("Remove")}</button></Show>
         <button class="btn small" onClick={() => setOpen(false)}>{t("Cancel")}</button>

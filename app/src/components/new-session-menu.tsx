@@ -190,16 +190,18 @@ export function NewSessionMenu() {
         <Show when={where() === "grid"}>
           <div class="form-row">
             <label>{t("Grid · {grid} · {n} sessions", { grid: gridLabel(grid()), n: cellCount(grid()) })}</label>
-            <div class="layout-presets" style={{ "grid-template-columns": "repeat(10, 1fr)" }}>
-              <For each={GRID_PRESETS}>
-                {(spec) => (
-                  <button class="layout-preset" style={{ "border-color": gridLabel(spec) === gridLabel(grid()) ? "var(--accent)" : undefined }} title={gridLabel(spec)} onClick={() => setGrid(spec)}>
-                    <GridThumb spec={spec} size={28} />
-                  </button>
-                )}
-              </For>
+            <div style={{ "min-width": 0 }}>
+              <div class="layout-presets" style={{ "grid-template-columns": "repeat(auto-fill, minmax(38px, 1fr))" }}>
+                <For each={GRID_PRESETS}>
+                  {(spec) => (
+                    <button class="layout-preset" style={{ "border-color": gridLabel(spec) === gridLabel(grid()) ? "var(--accent)" : undefined }} title={gridLabel(spec)} onClick={() => setGrid(spec)}>
+                      <GridThumb spec={spec} size={28} />
+                    </button>
+                  )}
+                </For>
+              </div>
+              <input class="text-input" style={{ "margin-top": "6px" }} placeholder={t("Or panes per row, e.g. 3, 2")} onInput={(e) => { const c = parseCounts(e.currentTarget.value); if (c) setGrid({ mode: "rows", counts: c }); }} />
             </div>
-            <input class="text-input" style={{ "margin-top": "6px" }} placeholder={t("Or panes per row, e.g. 3, 2")} onInput={(e) => { const c = parseCounts(e.currentTarget.value); if (c) setGrid({ mode: "rows", counts: c }); }} />
           </div>
         </Show>
         <div class="footer">

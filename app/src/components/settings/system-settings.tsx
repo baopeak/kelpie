@@ -53,7 +53,7 @@ export function DaemonSettings() {
   };
   return (
     <>
-      <SettingRow id="daemon-info">
+      <SettingRow id="daemon-info" wide>
         <Show when={info()} fallback={<span class="muted-inline">{t("Not connected")}</span>}>
           {(d) => (
             <div class="kv">
@@ -75,8 +75,9 @@ export function DaemonSettings() {
           </Show>
         </div>
       </SettingRow>
-      <SettingRow id="start-at-login">
+      <SettingRow id="start-at-login" wide aside={
         <Toggle on={autostartEnabled() ?? false} disabled={autostartEnabled() === null} label={t("Start Kelpie when you sign in")} onChange={(on) => void writeAutostart(on, startMinimized())} />
+      }>
         <Show when={autostartProblem()}><div class="form-note error">{autostartProblem()}</div></Show>
       </SettingRow>
       <SettingRow id="start-minimized">

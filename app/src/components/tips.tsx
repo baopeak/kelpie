@@ -32,15 +32,27 @@ export function Tips() {
   const [tip, setTip] = createSignal<Tip | null>(null);
   const [pos, setPos] = createSignal({ left: 0, top: 0 });
 
+  let tipEl: HTMLDivElement | undefined;
+  const clampTip = (left: number, top: number) => {
+    const r = tipEl?.getBoundingClientRect();
+    const w = r?.width || 280;
+    const h = r?.height || 180;
+    return {
+      left: Math.max(12, Math.min(left, window.innerWidth - w - 12)),
+      top: Math.max(12, Math.min(top, window.innerHeight - h - 40)),
+    };
+  };
+
   const place = (tp: Tip) => {
     const el = document.querySelector(tp.target);
     if (!el) return false;
     const r = el.getBoundingClientRect();
     const width = 280;
     // Right of the target when there is room (sidebar items), otherwise below it.
-    const left = r.right + 12 + width < window.innerWidth ? r.right + 12 : Math.max(12, r.right - width);
-    const top = r.right + 12 + width < window.innerWidth ? r.top : r.bottom + 8;
-    setPos({ left, top: Math.min(top, window.innerHeight - 160) });
+    const rawLeft = r.right + 12 + width < window.innerWidth ? r.right + 12 : Math.max(12, r.right - width);
+    const rawTop = r.right + 12 + width < window.innerWidth ? r.top : r.bottom + 8;
+    setPos(clampTip(rawLeft, rawTop));
+    queueMicrotask(() => tipEl && setPos(clampTip(rawLeft, rawTop)));
     return true;
   };
 
@@ -64,7 +76,7 @@ export function Tips() {
   return (
     <Show when={tip() && store.state.settings.tips && store.overlay() === null ? tip() : null}>
       {(cur) => (
-        <div class="tip" data-tip-id={cur().id} style={{ left: `${pos().left}px`, top: `${pos().top}px` }}>
+        <div ref={tipEl} class="tip" data-tip-id={cur().id} style={{ left: `${pos().left}px`, top: `${pos().top}px` }}>
           <div class="tip-title">{t(cur().title)}</div>
           <div class="tip-text">{cur().text()}</div>
           <div class="tip-actions">

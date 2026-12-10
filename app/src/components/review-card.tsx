@@ -83,7 +83,7 @@ export function ReviewBody(props: { project: Project; files?: boolean }) {
             </div>
             <Show when={props.files}>
               <div class="review-files">
-                <For each={cc().files.slice(0, 200)}>{(f) => <button class="review-file" title={f} onClick={() => openFile(f)}>{f}</button>}</For>
+                <For each={cc().files.slice(0, 200)}>{(f) => <button class="review-file" title={f} onClick={() => openFile(f)}>&lrm;{f}</button>}</For>
                 <Show when={cc().files.length > 200 || cc().truncated}><div class="muted-inline">{t("More files not listed.")}</div></Show>
               </div>
             </Show>

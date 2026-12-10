@@ -34,14 +34,14 @@ export function MobilePairing(props: { ctx: MobilePairingCtx }) {
         <Show when={guideStep() && guidePage()}>
           <Modal onClose={closeGuide} backdropCloses={false} escapeCloses={false}
             overlay={{ "data-pair-guide": guideStep(), "data-guide-via": guide()!.via, "data-tailscale-guide": guide()!.via === "tailscale" ? guideStep() : undefined, "data-hosted-guide": guide()!.via === "hosted" ? guideStep() : undefined }}
-            box={{ style: { width: "560px" } }}>
+            box={{ style: { width: "min(560px, 94vw)" } }}>
               <Show when={guideStep() === 1} fallback={
                 <>
                   <h2>{t("Step 2: Pair")}</h2>
                   <Show when={qr() && qr()!.until > now()} fallback={
                     <>
                       <div style={{ color: "var(--text-dim)" }}>{t("The code expired. Show a new one.")}</div>
-                      <button class="btn primary" disabled={busy()} onClick={() => void pairInGuide()}>{t("Show a new code")}</button>
+                      <button class="btn primary" style={{ "align-self": "flex-start" }} disabled={busy()} onClick={() => void pairInGuide()}>{t("Show a new code")}</button>
                     </>
                   }>
                     <div class="mobile-qr">
@@ -78,7 +78,7 @@ export function MobilePairing(props: { ctx: MobilePairingCtx }) {
           </Modal>
         </Show>
         <Show when={chooser()}>
-          <Modal onClose={() => setChooser(null)} backdropCloses={false} escapeCloses={false} overlay={{ "data-pair-chooser": true }} box={{ style: { width: "640px" } }}>
+          <Modal onClose={() => setChooser(null)} backdropCloses={false} escapeCloses={false} overlay={{ "data-pair-chooser": true }} box={{ style: { width: "min(640px, 94vw)" } }}>
               <h2>{t("Pair a phone")}</h2>
               <div style={{ color: "var(--text-dim)" }}>{t("Choose how the phone connects. Each way is a pairing of its own: you can add another way later, and remove one without the others.")}</div>
               <div class="pair-methods">

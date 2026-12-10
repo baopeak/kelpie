@@ -114,7 +114,7 @@ function SideQuestionSettings() {
   const setModel = (kind: string, model: string) => store.setSettings({ sideQuestionModels: { ...models(), [kind]: model.trim() } });
   return (
     <SettingRow id="side-questions" wide>
-      <div class="inline-fields" style={{ "align-items": "center", "flex-wrap": "wrap" }}>
+      <div class="inline-fields" style={{ "align-items": "flex-end", "flex-wrap": "wrap" }}>
         <label class="field" style={{ "min-width": "190px" }}>
           <span>{t("Agent")}</span>
           <select class="text-input" value={s().sideQuestionAgent ?? "same"} onChange={(e) => store.setSettings({ sideQuestionAgent: e.currentTarget.value })}>
@@ -148,7 +148,7 @@ function DefaultRosterSettings() {
   const roster = () => priorities()?.policy.default_roster ?? undefined;
   return (
     <Show when={store.daemonApi() >= 56}>
-      <SettingRow id="default-roster">
+      <SettingRow id="default-roster" wide>
         <RosterEditor value={roster()} onSave={(r) => setDefaultRoster(r).then(() => true).catch(() => false)} />
       </SettingRow>
     </Show>
@@ -188,11 +188,11 @@ function SubSessionSettings() {
         </Show>
       </SettingRow>
       <Show when={supported()}>
-        <SettingRow id="sub-sessions-max">
+        <SettingRow id="sub-sessions-max" wide>
           <div class="inline-fields" style={{ "align-items": "center" }}>
             <Choice value={fixed() ? "set" : "auto"} options={[["auto", t("Auto")], ["set", t("Set")]]} onChange={(v) => void send({ sub_max: v === "auto" ? 0 : subPolicy()?.sub_max || subPolicy()?.sub_auto_max || 2 })} />
             <Show when={fixed()} fallback={<span class="muted-inline">{t("{n} on this computer", { n: subPolicy()?.sub_auto_max ?? "…" })}</span>}>
-              <input class="text-input" type="number" min="1" max={SUB_MAX_LIMIT} style={{ width: "80px" }} value={subPolicy()?.sub_max ?? 1}
+              <input class="text-input num" type="number" min="1" max={SUB_MAX_LIMIT} value={subPolicy()?.sub_max ?? 1}
                 onChange={(e) => {
                   const n = parseSubMax(e.currentTarget.value);
                   if (n === null) e.currentTarget.value = String(subPolicy()?.sub_max ?? 1);
@@ -201,9 +201,9 @@ function SubSessionSettings() {
             </Show>
           </div>
         </SettingRow>
-        <SettingRow id="sub-sessions-heartbeat">
+        <SettingRow id="sub-sessions-heartbeat" wide>
           <div class="inline-fields" style={{ "align-items": "center" }}>
-            <input class="text-input" type="number" min="0" max="1440" style={{ width: "80px" }} value={subPolicy()?.sub_heartbeat ?? 10}
+            <input class="text-input num" type="number" min="0" max="1440" value={subPolicy()?.sub_heartbeat ?? 10}
               title={t("How often a sub-session or run-task agent reports progress on long work, in minutes (0 = never)")}
               onChange={(e) => {
                 const n = Math.max(0, Math.min(1440, Math.round(+e.currentTarget.value || 0)));
@@ -212,9 +212,9 @@ function SubSessionSettings() {
             <span class="muted-inline">{t("minutes between progress reports (0 = none)")}</span>
           </div>
         </SettingRow>
-        <SettingRow id="hint-min-tasks">
+        <SettingRow id="hint-min-tasks" wide>
           <div class="inline-fields" style={{ "align-items": "center" }}>
-            <input class="text-input" type="number" min="1" max="100" style={{ width: "80px" }} value={subPolicy()?.hint_min_tasks ?? 10}
+            <input class="text-input num" type="number" min="1" max="100" value={subPolicy()?.hint_min_tasks ?? 10}
               title={t("Finished tasks of one seat before its cost is evidence enough for a roster hint")}
               onChange={(e) => {
                 const n = Math.max(1, Math.min(100, Math.round(+e.currentTarget.value || 10)));
@@ -223,9 +223,9 @@ function SubSessionSettings() {
             <span class="muted-inline">{t("finished tasks before a cost hint")}</span>
           </div>
         </SettingRow>
-        <SettingRow id="board-parallel">
+        <SettingRow id="board-parallel" wide>
           <div class="inline-fields" style={{ "align-items": "center" }}>
-            <input class="text-input" type="number" min="1" max="10" style={{ width: "80px" }} value={subPolicy()?.board_parallel ?? 3}
+            <input class="text-input num" type="number" min="1" max="10" value={subPolicy()?.board_parallel ?? 3}
               title={t("The most task-board dispatches running at the same time across all projects; one project never has more than one")}
               onChange={(e) => {
                 const n = Math.max(1, Math.min(10, Math.round(+e.currentTarget.value || 1)));
@@ -306,7 +306,7 @@ function BrowserAgentSettings() {
           </For>
         </div>
         <form class="inline-fields" onSubmit={(e) => { e.preventDefault(); void add(); }}>
-          <input class="text-input" style={{ width: "260px" }} value={site()} placeholder="https://example.com" spellcheck={false}
+          <input class="text-input" style={{ flex: "0 1 260px", width: "auto", "max-width": "100%" }} value={site()} placeholder="https://example.com" spellcheck={false}
             onInput={(e) => { setSite(e.currentTarget.value); setSiteError(null); }} />
           <button class="btn" type="submit" disabled={busy() || !site().trim()}>{t("Add")}</button>
         </form>
@@ -407,10 +407,10 @@ export function AgentSettings() {
       <SettingRow id="auto-worktree">
         <Choice value={s().autoWorktree ?? "ask"} options={[["ask", t("Ask")], ["always", t("Always")], ["never", t("Never")]]} onChange={(v) => store.setSettings({ autoWorktree: v })} />
       </SettingRow>
-      <SettingRow id="hibernate">
+      <SettingRow id="hibernate" wide>
         <div class="inline-fields">
           <Toggle on={s().hibernate} onChange={(on) => store.setSettings({ hibernate: on })} />
-          <input class="text-input" type="number" min="1" max="1440" style={{ width: "80px" }} value={s().hibernateMinutes ?? 30} disabled={!s().hibernate}
+          <input class="text-input num" type="number" min="1" max="1440" value={s().hibernateMinutes ?? 30} disabled={!s().hibernate}
             onChange={(e) => store.setSettings({ hibernateMinutes: Math.min(1440, Math.max(1, +e.currentTarget.value || 30)) })} />
           <span class="muted-inline">{t("minutes idle")}</span>
         </div>

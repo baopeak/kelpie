@@ -74,7 +74,7 @@ function Card(props: { project: Project; ghost?: boolean; onPointerDown?: (e: Po
       <div class="board-card-sub">
         <Show when={parent()}><span>{parent()!.name}</span></Show>
         <Show when={info()?.is_repo && (info()!.branch ?? "") !== props.project.name}>
-          <span class="board-branch"><Icon name="branch" size={10} /> {info()!.branch ?? props.project.branch ?? t("detached")}{info()!.dirty ? "*" : ""}</span>
+          <span class="board-branch" title={info()!.branch ?? props.project.branch ?? t("detached")}><Icon name="branch" size={10} /> {info()!.branch ?? props.project.branch ?? t("detached")}{info()!.dirty ? "*" : ""}</span>
         </Show>
       </div>
       <Show when={store.metaFor(props.project)?.comment}>

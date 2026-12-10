@@ -53,7 +53,7 @@ export function KeysTab() {
           <div class="forward-editor">
             <div class="form-row"><label>{t("File name")}</label><input class="text-input mono" data-field="key-name" value={g().name} onInput={(e) => setGen({ ...g(), name: e.currentTarget.value })} /></div>
             <div class="form-row"><label>{t("Type")}</label>
-              <div class="seg" style={{ width: "260px" }}>
+              <div class="seg" style={{ width: "100%", "max-width": "260px" }}>
                 <For each={[["ed25519", "Ed25519"], ["rsa", "RSA 4096"], ["ecdsa", "ECDSA"]]}>{([k, l]) => <button class={g().kind === k ? "on" : ""} onClick={() => setGen({ ...g(), kind: k })}>{l}</button>}</For>
               </div>
             </div>

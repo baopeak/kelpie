@@ -12,7 +12,8 @@ export function ScreenIndicator() {
       <For each={viewers()}>
         {(v) => (
           <span class="item on screen-shared" data-screen-shared={v.sc} title={t("{device} sees {title}. {hotkey} stops it too.", { device: v.device, title: v.title, hotkey: store.state.settings.screenStopHotkey })}>
-            <Icon name="screen" size={13} /> {t("Shared with {device}", { device: v.device })}
+            <Icon name="screen" size={13} />
+            <span class="label">{t("Shared with {device}", { device: v.device })}</span>
             <button class="btn danger mini" data-screen-stop onClick={() => void stopScreen(v.sc)}>{t("Stop")}</button>
           </span>
         )}

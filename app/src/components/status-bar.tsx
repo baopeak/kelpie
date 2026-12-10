@@ -90,7 +90,7 @@ export function StatusBar() {
       <span class="spacer" />
       <Show when={store.daemonNeedsSwitch()}>
         <span class="item clickable daemon-switch" title={t("The session daemon still running lacks a security fix in this release. Running sessions stop for a moment; agents resume.")} onClick={() => void store.switchDaemon()}>
-          <Icon name="alert" size={13} /> {t("Switch session daemon")}
+          <Icon name="alert" size={13} /> <span class="label">{t("Switch session daemon")}</span>
         </span>
       </Show>
       <Show when={available()}>
@@ -98,9 +98,11 @@ export function StatusBar() {
           <span class="item clickable update-chip" data-update-chip title={t("A newer Kelpie is ready to install")} onClick={() => store.setOverlay("update")}>
             <Icon name="down" size={13} />{" "}
             {/* A postponed update that has to stop the session daemon says what it waits for, after the dialog is closed too. */}
-            {whenIdle() && !updateMayInstall({ daemonStops: stopsDaemon(), transfers: activeCount() })
-              ? t("Update {version} after file transfers", { version: u().version })
-              : whenIdle() ? t("Update {version} when idle", { version: u().version }) : t("Update {version}", { version: u().version })}
+            <span class="label">
+              {whenIdle() && !updateMayInstall({ daemonStops: stopsDaemon(), transfers: activeCount() })
+                ? t("Update {version} after file transfers", { version: u().version })
+                : whenIdle() ? t("Update {version} when idle", { version: u().version }) : t("Update {version}", { version: u().version })}
+            </span>
           </span>
         )}
       </Show>
@@ -169,9 +171,11 @@ export function StatusBar() {
       <span class="item clickable inbox-anchor" title={t("Activity and notifications")} onPointerDown={(e) => e.stopPropagation()} onClick={() => setInbox(!inbox())}>
         {/* The bell is a real button, so that a screen reader, and anything else that works through the accessibility tree, can find it
             and press it. The panel below is inside this item, so the item itself cannot be the button: what is inside a button is not read. */}
-        <button type="button" class="bell-btn" aria-label={t("Activity and notifications")} aria-expanded={inbox()}><Icon name="bell" size={13} /></button>
+        <button type="button" class="bell-btn" aria-label={t("Activity and notifications")} aria-expanded={inbox()}>
+          <Icon name="bell" size={13} />
+          <Show when={counts().waiting}><span class="bell-needs-you" title={t("{n} need you", { n: counts().waiting })} /></Show>
+        </button>
         <Show when={store.unreadInbox()}><span class="badge waiting">{store.unreadInbox()}</span></Show>
-        <Show when={counts().waiting}><span class="bell-needs-you" title={t("{n} need you", { n: counts().waiting })} /></Show>
         <Show when={inbox()}><InboxPanel onClose={() => setInbox(false)} /></Show>
       </span>
     </div>

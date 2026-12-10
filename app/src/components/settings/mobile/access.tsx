@@ -104,16 +104,18 @@ export function MobileAccess(props: { ctx: MobileAccessCtx }) {
       </Show>
       <Show when={hostedRefused() && s()?.enabled && !s()!.relay?.on}>
         <div class="form-note warn-note" data-hosted-refused>
-          {t("The relay did not make this computer's room, so phones cannot reach it yet. Try the relay's switch again later, or use Tailscale: it needs Tailscale on this computer and on the phone, and turns this network's listeners back on.")}
-          {" "}
-          <button class="btn" data-use-tailscale disabled={busy()} onClick={() => void useTailscaleInstead()}>{t("Use Tailscale instead")}</button>
+          <div>{t("The relay did not make this computer's room, so phones cannot reach it yet. Try the relay's switch again later, or use Tailscale: it needs Tailscale on this computer and on the phone, and turns this network's listeners back on.")}</div>
+          <div class="inline-fields" style={{ "margin-top": "6px" }}>
+            <button class="btn" data-use-tailscale disabled={busy()} onClick={() => void useTailscaleInstead()}>{t("Use Tailscale instead")}</button>
+          </div>
         </div>
       </Show>
       <Show when={s()?.store_error}>
         <div class="form-note error" data-store-error>
-          {t("The phone access settings could not be read ({error}). A copy was kept next to them; phone access stays off until you reset it.", { error: s()!.store_error! })}
-          {" "}
-          <button class="btn danger" disabled={busy()} onClick={() => void reset()}>{t("Reset phone access")}</button>
+          <div>{t("The phone access settings could not be read ({error}). A copy was kept next to them; phone access stays off until you reset it.", { error: s()!.store_error! })}</div>
+          <div class="inline-fields" style={{ "margin-top": "6px" }}>
+            <button class="btn danger" disabled={busy()} onClick={() => void reset()}>{t("Reset phone access")}</button>
+          </div>
         </div>
       </Show>
       <Show when={hasAccess() && !s()!.store_error && (!query() || advancedMatches())}>
