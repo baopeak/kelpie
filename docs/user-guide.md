@@ -103,6 +103,7 @@ their name and shortcut when you hover them.
    themselves: use the repository's *Add existing worktrees*. Right-click a session to rename it inline, mark it unread, restart or resume it,
    fork its conversation, continue it in chat view or stop it; right-click a project for worktrees, rename, reorder.
    Removing a project from Kelpie closes the sessions of the project and its worktrees, stopping any that are running; files are not touched.
+   Drag the sidebar's right edge to change its width; double-click the edge to return to the default width.
    Switch projects with a click or `Alt+1…9` (`⌘1…9`); `‹ ›` (or `Alt+Shift+←/→`,
    `⌘⌥←/→`) go back and forward through recently focused panes, across projects.
 4. **Search everything** (`Ctrl+Shift+P` / `⌘⇧P`): recent items, sessions that need you,
