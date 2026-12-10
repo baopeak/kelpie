@@ -8,11 +8,11 @@
 // never draws the picture again, so it follows the finger at the screen's own rate, at once where the finger puts it (local echo).
 import { createEffect, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { Portal } from "solid-js/web";
-import { FAB_IDLE_MS, FabFinger, fabFaded, fabFromPoint, fabPlace, fabSnap, keepFabPos, keptFabPos, orientationOf, type FabPos, type Orientation } from "./screen-fab";
+import { deviceOrientation, FAB_IDLE_MS, FabFinger, fabFaded, fabFromPoint, fabPlace, fabSnap, keepFabPos, keptFabPos, type FabPos, type Orientation } from "./screen-fab";
 import { Icon, type IconName } from "./icons";
-import { avcChunk, Backlog, canDecode, clampView, decoderWedged, fedSince, detailsText, echoAt, echoPoint, fitView, FrameTimes, followHostCursor, Gestures, keepInView, keyLabel, keyOp, keysFor, LONG_PRESS_MS, modLabel, modsFor, Overlay, parseMedia, pickerHint, qualityText, remoteText, sameSetup, setupFor, shortcutHint, toClient, visibleRect, type CursorEcho, type DecoderSetup, type Feel, type Frame, type GestureOut, type Mod, type ScOp, type TargetRow, type View } from "./screen";
-import { holdPageStill } from "./screen-page-guard";
-import { screenGesturesSeen, screenMouseBar } from "./prefs";
+import { afterKey, avcChunk, Backlog, canDecode, clampView, decoderWedged, fedSince, detailsText, echoAt, echoPoint, fitView, FrameTimes, followHostCursor, Gestures, heldMods, keepInView, keyLabel, keyOp, keysFor, LONG_PRESS_MS, mergeMods, modChar, modLabel, modsFor, Overlay, parseMedia, pickerHint, qualityText, remoteText, sameSetup, setupFor, shortcutHint, shortcutsFor, tapMod, toClient, visibleRect, type CursorEcho, type DecoderSetup, type Feel, type Frame, type GestureOut, type Mod, type ModState, type ScOp, type Shortcut, type TargetRow, type View } from "./screen";
+import { holdPageStill, watchKeyboard } from "./screen-page-guard";
+import { screenBarOpen, screenGesturesSeen, screenMouseBar } from "./prefs";
 import { canSharpen, connected, daemonApi, livePathNow, onScreenMedia, remoteScreen, remoteScreens, route } from "./phone-state";
 import { EnterGuard } from "../../src/lib/composer-core";
 import { growCap, insertChip, SCREEN_DRAFT_KEY, SCREEN_TEXT_OPTS_API, screenNewLine, screenSubmit, screenTextRequest, typingPieces } from "./compose";
@@ -26,14 +26,15 @@ import { HOSTED } from "./hosted";
 import { msg, t } from "./i18n";
 
 
-type Deck = "keys" | "quick" | "tools";
-const DECK_KEY = "kelpie-screen-deck";
+type Deck = "shortcuts" | "keys" | "quick" | "tools";
+const DECK_KEY = "kelpie-screen-deck-v2";
 const DECKS: { id: Deck; icon: IconName; label: string }[] = [
+  { id: "shortcuts", icon: "command", label: msg("Shortcuts") },
   { id: "keys", icon: "keyboard", label: msg("Keys") },
   { id: "quick", icon: "bolt", label: msg("Quick texts") },
   { id: "tools", icon: "edit", label: msg("Text tools") },
 ];
-const readDeck = (v: string | null): Deck => (v === "quick" || v === "tools" ? v : "keys");
+const readDeck = (v: string | null): Deck => (v === "keys" || v === "quick" || v === "tools" ? v : "shortcuts");
 
 /** Characters a phone keyboard keeps on another page, for prompts and shells: the key bar puts them in the text box. */
 const CHAR_KEYS = ["/", "@", "~", "|", "`"] as const;
@@ -204,7 +205,7 @@ function Live() {
   let textField!: HTMLTextAreaElement;
   const gestures = new Gestures();
   const [mode, setMode] = createSignal<"trackpad" | "direct">("trackpad");
-  const [mods, setMods] = createSignal<Mod[]>([]);
+  const [modState, setModState] = createSignal<ModState>({});
   // The text to type: kept as a draft in this browser (not while hidden), so a closed keyboard or a trip to another app loses nothing.
   const [text, setText] = createSignal(store.get(SCREEN_DRAFT_KEY) ?? "");
   const [debug, setDebug] = createSignal(false);
@@ -227,7 +228,7 @@ function Live() {
   const live = () => s().phase === "live" && connected();
   // The round button's menu, and the keyboard (the key bar and the text field), each shown only when asked for.
   const [menu, setMenu] = createSignal(false);
-  const [keys, setKeys] = createSignal(false);
+  const [keys, setKeys] = createSignal(screenBarOpen.get());
   // Which row shows over the text field: the keys, the quick texts or the text tools. One row at a time, so the picture keeps its room
   // while the phone's keyboard is up; the choice is kept on this phone.
   const [deck, setDeckNow] = createSignal<Deck>(readDeck(store.get(DECK_KEY)));
@@ -240,7 +241,8 @@ function Live() {
   const [fabPos, setFabPos] = createSignal<Record<Orientation, FabPos>>({ portrait: keptFabPos("portrait"), landscape: keptFabPos("landscape") });
   const [fabTouched, setFabTouched] = createSignal(performance.now());
   const [clock, setClock] = createSignal(performance.now());
-  const orientation = () => orientationOf(area());
+  const [orientationType, setOrientationType] = createSignal<string | undefined>(window.screen.orientation?.type);
+  const orientation = () => deviceOrientation(orientationType(), { w: window.innerWidth, h: window.innerHeight });
   const fabAt = () => fabPlace(fabPos()[orientation()], area());
   const faded = () => fabFaded(fabTouched(), clock(), menu());
 
@@ -471,20 +473,17 @@ function Live() {
     onCleanup(() => clearInterval(wedgeCheck));
     // Only the app's view zooms and pans: Safari's own pinch and the page's scroll are cancelled while the screen is open.
     onCleanup(holdPageStill(box, document, () => window.visualViewport?.scale ?? 1));
-    // The keyboard: Safari shrinks the visual viewport and leaves the page's height alone, so the screen is fitted to the visual viewport
-    // while the text field has the focus, and the picture keeps the part above the keyboard.
+    // The keyboard: Safari shrinks the visual viewport and leaves the page's height alone, so the screen is fitted to the visual viewport;
+    // when it closes, any page scroll iOS left behind is undone (its offset otherwise misses every tap on this fixed layer).
     const vv = window.visualViewport;
-    if (vv) {
-      const fit = () => setKeyboard(document.activeElement === textField && vv.height < document.documentElement.clientHeight - 80 ? { top: vv.offsetTop, height: vv.height } : null);
-      vv.addEventListener("resize", fit);
-      vv.addEventListener("scroll", fit);
-      textField.addEventListener("focus", fit);
-      textField.addEventListener("blur", fit);
-      onCleanup(() => {
-        vv.removeEventListener("resize", fit);
-        vv.removeEventListener("scroll", fit);
-      });
-    }
+    if (vv) onCleanup(watchKeyboard(vv, window, document, setKeyboard));
+    const turned = () => setOrientationType(window.screen.orientation?.type);
+    window.screen.orientation?.addEventListener("change", turned);
+    window.addEventListener("resize", turned);
+    onCleanup(() => {
+      window.screen.orientation?.removeEventListener("change", turned);
+      window.removeEventListener("resize", turned);
+    });
   });
   onCleanup(() => {
     delete (globalThis as { __kelpieScreenTimes?: unknown }).__kelpieScreenTimes;
@@ -649,10 +648,15 @@ function Live() {
   };
 
   const key = (k: string) => {
-    send([keyOp(k, mods())]);
-    setMods([]);
+    send([keyOp(k, heldMods(modState()))]);
+    setModState(afterKey);
   };
-  const toggleMod = (m: Mod) => setMods((all) => (all.includes(m) ? all.filter((x) => x !== m) : [...all, m]));
+  const sendShortcut = (shortcut: Shortcut) => {
+    if (shortcut.op.k !== "key") return;
+    send([{ ...shortcut.op, mods: mergeMods(shortcut.op.mods, heldMods(modState())) }]);
+    setModState(afterKey);
+  };
+  const toggleMod = (m: Mod) => setModState((all) => tapMod(all, m));
   // For a field run (plans: the remote desktop's measurements): what this phone measured of the picture and its way, sizes and timings only,
   // never what the picture shows, copied to paste into a note.
   const [copied, setCopied] = createSignal<"yes" | "no" | null>(null);
@@ -709,7 +713,7 @@ function Live() {
   };
   const sendText = async (value = text(), fromBox = true) => {
     // With a modifier held, one letter or digit is a shortcut (Ctrl+S), not text.
-    if (fromBox && mods().length && /^[A-Za-z0-9]$/.test(value)) {
+    if (fromBox && heldMods(modState()).length && /^[A-Za-z0-9]$/.test(value)) {
       key(value.toUpperCase());
       edit("");
       return;
@@ -753,6 +757,13 @@ function Live() {
       if ((atEdge || !text()) && recall(e.key === "ArrowUp" ? 1 : -1)) e.preventDefault();
     }
   };
+  const beforeTextInput = (e: InputEvent) => {
+    const op = e.inputType === "insertText" && !e.isComposing ? modChar(e.data, heldMods(modState())) : null;
+    if (!op) return;
+    e.preventDefault();
+    send([op]);
+    setModState(afterKey);
+  };
   /** The phone's clipboard into the box: read on the tap itself (Safari asks with its own Paste bubble). */
   const pasteFromPhone = () => {
     if (!navigator.clipboard?.readText) {
@@ -781,11 +792,13 @@ function Live() {
   const openKeys = () => {
     setMenu(false);
     setKeys(true);
+    screenBarOpen.set(true);
     keepTyping();
   };
   const closeKeys = () => {
     textField.blur();
     setKeys(false);
+    screenBarOpen.set(false);
   };
 
   // The round button: touched, it shows at full strength, and fades again once left alone (`fabFaded`).
@@ -935,52 +948,52 @@ function Live() {
           </div>
         </Show>
         {/* The round button: over the picture, not part of it. */}
-        <button class="screen-fab" classList={{ faded: faded(), open: menu(), gone: !!keyboard() && keys() }} style={{ transform: `translate3d(${fabAt().x}px, ${fabAt().y}px, 0)` }}
+        <button class="screen-fab" classList={{ faded: faded(), open: menu(), gone: !!keyboard() && keys() }} data-fab-side={fabPos()[orientation()].fx < 0.5 ? "left" : "right"} style={{ translate: `${fabAt().x}px ${fabAt().y}px` }}
           aria-label={t("Screen menu")} aria-expanded={menu()} data-screen-menu-button
           onPointerDown={fabDown} onPointerMove={fabMove} onPointerUp={fabUp} onPointerCancel={() => fabFinger.cancel()} onClick={fabClick}>
           <Icon name={menu() ? "close" : "menu"} size={22} />
         </button>
       </div>
-      <div class="composer screen-keys" classList={{ open: keys() }}>
-        {/* One row over the text field, and tabs to change it: the keys, the quick texts, the text tools. Three rows stacked took a quarter of a
+      <div class="composer screen-keys" classList={{ open: keys() }} onPointerDown={(e) => { const target = e.target as Element; if (target !== textField && target.closest("button")) e.preventDefault(); }}>
+        {/* One row over the text field, and tabs to change it: the shortcuts, the keys, the quick texts, the text tools. Three rows stacked took a quarter of a
             phone with its keyboard up, as much as the picture had. While the phone's keyboard is up the menu is here too, in place of the round
             button over the picture. */}
         <div class="screen-acc">
           <div class="screen-deck" role="tablist" aria-label={t("Keyboard")}>
-            <Show when={keyboard()}>
-              <button type="button" class="btn" classList={{ primary: menu() }} aria-label={t("Screen menu")} aria-expanded={menu()} onPointerDown={(e) => e.preventDefault()} onClick={() => setMenu(!menu())} data-screen-acc-menu><Icon name="menu" size={18} /></button>
-            </Show>
             <For each={DECKS}>
               {(d) => (
                 <button type="button" role="tab" class="btn" classList={{ on: deck() === d.id }} aria-selected={deck() === d.id} aria-label={t(d.label)} title={t(d.label)}
-                  onPointerDown={(e) => e.preventDefault()} onClick={() => setDeck(d.id)} data-screen-deck={d.id}><Icon name={d.icon} size={18} /></button>
+                  onClick={() => setDeck(d.id)} data-screen-deck={d.id}><Icon name={d.icon} size={18} /></button>
               )}
             </For>
           </div>
           <div class="screen-acc-row" data-deck={deck()}>
+            <div class="keybar shortcutbar" role="toolbar" aria-label={t("Shortcuts")}>
+              <For each={shortcutsFor(s().os)}>{(shortcut) => <button type="button" class="btn" disabled={!live()} title={t(shortcut.title)} aria-label={t(shortcut.title)} data-shortcut={shortcut.id} onClick={() => sendShortcut(shortcut)}>{shortcut.label}</button>}</For>
+            </div>
             <div class="keybar" role="toolbar" aria-label={t("Keys")}>
-              <For each={modsFor(s().os)}>{(m) => <button class="btn" classList={{ primary: mods().includes(m) }} aria-pressed={mods().includes(m)} disabled={!live()} onClick={() => toggleMod(m)} data-mod={m}>{modLabel(m, s().os)}</button>}</For>
-              <For each={keysFor(s().os)}>{(k) => <button class="btn" disabled={!live()} aria-label={k} onClick={() => key(k)} data-key={k}>{keyLabel(k)}</button>}</For>
+              <For each={modsFor(s().os)}>{(m) => <button type="button" class="btn" classList={{ primary: !!modState()[m], locked: modState()[m] === "locked" }} aria-pressed={!!modState()[m]} disabled={!live()} onClick={() => toggleMod(m)} data-mod={m}>{modLabel(m, s().os)}</button>}</For>
+              <For each={keysFor(s().os)}>{(k) => <button type="button" class="btn" disabled={!live()} aria-label={k} onClick={() => key(k)} data-key={k}>{keyLabel(k)}</button>}</For>
               {/* Characters a phone keyboard hides behind its symbols page: they go into the box at the caret, with what is typed around them. */}
-              <For each={CHAR_KEYS}>{(c) => <button type="button" class="btn" disabled={!live()} onPointerDown={(e) => e.preventDefault()} onClick={() => insert(c)} data-char={c}>{c}</button>}</For>
+              <For each={CHAR_KEYS}>{(c) => <button type="button" class="btn" disabled={!live()} onClick={() => insert(c)} data-char={c}>{c}</button>}</For>
             </div>
             <div class="screen-acc-quick">
               <QuickChips onInsert={(c) => insert(c, true)} onSend={(c) => void sendText(c, false)} disabled={!live()} sendDisabled={typing()} />
             </div>
             <div class="compose-tools" role="toolbar" aria-label={t("Text tools")}>
-              <button type="button" class="btn" aria-label={t("Earlier text")} title={t("Earlier text")} onPointerDown={(e) => e.preventDefault()} onClick={() => { recall(1); keepTyping(); }} data-screen-history><Icon name="history" size={18} /></button>
-              <button type="button" class="btn" aria-label={t("Paste from phone")} title={t("Paste from phone")} onPointerDown={(e) => e.preventDefault()} onClick={pasteFromPhone} data-screen-paste><Icon name="paste" size={18} /></button>
-              <button type="button" class="btn" aria-label={t("New line")} title={t("New line")} onPointerDown={(e) => e.preventDefault()} onClick={() => insert("\n")} data-screen-newline><Icon name="newline" size={18} /></button>
+              <button type="button" class="btn" aria-label={t("Earlier text")} title={t("Earlier text")} onClick={() => { recall(1); keepTyping(); }} data-screen-history><Icon name="history" size={18} /></button>
+              <button type="button" class="btn" aria-label={t("Paste from phone")} title={t("Paste from phone")} onClick={pasteFromPhone} data-screen-paste><Icon name="paste" size={18} /></button>
+              <button type="button" class="btn" aria-label={t("New line")} title={t("New line")} onClick={() => insert("\n")} data-screen-newline><Icon name="newline" size={18} /></button>
               <MicButton onText={(said) => insert(said, true)} setNote={setNote} disabled={!live()} />
               {/* How a new line is typed on the computer, and whether Enter follows the text: kept on this phone. */}
               <Show when={daemonApi() >= SCREEN_TEXT_OPTS_API}>
-                <button type="button" class="btn" onPointerDown={(e) => e.preventDefault()} onClick={() => screenNewLine.set(screenNewLine.get() === "shift_enter" ? "enter" : "shift_enter")} data-screen-nl={screenNewLine.get()}
+                <button type="button" class="btn" onClick={() => screenNewLine.set(screenNewLine.get() === "shift_enter" ? "enter" : "shift_enter")} data-screen-nl={screenNewLine.get()}
                   title={screenNewLine.get() === "shift_enter" ? t("A new line is typed as Shift+Enter, so a chat box does not send early") : t("A new line is typed as Enter")}>
                   {screenNewLine.get() === "shift_enter" ? t("New line ⇧⏎") : t("New line ⏎")}
                 </button>
               </Show>
-              <button type="button" class="btn" classList={{ primary: screenSubmit.get() }} aria-pressed={screenSubmit.get()} onPointerDown={(e) => e.preventDefault()} onClick={() => screenSubmit.set(!screenSubmit.get())} title={t("Press Enter after the text, which sends it")} data-screen-submit>{t("Then ⏎")}</button>
-              <button type="button" class="btn" classList={{ primary: hideText() }} aria-pressed={hideText()} onPointerDown={(e) => e.preventDefault()} onClick={() => { setHideText(!hideText()); saveDraft(); keepTyping(); }} data-screen-text-hide>{t("Hide")}</button>
+              <button type="button" class="btn" classList={{ primary: screenSubmit.get() }} aria-pressed={screenSubmit.get()} onClick={() => screenSubmit.set(!screenSubmit.get())} title={t("Press Enter after the text, which sends it")} data-screen-submit>{t("Then ⏎")}</button>
+              <button type="button" class="btn" classList={{ primary: hideText() }} aria-pressed={hideText()} onClick={() => { setHideText(!hideText()); saveDraft(); keepTyping(); }} data-screen-text-hide>{t("Hide")}</button>
             </div>
           </div>
         </div>
@@ -990,10 +1003,13 @@ function Live() {
               does not send; Shift+Enter is a new line. */}
           <textarea class="field" classList={{ masked: hideText() }} ref={textField} rows="1" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck={false} enterkeyhint="send"
             placeholder={t("Text to type on the computer")} value={text()}
-            onInput={(e) => { edit(e.currentTarget.value); screenHistory.edited(); }} onKeyDown={onTextKey}
+            onBeforeInput={beforeTextInput} onInput={(e) => { edit(e.currentTarget.value); screenHistory.edited(); }} onKeyDown={onTextKey}
             onCompositionStart={() => guard.compositionStart()} onCompositionEnd={() => guard.compositionEnd()} disabled={!live()} data-screen-text />
+          <Show when={keyboard()}>
+            <button type="button" class="btn" classList={{ primary: menu() }} aria-label={t("Screen menu")} aria-expanded={menu()} onClick={() => setMenu(!menu())} data-screen-acc-menu><Icon name="menu" size={18} /></button>
+          </Show>
           {/* Pressed without taking the focus from the field: the keyboard stays up for the next words. */}
-          <button class="btn primary screen-type" aria-label={t("Type it")} title={t("Type it")} onPointerDown={(e) => e.preventDefault()} disabled={!live() || !text() || typing()} data-screen-type><Icon name="send" size={20} /></button>
+          <button class="btn primary screen-type" aria-label={t("Type it")} title={t("Type it")} disabled={!live() || !text() || typing()} data-screen-type><Icon name="send" size={20} /></button>
           <button type="button" class="btn screen-keys-close" aria-label={t("Close keyboard")} onClick={closeKeys} data-screen-keys-close><Icon name="close" size={20} /></button>
         </form>
         <Show when={note()}><p class="muted" role="status" data-screen-note>{note()}</p></Show>

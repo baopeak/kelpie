@@ -92,6 +92,7 @@ for j in range(0, 500, 60):
     pad.create_line(0, j, 960, j, fill="#d8d8d8")
 press = {}
 def b1(e):
+    pad.focus_set()
     press.update(at=(e.x_root, e.y_root), moved=False)
 def m1(e):
     if "at" in press and abs(e.x_root - press["at"][0]) + abs(e.y_root - press["at"][1]) > 15:
@@ -111,10 +112,11 @@ root.bind_all("<MouseWheel>", lambda e: note("wheel:%d" % e.delta))
 field = tk.Entry(root, font=("Segoe UI", 14))
 field.place(x=20, y=530, width=700, height=44)
 def key(e):
-    note("key:%s:%d" % (e.keysym, 1 if e.state & 0x4 else 0))
+    note("key:%s:%d:%d" % (e.keysym, 1 if e.state & 0x4 else 0, e.state))
     root.after(1, lambda: note("text:" + field.get()))
 field.bind("<KeyPress>", key)
 field.bind("<FocusIn>", lambda e: note("focus"))
+field.focus_set()
 def where():
     root.update_idletasks()
     note("pad@%d,%d,%d,%d" % (pad.winfo_rootx(), pad.winfo_rooty(), pad.winfo_width(), pad.winfo_height()))
@@ -242,6 +244,27 @@ class Phone:
         self.browser.close()
 
 
+SHOTS = os.path.join(ARGS.scratch, "phone-shots")
+os.makedirs(SHOTS, exist_ok=True)
+SHOT_PATHS = {}
+
+
+def shot(phone, name):
+    path = os.path.join(SHOTS, f"{name}.png")
+    phone.page.screenshot(path=path, full_page=False)
+    SHOT_PATHS[name] = path
+    return path
+
+
+def fab_gap(phone):
+    return phone.js("""() => {
+      const fab = document.querySelector("[data-screen-menu-button]"), stage = document.querySelector(".screen-stage");
+      if (!fab || !stage) return null;
+      const f = fab.getBoundingClientRect(), s = stage.getBoundingClientRect();
+      return { gap: s.right - f.right, fabRight: f.right, stageRight: s.right, side: fab.dataset.fabSide };
+    }""")
+
+
 def pair(phone, d):
     """The page paired on the secure origin, its passkey set up, given control on the desktop: True when it shows the inbox, unlocked."""
     page = phone.page
@@ -338,6 +361,21 @@ def wait_event(n, kind, timeout=5):
     return until(lambda: since(n, kind), timeout) and since(n, kind)
 
 
+def key_hit(event, keysym, ctrl=0):
+    """A key event (`keysym:ctrl:state`), case-insensitive on X's keysym spelling."""
+    parts = event.split(":")
+    return len(parts) >= 3 and parts[0].lower() == keysym.lower() and parts[1] == str(ctrl)
+
+
+def wait_key(n, keysym, ctrl=0, timeout=5):
+    return until(lambda: [e for e in since(n, "key") if key_hit(e, keysym, ctrl)], timeout) and [e for e in since(n, "key") if key_hit(e, keysym, ctrl)]
+
+
+def shift_hit(event, keysym):
+    parts = event.split(":")
+    return len(parts) >= 3 and parts[0].lower() == keysym.lower() and bool(int(parts[2]) & 0x1)
+
+
 def near(a, b, tol):
     return a is not None and b is not None and abs(a[0] - b[0]) <= tol and abs(a[1] - b[1]) <= tol
 
@@ -414,6 +452,76 @@ def run_phone(d, phone, hwnd):
     field = geometry("field")
     centre = (pad[0] + pad[2] // 2, pad[1] + pad[3] // 2)
     tol = max(6, int(3 / pic.scale()))  # three phone pixels, in the computer's
+
+    # ---------- the compact bar, shortcuts and the round button ----------
+    check("the compact bar is open when the screen starts", page.locator(".screen-live[data-screen-keys=open]").count() == 1)
+    check("…on its shortcuts deck first", phone.js("() => document.querySelector('.screen-acc-row')?.dataset.deck") == "shortcuts", phone.js("() => document.querySelector('.screen-acc-row')?.dataset.deck"))
+    check("…without focusing the text field (no soft keyboard)", phone.js("() => document.activeElement?.matches('[data-screen-text]') ?? true") is False)
+    chip_room = phone.js("""() => {
+      const row = document.querySelector(".shortcutbar"), chip = document.querySelector("[data-shortcut=Backspace]");
+      if (!row || !chip) return null;
+      const r = row.getBoundingClientRect(), c = chip.getBoundingClientRect();
+      return { chipRight: c.right, rowRight: r.right, allowed: r.right - 24, scrollLeft: row.scrollLeft };
+    }""")
+    check("the first four shortcut chips are fully clear of the row's right fade", chip_room is not None and chip_room["chipRight"] <= chip_room["allowed"] + 0.5, chip_room)
+    shot(phone, "bar-open-on-start")
+
+    for shortcut, keysym in (("copy", "c"), ("paste", "v"), ("selectAll", "a"), ("Enter", "Return"), ("Backspace", "BackSpace"), ("undo", "z")):
+        n = len(events())
+        page.click(f"[data-shortcut={shortcut}]")
+        ctrl = 0 if shortcut in ("Enter", "Backspace") else 1
+        got = wait_key(n, keysym, ctrl)
+        check(f"the shortcuts deck's {shortcut} reaches the window as {keysym}" + (" with Ctrl" if ctrl else ""), bool(got), since(n, "key"))
+
+    box = page.locator("[data-screen-text]")
+    box.fill("abc")
+    for what, selector in (("a shortcut chip", "[data-shortcut=copy]"), ("a deck tab", "[data-screen-deck=keys]"), ("a modifier", ".keybar:not(.shortcutbar) [data-mod=ctrl]"), ("another deck tab", "[data-screen-deck=shortcuts]"), ("send", "[data-screen-type]")):
+        page.click(selector)
+        active = phone.js("() => document.activeElement?.matches('[data-screen-text]') ?? false")
+        check(f"tapping {what} keeps the phone's text field focused", active, phone.js("() => document.activeElement?.tagName"))
+
+    # Ctrl is still armed from the focus check: a letter typed into a non-empty draft is the shortcut, and the draft is left alone.
+    box.fill("draft")
+    n = len(events())
+    box.type("a")
+    got = wait_key(n, "a", 1)
+    check("Ctrl armed and a letter in a non-empty draft sends Ctrl+A", bool(got), since(n, "key"))
+    check("…and leaves the draft intact", box.input_value() == "draft", box.input_value())
+
+    page.click("[data-screen-deck=keys]")
+    shot(phone, "keys-deck")
+    page.click(".keybar:not(.shortcutbar) [data-mod=shift]")
+    page.click(".keybar:not(.shortcutbar) [data-mod=shift]")
+    locked = phone.js("() => document.querySelector('.keybar:not(.shortcutbar) [data-mod=shift]')?.classList.contains('locked') ?? false")
+    check("a second tap on Shift locks it", locked)
+    shot(phone, "mod-locked")
+    n = len(events())
+    page.click(".keybar:not(.shortcutbar) [data-key=ArrowRight]")
+    page.click(".keybar:not(.shortcutbar) [data-key=ArrowRight]")
+    arrows = until(lambda: [e for e in since(n, "key") if shift_hit(e, "Right")], 5) and [e for e in since(n, "key") if shift_hit(e, "Right")]
+    check("locked Shift stays held across two ArrowRight taps", len(arrows) >= 2, since(n, "key"))
+    check("…and is still shown locked", phone.js("() => document.querySelector('.keybar:not(.shortcutbar) [data-mod=shift]')?.classList.contains('locked') ?? false"))
+    page.click(".keybar:not(.shortcutbar) [data-mod=shift]")
+    page.click("[data-screen-deck=shortcuts]")
+
+    # What the focus check typed on the computer would otherwise leak into the text checks: select it all and delete it.
+    n = len(events())
+    page.click("[data-shortcut=selectAll]")
+    page.click("[data-shortcut=Backspace]")
+    until(lambda: since(n, "text") and since(n, "text")[-1] == "", 5)
+
+    gap = fab_gap(phone)
+    check("the round button's right edge is 4±1 CSS px from the stage's right edge", gap is not None and abs(gap["gap"] - 4) <= 1 and gap["side"] == "right", gap)
+    page.click("[data-screen-menu-button]")
+    page.wait_for_selector("[data-screen-menu=open]", timeout=5000)
+    shot(phone, "menu-open")
+    page.click("[data-screen-menu-close]")
+
+    page.click("[data-screen-keys-close]")
+    check("X hides the compact bar", page.locator(".screen-live[data-screen-keys=open]").count() == 0)
+    shot(phone, "bar-closed-round-button")
+    ps.screen_keys(page)
+    check("…the menu's Keyboard tile shows it again", page.locator(".screen-live[data-screen-keys=open]").count() == 1)
 
     # ---------- 2. trackpad ----------
     check("the screen starts in trackpad mode", "Trackpad" in page.locator("[data-screen-mode]").inner_text())
@@ -564,18 +672,20 @@ def run_phone(d, phone, hwnd):
     check("a tap focuses the window's text field", bool(wait_event(n, "focus")), events()[n:])
     # The keyboard (the key bar and the text field) shows once asked for, from the round button's menu.
     ps.screen_keys(page)
+    page.click("[data-screen-deck=keys]")
     box = page.locator("[data-screen-text], .takeover-text input").first
     box.fill(TYPED)
-    check("the text field shows what is typed (not dots)", box.get_attribute("type") == "text", box.get_attribute("type"))
+    check("the text field shows what is typed (not dots)", box.evaluate("el => getComputedStyle(el).getPropertyValue('-webkit-text-security')") != "disc", box.evaluate("el => getComputedStyle(el).getPropertyValue('-webkit-text-security')"))
     if phone.has("[data-screen-text-hide]"):
         # Hide is with the text tools, one of the row's tabs over the field.
         if phone.has("[data-screen-deck=tools]"):
             page.click("[data-screen-deck=tools]")
         page.click("[data-screen-text-hide]")
-        check("…and Hide masks it, for a password", box.get_attribute("type") == "password")
+        check("…and Hide masks it, for a password", box.evaluate("el => getComputedStyle(el).getPropertyValue('-webkit-text-security')") == "disc", box.evaluate("el => getComputedStyle(el).getPropertyValue('-webkit-text-security')"))
         page.click("[data-screen-text-hide]")
     else:
         check("…and Hide masks it, for a password", False, "no Hide button")
+    page.click("[data-screen-deck=keys]")
     n = len(events())
     box.press("Enter")
     check("text with Vietnamese diacritics arrives whole", bool(until(lambda: TYPED in since(n, "text"), 10)), since(n, "text")[-1:])
@@ -583,7 +693,7 @@ def run_phone(d, phone, hwnd):
     check("…and the keyboard stays on the field", phone.js("() => document.activeElement?.matches('[data-screen-text], .takeover-text input') ?? false"))
     for label, keysym in (("Backspace", "BackSpace"), ("Enter", "Return"), ("Tab", "Tab"), ("Escape", "Escape")):
         n = len(events())
-        page.click(f".keybar button[aria-label='{label}']")
+        page.click(f".keybar:not(.shortcutbar) button[aria-label='{label}']")
         got = until(lambda: any(e.startswith(keysym + ":") for e in since(n, "key")), 5)
         check(f"the key bar's {label} reaches the window", bool(got), since(n, "key"))
         if label == "Backspace":
@@ -593,19 +703,25 @@ def run_phone(d, phone, hwnd):
             phone.tap(*pic.at(field[0] + 40, field[1] + field[3] // 2))
             time.sleep(0.5)
     n = len(events())
-    page.locator(".keybar button:has-text('Ctrl')").click()
+    page.locator(".keybar:not(.shortcutbar) button:has-text('Ctrl')").click()
     box.fill("a")
     box.press("Enter")
     got = until(lambda: [e for e in since(n, "key") if e.lower().startswith("a:1")], 5)
     check("Ctrl then a letter is a shortcut (Ctrl+A), not text", bool(got), since(n, "key"))
 
     # ---------- 7. Stop, again, leaving the app ----------
+    if page.locator(".screen-live[data-screen-keys=open]").count():
+        page.click("[data-screen-keys-close]")
     ps.screen_menu(page, "[data-screen-stop]")
     check("Stop ends the screen", bool(page.wait_for_selector("[data-screen-ended]", timeout=5000)))
     page.click("[data-screen-ended] .btn")
     stops = json.dumps(d.call("mobile.audit", {"limit": 50})["entries"]).count("screen_stop")
+    phone.js("""() => localStorage.setItem('kelpie-screen-fab-portrait', JSON.stringify({ fx: 0.8, fy: 0 }))""")
     start_screen(phone)
     check("…and it starts again", page.locator(".screen-live[data-phase=live]").count() == 1)
+    check("…with the compact bar still hidden from X", page.locator(".screen-live[data-screen-keys=open]").count() == 0)
+    gap = fab_gap(phone)
+    check("…and a pre-snap round-button place settles 4±1 CSS px from the right edge", gap is not None and abs(gap["gap"] - 4) <= 1 and gap["side"] == "right", gap)
     phone.js("""() => {
       Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
       Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
