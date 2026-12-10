@@ -99,9 +99,10 @@ their name and shortcut when you hover them.
    goes when git fails or the drive cannot be reached (remote repositories are not checked). A gone
    worktree that still has sessions, or that is locked (`git worktree lock`), stays, muted and marked
    *folder missing*; a folder git no longer lists stays, marked *not a worktree*; both have
-   *Remove from sidebar* in their menu. Worktrees created outside Kelpie later are not added by
+   *Remove from sidebar* in their menu; using it closes the worktree's sessions before the row goes. The automatic cleanup never closes sessions. Worktrees created outside Kelpie later are not added by
    themselves: use the repository's *Add existing worktrees*. Right-click a session to rename it inline, mark it unread, restart or resume it,
    fork its conversation, continue it in chat view or stop it; right-click a project for worktrees, rename, reorder.
+   Removing a project from Kelpie closes the sessions of the project and its worktrees, stopping any that are running; files are not touched.
    Switch projects with a click or `Alt+1…9` (`⌘1…9`); `‹ ›` (or `Alt+Shift+←/→`,
    `⌘⌥←/→`) go back and forward through recently focused panes, across projects.
 4. **Search everything** (`Ctrl+Shift+P` / `⌘⇧P`): recent items, sessions that need you,
