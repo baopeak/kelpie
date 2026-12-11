@@ -5,9 +5,10 @@
 // With "Continue after a usage limit" on, the daemon sets the timer itself from the time the limit
 // message names; when it names none, the usage meter's time is used, once. Cancel stops it, and
 // nothing sets it again for this stop.
-import { Show, createEffect, createSignal, onCleanup, onMount } from "solid-js";
+import { Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { store, sessionLabel } from "../lib/store";
 import { accountsOf, isAccountAgent, switchSessionAccount, sessionAccount } from "../lib/accounts";
+import { getCachedQuota, rankAccountsByQuota } from "../lib/quota-cache";
 import { cancelContinue, continueTime, scheduleContinue, scheduled, usageFor } from "../lib/limits";
 import { nextClockTime, resetTime } from "../lib/limit-time";
 import { handOffSession } from "../lib/agent-actions";
@@ -45,15 +46,28 @@ export default function LimitBanner(props: { s: SessionInfo }) {
     onCleanup(() => clearInterval(every));
   });
 
+  const rankedAlternatives = createMemo(() => {
+    const s = props.s;
+    if (!isAccountAgent(s.kind)) return [];
+    const current = sessionAccount(s)?.id ?? null;
+    const candidates: { item: import("../lib/types").AgentAccount | null; cached: ReturnType<typeof getCachedQuota> }[] = [];
+    if (current !== null) candidates.push({ item: null, cached: getCachedQuota(s.kind, null) });
+    for (const a of accountsOf(s.kind)) {
+      if (a.id !== current) candidates.push({ item: a, cached: getCachedQuota(s.kind, a.id) });
+    }
+    return rankAccountsByQuota(candidates);
+  });
+
+  const bestAlternative = () => rankedAlternatives()[0] ?? null;
+
   const switchMenu = (e: MouseEvent) => {
     const s = props.s;
-    const current = sessionAccount(s)?.id ?? null;
-    const items: MenuItem[] = [];
-    if (isAccountAgent(s.kind)) {
-      if (current !== null) items.push({ label: t("Default"), run: () => void switchSessionAccount(s, null) });
-      for (const a of accountsOf(s.kind).filter((x) => x.id !== current)) items.push({ label: shownName(a.label), run: () => void switchSessionAccount(s, a) });
-    }
-    if (!items.length) items.push({ label: t("No other account: add one in Settings → Accounts"), run: () => store.openSettings("accounts") });
+    const items: MenuItem[] = rankedAlternatives().map((r) => {
+      const label = r.item ? shownName(r.item.label) : t("Default");
+      const suffix = r.remaining != null ? ` · ${t("{pct}% left", { pct: r.remaining })}` : "";
+      return { label: label + suffix, run: () => void switchSessionAccount(s, r.item) };
+    });
+    if (!items.length) items.push({ label: t("No other account: add one in Accounts"), run: () => store.setOverlay("accounts") });
     openContextMenu(e, items);
   };
 
@@ -99,7 +113,23 @@ export default function LimitBanner(props: { s: SessionInfo }) {
           <button class="btn mini" data-cancel-continue onClick={() => void cancelContinue(props.s)}>{t("Cancel")}</button>
         </Show>
         <Show when={isAccountAgent(props.s.kind) && !props.s.remote}>
-          <button class="btn mini" onClick={switchMenu}>{t("Switch account…")}</button>
+          <Show when={bestAlternative()}>
+            {(best) => {
+              const name = () => (best().item ? shownName(best().item!.label) : t("Default"));
+              const label = () =>
+                best().remaining != null
+                  ? t("Switch to {account} ({pct}% left)", { account: name(), pct: best().remaining! })
+                  : t("Switch to {account}", { account: name() });
+              return (
+                <button class="btn mini primary" onClick={() => void switchSessionAccount(props.s, best().item)}>
+                  {label()}
+                </button>
+              );
+            }}
+          </Show>
+          <Show when={rankedAlternatives().length !== 1}>
+            <button class="btn mini" onClick={switchMenu}>{t("Switch account…")}</button>
+          </Show>
         </Show>
         <Show when={props.s.project_id && isAgentKind(props.s.kind)}>
           <button class="btn mini" onClick={handOffMenu}>{t("Hand off to…")}</button>

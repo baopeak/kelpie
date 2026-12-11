@@ -304,6 +304,25 @@ pub async fn usage_fetch(claude_dir: Option<String>, codex_dir: Option<String>, 
     .map_err(err)
 }
 
+/// Usage for one per-session account (`claude` or `codex`), so the Accounts panel and switcher
+/// can refresh non-default accounts in the background without polling every other provider.
+#[tauri::command]
+pub async fn usage_fetch_account(agent: String, dir: Option<String>) -> CmdResult<ProviderUsage> {
+    if !matches!(agent.as_str(), "claude" | "codex") {
+        return Err(format!("per-account usage fetch is only supported for Claude Code and Codex, not {agent}"));
+    }
+    let dir = dir.filter(|d| !d.is_empty()).map(PathBuf::from);
+    tauri::async_runtime::spawn_blocking(move || {
+        let now = now_ms();
+        match agent.as_str() {
+            "claude" => claude::usage(&kelpie_proto::data_dir(), &dir.unwrap_or_else(claude::default_dir), now),
+            _ => codex_usage(&self::agent(), &dir.unwrap_or_else(default_codex_dir)),
+        }
+    })
+    .await
+    .map_err(err)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

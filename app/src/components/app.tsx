@@ -28,6 +28,8 @@ import { LayoutMenuHost } from "./layout-menu";
 import { RunsPage } from "./runs-page";
 import { TasksPage } from "./tasks-page";
 import { RemoteDialog } from "./remote-dialog";
+import { AccountsModal, AccountSwitchModal } from "./accounts-modal";
+import { checkOutOfBandSignIns } from "../lib/accounts";
 import { RootUserDialogHost } from "./root-user-dialog";
 import { CloseDialogHost } from "./close-dialog";
 import { ThemeEditorHost } from "./theme-editor";
@@ -199,6 +201,12 @@ export function App() {
     void initSshHosts();
     void loadPlugins();
     initVoice();
+    // Detect out-of-band CLI sign-ins (e.g. agy / devin) on startup and whenever the window regains focus.
+    const cliTimer = window.setTimeout(() => void checkOutOfBandSignIns(), 2500);
+    const onFocus = () => void checkOutOfBandSignIns();
+    window.addEventListener("focus", onFocus);
+    // Clean up listener on unmount if ever remounted.
+    void cliTimer;
     // Dev-server links from terminals open next to the terminal.
     setLinkOpener((uri) => (store.state.settings.localhostInBrowser !== false && isLocalUrl(uri) && store.activeProject() ? openBrowser(uri, "right") : void openUrl(uri)));
     // A file path Ctrl/Cmd-clicked in a terminal: found from the session's folder, opened in its project's viewer.
@@ -252,6 +260,8 @@ export function App() {
       <Switch>
         <Match when={store.overlay() === "dashboard"}><Dashboard /></Match>
         <Match when={store.overlay() === "settings"}><SettingsPage /></Match>
+        <Match when={store.overlay() === "accounts"}><AccountsModal /></Match>
+        <Match when={store.overlay() === "account-switch"}><AccountSwitchModal /></Match>
         <Match when={store.overlay() === "newsession"}><NewSessionMenu /></Match>
         <Match when={store.overlay() === "board"}><Board /></Match>
         <Match when={store.overlay() === "runs"}><RunsPage /></Match>

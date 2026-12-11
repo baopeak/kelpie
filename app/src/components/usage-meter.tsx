@@ -7,7 +7,21 @@ import { daemon, memoryStats, onEvent, usageFetch } from "../lib/ipc";
 import { Icon, KindGlyph } from "./icons";
 import { Toggle } from "./settings/setting-row";
 import { openContextMenu, type MenuItem } from "./context-menu";
-import { accountsOf, activeAccount, isAccountAgent, setActiveAccount, type AccountAgent } from "../lib/accounts";
+import {
+  accountStatus,
+  accountsOf,
+  activeAccount,
+  attachAccount,
+  discoverOmpProfiles,
+  isAccountAgent,
+  isSwapAgent,
+  quickAddAccount,
+  refreshAccountQuotas,
+  setActiveAccount,
+  type AccountAgent,
+  type AccountStatus,
+} from "../lib/accounts";
+import { cachedRemaining, getCachedQuota, QUOTA_CACHE_MAX_AGE, setCachedQuota, type CachedQuota } from "../lib/quota-cache";
 import { agentPresets, kindInfo } from "../lib/agents";
 import { setCovering } from "../lib/overlays";
 import { USAGE_API, refreshUsage, usage, type AgentSpend } from "../lib/usage-ledger";
@@ -15,7 +29,7 @@ import { formatCost, formatTokens } from "../lib/usage-format";
 import { aheadOfPace, chipRoom, chipRows, chipWindow, countdown, evenPace, fitChips, quotaLevel, runsOutEarly, shownAgents, worstLevel, type QuotaLevel } from "../lib/quota";
 import type { MemoryStats, ProviderUsage, UsageReport, UsageWindow } from "../lib/types";
 import { t, msg, formatDateTime, formatTimeLeft, formatRelative, formatTime } from "../lib/i18n";
-import { shownName } from "../lib/identity-mask";
+import { shownEmail, shownName } from "../lib/identity-mask";
 
 const USAGE_EVERY = 5 * 60_000;
 /** Clicks refresh at most this often: the usage endpoints are strictly rate limited. */
@@ -68,38 +82,17 @@ const REPORTED_OLD = 3600_000;
 /** What a chip shows: the latest windows, or the last good ones when a refresh failed. */
 type Shown = ProviderUsage & { stale?: string; at?: number };
 
-/** Last successful windows per provider and account, kept across launches: a failed refresh
- *  (rate limit, network) keeps showing them, marked stale, instead of a bare "!". */
-const CACHE_KEY = "kelpie-usage";
+/** Last successful windows per provider and account, kept across launches via `lib/quota-cache.ts`. */
 const accountKey = (p: string) => (isAccountAgent(p) ? activeAccount(p)?.id ?? "default" : "default");
-const CACHE_MAX_AGE = 12 * 3600_000;
-type Cache = Partial<Record<string, { windows: UsageWindow[]; at: number; plan?: string | null }>>;
-const cacheKey = (p: string) => (accountKey(p) === "default" ? p : `${p}:${accountKey(p)}`);
-
-function loadCache(): Cache {
-  try {
-    return JSON.parse(localStorage.getItem(CACHE_KEY) ?? "{}");
-  } catch {
-    return {};
-  }
-}
-
-function saveCache(c: Cache) {
-  try {
-    localStorage.setItem(CACHE_KEY, JSON.stringify(c));
-  } catch {
-    /* storage unavailable: only this session remembers */
-  }
-}
 
 const notSignedIn = (e: string | null | undefined) => !!e && e.startsWith("not signed in");
 /** Errors that mean "nothing to read here", not "reading failed": no chip, no "!". */
 const quiet = (e: string | null | undefined) => notSignedIn(e) || (!!e && e.startsWith("no "));
 
-function shown(fresh: ProviderUsage | null, cached: Cache[string]): Shown | null {
+function shown(fresh: ProviderUsage | null, cached: CachedQuota | null): Shown | null {
   // A reported source says when its numbers were current.
   if (fresh?.windows.length) return fresh.updated_at ? { ...fresh, at: fresh.updated_at } : fresh;
-  const usable = cached && Date.now() - cached.at < CACHE_MAX_AGE;
+  const usable = cached && Date.now() - cached.at < QUOTA_CACHE_MAX_AGE;
   if (usable && (!fresh || (fresh.error && !quiet(fresh.error)))) {
     return { windows: cached.windows, error: null, plan: cached.plan, stale: fresh?.error ?? "not refreshed yet", at: cached.at };
   }
@@ -114,8 +107,9 @@ function accountMenu(e: MouseEvent, agent: AccountAgent) {
     { label: `${current === null ? "● " : ""}${t("Default")}`, run: () => setActiveAccount(agent, null) },
     ...accountsOf(agent).map((a): MenuItem => ({ label: `${current === a.id ? "● " : ""}${shownName(a.label)}`, run: () => setActiveAccount(agent, a.id) })),
     null,
+    { label: t("Add {agent} account", { agent: kindInfo(agent).label }), run: () => void quickAddAccount(agent, { activate: true }) },
     { label: t("Usage & cost…"), run: () => store.setOverlay("cost") },
-    { label: t("Manage accounts…"), run: () => store.openSettings("accounts") },
+    { label: t("Manage accounts…"), run: () => store.setOverlay("accounts") },
   ];
   openContextMenu(e, items);
 }
@@ -269,7 +263,7 @@ function Chip(props: { entry: Entry; onOpen: (kind: string, pin: boolean) => voi
 }
 
 /** The card of one agent: every window, the account, what Kelpie measured, where the numbers come from and how fresh. */
-function AgentCard(props: { entry: Entry; fetchedAt: number | null }) {
+function AgentCard(props: { entry: Entry; fetchedAt: number | null; onClose: () => void }) {
   const e = () => props.entry;
   const kind = () => e().kind;
   const source = () => PROVIDERS[kind()];
@@ -282,7 +276,9 @@ function AgentCard(props: { entry: Entry; fetchedAt: number | null }) {
         <Show when={e().usage?.plan}>{(p) => <span class="quota-plan">{p()}</span>}</Show>
         <span class="spacer" />
         <Show when={isAccountAgent(kind())}>
-          <AccountPicker agent={kind() as AccountAgent} />
+          <span class="quota-account" title={t("Manage accounts…")} onClick={() => { props.onClose(); store.setOverlay("accounts"); }}>
+            {activeAccount(kind() as AccountAgent) ? shownName(activeAccount(kind() as AccountAgent)!.label) : t("Default")}
+          </span>
         </Show>
       </header>
       <For each={e().usage?.windows ?? []}>
@@ -321,6 +317,9 @@ function AgentCard(props: { entry: Entry; fetchedAt: number | null }) {
           </div>
         )}
       </Show>
+      <Show when={isAccountAgent(kind())}>
+        <CardAccounts agent={kind() as AccountAgent} onClose={props.onClose} />
+      </Show>
       <div class="quota-source">
         {source() ? t(source()!) : t("Kelpie's own count from the agent's transcripts: not a limit.")}
         <Show when={source() ? freshAt() : null}>{(at) => <> · {t("updated {when}", { when: formatRelative(at(), now()) })}</>}</Show>
@@ -329,15 +328,117 @@ function AgentCard(props: { entry: Entry; fetchedAt: number | null }) {
   );
 }
 
-function AccountPicker(props: { agent: AccountAgent }) {
-  const current = () => activeAccount(props.agent)?.id ?? "";
+/** Inline account switcher inside a status-bar agent card: 1-click radio switch, masked email/plan,
+ *  cached remaining quota, + Add account, and Manage… always visible even with only Default. */
+function CardAccounts(props: { agent: AccountAgent; onClose: () => void }) {
+  const [statuses, setStatuses] = createSignal<Record<string, AccountStatus>>({});
+  const [ompFound, setOmpFound] = createSignal<string[]>([]);
+  const swap = () => isSwapAgent(props.agent);
+  const currentId = () => activeAccount(props.agent)?.id ?? null;
+  const rows = createMemo(() => [
+    { id: null as string | null, dir: null as string | null, label: t("Default") },
+    ...accountsOf(props.agent).map((a) => ({ id: a.id, dir: a.dir, label: shownName(a.label) })),
+  ]);
+
+  onMount(() => {
+    for (const r of rows()) {
+      void accountStatus(props.agent, r.dir)
+        .then((st) => setStatuses((prev) => ({ ...prev, [r.id ?? "default"]: st })))
+        .catch(() => {});
+    }
+    if (props.agent === "claude" || props.agent === "codex") {
+      void refreshAccountQuotas(props.agent);
+    }
+    if (props.agent === "omp") {
+      void discoverOmpProfiles().then(setOmpFound);
+    }
+  });
+
   return (
-    <Show when={accountsOf(props.agent).length} fallback={<span class="quota-account" title={t("Manage accounts…")} onClick={() => store.openSettings("accounts")}>{t("Default")}</span>}>
-      <select class="quota-account-select" aria-label={t("Account")} value={current()} onChange={(ev) => setActiveAccount(props.agent, ev.currentTarget.value || null)}>
-        <option value="">{t("Default")}</option>
-        <For each={accountsOf(props.agent)}>{(a) => <option value={a.id}>{shownName(a.label)}</option>}</For>
-      </select>
-    </Show>
+    <div class="quota-accounts" data-quota-accounts={props.agent}>
+      <div class="quota-accounts-list" role="radiogroup" aria-label={t("Account")}>
+        <For each={rows()}>
+          {(r) => {
+            const active = () => currentId() === r.id;
+            const st = () => statuses()[r.id ?? "default"];
+            const email = () => (st()?.email ? shownEmail(st()!.email!) : "");
+            const quota = createMemo(() => cachedRemaining(getCachedQuota(props.agent, r.id)));
+            return (
+              <button
+                type="button"
+                role="radio"
+                aria-checked={active()}
+                class={`quota-account-row${active() ? " active" : ""}`}
+                onClick={() => void setActiveAccount(props.agent, r.id)}
+              >
+                <span class="quota-radio-dot" aria-hidden="true" />
+                <span class="quota-account-info">
+                  <span class="quota-account-label">
+                    {r.label}
+                    <Show when={swap() && st()?.live}><span class="badge account-active">{t("Signed in now")}</span></Show>
+                  </span>
+                  <Show when={email() || st()?.plan}>
+                    <span class="quota-account-meta">
+                      {email()}
+                      {email() && st()?.plan ? " · " : ""}
+                      {st()?.plan ?? ""}
+                    </span>
+                  </Show>
+                </span>
+                <Show when={quota()}>
+                  {(q) => (
+                    <span class={`quota-account-pct${q().remaining <= 5 ? " critical" : q().remaining <= 20 ? " warn" : ""}`}>
+                      {swap()
+                        ? q().resetsAt
+                          ? `~${q().remaining}% · ${formatTime(q().resetsAt!)}`
+                          : `~${q().remaining}% (${formatTime(q().at)})`
+                        : `${q().remaining}%`}
+                    </span>
+                  )}
+                </Show>
+              </button>
+            );
+          }}
+        </For>
+      </div>
+      <Show when={props.agent === "omp" && ompFound().length > 0}>
+        <div class="quota-account-actions">
+          <For each={ompFound().slice(0, 3)}>
+            {(name) => (
+              <button
+                type="button"
+                class="btn mini"
+                onClick={() => void attachAccount("omp", name, name).then(() => discoverOmpProfiles().then(setOmpFound))}
+              >
+                <Icon name="plus" size={11} /> {t("Attach “{name}”", { name: shownName(name) })}
+              </button>
+            )}
+          </For>
+        </div>
+      </Show>
+      <div class="quota-account-actions">
+        <button
+          type="button"
+          class="btn mini"
+          onClick={() => {
+            props.onClose();
+            void quickAddAccount(props.agent, { activate: true });
+          }}
+        >
+          <Icon name="plus" size={11} /> {t("Add account")}
+        </button>
+        <button
+          type="button"
+          class="btn mini"
+          onClick={() => {
+            props.onClose();
+            store.setOverlay("accounts");
+          }}
+        >
+          {t("Manage…")}
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -352,23 +453,23 @@ const MORE_W = 44;
 const chipWidth = (e: Entry) => (chipRows(e.usage?.windows ?? [], e.kind).length ? ROWS_W + (levelOf(e) === "ok" ? 0 : MARK_W) : !e.usage?.error && hasMeasured(e) ? MEASURED_W : BARE_W);
 
 /** The last answer of `usage_fetch` and when it came, shared by the chips and the settings page. */
-const cache = loadCache();
 const [report, setReport] = createSignal<UsageReport | null>(null);
 const [fetchedAt, setFetchedAt] = createSignal<number | null>(null);
 
 function entry(kind: string): Entry {
+  const cached = getCachedQuota(kind, accountKey(kind));
   return {
     kind,
-    usage: PROVIDERS[kind] ? shown(report()?.[kind] ?? null, cache[cacheKey(kind)]) : null,
+    usage: PROVIDERS[kind] ? shown(report()?.[kind] ?? null, cached) : null,
     measured: usage()?.agents?.[kind] ?? null,
-    hadWindows: !!cache[cacheKey(kind)],
+    hadWindows: !!cached,
   };
 }
 
 /** Every agent the person can choose: the ones with a provider, the ones Kelpie measured, the installed ones. */
 function quotaCandidates(): Entry[] {
   const installed = new Set(agentPresets().filter((p) => p.installed).map((p) => p.id));
-  const kinds = PROVIDER_KINDS.filter((k) => ALWAYS_OFFERED.includes(k) || installed.has(k) || !!report()?.[k]?.windows.length || !!cache[cacheKey(k)]);
+  const kinds = PROVIDER_KINDS.filter((k) => ALWAYS_OFFERED.includes(k) || installed.has(k) || !!report()?.[k]?.windows.length || !!getCachedQuota(k, accountKey(k)));
   for (const k of Object.keys(usage()?.agents ?? {})) if (!kinds.includes(k)) kinds.push(k);
   for (const p of agentPresets()) if (p.installed && !kinds.includes(p.id)) kinds.push(p.id);
   return kinds.map(entry);
@@ -434,8 +535,9 @@ export function UsageMeters() {
     if (store.daemonApi() >= USAGE_API) void refreshUsage();
     void usageFetch(activeAccount("claude")?.dir, activeAccount("codex")?.dir, manual)
       .then((r) => {
-        for (const [p, u] of Object.entries(r)) if (u?.windows.length) cache[cacheKey(p)] = { windows: u.windows, at: u.updated_at ?? Date.now(), plan: u.plan };
-        saveCache(cache);
+        for (const [p, u] of Object.entries(r)) {
+          if (u?.windows.length) setCachedQuota(p, accountKey(p), { windows: u.windows, at: u.updated_at ?? Date.now(), plan: u.plan });
+        }
         setReport(r);
         setFetchedAt(Date.now());
         for (const [p, u] of Object.entries(r)) {
@@ -454,8 +556,8 @@ export function UsageMeters() {
   };
   poll(() => refresh(), USAGE_EVERY);
   poll(() => setNow(Date.now()), 60_000);
-  // Another active account: fetch its own numbers at once.
-  createEffect(on(() => `${accountKey("claude")}|${accountKey("codex")}`, () => {
+  // Another active account (including swap agents): fetch its own numbers at once.
+  createEffect(on(() => `${accountKey("claude")}|${accountKey("codex")}|${accountKey("agy")}|${accountKey("devin")}`, () => {
     setReport(null);
     last = Date.now();
     fetchUsage();
@@ -558,7 +660,7 @@ export function UsageMeters() {
       <Show when={open()}>
         <div class="quota-pop" role="dialog" aria-label={t("Agent usage")} onPointerDown={(ev) => ev.stopPropagation()} onClick={(ev) => ev.stopPropagation()}
           onMouseEnter={() => clearTimeout(leaveTimer)} onMouseLeave={leave}>
-          <For each={cardEntries()}>{(e) => <AgentCard entry={e} fetchedAt={fetchedAt()} />}</For>
+          <For each={cardEntries()}>{(e) => <AgentCard entry={e} fetchedAt={fetchedAt()} onClose={() => setOpen(null)} />}</For>
           <Show when={choosing() || !cardEntries().length}>
             <div class="quota-choose">
               <div class="quota-choose-head">{t("Show in status bar")}</div>

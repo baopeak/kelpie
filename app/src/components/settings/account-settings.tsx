@@ -1,24 +1,69 @@
-// Settings → Accounts: several sign-ins per agent. claude/codex/omp carry theirs per session
-// (an account can even run next to another); agy/devin keep one sign-in for the whole machine,
-// which the "Switch to this account" button swaps. The active one is used by new sessions,
-// running sessions keep theirs.
-import { For, Show, createResource, createSignal, onCleanup, onMount } from "solid-js";
+// Accounts management shared by the dedicated Accounts modal and Settings → Accounts.
+// claude/codex/omp carry their sign-in per session (accounts run side by side); agy/devin keep
+// one sign-in for the whole machine, swapped into credential-store slots before launch.
+import { For, Show, createMemo, createResource, createSignal, onCleanup, onMount } from "solid-js";
 import { open } from "@tauri-apps/plugin-dialog";
 import { store } from "../../lib/store";
-import { t } from "../../lib/i18n";
-import { ACCOUNT_AGENTS, accountStatus, accountsOf, activeAccount, addAccount, attachAccount, envHome, isSwapAgent, removeAccount, renameAccount, setActiveAccount, signIn, type AccountAgent } from "../../lib/accounts";
+import { formatTime, t } from "../../lib/i18n";
+import {
+  ACCOUNT_AGENTS,
+  accountStatus,
+  accountsOf,
+  activeAccount,
+  adoptCliChange,
+  attachAccount,
+  checkOutOfBandSignIns,
+  cliChanges,
+  copyConfigFromDefault,
+  discoverOmpProfiles,
+  dismissCliChange,
+  envHome,
+  isSwapAgent,
+  quickAddAccount,
+  refreshAccountQuotas,
+  removeAccount,
+  renameAccount,
+  setActiveAccount,
+  signIn,
+  type AccountAgent,
+} from "../../lib/accounts";
+import { cachedRemaining, getCachedQuota } from "../../lib/quota-cache";
 import { kindInfo } from "../../lib/agents";
 import type { AgentAccount } from "../../lib/types";
 import { Icon, KindGlyph } from "../icons";
 import { SettingRow } from "./setting-row";
 import { confirmDialog } from "../../lib/confirm-dialog";
-import { shownEmail } from "../../lib/identity-mask";
+import { shownEmail, shownName } from "../../lib/identity-mask";
 
-/** Re-reads sign-in state every few seconds while the page is open (a sign-in may be running
- *  in the floating terminal). */
+/** Re-reads sign-in state every few seconds while open (a sign-in may be running in the floating terminal). */
 const [tick, setTick] = createSignal(0);
 
-function AccountRow(props: { agent: AccountAgent; account: AgentAccount | null }) {
+function QuotaBadge(props: { agent: AccountAgent; accountId: string | null }) {
+  const info = createMemo(() => {
+    const cached = getCachedQuota(props.agent, props.accountId);
+    return cachedRemaining(cached);
+  });
+  return (
+    <Show when={info()}>
+      {(q) => {
+        const swap = isSwapAgent(props.agent);
+        const text = () => {
+          if (!swap) return t("{pct}% left", { pct: q().remaining });
+          if (q().resetsAt) return t("~{pct}% · resets {time}", { pct: q().remaining, time: formatTime(q().resetsAt!) });
+          return t("~{pct}% (at {time})", { pct: q().remaining, time: formatTime(q().at) });
+        };
+        const cls = () => (q().remaining <= 5 ? " critical" : q().remaining <= 20 ? " warn" : "");
+        return (
+          <span class={`badge accounts-quota-pill${cls()}`} title={t("Last observed quota at {time}", { time: formatTime(q().at) })}>
+            {text()}
+          </span>
+        );
+      }}
+    </Show>
+  );
+}
+
+function AccountRow(props: { agent: AccountAgent; account: AgentAccount | null; filter: string }) {
   const [status] = createResource(() => [props.account?.dir ?? null, tick()] as const, ([dir]) => accountStatus(props.agent, dir).catch(() => null));
   const active = () => (activeAccount(props.agent)?.id ?? null) === (props.account?.id ?? null);
   const swap = () => isSwapAgent(props.agent);
@@ -32,82 +77,103 @@ function AccountRow(props: { agent: AccountAgent; account: AgentAccount | null }
     if (props.account) return props.account.dir;
     return { claude: "~/.claude", codex: "~/.codex", omp: "~/.omp" }[props.agent as string] ?? "";
   };
+  const matchesFilter = () => {
+    const q = props.filter.trim().toLowerCase();
+    if (!q) return true;
+    const hay = [
+      kindInfo(props.agent).label,
+      props.agent,
+      props.account?.label ?? t("Default"),
+      status()?.email ?? "",
+      status()?.plan ?? "",
+    ]
+      .join(" ")
+      .toLowerCase();
+    return hay.includes(q);
+  };
   return (
-    <div class={`account-row${active() ? " active" : ""}`} data-account={props.account?.id ?? "default"}>
-      <div class="account-main">
-        <div class="account-name">
-          <Show when={props.account} fallback={<span>{t("Default")}</span>}>
-            {(a) => <input class="text-input identity-mask" value={a().label} onChange={(e) => renameAccount(a().id, e.currentTarget.value)} />}
-          </Show>
-          <Show when={active() && !swap()}><span class="badge account-active">{t("Active")}</span></Show>
-          <Show when={swap() && status()?.live}><span class="badge account-active">{t("Signed in now")}</span></Show>
-        </div>
-        <div class="account-sub">
-          <Show when={status()} fallback={<span>{t("Checking…")}</span>}>
-            {(st) => (
-              <Show
-                when={!st().unknown}
-                fallback={
+    <Show when={matchesFilter()}>
+      <div class={`account-row${active() ? " active" : ""}`} data-account={props.account?.id ?? "default"}>
+        <div class="account-main">
+          <div class="account-name">
+            <Show when={props.account} fallback={<span>{t("Default")}</span>}>
+              {(a) => <input class="text-input identity-mask" value={a().label} onChange={(e) => renameAccount(a().id, e.currentTarget.value)} />}
+            </Show>
+            <Show when={active() && !swap()}><span class="badge account-active">{t("Active")}</span></Show>
+            <Show when={swap() && status()?.live}><span class="badge account-active">{t("Signed in now")}</span></Show>
+            <QuotaBadge agent={props.agent} accountId={props.account?.id ?? null} />
+          </div>
+          <div class="account-sub">
+            <Show when={status()} fallback={<span>{t("Checking…")}</span>}>
+              {(st) => (
+                <Show
+                  when={!st().unknown}
+                  fallback={
+                    <Show when={st().signed_in} fallback={<span class="account-out">{t("Not signed in")}</span>}>
+                      <span class="account-in">{t("Sign-in kept by OMP")}</span>
+                    </Show>
+                  }
+                >
                   <Show when={st().signed_in} fallback={<span class="account-out">{t("Not signed in")}</span>}>
-                    <span class="account-in">{t("Sign-in kept by OMP")}</span>
+                    <span class="account-in">{st().email ? t("Signed in as {email}", { email: shownEmail(st().email!) }) : t("Signed in")}{st().plan ? ` · ${st().plan}` : ""}</span>
                   </Show>
-                }
-              >
-                <Show when={st().signed_in} fallback={<span class="account-out">{t("Not signed in")}</span>}>
-                  <span class="account-in">{st().email ? t("Signed in as {email}", { email: shownEmail(st().email!) }) : t("Signed in")}{st().plan ? ` · ${st().plan}` : ""}</span>
                 </Show>
-              </Show>
+              )}
+            </Show>
+            <Show when={running()}><span> · {t("{n} running", { n: running() })}</span></Show>
+            <Show when={homeLabel()}><span class="account-home" title={status()?.home}>{homeLabel()}</span></Show>
+          </div>
+        </div>
+        <div class="account-actions">
+          <button class="btn mini" onClick={() => void signIn(props.agent, props.account)}>{status()?.signed_in ? t("Sign in again") : t("Sign in")}</button>
+          <button class="btn mini" disabled={active()} onClick={() => void setActiveAccount(props.agent, props.account?.id ?? null)}>
+            {swap() ? t("Switch") : t("Use for new sessions")}
+          </button>
+          <Show when={(props.agent === "claude" || props.agent === "codex") ? props.account : null}>
+            {(a) => (
+              <button
+                class="icon-btn mini"
+                title={t("Copy MCP servers and settings from Default (never copies sign-ins or history)")}
+                onClick={() => void copyConfigFromDefault(a())}
+              >
+                <Icon name="copy" size={13} />
+              </button>
             )}
           </Show>
-          <Show when={running()}><span> · {t("{n} running", { n: running() })}</span></Show>
-          <span class="account-home" title={status()?.home}>{homeLabel()}</span>
+          <Show when={props.account}>
+            {(a) => (
+              <button
+                class="icon-btn mini"
+                title={a().external ? t("Forget this account (nothing is deleted)") : t("Remove account (its sign-in and history go to the trash)")}
+                onClick={async () => {
+                  const sure = a().external
+                    ? await confirmDialog(t("Forget the {agent} account “{name}”? The folder stays exactly as it is: nothing is deleted.", { agent: kindInfo(props.agent).label, name: a().label }))
+                    : await confirmDialog(t("Remove the {agent} account “{name}”? Its sign-in, settings and conversation history move to the trash.", { agent: kindInfo(props.agent).label, name: a().label }));
+                  if (!sure) return;
+                  void removeAccount(a()).catch((e) => store.notify(t("Could not remove the account: {error}", { error: String(e) })));
+                }}
+              >
+                <Icon name="close" size={13} />
+              </button>
+            )}
+          </Show>
         </div>
       </div>
-      <button class="btn" onClick={() => void signIn(props.agent, props.account)}>{status()?.signed_in ? t("Sign in again") : t("Sign in")}</button>
-      <button class="btn" disabled={active()} onClick={() => void setActiveAccount(props.agent, props.account?.id ?? null)}>
-        {swap() ? t("Switch to this account") : t("Use for new sessions")}
-      </button>
-      <Show when={props.account}>
-        {(a) => (
-          <button
-            class="icon-btn"
-            title={a().external ? t("Forget this account (nothing is deleted)") : t("Remove account (its sign-in and history go to the trash)")}
-            onClick={async () => {
-              const sure = a().external
-                ? await confirmDialog(t("Forget the {agent} account “{name}”? The folder stays exactly as it is: nothing is deleted.", { agent: kindInfo(props.agent).label, name: a().label }))
-                : await confirmDialog(t("Remove the {agent} account “{name}”? Its sign-in, settings and conversation history move to the trash.", { agent: kindInfo(props.agent).label, name: a().label }));
-              if (!sure) return;
-              void removeAccount(a()).catch((e) => store.notify(t("Could not remove the account: {error}", { error: String(e) })));
-            }}
-          >
-            <Icon name="close" size={13} />
-          </button>
-        )}
-      </Show>
-    </div>
+    </Show>
   );
 }
 
-function AgentAccounts(props: { agent: AccountAgent }) {
-  const [name, setName] = createSignal<string | null>(null);
+function AgentAccounts(props: { agent: AccountAgent; filter: string; ompFound: string[]; onOmpChanged: () => void }) {
   const [attach, setAttach] = createSignal<string | null>(null);
-  const add = async () => {
-    const label = name()?.trim();
-    if (!label) return;
-    setName(null);
-    try {
-      const acct = await addAccount(props.agent, label);
-      void signIn(props.agent, acct);
-    } catch (e) {
-      store.notify(t("Could not add the account: {error}", { error: String(e) }));
-    }
-  };
-  const attachProfile = async () => {
-    const target = attach()?.trim();
+  const swap = () => isSwapAgent(props.agent);
+  const cliChange = () => cliChanges()[props.agent];
+  const attachProfile = async (profile?: string) => {
+    const target = (profile ?? attach())?.trim();
     if (!target) return;
     setAttach(null);
     try {
       await attachAccount(props.agent, target, target);
+      props.onOmpChanged();
     } catch (e) {
       store.notify(t("Could not attach the profile: {error}", { error: String(e) }));
     }
@@ -122,59 +188,133 @@ function AgentAccounts(props: { agent: AccountAgent }) {
       store.notify(t("Could not attach the folder: {error}", { error: String(e) }));
     }
   };
+  const showGroup = () => {
+    const q = props.filter.trim().toLowerCase();
+    if (!q) return true;
+    if (kindInfo(props.agent).label.toLowerCase().includes(q) || props.agent.includes(q)) return true;
+    return accountsOf(props.agent).some((a) => a.label.toLowerCase().includes(q));
+  };
   return (
-    <div class="accounts-agent" data-agent={props.agent}>
-      <div class="accounts-head"><KindGlyph kind={props.agent} size={16} /> {kindInfo(props.agent).label}</div>
-      <Show when={isSwapAgent(props.agent)}>
-        <p class="dim">
-          {props.agent === "devin"
-            ? t("Devin keeps one sign-in for the whole computer (the CLI and Devin's other apps on it): switching changes it everywhere, and only one account can be in use at a time.")
-            : t("{agent} keeps one sign-in for the whole computer (CLI, app and IDE): switching changes it everywhere, and only one account can be in use at a time.", { agent: kindInfo(props.agent).label })}
-        </p>
-      </Show>
-      <AccountRow agent={props.agent} account={null} />
-      <For each={accountsOf(props.agent)}>{(a) => <AccountRow agent={props.agent} account={a} />}</For>
-      <Show
-        when={name() !== null}
-        fallback={
-          <div class="accounts-add-row">
-            <button class="btn accounts-add" onClick={() => setName("")}><Icon name="plus" size={13} /> {t("Add {agent} account", { agent: kindInfo(props.agent).label })}</button>
-            <Show when={props.agent === "claude" || props.agent === "codex"}>
-              <button class="btn accounts-add" onClick={() => void attachFolder()}>{t("Use an existing folder…")}</button>
-            </Show>
-            <Show when={props.agent === "omp" && attach() === null}>
-              <button class="btn accounts-add" onClick={() => setAttach("")}>{t("Use an existing profile…")}</button>
-            </Show>
+    <Show when={showGroup() || !!cliChange()}>
+      <div class="accounts-agent" data-agent={props.agent}>
+        <div class="accounts-head">
+          <KindGlyph kind={props.agent} size={16} />
+          <span>{kindInfo(props.agent).label}</span>
+          <span class={`accounts-kind-pill${swap() ? " swap" : ""}`}>
+            {swap() ? t("One sign-in per computer") : t("Runs side by side")}
+          </span>
+        </div>
+        <Show when={swap()}>
+          <p class="dim">
+            {props.agent === "devin"
+              ? t("Devin keeps one sign-in for the whole computer (the CLI and Devin's other apps on it): switching changes it everywhere, and only one account can be in use at a time.")
+              : t("{agent} keeps one sign-in for the whole computer (CLI, app and IDE): switching changes it everywhere, and only one account can be in use at a time.", { agent: kindInfo(props.agent).label })}
+          </p>
+        </Show>
+        <Show when={cliChange()}>
+          {(rep) => (
+            <div class="accounts-cli-banner" role="status">
+              <Icon name="alert" size={14} />
+              <div class="accounts-cli-text">
+                {t("New {agent} account detected ({email}). Save to Accounts?", {
+                  agent: kindInfo(props.agent).label,
+                  email: shownEmail(rep().live_email ?? ""),
+                })}
+              </div>
+              <div class="accounts-cli-actions">
+                <button class="btn mini primary" onClick={() => void adoptCliChange(props.agent, "new")}>{t("Save as new account")}</button>
+                <button class="btn mini" onClick={() => void adoptCliChange(props.agent, "update")}>{t("Update current slot")}</button>
+                <button class="icon-btn mini" title={t("Dismiss")} onClick={() => dismissCliChange(props.agent)}><Icon name="close" size={12} /></button>
+              </div>
+            </div>
+          )}
+        </Show>
+        <AccountRow agent={props.agent} account={null} filter={props.filter} />
+        <For each={accountsOf(props.agent)}>{(a) => <AccountRow agent={props.agent} account={a} filter={props.filter} />}</For>
+        <Show when={props.agent === "omp" && props.ompFound.length > 0}>
+          <div class="accounts-omp-discover">
+            <span class="dim">{t("Found in ~/.omp/profiles:")}</span>
+            <For each={props.ompFound}>
+              {(name) => (
+                <button class="btn mini" onClick={() => void attachProfile(name)}>
+                  <Icon name="plus" size={11} /> {t("Attach “{name}”", { name: shownName(name) })}
+                </button>
+              )}
+            </For>
           </div>
-        }
-      >
-        <div class="layout-custom">
-          <input class="text-input" placeholder={t("Name, e.g. Work")} value={name()!} ref={(el) => queueMicrotask(() => el.focus())}
-            onInput={(e) => setName(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === "Enter") void add(); if (e.key === "Escape") setName(null); }} />
-          <button class="btn primary" disabled={!name()!.trim()} onClick={() => void add()}>{t("Add and sign in")}</button>
+        </Show>
+        <div class="accounts-add-row">
+          <button class="btn accounts-add" onClick={() => void quickAddAccount(props.agent)}>
+            <Icon name="plus" size={13} /> {t("Add {agent} account", { agent: kindInfo(props.agent).label })}
+          </button>
+          <Show when={props.agent === "claude" || props.agent === "codex"}>
+            <button class="btn accounts-add" onClick={() => void attachFolder()}>{t("Use an existing folder…")}</button>
+          </Show>
+          <Show when={props.agent === "omp" && attach() === null}>
+            <button class="btn accounts-add" onClick={() => setAttach("")}>{t("Use an existing profile…")}</button>
+          </Show>
+        </div>
+        <Show when={attach() !== null}>
+          <div class="layout-custom">
+            <input
+              class="text-input"
+              placeholder={t("Profile name, e.g. work")}
+              value={attach()!}
+              ref={(el) => queueMicrotask(() => el.focus())}
+              onInput={(e) => setAttach(e.currentTarget.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void attachProfile();
+                if (e.key === "Escape") setAttach(null);
+              }}
+            />
+            <button class="btn primary" disabled={!attach()!.trim()} onClick={() => void attachProfile()}>{t("Attach")}</button>
+          </div>
+        </Show>
+      </div>
+    </Show>
+  );
+}
+
+export function AccountsManager(props: { showFilter?: boolean }) {
+  const [filter, setFilter] = createSignal("");
+  const [ompFound, setOmpFound] = createSignal<string[]>([]);
+  const loadOmp = () => void discoverOmpProfiles().then(setOmpFound);
+  const totalAccounts = createMemo(() => (store.state.settings.accounts ?? []).length);
+  onMount(() => {
+    const timer = setInterval(() => setTick((n) => n + 1), 3000);
+    onCleanup(() => clearInterval(timer));
+    void checkOutOfBandSignIns(true);
+    loadOmp();
+    void refreshAccountQuotas("claude");
+    void refreshAccountQuotas("codex");
+  });
+  return (
+    <div class="accounts">
+      <Show when={props.showFilter || totalAccounts() >= 3}>
+        <div class="accounts-filter">
+          <Icon name="search" size={14} />
+          <input
+            class="text-input"
+            placeholder={t("Filter accounts by agent or name…")}
+            value={filter()}
+            onInput={(e) => setFilter(e.currentTarget.value)}
+          />
+          <Show when={filter()}>
+            <button class="icon-btn mini" title={t("Clear")} onClick={() => setFilter("")}><Icon name="close" size={12} /></button>
+          </Show>
         </div>
       </Show>
-      <Show when={attach() !== null}>
-        <div class="layout-custom">
-          <input class="text-input" placeholder={t("Profile name, e.g. work")} value={attach()!} ref={(el) => queueMicrotask(() => el.focus())}
-            onInput={(e) => setAttach(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === "Enter") void attachProfile(); if (e.key === "Escape") setAttach(null); }} />
-          <button class="btn primary" disabled={!attach()!.trim()} onClick={() => void attachProfile()}>{t("Attach")}</button>
-        </div>
-      </Show>
+      <For each={ACCOUNT_AGENTS}>
+        {(agent) => <AgentAccounts agent={agent} filter={filter()} ompFound={agent === "omp" ? ompFound() : []} onOmpChanged={loadOmp} />}
+      </For>
     </div>
   );
 }
 
 export function AccountSettings() {
-  onMount(() => {
-    const timer = setInterval(() => setTick((n) => n + 1), 3000);
-    onCleanup(() => clearInterval(timer));
-  });
   return (
     <SettingRow id="accounts" wide>
-      <div class="accounts">
-        <For each={ACCOUNT_AGENTS}>{(agent) => <AgentAccounts agent={agent} />}</For>
-      </div>
+      <AccountsManager />
     </SettingRow>
   );
 }

@@ -4,15 +4,17 @@
 // machine-wide sign-in, which Kelpie swaps before a session starts — only one account can be
 // in use at a time, and running sessions may pick the new one up. The active account per agent
 // is a pointer in the settings; switching never touches a home a session started with.
+import { createSignal } from "solid-js";
 import { invoke } from "@tauri-apps/api/core";
 import { store, sessionLabel } from "./store";
-import { daemon } from "./ipc";
+import { daemon, usageFetchAccount } from "./ipc";
 import { confirmDialog } from "./confirm-dialog";
 import { errorText, t } from "./i18n";
 import { uid, isMac, isWindows } from "./platform";
 import { kindInfo } from "./agents";
 import type { AgentAccount, SessionInfo } from "./types";
-import { shownName } from "./identity-mask";
+import { shownEmail, shownName } from "./identity-mask";
+import { setCachedQuota } from "./quota-cache";
 
 export type AccountAgent = "claude" | "codex" | "omp" | "agy" | "devin";
 const ALL_AGENTS: AccountAgent[] = ["claude", "codex", "omp", "agy", "devin"];
@@ -112,6 +114,30 @@ export function accountLabel(agent: AccountAgent, dir: string | null | undefined
 }
 
 const samePath = (a: string, b: string) => a.replace(/\\/g, "/").toLowerCase() === b.replace(/\\/g, "/").toLowerCase();
+
+/** Picks a clean, unique label from a signed-in email: local part first, full email on collision,
+ *  or numbered fallback if no email is available. */
+export function autoAccountLabel(email: string | null | undefined, existingLabels: string[], fallbackPrefix: string): string {
+  const taken = new Set(existingLabels.map((l) => l.trim().toLowerCase()).filter(Boolean));
+  const clean = email?.trim() ?? "";
+  const at = clean.indexOf("@");
+  if (at > 0) {
+    const local = clean.slice(0, at);
+    if (!taken.has(local.toLowerCase())) return local;
+    if (!taken.has(clean.toLowerCase())) return clean;
+    for (let n = 2; n < 100; n++) {
+      const cand = `${clean} (${n})`;
+      if (!taken.has(cand.toLowerCase())) return cand;
+    }
+    return clean;
+  }
+  const base = fallbackPrefix.trim() || "Account";
+  for (let n = 2; n < 100; n++) {
+    const cand = `${base} ${n}`;
+    if (!taken.has(cand.toLowerCase())) return cand;
+  }
+  return `${base} ${Date.now() % 1000}`;
+}
 
 export async function addAccount(agent: AccountAgent, label: string): Promise<AgentAccount> {
   const id = `${label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 24) || agent}-${uid().slice(0, 6)}`;
@@ -241,7 +267,7 @@ export async function switchSessionAccount(s: SessionInfo, target: AgentAccount 
 
 /** Signs in in the floating terminal: the agent's own login flow, on that account. Swap agents
  *  are prepared first (the live sign-in is captured, then cleared so the login starts fresh). */
-export async function signIn(agent: AccountAgent, acct: AgentAccount | null) {
+export async function signIn(agent: AccountAgent, acct: AgentAccount | null): Promise<string | null> {
   let args: string[];
   let env: Record<string, string> | undefined;
   if (agent === "claude") {
@@ -260,10 +286,232 @@ export async function signIn(agent: AccountAgent, acct: AgentAccount | null) {
       // launch must agree with it.
       setActiveAccountPointer(agent, acct?.id ?? null);
     } catch (e) {
-      return store.notify(t("Could not prepare the sign-in: {error}", { error: errorText(e) }), undefined, 10000);
+      store.notify(t("Could not prepare the sign-in: {error}", { error: errorText(e) }), undefined, 10000);
+      return null;
     }
     args = agent === "devin" ? ["devin", "auth", "login", "--process-model", "in-process"] : ["agy"];
   }
   if (!store.state.settings.floatingTerminal) store.setSettings({ floatingTerminal: true });
-  void store.newFloating("custom", { args, env, name: t("Sign in · {name}", { name: acct?.label ?? t("Default") }) });
+  return store.newFloating("custom", { args, env, name: t("Sign in · {name}", { name: acct?.label ?? t("Default") }) });
+}
+
+/** 1-step add & sign-in: creates a temporary slot, launches sign-in in the floating terminal,
+ *  polls until signed in, auto-labels from the account email, closes the sign-in tab, and
+ *  activates (or offers a 1-click toast action to activate). */
+export async function quickAddAccount(
+  agent: AccountAgent,
+  opts: { activate?: boolean; onDone?: (acct: AgentAccount) => void } = {},
+): Promise<AgentAccount | null> {
+  const placeholder = agent === "omp" ? `profile-${uid().slice(0, 4).toLowerCase()}` : t("Signing in…");
+  let acct: AgentAccount;
+  try {
+    acct = await addAccount(agent, placeholder);
+  } catch (e) {
+    store.notify(t("Could not add the account: {error}", { error: errorText(e) }), undefined, 8000);
+    return null;
+  }
+  const floatingId = await signIn(agent, acct);
+  if (floatingId === null && isSwapAgent(agent)) {
+    // Prepare failed (e.g., agy running or swap-slot conflict): clean up the empty slot we just made.
+    await removeAccount(acct).catch(() => {});
+    return null;
+  }
+  const deadline = Date.now() + 5 * 60_000;
+  const pollTimer = window.setInterval(() => {
+    const stillExists = accountsOf(agent).some((a) => a.id === acct.id);
+    if (!stillExists || Date.now() > deadline) {
+      clearInterval(pollTimer);
+      return;
+    }
+    void accountStatus(agent, acct.dir)
+      .then((st) => {
+        if (!st.signed_in) return;
+        clearInterval(pollTimer);
+        const others = accountsOf(agent)
+          .filter((a) => a.id !== acct.id)
+          .map((a) => a.label);
+        const label = autoAccountLabel(st.email, others, kindInfo(agent).label);
+        renameAccount(acct.id, label);
+        const updated: AgentAccount = { ...acct, label };
+        if (floatingId) void store.closeFloating(floatingId).catch(() => {});
+        opts.onDone?.(updated);
+        if (opts.activate && !isSwapAgent(agent)) {
+          setActiveAccountPointer(agent, acct.id);
+          store.notify(t("Signed in and switched {agent} to “{account}”.", { agent: kindInfo(agent).label, account: shownName(label) }));
+        } else if (!isSwapAgent(agent)) {
+          store.notify(
+            t("Added {agent} account “{account}”.", { agent: kindInfo(agent).label, account: shownName(label) }),
+            { label: t("Use now"), run: () => void setActiveAccount(agent, acct.id) },
+            8000,
+          );
+        } else {
+          store.notify(t("Added and activated {agent} account “{account}”.", { agent: kindInfo(agent).label, account: shownName(label) }));
+        }
+      })
+      .catch(() => {});
+  }, 1500);
+  return acct;
+}
+
+// ---------- Out-of-band CLI sign-in detection ----------
+
+export interface CliChangeReport {
+  status: "ok" | "matched_existing" | "new_email";
+  live_email: string | null;
+  live_plan: string | null;
+  owner_id: string | null;
+  owner_email: string | null;
+  matched_id: string | null;
+}
+
+const [cliChanges, setCliChanges] = createSignal<Partial<Record<AccountAgent, CliChangeReport>>>({});
+const dismissedCliEmails = new Set<string>();
+const notifiedCliEmails = new Set<string>();
+let lastCliCheck = 0;
+
+export { cliChanges };
+
+export function dismissCliChange(agent: AccountAgent) {
+  const cur = cliChanges()[agent];
+  if (cur?.live_email) dismissedCliEmails.add(`${agent}:${cur.live_email.toLowerCase()}`);
+  setCliChanges((prev) => {
+    const next = { ...prev };
+    delete next[agent];
+    return next;
+  });
+}
+
+/** Saves or reconciles an out-of-band CLI sign-in for a swap agent. */
+export async function adoptCliChange(agent: AccountAgent, mode: "new" | "update", customLabel?: string): Promise<void> {
+  const cur = cliChanges()[agent];
+  try {
+    if (mode === "new") {
+      const others = accountsOf(agent).map((a) => a.label);
+      const label = customLabel?.trim() || autoAccountLabel(cur?.live_email, others, kindInfo(agent).label);
+      const acct = await addAccount(agent, label);
+      await invoke("account_adopt_live", { agent, mode: "new", targetId: acct.id });
+      setActiveAccountPointer(agent, acct.id);
+      setCliChanges((prev) => {
+        const next = { ...prev };
+        delete next[agent];
+        return next;
+      });
+      store.notify(t("Saved {agent} account “{account}”.", { agent: kindInfo(agent).label, account: shownName(label) }));
+    } else {
+      await invoke("account_adopt_live", { agent, mode: "update", targetId: null });
+      setCliChanges((prev) => {
+        const next = { ...prev };
+        delete next[agent];
+        return next;
+      });
+      store.notify(t("Updated the current {agent} slot.", { agent: kindInfo(agent).label }));
+    }
+    void import("./usage-ledger").then((m) => m.refreshUsage());
+  } catch (e) {
+    store.notify(t("Could not save the account: {error}", { error: errorText(e) }), undefined, 10000);
+  }
+}
+
+/** Checks swap agents for sign-ins made directly in the CLI outside Kelpie.
+ *  If the live email matches an existing managed slot, aligns the active pointer automatically;
+ *  if it is a brand-new email, records it in `cliChanges` and notifies with a 1-click Save action. */
+export async function checkOutOfBandSignIns(force = false): Promise<void> {
+  const now = Date.now();
+  if (!force && now - lastCliCheck < 10_000) return;
+  lastCliCheck = now;
+  const swapAgents = ACCOUNT_AGENTS.filter(isSwapAgent);
+  for (const agent of swapAgents) {
+    const knownIds = accountsOf(agent).map((a) => a.id);
+    try {
+      const rep = await invoke<CliChangeReport>("account_detect_cli_change", { agent, knownIds });
+      if (rep.status === "matched_existing" && rep.matched_id) {
+        const targetId = rep.matched_id === "default" ? null : rep.matched_id;
+        await invoke("account_adopt_live", { agent, mode: "match", targetId });
+        setActiveAccountPointer(agent, targetId);
+        setCliChanges((prev) => {
+          const next = { ...prev };
+          delete next[agent];
+          return next;
+        });
+        const matchedAcct = targetId ? accountsOf(agent).find((a) => a.id === targetId) : null;
+        const name = matchedAcct ? shownName(matchedAcct.label) : t("Default");
+        store.notify(t("Detected {agent} sign-in ({email}) — switched to “{account}”.", { agent: kindInfo(agent).label, email: shownEmail(rep.live_email ?? ""), account: name }));
+      } else if (rep.status === "new_email" && rep.live_email) {
+        const key = `${agent}:${rep.live_email.toLowerCase()}`;
+        if (dismissedCliEmails.has(key)) continue;
+        setCliChanges((prev) => ({ ...prev, [agent]: rep }));
+        if (!notifiedCliEmails.has(key)) {
+          notifiedCliEmails.add(key);
+          store.notify(
+            t("New {agent} account detected ({email}). Save to Accounts?", { agent: kindInfo(agent).label, email: shownEmail(rep.live_email) }),
+            { label: t("Save as new account"), run: () => void adoptCliChange(agent, "new") },
+            12000,
+          );
+        }
+      } else {
+        setCliChanges((prev) => {
+          if (!prev[agent]) return prev;
+          const next = { ...prev };
+          delete next[agent];
+          return next;
+        });
+      }
+    } catch {
+      /* ignore transient detection errors */
+    }
+  }
+}
+
+// ---------- OMP profile discovery & per-session config copy ----------
+
+/** Scans `~/.omp/profiles/` for profiles not yet added to Kelpie Accounts. */
+export async function discoverOmpProfiles(): Promise<string[]> {
+  try {
+    const found = await invoke<string[]>("account_discover_omp_profiles");
+    const existing = new Set(accountsOf("omp").map((a) => basename(a.dir).toLowerCase()));
+    return found.filter((p) => !existing.has(p.toLowerCase()));
+  } catch {
+    return [];
+  }
+}
+
+/** Copies MCP servers & settings from Default into a per-session account (never credentials). */
+export async function copyConfigFromDefault(acct: AgentAccount): Promise<void> {
+  try {
+    const n = await invoke<number>("account_copy_config", { agent: acct.agent, dir: acct.dir });
+    store.notify(
+      n > 0
+        ? t("Copied settings from Default to “{account}”.", { account: shownName(acct.label) })
+        : t("No settings found in Default to copy."),
+    );
+  } catch (e) {
+    store.notify(t("Could not copy settings: {error}", { error: errorText(e) }), undefined, 8000);
+  }
+}
+
+// ---------- Background multi-account quota refresh ----------
+
+const lastMultiQuotaFetch: Partial<Record<string, number>> = {};
+
+/** Refreshes cached quota for all configured homes of a per-session agent (`claude` / `codex`),
+ *  rate-limited per agent so switching popovers never hammers vendor endpoints. */
+export async function refreshAccountQuotas(agent: "claude" | "codex", force = false): Promise<void> {
+  const now = Date.now();
+  const minGap = agent === "claude" ? 15_000 : 60_000;
+  if (!force && now - (lastMultiQuotaFetch[agent] ?? 0) < minGap) return;
+  lastMultiQuotaFetch[agent] = now;
+  const list: { id: string | null; dir: string | null }[] = [
+    { id: null, dir: null },
+    ...accountsOf(agent).map((a) => ({ id: a.id, dir: a.dir })),
+  ];
+  for (const item of list) {
+    try {
+      const u = await usageFetchAccount(agent, item.dir);
+      if (u?.windows?.length) {
+        setCachedQuota(agent, item.id, { windows: u.windows, at: u.updated_at ?? Date.now(), plan: u.plan });
+      }
+    } catch {
+      /* per-account failure is quiet */
+    }
+  }
 }
