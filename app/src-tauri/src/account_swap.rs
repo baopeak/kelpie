@@ -8,7 +8,9 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use base64::Engine as _;
 use parking_lot::Mutex;
+use serde::Serialize;
 use serde_json::Value;
 use sha2::Digest as _;
 
@@ -313,19 +315,94 @@ fn org_id_in(config: &Path) -> Option<String> {
     serde_json::from_str::<Value>(&text).ok()?["devin"]["org_id"].as_str().filter(|o| !o.is_empty()).map(str::to_string)
 }
 
+fn jwt_email(token: &str) -> Option<String> {
+    let payload = token.split('.').nth(1)?;
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(payload.trim_end_matches('=')).ok()?;
+    let claims: Value = serde_json::from_slice(&bytes).ok()?;
+    claims["email"].as_str().filter(|e| !e.is_empty()).map(str::to_string)
+}
+
+fn same_email(a: &str, b: &str) -> bool {
+    a.trim().eq_ignore_ascii_case(b.trim())
+}
+
+pub(crate) fn known_email_of(meta: &Value) -> Option<String> {
+    meta["last_known_email"]
+        .as_str()
+        .or_else(|| meta["email"].as_str())
+        .map(str::trim)
+        .filter(|e| !e.is_empty())
+        .map(str::to_string)
+}
+
+/// Non-secret identity (`email`, `plan`) read in-memory from a live swap credential.
+/// Never logs or returns raw credential bytes.
+pub(crate) fn live_identity(agent: &str, bytes: &[u8]) -> (Option<String>, Option<String>) {
+    if let Ok(v) = serde_json::from_slice::<Value>(bytes) {
+        let email = v["email"]
+            .as_str()
+            .or_else(|| v["account"]["email"].as_str())
+            .or_else(|| v["user"]["email"].as_str())
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| v["id_token"].as_str().and_then(jwt_email))
+            .or_else(|| v["tokens"]["id_token"].as_str().and_then(jwt_email));
+        let plan = v["plan"]
+            .as_str()
+            .or_else(|| v["tier"].as_str())
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        if email.is_some() || plan.is_some() {
+            return (email, plan);
+        }
+    }
+    if agent == "devin" {
+        return devin_auth_status(bytes).unwrap_or((None, None));
+    }
+    (None, None)
+}
+
+fn record_identity(root: &Path, agent: &str, owner: &Owner, email: Option<&str>, plan: Option<&str>, devin_config: Option<&Path>) -> CmdResult<()> {
+    let org = devin_config.and_then(org_id_in);
+    if email.is_none() && plan.is_none() && org.is_none() {
+        return Ok(());
+    }
+    write_meta(root, agent, owner, |m| {
+        if let Some(e) = email {
+            m.insert("email".into(), Value::String(e.to_string()));
+            m.insert("last_known_email".into(), Value::String(e.to_string()));
+        }
+        if let Some(p) = plan {
+            m.insert("plan".into(), Value::String(p.to_string()));
+        }
+        if let Some(o) = org {
+            m.insert("org_id".into(), Value::String(o));
+        }
+    })
+}
+
 /// Reads the live sign-in into the owner's slot (a sign-in made outside Kelpie counts as the
-/// owner's). Devin: the organization goes into the owner's metadata too. Returns the captured
-/// bytes for a possible rollback.
+/// owner's unless the email changed while the previous owner still has a stored backup).
+/// Devin: the organization goes into the owner's metadata too. Returns the captured bytes for
+/// a possible rollback.
 fn capture(root: &Path, agent: &str, owner: &Owner, devin_config: Option<&Path>, live: &dyn LiveStore, slots: &dyn SlotStore) -> CmdResult<Option<Vec<u8>>> {
     let cur = live.read()?;
-    if cur.is_some() && !matches!(owner, Owner::Nobody) {
-        slots.set(agent, &owner.slot_id(), cur.as_deref().unwrap())?;
-        if let Some(config) = devin_config {
-            if let Some(org) = org_id_in(config) {
-                write_meta(root, agent, owner, |m| {
-                    m.insert("org_id".into(), Value::String(org));
-                })?;
+    if let Some(bytes) = cur.as_deref() {
+        if !matches!(owner, Owner::Nobody) {
+            let (live_email, live_plan) = live_identity(agent, bytes);
+            let existing_backup = slots.get(agent, &owner.slot_id())?.is_some();
+            let recorded_email = known_email_of(&read_meta(root, agent, owner));
+            if existing_backup {
+                if let (Some(live_e), Some(rec_e)) = (live_email.as_deref(), recorded_email.as_deref()) {
+                    if !same_email(live_e, rec_e) {
+                        return Err(format!(
+                            "The live {agent} sign-in changed to {live_e} outside Kelpie (the current slot belongs to {rec_e}). Save it as a new account or update the slot in Accounts before switching."
+                        ));
+                    }
+                }
             }
+            slots.set(agent, &owner.slot_id(), bytes)?;
+            record_identity(root, agent, owner, live_email.as_deref(), live_plan.as_deref(), devin_config)?;
         }
     }
     Ok(cur)
@@ -442,6 +519,109 @@ pub(crate) fn remove_live_owner_with(root: &Path, agent: &str, id: &str, devin_c
         write_owner(root, agent, &Owner::Nobody)?;
     }
     activate_with(root, agent, None, devin_config, live, slots)
+}
+
+// ---------- out-of-band CLI sign-in detection ----------
+
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct CliChangeReport {
+    /// "ok" | "matched_existing" | "new_email"
+    pub status: String,
+    pub live_email: Option<String>,
+    pub live_plan: Option<String>,
+    pub owner_id: Option<String>,
+    pub owner_email: Option<String>,
+    pub matched_id: Option<String>,
+}
+
+/// Checks whether the machine-wide sign-in for a swap agent changed outside Kelpie.
+/// Records `last_known_email` the first time a live owner's email is observed.
+pub(crate) fn detect_cli_change_with(root: &Path, agent: &str, known_ids: &[String], live: &dyn LiveStore) -> CmdResult<CliChangeReport> {
+    let owner = read_owner(root, agent)?;
+    let owner_id = match &owner {
+        Owner::Default => Some("default".to_string()),
+        Owner::Account(id) => Some(id.clone()),
+        Owner::Nobody => None,
+    };
+    let owner_email = if matches!(owner, Owner::Nobody) { None } else { known_email_of(&read_meta(root, agent, &owner)) };
+    let Some(bytes) = live.read()? else {
+        return Ok(CliChangeReport { status: "ok".into(), live_email: None, live_plan: None, owner_id, owner_email, matched_id: None });
+    };
+    let (live_email, live_plan) = live_identity(agent, &bytes);
+    let Some(live_e) = live_email.clone() else {
+        return Ok(CliChangeReport { status: "ok".into(), live_email: None, live_plan, owner_id, owner_email, matched_id: None });
+    };
+    if !matches!(owner, Owner::Nobody) {
+        if owner_email.is_none() {
+            let _ = record_identity(root, agent, &owner, Some(&live_e), live_plan.as_deref(), None);
+            return Ok(CliChangeReport { status: "ok".into(), live_email: Some(live_e.clone()), live_plan, owner_id, owner_email: Some(live_e), matched_id: None });
+        }
+        if owner_email.as_deref().is_some_and(|e| same_email(e, &live_e)) {
+            if read_meta(root, agent, &owner)["last_known_email"].as_str().is_none() {
+                let _ = record_identity(root, agent, &owner, Some(&live_e), live_plan.as_deref(), None);
+            }
+            return Ok(CliChangeReport { status: "ok".into(), live_email: Some(live_e), live_plan, owner_id, owner_email, matched_id: None });
+        }
+    }
+    // Live email differs from the recorded owner (or owner is Nobody): check if it matches another managed slot.
+    let mut candidates: Vec<Owner> = vec![Owner::Default];
+    for id in known_ids {
+        if !id.is_empty() && id != "default" {
+            candidates.push(Owner::Account(id.clone()));
+        }
+    }
+    for cand in candidates {
+        if cand == owner {
+            continue;
+        }
+        if known_email_of(&read_meta(root, agent, &cand)).as_deref().is_some_and(|e| same_email(e, &live_e)) {
+            return Ok(CliChangeReport {
+                status: "matched_existing".into(),
+                live_email: Some(live_e),
+                live_plan,
+                owner_id,
+                owner_email,
+                matched_id: Some(cand.slot_id()),
+            });
+        }
+    }
+    Ok(CliChangeReport { status: "new_email".into(), live_email: Some(live_e), live_plan, owner_id, owner_email, matched_id: None })
+}
+
+/// Adopts a live swap credential changed outside Kelpie without overwriting the previous owner's slot
+/// (for `"match"` / `"new"`), or intentionally overwrites the current owner's slot (`"update"`).
+pub(crate) fn adopt_live_with(
+    root: &Path,
+    agent: &str,
+    mode: &str,
+    target_id: Option<&str>,
+    devin_config: Option<&Path>,
+    live: &dyn LiveStore,
+    slots: &dyn SlotStore,
+) -> CmdResult<()> {
+    let _lock = lock_for(agent);
+    let Some(bytes) = live.read()? else {
+        return Err("No live sign-in found for this agent.".into());
+    };
+    let (live_email, live_plan) = live_identity(agent, &bytes);
+    let target_owner = match mode {
+        "match" => match target_id.filter(|s| !s.is_empty() && *s != "default") {
+            Some(id) => Owner::Account(id.to_string()),
+            None => Owner::Default,
+        },
+        "new" => {
+            let id = target_id.filter(|s| !s.is_empty() && *s != "default").ok_or_else(|| "target account id is required".to_string())?;
+            Owner::Account(id.to_string())
+        }
+        "update" => match read_owner(root, agent)? {
+            Owner::Nobody => Owner::Default,
+            o => o,
+        },
+        _ => return Err(format!("unknown adopt mode: {mode}")),
+    };
+    slots.set(agent, &target_owner.slot_id(), &bytes)?;
+    record_identity(root, agent, &target_owner, live_email.as_deref(), live_plan.as_deref(), devin_config)?;
+    write_owner(root, agent, &target_owner)
 }
 
 // ---------- devin auth status ----------
@@ -767,5 +947,64 @@ mod tests {
         let (email, plan) = parse_devin_status("Signed in\nEmail: u@x.y\nPlan: Core\n");
         assert_eq!((email.as_deref(), plan.as_deref()), (Some("u@x.y"), Some("Core")));
         assert_eq!(parse_devin_status("not signed in"), (None, None));
+    }
+
+    #[test]
+    fn out_of_band_cli_email_change_never_overwrites_previous_owners_slot() {
+        let f = Fixture::new();
+        let cred_a = br#"{"email":"alice@example.com","token":"secret-a"}"#.to_vec();
+        let cred_b = br#"{"email":"bob@example.com","token":"secret-b"}"#.to_vec();
+        let cred_c = br#"{"email":"carol@example.com","token":"secret-c"}"#.to_vec();
+        f.store.slots.lock().insert("a".into(), cred_a.clone());
+        f.store.slots.lock().insert("b".into(), cred_b.clone());
+        write_meta(&f.root, "agy", &Owner::Account("a".into()), |m| {
+            m.insert("email".into(), Value::String("alice@example.com".into()));
+            m.insert("last_known_email".into(), Value::String("alice@example.com".into()));
+        })
+        .unwrap();
+        write_meta(&f.root, "agy", &Owner::Account("b".into()), |m| {
+            m.insert("email".into(), Value::String("bob@example.com".into()));
+            m.insert("last_known_email".into(), Value::String("bob@example.com".into()));
+        })
+        .unwrap();
+        // Activate a (alice is now live, and a's backup stays in slot "a").
+        f.activate("agy", Some("a"), None).unwrap();
+        assert_eq!(read_owner(&f.root, "agy").unwrap(), Owner::Account("a".into()));
+
+        // User signs into carol@example.com directly through CLI outside Kelpie.
+        *f.store.live_data.lock() = Some(cred_c.clone());
+
+        // Attempting to switch to b must REFUSE rather than overwriting Alice's slot with Carol's token!
+        let err = f.activate("agy", Some("b"), None).unwrap_err();
+        assert!(err.contains("carol@example.com"), "{err}");
+        assert!(err.contains("alice@example.com"), "{err}");
+        assert!(!err.contains("secret-c"), "never expose credential bytes");
+        assert_eq!(f.store.slots.lock().get("a").cloned(), Some(cred_a.clone()), "Alice's backup slot untouched");
+        assert_eq!(*f.store.live_data.lock(), Some(cred_c.clone()), "Carol's live sign-in untouched");
+
+        // Detection flags Carol as a new_email.
+        let det = detect_cli_change_with(&f.root, "agy", &["a".into(), "b".into()], &f.store).unwrap();
+        assert_eq!(det.status, "new_email");
+        assert_eq!(det.live_email.as_deref(), Some("carol@example.com"));
+        assert_eq!(det.owner_email.as_deref(), Some("alice@example.com"));
+        assert_eq!(det.matched_id, None);
+
+        // Adopting Carol as a new account saves Carol into slot "c" and leaves Alice's slot intact.
+        adopt_live_with(&f.root, "agy", "new", Some("c"), None, &f.store, &f.store).unwrap();
+        assert_eq!(read_owner(&f.root, "agy").unwrap(), Owner::Account("c".into()));
+        assert_eq!(f.store.slots.lock().get("a").cloned(), Some(cred_a.clone()));
+        assert_eq!(f.store.slots.lock().get("c").cloned(), Some(cred_c.clone()));
+        assert_eq!(read_meta(&f.root, "agy", &Owner::Account("c".into()))["last_known_email"].as_str(), Some("carol@example.com"));
+
+        // Now user signs back into bob@example.com in CLI: detection matches existing slot "b".
+        *f.store.live_data.lock() = Some(cred_b.clone());
+        let det_b = detect_cli_change_with(&f.root, "agy", &["a".into(), "b".into(), "c".into()], &f.store).unwrap();
+        assert_eq!(det_b.status, "matched_existing");
+        assert_eq!(det_b.matched_id.as_deref(), Some("b"));
+
+        // Adopting with mode="match" aligns pointer to "b" without overwriting "c".
+        adopt_live_with(&f.root, "agy", "match", Some("b"), None, &f.store, &f.store).unwrap();
+        assert_eq!(read_owner(&f.root, "agy").unwrap(), Owner::Account("b".into()));
+        assert_eq!(f.store.slots.lock().get("c").cloned(), Some(cred_c));
     }
 }

@@ -67,6 +67,8 @@ const paths: Record<string, () => JSX.Element> = {
   code: () => <path d="M6 4.5L2.5 8 6 11.5M10 4.5L13.5 8 10 11.5" />,
   server: () => <><rect x="2.5" y="2.5" width="11" height="4.5" rx="1" /><rect x="2.5" y="9" width="11" height="4.5" rx="1" /><path d="M5 4.75h.01M5 11.25h.01" /></>,
   screen: () => <><rect x="2" y="2.5" width="12" height="8.5" rx="1.2" /><path d="M6 13.5h4M8 11v2.5" /></>,
+  tasks: () => <><path d="M2.8 4.4l1.2 1.2L6.2 3.4M2.8 8.4l1.2 1.2L6.2 7.4M2.8 12.4l1.2 1.2L6.2 11.4" /><path d="M8.2 4.5h5.3M8.2 8.5h5.3M8.2 12.5h5.3" /></>,
+  users: () => <><circle cx="6.2" cy="5.2" r="2.3" /><path d="M2.2 13a4 4 0 0 1 8 0" /><circle cx="11.4" cy="5.9" r="1.6" /><path d="M10.8 13a2.8 2.8 0 0 1 3.1-2.5" /></>,
 };
 
 export function Icon(props: { name: keyof typeof paths | string; size?: number }) {

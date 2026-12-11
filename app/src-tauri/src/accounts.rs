@@ -309,22 +309,32 @@ fn swap_status(agent: &str, id: &str) -> AccountStatus {
     let meta = read_meta(&root, agent, &owner);
     let mut email = meta["email"].as_str().map(str::to_string);
     let mut plan = meta["plan"].as_str().map(str::to_string);
-    // The live Devin sign-in can say as whom: ask its CLI once per credential change and keep
-    // the answer in the account's metadata.
-    if agent == "devin" && mine && present {
+    // Read non-secret live identity (email/plan) when this account owns the live sign-in, and
+    // record `last_known_email` only when the slot had none or matches the live email (never
+    // clobber a different owner's metadata before conflict resolution).
+    if mine && present {
         if let Some(bytes) = live.read().unwrap_or(None) {
-            if let Some((e, p)) = crate::account_swap::devin_auth_status(&bytes) {
-                email = e.or(email);
-                plan = p.or(plan);
-                let (e, p) = (email.clone(), plan.clone());
-                let _ = crate::account_swap::write_meta(&root, agent, &owner, |m| {
-                    if let Some(e) = e {
-                        m.insert("email".into(), serde_json::Value::String(e));
-                    }
-                    if let Some(p) = p {
-                        m.insert("plan".into(), serde_json::Value::String(p));
-                    }
-                });
+            let (e, p) = crate::account_swap::live_identity(agent, &bytes);
+            if e.is_some() || p.is_some() {
+                let recorded = crate::account_swap::known_email_of(&meta);
+                let email_conflict = match (e.as_deref(), recorded.as_deref()) {
+                    (Some(le), Some(re)) => !le.trim().eq_ignore_ascii_case(re.trim()),
+                    _ => false,
+                };
+                if !email_conflict {
+                    email = e.or(email);
+                    plan = p.or(plan);
+                    let (ec, pc) = (email.clone(), plan.clone());
+                    let _ = crate::account_swap::write_meta(&root, agent, &owner, |m| {
+                        if let Some(e) = ec {
+                            m.insert("email".into(), serde_json::Value::String(e.clone()));
+                            m.insert("last_known_email".into(), serde_json::Value::String(e));
+                        }
+                        if let Some(p) = pc {
+                            m.insert("plan".into(), serde_json::Value::String(p));
+                        }
+                    });
+                }
             }
         }
     }
@@ -400,6 +410,105 @@ pub async fn account_prepare_sign_in(agent: String, id: Option<String>) -> CmdRe
         let slots = crate::account_swap::slot_store();
         let config = (agent == "devin").then(crate::account_swap::devin_config_path);
         crate::account_swap::prepare_sign_in_with(&accounts_root(), &agent, id.as_deref(), config.as_deref(), live.as_ref(), slots.as_ref())
+    })
+    .await
+}
+
+/// Checks whether a swap agent's machine-wide sign-in changed outside Kelpie.
+#[tauri::command]
+pub async fn account_detect_cli_change(agent: String, known_ids: Vec<String>) -> CmdResult<crate::account_swap::CliChangeReport> {
+    crate::fs_ops::blocking(move || {
+        valid_agent(&agent)?;
+        if !is_swap_agent(&agent) {
+            return Err(format!("{agent} accounts are not machine-wide"));
+        }
+        let live = crate::account_swap::live_store(&agent);
+        crate::account_swap::detect_cli_change_with(&accounts_root(), &agent, &known_ids, live.as_ref())
+    })
+    .await
+}
+
+/// Adopts an out-of-band CLI sign-in for a swap agent (`mode`: "match" | "new" | "update").
+#[tauri::command]
+pub async fn account_adopt_live(agent: String, mode: String, target_id: Option<String>) -> CmdResult<()> {
+    crate::fs_ops::blocking(move || {
+        valid_agent(&agent)?;
+        if !is_swap_agent(&agent) {
+            return Err(format!("{agent} accounts are not machine-wide"));
+        }
+        if let Some(id) = target_id.as_deref().filter(|s| !s.is_empty() && *s != "default") {
+            valid_id(id)?;
+        }
+        let live = crate::account_swap::live_store(&agent);
+        let slots = crate::account_swap::slot_store();
+        let config = (agent == "devin").then(crate::account_swap::devin_config_path);
+        crate::account_swap::adopt_live_with(&accounts_root(), &agent, &mode, target_id.as_deref(), config.as_deref(), live.as_ref(), slots.as_ref())
+    })
+    .await
+}
+
+/// Lists valid OMP profile directories found under `<root>` (`~/.omp/profiles`), sorted.
+fn discover_omp_profiles_in(root: &Path) -> Vec<String> {
+    let Ok(rd) = std::fs::read_dir(root) else { return Vec::new() };
+    let mut names: Vec<String> = rd
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter_map(|e| e.file_name().to_str().map(str::to_string))
+        .filter(|name| valid_omp_name(name).is_ok())
+        .collect();
+    names.sort();
+    names
+}
+
+#[tauri::command]
+pub async fn account_discover_omp_profiles() -> CmdResult<Vec<String>> {
+    crate::fs_ops::blocking(|| Ok(discover_omp_profiles_in(&home().join(".omp").join("profiles")))).await
+}
+
+/// Copies MCP servers, settings and instructions from `src` (the Default home) into `dst`
+/// (a per-session account home), overwriting existing config files without ever touching
+/// logins or conversation history.
+fn copy_config_from(agent: &str, src: &Path, dst: &Path) -> CmdResult<u32> {
+    if !matches!(agent, "claude" | "codex") {
+        return Err(format!("copying config is only supported for Claude Code and Codex, not {agent}"));
+    }
+    if src == dst {
+        return Err("cannot copy settings onto the default account itself".into());
+    }
+    if !dst.is_dir() {
+        return Err("account folder does not exist".into());
+    }
+    let mut copied = 0u32;
+    match agent {
+        "claude" => {
+            for name in ["settings.json", "CLAUDE.md"] {
+                let from = src.join(name);
+                if from.is_file() {
+                    kelpie_proto::durable::copy(&from, &dst.join(name)).map_err(err)?;
+                    copied += 1;
+                }
+            }
+        }
+        "codex" => {
+            let from = src.join("config.toml");
+            if from.is_file() {
+                let base = std::fs::read_to_string(&from).map_err(err)?;
+                kelpie_proto::durable::write(&dst.join("config.toml"), codex_file_store(&base)?.as_bytes()).map_err(err)?;
+                copied += 1;
+            }
+        }
+        _ => {}
+    }
+    Ok(copied)
+}
+
+/// Copies MCP/settings files from the Default home into a per-session account folder.
+#[tauri::command]
+pub async fn account_copy_config(agent: String, dir: String) -> CmdResult<u32> {
+    crate::fs_ops::blocking(move || {
+        valid_agent(&agent)?;
+        let dst = PathBuf::from(&dir);
+        copy_config_from(&agent, &default_home(&agent), &dst)
     })
     .await
 }
@@ -859,5 +968,47 @@ mod tests {
         assert!(attach_blocking("omp", "Bad Name").is_err());
         assert!(attach_blocking("agy", "x").is_err());
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn discovers_valid_omp_profiles_and_skips_invalid_entries() {
+        let root = std::env::temp_dir().join(format!("kelpie-omp-discover-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("work")).unwrap();
+        std::fs::create_dir_all(root.join("alpha.dev")).unwrap();
+        std::fs::create_dir_all(root.join("Bad Name")).unwrap();
+        std::fs::write(root.join("plainfile"), "x").unwrap();
+        assert_eq!(discover_omp_profiles_in(&root), vec!["alpha.dev".to_string(), "work".to_string()]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn copy_config_copies_settings_and_never_credentials() {
+        let root = std::env::temp_dir().join(format!("kelpie-copy-cfg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let src_claude = root.join("src-claude");
+        let dst_claude = root.join("dst-claude");
+        std::fs::create_dir_all(&src_claude).unwrap();
+        std::fs::create_dir_all(&dst_claude).unwrap();
+        std::fs::write(src_claude.join("settings.json"), r#"{"mcpServers":{"a":{}}}"#).unwrap();
+        std::fs::write(src_claude.join("CLAUDE.md"), "# rules\n").unwrap();
+        std::fs::write(src_claude.join(".credentials.json"), r#"{"claudeAiOauth":{"accessToken":"secret"}}"#).unwrap();
+        assert_eq!(copy_config_from("claude", &src_claude, &dst_claude).unwrap(), 2);
+        assert_eq!(std::fs::read_to_string(dst_claude.join("settings.json")).unwrap(), r#"{"mcpServers":{"a":{}}}"#);
+        assert_eq!(std::fs::read_to_string(dst_claude.join("CLAUDE.md")).unwrap(), "# rules\n");
+        assert!(!dst_claude.join(".credentials.json").exists(), "never copy credentials");
+
+        let src_codex = root.join("src-codex");
+        let dst_codex = root.join("dst-codex");
+        std::fs::create_dir_all(&src_codex).unwrap();
+        std::fs::create_dir_all(&dst_codex).unwrap();
+        std::fs::write(src_codex.join("config.toml"), "model = \"gpt-5\"\ncli_auth_credentials_store = \"keyring\"\n").unwrap();
+        std::fs::write(src_codex.join("auth.json"), r#"{"tokens":{"access_token":"secret"}}"#).unwrap();
+        assert_eq!(copy_config_from("codex", &src_codex, &dst_codex).unwrap(), 1);
+        let out = std::fs::read_to_string(dst_codex.join("config.toml")).unwrap();
+        assert!(out.contains("cli_auth_credentials_store = \"file\""), "{out}");
+        assert!(out.contains("model = \"gpt-5\""), "{out}");
+        assert!(!dst_codex.join("auth.json").exists(), "never copy auth.json");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 const settings: { accounts: unknown[]; activeAccounts: Record<string, string> } = { accounts: [], activeAccounts: {} };
 vi.mock("./store", () => ({ store: { state: { settings } }, sessionLabel: () => "label" }));
-vi.mock("./ipc", () => ({ daemon: vi.fn() }));
+vi.mock("./ipc", () => ({ daemon: vi.fn(), usageFetchAccount: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("./platform", () => ({ uid: () => "id", isMac: false, isWindows: true }));
 vi.mock("./confirm-dialog", () => ({ confirmDialog: vi.fn() }));
@@ -34,7 +34,7 @@ describe("switchRefusal", () => {
 });
 
 
-const { homeEnv, envHome, accountEnv, sessionAccount, sessionHome, accountArgs, isSwapAgent } = await import("./accounts");
+const { homeEnv, envHome, accountEnv, sessionAccount, sessionHome, accountArgs, isSwapAgent, autoAccountLabel } = await import("./accounts");
 
 describe("homeEnv / envHome carry the home of claude, codex and omp sessions", () => {
   it("claude and codex get their config dir variable, omp the profile's base name", () => {
@@ -80,5 +80,18 @@ describe("accountEnv and sessionAccount for swap agents", () => {
     settings.accounts = [devinWork];
     expect(accountArgs("devin")).toEqual(["--process-model", "in-process"]);
     expect(accountArgs("claude")).toEqual([]);
+  });
+});
+
+describe("autoAccountLabel", () => {
+  it("uses the email local part first and resolves collisions cleanly", () => {
+    expect(autoAccountLabel("alice@company.com", [], "Claude Code")).toBe("alice");
+    expect(autoAccountLabel("alice@other.io", ["Alice"], "Claude Code")).toBe("alice@other.io");
+    expect(autoAccountLabel("alice@other.io", ["alice", "alice@other.io"], "Claude Code")).toBe("alice@other.io (2)");
+  });
+
+  it("falls back to a numbered agent label when email is absent", () => {
+    expect(autoAccountLabel(null, [], "OMP")).toBe("OMP 2");
+    expect(autoAccountLabel("", ["OMP 2"], "OMP")).toBe("OMP 3");
   });
 });

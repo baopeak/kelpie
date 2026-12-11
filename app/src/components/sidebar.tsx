@@ -13,10 +13,11 @@ import { conversationCommands, restartKeepingConversation, runConversationComman
 import { daemon } from "../lib/ipc";
 import { Icon, KindGlyph } from "./icons";
 import { ContextRing } from "./context-ring";
-import { BrandMark, BrandWordmark, KipCompanion, kipShown } from "./brand";
+import { BrandMark, BrandWordmark } from "./brand";
 import { findPane } from "../lib/layout";
 import { orderByScreen, screenPlaces, shareTakeoverPlaces } from "../lib/session-order";
-import { sessionAccount } from "../lib/accounts";
+import { accountsOf, sessionAccount, switchSessionAccount } from "../lib/accounts";
+import { getCachedQuota, rankAccountsByQuota } from "../lib/quota-cache";
 import { isAgentKind } from "../lib/agents";
 import { hostLabel } from "../lib/remote";
 import { canGoBack, canGoForward, navBack, navForward } from "../lib/nav-history";
@@ -218,6 +219,23 @@ function sessionMenu(s: SessionInfo): MenuItem[] {
     items.push(s.chat ? { label: t("Continue in terminal (TUI)"), run: () => void inPane(s, switchToTerminal) } : { label: t("Continue in chat view"), run: () => void inPane(s, switchToChat) });
   }
   if (isAgentKind(s.kind)) items.push(null, ...forkMenuItems(s, true));
+  if ((s.kind === "claude" || s.kind === "codex") && !s.chat && !s.remote) {
+    const current = sessionAccount(s)?.id ?? null;
+    const candidates: { item: import("../lib/types").AgentAccount | null; cached: ReturnType<typeof getCachedQuota> }[] = [];
+    if (current !== null) candidates.push({ item: null, cached: getCachedQuota(s.kind, null) });
+    for (const a of accountsOf(s.kind)) {
+      if (a.id !== current) candidates.push({ item: a, cached: getCachedQuota(s.kind, a.id) });
+    }
+    const ranked = rankAccountsByQuota(candidates);
+    if (ranked.length) {
+      items.push(null);
+      for (const r of ranked) {
+        const who = r.item ? shownName(r.item.label) : t("Default");
+        const suffix = r.remaining != null ? ` (${t("{pct}% left", { pct: r.remaining })})` : "";
+        items.push({ label: t("Switch account → {account}", { account: who + suffix }), run: () => void switchSessionAccount(s, r.item) });
+      }
+    }
+  }
   const finished = finishedOf(s);
   if (finished.length) items.push(null, { label: t("Close finished sub-sessions ({n})", { n: finished.length }), run: () => void closeFinishedSubSessions(s) });
   const conv = conversationCommands(s);
@@ -797,10 +815,11 @@ export function Sidebar(props: { inert?: boolean }) {
       <div class="sidebar-footer">
         <button class="icon-btn" data-tip="dashboard" title={t("Agent dashboard")} onClick={() => store.setOverlay("dashboard")}><Icon name="dashboard" /></button>
         <button class="icon-btn" title={t("Workspace board") + navHint("board")} onClick={() => store.setOverlay("board")}><Icon name="board" /></button>
+        <button class="icon-btn" data-tip="tasks" title={t("Tasks") + navHint("tasks")} onClick={() => store.setOverlay("tasks")}><Icon name="tasks" /></button>
         <button class="icon-btn" data-tip="hosts" title={t("SSH hosts") + navHint("hosts")} onClick={() => openHosts()}><Icon name="server" /></button>
+        <button class="icon-btn" data-tip="accounts" title={t("Accounts") + navHint("accounts")} onClick={() => store.setOverlay("accounts")}><Icon name="users" /></button>
         <button class="icon-btn" title={t("Settings")} onClick={() => store.openSettings()}><Icon name="settings" /></button>
         <span style={{ flex: 1 }} />
-        <Show when={kipShown()}><KipCompanion /></Show>
         <button class="icon-btn" title={t("Toggle sidebar")} onClick={() => store.setSettings({ sidebarCollapsed: !collapsed() })}><Icon name="sidebar" /></button>
       </div>
       <Show when={!collapsed()}>

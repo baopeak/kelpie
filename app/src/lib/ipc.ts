@@ -268,6 +268,9 @@ export const agentHistoryList = (count = true, homes?: { claude: string[]; codex
 /** Usage of the given accounts (config homes; absent = the agents' default sign-in). */
 /** `manual`: the person asked (Refresh); Antigravity's CLI then runs before its usual 15 minutes. */
 export const usageFetch = (claudeDir?: string, codexDir?: string, manual = false) => invoke<UsageReport>("usage_fetch", { claudeDir, codexDir, manual });
+/** Usage of one per-session account (Claude Code / Codex), for background multi-account quota refresh. */
+export const usageFetchAccount = (agent: "claude" | "codex", dir?: string | null) =>
+  invoke<import("./types").ProviderUsage>("usage_fetch_account", { agent, dir: dir ?? null });
 export const memoryStats = (daemonPid: number | null) => invoke<MemoryStats>("memory_stats", { daemonPid });
 export const agentLatestSession = (kind: string, cwd: string, home?: string) =>
   invoke<{ id: string; path: string } | null>("agent_latest_session", { kind, cwd, home });

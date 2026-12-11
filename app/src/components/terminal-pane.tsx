@@ -8,6 +8,9 @@ import { fileRefMenuItems, linkMenuItems, sessionFiles } from "./path-menu";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { isMac } from "../lib/platform";
 import { isAgentKind, kindInfo, launchableAgents } from "../lib/agents";
+import { accountsOf, sessionAccount, switchSessionAccount } from "../lib/accounts";
+import { getCachedQuota, rankAccountsByQuota } from "../lib/quota-cache";
+import { shownName } from "../lib/identity-mask";
 import { quickCommandsFor } from "../lib/quick-commands";
 import { t } from "../lib/i18n";
 import { commandHint as hint } from "../lib/commands";
@@ -115,6 +118,23 @@ export function TerminalPane(props: { sessionId: string; focused: boolean }) {
     if (quick.length) {
       items.push(null);
       for (const c of quick.slice(0, 8)) items.push({ label: t("Insert: {label}", { label: c.label }), run: () => { view.paste(c.text); view.focus(); } });
+    }
+    if (s && (s.kind === "claude" || s.kind === "codex") && !s.chat && !s.remote) {
+      const current = sessionAccount(s)?.id ?? null;
+      const candidates: { item: import("../lib/types").AgentAccount | null; cached: ReturnType<typeof getCachedQuota> }[] = [];
+      if (current !== null) candidates.push({ item: null, cached: getCachedQuota(s.kind, null) });
+      for (const a of accountsOf(s.kind)) {
+        if (a.id !== current) candidates.push({ item: a, cached: getCachedQuota(s.kind, a.id) });
+      }
+      const ranked = rankAccountsByQuota(candidates);
+      if (ranked.length) {
+        items.push(null);
+        for (const r of ranked) {
+          const who = r.item ? shownName(r.item.label) : t("Default");
+          const suffix = r.remaining != null ? ` (${t("{pct}% left", { pct: r.remaining })})` : "";
+          items.push({ label: t("Switch account → {account}", { account: who + suffix }), run: () => void switchSessionAccount(s, r.item) });
+        }
+      }
     }
     if (s && isAgentKind(s.kind) && s.project_id) {
       items.push(null);

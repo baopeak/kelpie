@@ -1,6 +1,6 @@
 import { For, Show, createEffect, createSignal, onCleanup, onMount } from "solid-js";
 import { store, type PaneTarget } from "../lib/store";
-import { KindGlyph } from "./icons";
+import { Icon, KindGlyph } from "./icons";
 import { isAgentKind, kindInfo } from "../lib/agents";
 import { RunOnPicker, initialRunOn, lacksFolder, resolveRunOn, runOnAgents, type RunOn } from "./host-target";
 import { vault } from "../lib/ssh-hosts";
@@ -11,7 +11,7 @@ import { QuickCommandList, quickCommandKey } from "./quick-commands";
 import { newChat, supportsChat } from "../chat/mode-switch";
 import { GRID_PRESETS, cellCount, gridLabel, type GridSpec } from "../lib/layout";
 import { GridThumb, parseCounts } from "./layout-menu";
-import { accountsOf, activeAccount, isAccountAgent, type AccountAgent } from "../lib/accounts";
+import { accountsOf, activeAccount, isAccountAgent, quickAddAccount, type AccountAgent } from "../lib/accounts";
 import { branchFromPrompt, createAgentWorktree } from "../lib/worktrees";
 import { openTryAgents } from "../lib/review-queue";
 import type { SessionKind } from "../lib/types";
@@ -155,7 +155,7 @@ export function NewSessionMenu() {
           <label>{t("Name (optional)")}</label>
           <input class="text-input" value={name()} onInput={(e) => setName(e.currentTarget.value)} />
         </div>
-        <Show when={isAccountAgent(kind()) && accountsOf(kind() as AccountAgent).length}>
+        <Show when={isAccountAgent(kind())}>
           <div class="form-row">
             <label>{t("Account")}</label>
             <div class="toggles">
@@ -163,6 +163,17 @@ export function NewSessionMenu() {
               <For each={accountsOf(kind() as AccountAgent)}>
                 {(a) => <button class={`toggle${chosenAccount() === a.id ? " on" : ""}`} onClick={() => setAccount(a.id)}>{shownName(a.label)}</button>}
               </For>
+              <button
+                class="toggle"
+                title={t("Add {agent} account", { agent: kindInfo(kind()).label })}
+                onClick={() => {
+                  const k = kind() as AccountAgent;
+                  store.setOverlay(null);
+                  void quickAddAccount(k, { activate: true });
+                }}
+              >
+                <Icon name="plus" size={11} />
+              </button>
             </div>
           </div>
         </Show>

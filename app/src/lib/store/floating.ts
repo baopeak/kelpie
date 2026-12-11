@@ -22,8 +22,10 @@ export function createFloating(ctx: StoreCtx) {
         s.floating.active = info.id;
         s.floating.open = true;
       });
+      return info.id;
     } catch (e) {
       ctx.deps.notify(t("Could not start a terminal: {error}", { error: String(e) }));
+      return null;
     }
   }
 
