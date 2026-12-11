@@ -2968,7 +2968,7 @@ dependencies = [
 
 [[package]]
 name = "kelpie"
-version = "0.1.47"
+version = "0.1.48"
 dependencies = [
  "anyhow",
  "auto-launch",
@@ -3016,7 +3016,7 @@ dependencies = [
 
 [[package]]
 name = "kelpie-link"
-version = "0.1.47"
+version = "0.1.48"
 dependencies = [
  "base64 0.22.1",
  "blake2",
@@ -3030,7 +3030,7 @@ dependencies = [
 
 [[package]]
 name = "kelpie-proto"
-version = "0.1.47"
+version = "0.1.48"
 dependencies = [
  "anyhow",
  "fs2",
@@ -3048,7 +3048,7 @@ dependencies = [
 
 [[package]]
 name = "kelpie-rtc"
-version = "0.1.47"
+version = "0.1.48"
 dependencies = [
  "if-addrs",
  "parking_lot",
@@ -3059,7 +3059,7 @@ dependencies = [
 
 [[package]]
 name = "kelpie-screen"
-version = "0.1.47"
+version = "0.1.48"
 dependencies = [
  "block2",
  "jpeg-encoder",
@@ -3073,7 +3073,7 @@ dependencies = [
 
 [[package]]
 name = "kelpie-stt"
-version = "0.1.47"
+version = "0.1.48"
 dependencies = [
  "anyhow",
  "bzip2 0.5.2",
@@ -3089,7 +3089,7 @@ dependencies = [
 
 [[package]]
 name = "kelpie-window"
-version = "0.1.47"
+version = "0.1.48"
 dependencies = [
  "kelpie-screen",
  "png 0.17.16",
@@ -3101,7 +3101,7 @@ dependencies = [
 
 [[package]]
 name = "kelpied"
-version = "0.1.47"
+version = "0.1.48"
 dependencies = [
  "aes-gcm",
  "alacritty_terminal",
