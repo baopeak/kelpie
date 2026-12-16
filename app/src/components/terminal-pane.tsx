@@ -2,6 +2,8 @@ import { For, Show, createEffect, createSignal, onCleanup, onMount } from "solid
 import { store, sessionLabel } from "../lib/store";
 import { redact } from "../lib/ipc";
 import { getView, openTerminalLink, parkView, sessionAppearance } from "../lib/terminal-host";
+import { looksLikePathSelection, sanitizePathQuery, setQuickOpenPrefill } from "../lib/file-finder";
+import { openChatFile, openStandaloneLocalFile } from "./chat-open-file";
 import { Icon } from "./icons";
 import { openContextMenu, type MenuItem } from "./context-menu";
 import { fileRefMenuItems, linkMenuItems, sessionFiles } from "./path-menu";
@@ -135,6 +137,28 @@ export function TerminalPane(props: { sessionId: string; focused: boolean }) {
       { label: t("Copy"), hint: isMac ? "⌘C" : "Ctrl+C", run: () => view.term.hasSelection() && void writeText(view.term.getSelection()) },
       { label: t("Paste"), hint: isMac ? "⌘V" : "Ctrl+V", run: () => void view.pasteFromClipboard() },
       { label: t("Select All"), run: () => view.term.selectAll() },
+      ...(picked && looksLikePathSelection(picked)
+        ? [
+            {
+              label: t("Quick Peek File…"),
+              run: () => {
+                const { query, line } = sanitizePathQuery(picked);
+                if (!query) return;
+                const files = sessionFiles(props.sessionId);
+                if (files) void openChatFile(files.project, { path: query, line }, undefined, files.cwd, undefined, { peek: true });
+                else void openStandaloneLocalFile({ path: query, line });
+              },
+            },
+            {
+              label: t("Find & Open File…"),
+              run: () => {
+                const { query } = sanitizePathQuery(picked);
+                setQuickOpenPrefill({ query, scope: "project", includeIgnored: true });
+                store.setOverlay("quickopen");
+              },
+            },
+          ]
+        : []),
       ...(picked && s?.project_id
         ? [
             { label: t("Send Selection to Agent…"), run: () => sendSelectionToAgent(at(), s.project_id!, { text: picked, source: "terminal" }) },
@@ -188,7 +212,14 @@ export function TerminalPane(props: { sessionId: string; focused: boolean }) {
     const url = view.hoveredUrl;
     const file = view.hoveredFile;
     const files = file ? sessionFiles(props.sessionId) : null;
-    if (file && files) return openContextMenu(e, [...fileRefMenuItems(files.project, file, undefined, files.cwd, e), null, ...items]);
+    if (file && files) {
+      return openContextMenu(e, [
+        { label: t("Quick Peek"), run: () => void openChatFile(files.project, file, undefined, files.cwd, e, { peek: true }) },
+        ...fileRefMenuItems(files.project, file, undefined, files.cwd, e),
+        null,
+        ...items,
+      ]);
+    }
     openContextMenu(e, url ? [...linkMenuItems(url, () => openTerminalLink(url)), null, ...items] : items);
   };
 

@@ -77,8 +77,11 @@ export function fileRefInCode(text: string): FileRef | null {
 /** Extensions a bare name in prose must end in to be taken for a file: with no folder in it, `x.com` or `e.g` must stay words. */
 const PROSE_EXTENSIONS = new Set(
   ("py pyi ts tsx mts cts js jsx mjs cjs rs go java kt kts swift c h cc cpp cxx hpp hh cs fs rb php pl lua dart scala r jl ex exs erl hs ml " +
-    "clj nim zig vue svelte astro html htm css scss sass less json jsonc json5 toml yaml yml xml md mdx rst txt csv tsv log ini cfg conf env " +
-    "lock sh bash zsh fish ps1 psm1 psd1 bat cmd sql graphql gql proto tf hcl nix gradle ipynb png jpg jpeg gif svg webp ico pdf").split(" "),
+    "clj nim zig vue svelte astro html htm css scss sass less json jsonc json5 jsonl ndjson toml yaml yml xml md mdx rst txt csv tsv log out ini cfg conf env " +
+    "lock sh bash zsh fish ps1 psm1 psd1 bat cmd sql graphql gql proto tf hcl nix gradle ipynb " +
+    "png jpg jpeg gif svg webp avif bmp ico pdf " +
+    "mp4 m4v webm mov mkv avi mp3 wav m4a aac ogg oga opus flac " +
+    "srt vtt ass docx xlsx xls ods pptx zip tar tgz jar apk epub sqlite db sqlite3 ttf otf woff woff2").split(" "),
 );
 
 export interface FoundFileRef extends FileRef { start: number; end: number; text: string; maybeDir?: boolean }
@@ -115,8 +118,20 @@ function dirCandidate(raw: string): boolean {
  *  Like `fileRefInCode`, a file candidate is not checked here: a word that only looks like a file costs one toast on click. */
 export function findFileRefs(text: string): FoundFileRef[] {
   const found: FoundFileRef[] = [];
-  const re = /(?<![\w.\\/:@%~+-])((?:[A-Za-z]:[\\/]|\.{1,2}[\\/]|[\\/])?(?:[\w@+~-][\w.@+~-]*[\\/])*[\w@+~-][\w.@+~-]*\.([A-Za-z][A-Za-z0-9]{0,7}))(?::(\d+)(?::\d+)?)?(?![\w\\/@-]|\.\w)/g;
+  const urls = urlRanges(text);
+  // Allow Unicode letters/numbers (e.g. Vietnamese folder/file names) and `:` / `=` immediately before
+  // a path (e.g. `output:D:\Works\...` or `--out=content\items\...`) while staying out of URLs.
+  const re = /(?<![\p{L}\p{N}_.\\/@%~+-])((?:[A-Za-z]:[\\/]|\.{1,2}[\\/]|[\\/])?(?:[\p{L}\p{N}_@+~-][\p{L}\p{N}_.@+~-]*[\\/])*[\p{L}\p{N}_@+~-][\p{L}\p{N}_.@+~-]*\.([A-Za-z][A-Za-z0-9]{0,7}))(?::(\d+)(?::\d+)?)?(?![\p{L}\p{N}_\\/@-]|\.\p{L})/gu;
   for (const m of text.matchAll(re)) {
+    const start = m.index;
+    const end = start + m[0].length;
+    if (overlap(start, end, urls)) continue;
+    // Skip scheme-prefixed tokens like `ssh://host/a.py` or `file:///...` (handled separately by link parsers).
+    if (start > 0 && text[start - 1] === ":" && /^[a-z][a-z0-9+.-]*:$/i.test(text.slice(Math.max(0, start - 16), start)) && !/^[A-Za-z]:[\\/]/.test(m[1])) {
+      // Allow `output:src/a.ts` and `file:a.ts`? Keep `mailto:` / `javascript:` / `vscode:` skipped when `//` follows or bare.
+      const prefix = text.slice(Math.max(0, start - 16), start).toLowerCase();
+      if (/^(https?|ssh|ftp|mailto|javascript|data|vbscript|vscode|file):$/.test(prefix.replace(/^.*[^\w+.-]/, ""))) continue;
+    }
     const path = m[1];
     const ext = m[2].toLowerCase();
     const folder = /[\\/]/.test(path);
@@ -125,10 +140,9 @@ export function findFileRefs(text: string): FoundFileRef[] {
     if (!folder && (!PROSE_EXTENSIONS.has(ext) || path.includes("@") || (ext === "js" && /^[A-Z][a-z]+\.js$/.test(path)))) continue;
     if (/^[\\/]{2}/.test(path) || path.length > 260) continue;
     const line = lineNumber(m[3]);
-    found.push({ start: m.index, end: m.index + m[0].length, text: m[0], path, ...(line ? { line } : {}) });
+    found.push({ start, end, text: m[0], path, ...(line ? { line } : {}) });
   }
-  const urls = urlRanges(text);
-  const dirRe = /(?<![\w.\\/:@%~+-])((?:[A-Za-z]:[\\/]|\.{1,2}[\\/]|[\\/])?[\w@+~-][\w.@+~-]*(?:[\\/][\w@+~-][\w.@+~-]*)+[\\/]?)/g;
+  const dirRe = /(?<![\p{L}\p{N}_.\\/@%~+-])((?:[A-Za-z]:[\\/]|\.{1,2}[\\/]|[\\/])?[\p{L}\p{N}_@+~-][\p{L}\p{N}_.@+~-]*(?:[\\/][\p{L}\p{N}_@+~-][\p{L}\p{N}_.@+~-]*)+[\\/]?)/gu;
   for (const m of text.matchAll(dirRe)) {
     const start = m.index;
     const end = m.index + m[0].length;

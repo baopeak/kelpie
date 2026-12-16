@@ -18,6 +18,7 @@ import { hostByAlias } from "../lib/ssh-hosts";
 import { openFiles, openHosts } from "./hosts-page";
 import { ScreenIndicator } from "./screen-indicator";
 import { ResourceMeter } from "./orchestrator-view";
+import { MiniPlayer } from "./mini-player";
 
 const waitingApproval = () => activeRuns().reduce((n, r) => n + r.tasks.filter((t) => t.status === "waiting_approval").length, 0);
 
@@ -101,6 +102,7 @@ export function StatusBar() {
       <Show when={branch()}>
         <span class="item clickable branch" title={branch()!} onClick={() => store.setRightPanel("git")}><Icon name="git" size={13} /> <span class="label">{branch()}</span></span>
       </Show>
+      <MiniPlayer />
       <span class="spacer" />
       <Show when={store.daemonNeedsSwitch()}>
         <span class="item clickable daemon-switch" title={t("The session daemon still running lacks a security fix in this release. Running sessions stop for a moment; agents resume.")} onClick={() => void store.switchDaemon()}>

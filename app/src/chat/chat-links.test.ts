@@ -378,6 +378,22 @@ describe("findFileRefs", () => {
     expect(paths("archive.tar.gz notes.md.bak")).toEqual([]);
     expect(paths("lib/archive.tar.gz")).toEqual(["lib/archive.tar.gz"]);
   });
+
+  it("finds media/subtitle/office/archive bare filenames and colon/equals-prefixed Windows paths", () => {
+    expect(paths("Rendered hedingham-no-chimney.en.mp4 and hedingham-no-chimney.en.srt")).toEqual([
+      "hedingham-no-chimney.en.mp4",
+      "hedingham-no-chimney.en.srt",
+    ]);
+    expect(
+      paths("output:D:\\Works\\ai-affiliate\\content\\items\\261215-pilot-castle-warm\\output\\hedingham-no-chimney.en.mp4"),
+    ).toEqual([
+      "D:\\Works\\ai-affiliate\\content\\items\\261215-pilot-castle-warm\\output\\hedingham-no-chimney.en.mp4",
+    ]);
+    expect(paths("--out=content\\items\\261215-pilot-castle-warm\\output\\hedingham-no-chimney.en.mp4")).toEqual([
+      "content\\items\\261215-pilot-castle-warm\\output\\hedingham-no-chimney.en.mp4",
+    ]);
+    expect(paths("Saved báo-cáo/tháng-12/tổng-hợp.xlsx")).toEqual(["báo-cáo/tháng-12/tổng-hợp.xlsx"]);
+  });
 });
 
 describe("findFileRefs folder candidates", () => {

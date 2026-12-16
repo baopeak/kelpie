@@ -122,12 +122,12 @@ export function WorkspaceView(props: { project: Project }) {
           <For each={ws().tabs}>
             {(tab) => (
               <div
-                class={`tab${active()?.id === tab.id ? " active" : ""}${paneDrag()?.toTab === tab.id ? " drop-target" : ""}${paneDrag()?.tabId === tab.id && !paneDrag()?.paneId ? " dragging" : ""}${allPanes(tab.root).some((p) => freshPages().has(p.id)) ? " fresh" : ""}`}
+                class={`tab${active()?.id === tab.id ? " active" : ""}${tab.preview ? " preview" : ""}${paneDrag()?.toTab === tab.id ? " drop-target" : ""}${paneDrag()?.tabId === tab.id && !paneDrag()?.paneId ? " dragging" : ""}${allPanes(tab.root).some((p) => freshPages().has(p.id)) ? " fresh" : ""}`}
                 data-tab-id={tab.id}
-                title={t("Drag to reorder, or onto a pane edge to merge")}
+                title={tab.preview ? t("Preview tab — double-click to pin, or drag to reorder") : t("Drag to reorder, or onto a pane edge to merge")}
                 onPointerDown={(e) => renaming() !== tab.id && startTabDrag(e, props.project, tab)}
                 onClick={() => store.selectTab(props.project.id, tab.id)}
-                onDblClick={() => setRenaming(tab.id)}
+                onDblClick={() => (tab.preview ? store.pinTab(props.project.id, tab.id) : setRenaming(tab.id))}
                 onAuxClick={(e) => e.button === 1 && void closeTab(tab)}
               >
                 <Show when={renaming() === tab.id} fallback={<TabTitle tab={tab} project={props.project} />}>

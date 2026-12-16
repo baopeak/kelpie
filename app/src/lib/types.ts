@@ -201,6 +201,8 @@ export interface Tab {
   broadcast?: boolean;
   /** Tab label set by the user (otherwise the focused pane's title). */
   name?: string;
+  /** Ephemeral single-file preview tab: replaced by the next previewed file until pinned or edited. */
+  preview?: boolean;
 }
 
 type RightPanel = "files" | "git" | "search" | "history" | "issues" | "turns" | "review" | "plan" | "saved" | "processes" | "side" | "notes" | null;

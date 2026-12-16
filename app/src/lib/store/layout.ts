@@ -21,9 +21,9 @@ export function createLayout(ctx: StoreCtx) {
   };
 
   /** `background`: the tab is added without being shown (the tab on screen stays, if there is one). */
-  function addTab(projectId: string, pane: Pane, opts: { background?: boolean } = {}) {
+  function addTab(projectId: string, pane: Pane, opts: { background?: boolean; preview?: boolean } = {}) {
     ctx.deps.ensureWorkspace(projectId);
-    const tab: Tab = { id: uid(), root: leaf(pane), focus: pane.id };
+    const tab: Tab = { id: uid(), root: leaf(pane), focus: pane.id, ...(opts.preview ? { preview: true } : {}) };
     ctx.deps.update((s) => {
       const ws = s.workspaces[projectId];
       ws.tabs.push(tab);

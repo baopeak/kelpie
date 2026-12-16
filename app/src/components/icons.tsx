@@ -69,6 +69,16 @@ const paths: Record<string, () => JSX.Element> = {
   screen: () => <><rect x="2" y="2.5" width="12" height="8.5" rx="1.2" /><path d="M6 13.5h4M8 11v2.5" /></>,
   tasks: () => <><path d="M2.8 4.4l1.2 1.2L6.2 3.4M2.8 8.4l1.2 1.2L6.2 7.4M2.8 12.4l1.2 1.2L6.2 11.4" /><path d="M8.2 4.5h5.3M8.2 8.5h5.3M8.2 12.5h5.3" /></>,
   users: () => <><circle cx="6.2" cy="5.2" r="2.3" /><path d="M2.2 13a4 4 0 0 1 8 0" /><circle cx="11.4" cy="5.9" r="1.6" /><path d="M10.8 13a2.8 2.8 0 0 1 3.1-2.5" /></>,
+  eye: () => <><path d="M1.8 8s2.4-4 6.2-4 6.2 4 6.2 4-2.4 4-6.2 4-6.2-4-6.2-4z" /><circle cx="8" cy="8" r="1.8" /></>,
+  left: () => <path d="M10 4L6 8l4 4" />,
+  right: () => <path d="M6 4l4 4-4 4" />,
+  play: () => <path d="M5 3.5l8 4.5-8 4.5z" fill="currentColor" />,
+  pause: () => <><rect x="4.2" y="3.5" width="2.4" height="9" rx=".6" fill="currentColor" /><rect x="9.4" y="3.5" width="2.4" height="9" rx=".6" fill="currentColor" /></>,
+  music: () => <><path d="M6 12V4.5l7-1.5v7.5" /><circle cx="4.5" cy="12" r="1.8" /><circle cx="11.5" cy="10.5" r="1.8" /></>,
+  volume: () => <><path d="M3 6.2h2.4L9 3.5v9L5.4 9.8H3z" /><path d="M11.2 5.8a3.2 3.2 0 0 1 0 4.4" /></>,
+  volumeOff: () => <><path d="M3 6.2h2.4L9 3.5v9L5.4 9.8H3z" /><path d="M11 6l3 4M14 6l-3 4" /></>,
+  repeat: () => <><path d="M3 7a3.5 3.5 0 0 1 3.5-3.5H13M11 2l2 1.5-2 1.5" /><path d="M13 9a3.5 3.5 0 0 1-3.5 3.5H3M5 14l-2-1.5 2-1.5" /></>,
+  pip: () => <><rect x="2" y="3" width="12" height="10" rx="1.5" /><rect x="7.5" y="7.5" width="5" height="4" rx=".8" fill="currentColor" /></>,
 };
 
 export function Icon(props: { name: keyof typeof paths | string; size?: number }) {

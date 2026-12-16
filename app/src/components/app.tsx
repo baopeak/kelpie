@@ -8,28 +8,18 @@ import { Sidebar } from "./sidebar";
 import { WorkspaceView } from "./workspace-view";
 import { RightPanel } from "./right-panel";
 import { StatusBar } from "./status-bar";
-import { Palette } from "./palette";
 import { OverlayFailed } from "./overlay-failed";
-import { Dashboard } from "./dashboard";
 import { mainViewCovered } from "../lib/page-cover";
-import { SettingsPage } from "./settings/settings-page";
 import { Tips } from "./tips";
 import { HoverHints } from "./hover-hints";
 import { setEditorTheme } from "../lib/codemirror";
 import { WorktreeDialog } from "./worktree-dialog";
-import { NewSessionMenu } from "./new-session-menu";
 import { Welcome } from "./welcome";
 import { ContextMenuHost } from "./context-menu";
 import { ConflictDialog } from "./files/conflict-dialog";
 import { ImageLightbox } from "./image-lightbox";
 import { bookmarks } from "../lib/chat-bookmarks";
-import { FloatingTerminal } from "./floating-terminal";
 import { LayoutMenuHost } from "./layout-menu";
-import { RunsPage } from "./runs-page";
-import { TasksPage } from "./tasks-page";
-import { RemoteDialog } from "./remote-dialog";
-import { AccountsModal, AccountSwitchModal } from "./accounts-modal";
-import { PromptLibraryModal } from "./prompt-library-modal";
 import { checkOutOfBandSignIns } from "../lib/accounts";
 import { RootUserDialogHost } from "./root-user-dialog";
 import { CloseDialogHost } from "./close-dialog";
@@ -48,7 +38,8 @@ import { initReviewWatch } from "../lib/review-queue";
 import { initWorktreeSync } from "../lib/worktree-sync";
 import { setCovering } from "../lib/overlays";
 import { allViews, setFileLinkOpener, setFileLinkProber, setLinkOpener } from "../lib/terminal-host";
-import { openChatFile } from "./chat-open-file";
+import { openChatFile, openStandaloneLocalFile } from "./chat-open-file";
+import { quickPeekTarget } from "../lib/quick-peek-state";
 import { sessionFiles } from "./path-menu";
 import { resolvePaths } from "../lib/path-resolve";
 import { isLocalUrl, openBrowser } from "../lib/browser";
@@ -75,6 +66,18 @@ import { NEW_SESSION_API } from "../lib/attention";
 import { buildLaunchCatalogue } from "../lib/phone-launch";
 
 const Board = lazy(() => import("./board").then((m) => ({ default: m.Board })));
+const Dashboard = lazy(() => import("./dashboard").then((m) => ({ default: m.Dashboard })));
+const SettingsPage = lazy(() => import("./settings/settings-page").then((m) => ({ default: m.SettingsPage })));
+const Palette = lazy(() => import("./palette").then((m) => ({ default: m.Palette })));
+const NewSessionMenu = lazy(() => import("./new-session-menu").then((m) => ({ default: m.NewSessionMenu })));
+const FloatingTerminal = lazy(() => import("./floating-terminal").then((m) => ({ default: m.FloatingTerminal })));
+const RunsPage = lazy(() => import("./runs-page").then((m) => ({ default: m.RunsPage })));
+const TasksPage = lazy(() => import("./tasks-page").then((m) => ({ default: m.TasksPage })));
+const RemoteDialog = lazy(() => import("./remote-dialog").then((m) => ({ default: m.RemoteDialog })));
+const AccountsModal = lazy(() => import("./accounts-modal").then((m) => ({ default: m.AccountsModal })));
+const AccountSwitchModal = lazy(() => import("./accounts-modal").then((m) => ({ default: m.AccountSwitchModal })));
+const PromptLibraryModal = lazy(() => import("./prompt-library-modal").then((m) => ({ default: m.PromptLibraryModal })));
+const QuickPeekModal = lazy(() => import("./quick-peek").then((m) => ({ default: m.QuickPeekModal })));
 const SavedReplyDialog = lazy(() => import("./bookmarks-panel").then((m) => ({ default: m.SavedReplyDialog })));
 const FinishDialog = lazy(() => import("./finish-dialog"));
 const ReviewWithDialog = lazy(() => import("./review-with-dialog"));
@@ -211,10 +214,12 @@ export function App() {
     void cliTimer;
     // Dev-server links from terminals open next to the terminal.
     setLinkOpener((uri) => (store.state.settings.localhostInBrowser !== false && isLocalUrl(uri) && store.activeProject() ? openBrowser(uri, "right") : void openUrl(uri)));
-    // A file path Ctrl/Cmd-clicked in a terminal: found from the session's folder, opened in its project's viewer.
+    // A file path Ctrl/Cmd-clicked in a terminal: found from the session's folder, opened in its project's viewer,
+    // or in Quick Peek / active project when clicked from a floating terminal without a project.
     setFileLinkOpener((sessionId, ref, e) => {
       const files = sessionFiles(sessionId);
       if (files) void openChatFile(files.project, ref, undefined, files.cwd, e);
+      else void openStandaloneLocalFile(ref, e);
     });
     // Folder candidates in terminal text become links only when they exist in the project.
     setFileLinkProber((sessionId, candidates) => {
@@ -296,6 +301,7 @@ export function App() {
       <ThemeEditorHost />
       <ConflictDialog />
       <Show when={bookmarks.shown()}><SavedReplyDialog /></Show>
+      <Show when={quickPeekTarget()}><QuickPeekModal /></Show>
       <ImageLightbox />
       <LayoutMenuHost />
       <MobileApprovals />

@@ -21,6 +21,7 @@ import { openRuns } from "../components/runs-page";
 import { openHosts } from "../components/hosts-page";
 import { openBrowser } from "./browser";
 import { toggleDictation } from "./voice";
+import { audioPlayer } from "./audio-player";
 import type { SessionKind } from "./types";
 import { msg, t } from "./i18n";
 import { confirmDialog } from "./confirm-dialog";
@@ -183,6 +184,10 @@ export const commands: Command[] = [
   },
   { id: "settings", label: msg("Settings"), win: "mod+,", mac: "mod+,", run: () => store.openSettings() },
   { id: "voice.toggle", label: msg("Dictate (start / stop voice input)"), win: "mod+shift+space", mac: "mod+shift+space", run: toggleDictation },
+  { id: "audio.toggle", label: msg("Background Audio: Play / Pause"), win: "alt+shift+p", mac: "alt+shift+p", when: () => !!audioPlayer.state().track, run: () => audioPlayer.togglePlay() },
+  { id: "audio.next", label: msg("Background Audio: Next Track"), when: () => audioPlayer.state().queue.length > 1, run: () => audioPlayer.nextTrack() },
+  { id: "audio.prev", label: msg("Background Audio: Previous Track"), when: () => audioPlayer.state().queue.length > 1, run: () => audioPlayer.prevTrack() },
+  { id: "audio.stop", label: msg("Background Audio: Stop"), when: () => !!audioPlayer.state().track, run: () => audioPlayer.stopAudio() },
   { id: "floating.toggle", label: msg("Toggle Floating Terminal"), win: "mod+shift+`", mac: "mod+alt+a", run: () => store.toggleFloating(), when: () => store.state.settings.floatingTerminal },
   { id: "inbox", label: msg("Show Activity & Notifications"), run: () => window.dispatchEvent(new CustomEvent("kelpie:inbox")) },
   {

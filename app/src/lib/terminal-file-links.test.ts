@@ -52,6 +52,19 @@ describe("fileLinksAt", () => {
     const [link] = fileLinksAt([row("see output/build/log.txt")], 1, 1);
     expect(link.maybeDir).toBeUndefined();
   });
+
+  it("stitches a long Windows path hard-wrapped across TUI box rows", () => {
+    const r0 = row("│ Saved D:\\Works\\ai-affiliate\\content\\items\\261215-pilot-castle-warm   │", 72);
+    const r1 = row("│ \\output\\hedingham-no-chimney.en.mp4                                  │", 72);
+    for (const y of [1, 2]) {
+      const [link] = fileLinksAt([r0, r1], 1, y, [true]);
+      expect(link.ref.path).toBe(
+        "D:\\Works\\ai-affiliate\\content\\items\\261215-pilot-castle-warm\\output\\hedingham-no-chimney.en.mp4",
+      );
+      expect(link.start.y).toBe(1);
+      expect(link.end.y).toBe(2);
+    }
+  });
 });
 
 describe("fileLinkProvider folder probes", () => {

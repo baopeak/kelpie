@@ -19,6 +19,8 @@ import { sendPathToAgent } from "../lib/send-to-agent";
 import { t } from "../lib/i18n";
 import { confirmDialog } from "../lib/confirm-dialog";
 import { refreshFiles } from "../lib/file-refresh";
+import { setQuickOpenPrefill } from "../lib/file-finder";
+import { openQuickPeek } from "../lib/quick-peek-state";
 import { watchTree } from "../lib/remote-live";
 
 const ROW_H = 24;
@@ -194,7 +196,18 @@ export function FileTree(props: { project: Project; api?: (api: FileTreeApi) => 
       items.push(
         null,
         { label: t("Insert Path into Terminal"), run: () => { const v = focusedTerminal(); if (v) { v.paste(entry.path.includes(" ") ? `"${entry.path}" ` : entry.path + " "); v.focus(); } } },
-        ...(entry.is_dir ? [{ label: t("Find in Folder…"), run: () => { setSearchFolder(entry.path); store.showRightPanel("search"); } }] : []),
+        ...(entry.is_dir
+          ? [
+              {
+                label: t("Quick Open in Folder…"),
+                run: () => {
+                  setQuickOpenPrefill({ query: "", scope: "project", subpath: entry.path, includeIgnored: true });
+                  store.setOverlay("quickopen");
+                },
+              },
+              { label: t("Find in Folder…"), run: () => { setSearchFolder(entry.path); store.showRightPanel("search"); } },
+            ]
+          : [{ label: t("Quick Peek"), run: () => openQuickPeek(props.project, entry.path) }]),
         ...(entry.is_dir && !isRemote(props.project)
           ? [{ label: isMac ? t("Open in Finder") : t("Open in Explorer"), run: () => void openEntry(root(), entry.path).catch((err) => store.notify(String(err))) }]
           : []),
@@ -222,6 +235,15 @@ export function FileTree(props: { project: Project; api?: (api: FileTreeApi) => 
         ref={scroller}
         tabIndex={0}
         onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+        onKeyDown={(e) => {
+          if (e.key === " " && !editing()) {
+            const cur = rows().find((r) => r.entry.path === selected());
+            if (cur && !cur.entry.is_dir) {
+              e.preventDefault();
+              openQuickPeek(props.project, cur.entry.path);
+            }
+          }
+        }}
         onContextMenu={(e) => openContextMenu(e, menuItems(null))}
       >
         <div style={{ height: `${rows().length * ROW_H + ROW_H}px`, position: "relative" }}>
@@ -234,6 +256,7 @@ export function FileTree(props: { project: Project; api?: (api: FileTreeApi) => 
                   class={`tree-row${selected() === row.entry.path ? " selected" : ""}${row.ignored ? " ignored" : ""}${status() ? ` g-${status() === "•" ? "M" : status()}` : ""}`}
                   style={{ top: `${row.index * ROW_H}px`, "padding-left": `${8 + row.depth * 14}px` }}
                   onClick={() => activate(row.entry)}
+                  onDblClick={() => !row.entry.is_dir && store.openFile(props.project.id, row.entry.path, { pin: true })}
                   onContextMenu={(e) => { setSelected(row.entry.path); openContextMenu(e, menuItems(row.entry, e)); }}
                   title={row.entry.path}
                 >

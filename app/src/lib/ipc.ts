@@ -135,9 +135,76 @@ export const revealEntry = (root: string, path: string) => invoke<void>("fs_reve
 export const watchRoot = (root: string) => invoke<void>("fs_watch", { root });
 export const unwatchRoot = (root: string) => invoke<void>("fs_unwatch", { root });
 
-export interface QuickOpenHit { path: string; score: number; indices: number[]; is_dir: boolean }
+export interface QuickOpenHit {
+  path: string;
+  score: number;
+  indices: number[];
+  is_dir: boolean;
+  mtime?: number;
+  size?: number;
+  ignored?: boolean;
+}
+export interface QuickOpenOptions {
+  includeIgnored?: boolean;
+  subpath?: string;
+  withMeta?: boolean;
+}
 /** Fuzzy file search; `dirs` also returns folders (their path ends in `/`). */
-export const quickOpen = (root: string, query: string, limit = 60, dirs = false) => invoke<QuickOpenHit[]>("quick_open", { root, query, limit, dirs });
+export const quickOpen = (root: string, query: string, limit = 60, dirs = false, opts?: QuickOpenOptions) =>
+  invoke<QuickOpenHit[]>("quick_open", {
+    root,
+    query,
+    limit,
+    dirs,
+    ...(opts?.includeIgnored !== undefined ? { includeIgnored: opts.includeIgnored } : {}),
+    ...(opts?.subpath ? { subpath: opts.subpath } : {}),
+    ...(opts?.withMeta !== undefined ? { withMeta: opts.withMeta } : {}),
+  });
+
+export interface ByteRange { offset: number; total_size: number; bytes_b64: string }
+export const readBytesRange = (root: string, path: string, offset: number, length = 16384) =>
+  invoke<ByteRange>("fs_read_bytes_range", { root, path, offset, length });
+
+export interface ArchiveEntry { path: string; size: number; compressed_size: number | null; is_dir: boolean }
+export interface ArchiveListing { kind: string; total_entries: number; truncated: boolean; entries: ArchiveEntry[] }
+export interface ArchiveEntryContent { path: string; content: string; size: number; truncated: boolean; binary: boolean }
+export const inspectArchive = (root: string, path: string) => invoke<ArchiveListing>("fs_inspect_archive", { root, path });
+export const readArchiveEntry = (root: string, path: string, entry: string) =>
+  invoke<ArchiveEntryContent>("fs_read_archive_entry", { root, path, entry });
+
+export interface XlsxSheet { name: string; rows: string[][]; total_rows: number; truncated: boolean }
+export interface XlsxWorkbook { sheets: XlsxSheet[] }
+export const readXlsx = (root: string, path: string) => invoke<XlsxWorkbook>("fs_read_xlsx", { root, path });
+
+export type DocxBlock =
+  | { kind: "heading"; level: number; text: string }
+  | { kind: "paragraph"; text: string }
+  | { kind: "list_item"; text: string }
+  | { kind: "table"; rows: string[][] };
+export interface DocxDocument { blocks: DocxBlock[]; truncated: boolean }
+export const readDocx = (root: string, path: string) => invoke<DocxDocument>("fs_read_docx", { root, path });
+
+export interface SqliteHeaderInfo {
+  valid: boolean;
+  file_size: number;
+  page_size: number;
+  page_count: number;
+  encoding: string;
+  cli_available: boolean;
+}
+export interface SqliteInspectResult {
+  header: SqliteHeaderInfo;
+  tables: string[];
+  selected_table: string | null;
+  columns: string[];
+  rows: unknown[][];
+  total_rows: number | null;
+  offset: number;
+  limit: number;
+  note: string | null;
+}
+export const inspectSqlite = (root: string, path: string, table?: string, offset = 0, limit = 100) =>
+  invoke<SqliteInspectResult>("fs_inspect_sqlite", { root, path, table: table ?? null, offset, limit });
 
 export interface ResolvedPath { rel: string; is_dir: boolean }
 /** Where each candidate path is in the project (absolute inside it, under `cwd`, under the root,

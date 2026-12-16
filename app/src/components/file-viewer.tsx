@@ -18,6 +18,17 @@ import { CsvView, MermaidView, NotebookView, PdfView, renderMermaidBlocks } from
 import { mediaKind } from "../lib/media-kind";
 import { lazy } from "solid-js";
 const MediaView = lazy(() => import("./media-view"));
+const SubtitleView = lazy(() => import("./universal-viewers").then((m) => ({ default: m.SubtitleView })));
+const JsonTreeView = lazy(() => import("./universal-viewers").then((m) => ({ default: m.JsonTreeView })));
+const JsonlTableView = lazy(() => import("./universal-viewers").then((m) => ({ default: m.JsonlTableView })));
+const AnsiLogView = lazy(() => import("./universal-viewers").then((m) => ({ default: m.AnsiLogView })));
+const HtmlPreviewView = lazy(() => import("./universal-viewers").then((m) => ({ default: m.HtmlPreviewView })));
+const FontPreviewView = lazy(() => import("./universal-viewers").then((m) => ({ default: m.FontPreviewView })));
+const HexView = lazy(() => import("./universal-viewers").then((m) => ({ default: m.HexView })));
+const ArchiveView = lazy(() => import("./universal-viewers").then((m) => ({ default: m.ArchiveView })));
+const XlsxView = lazy(() => import("./universal-viewers").then((m) => ({ default: m.XlsxView })));
+const DocxView = lazy(() => import("./universal-viewers").then((m) => ({ default: m.DocxView })));
+const SqliteView = lazy(() => import("./universal-viewers").then((m) => ({ default: m.SqliteView })));
 import type { FileContent, Project } from "../lib/types";
 import { msg, t } from "../lib/i18n";
 import { confirmDialog } from "../lib/confirm-dialog";
@@ -41,9 +52,28 @@ const IMAGE_EXT: Record<string, string> = { png: "image/png", jpg: "image/jpeg",
 
 const ext = (path: string) => path.split(".").pop()?.toLowerCase() ?? "";
 
-type Kind = "image" | "pdf" | "markdown" | "csv" | "notebook" | "mermaid" | "media" | "text";
+type Kind =
+  | "image"
+  | "pdf"
+  | "markdown"
+  | "csv"
+  | "notebook"
+  | "mermaid"
+  | "media"
+  | "subtitle"
+  | "json"
+  | "jsonl"
+  | "log"
+  | "html"
+  | "font"
+  | "archive"
+  | "xlsx"
+  | "docx"
+  | "sqlite"
+  | "text";
 
 function kindOf(path: string): Kind {
+  const lower = path.toLowerCase();
   const e = ext(path);
   if (mediaKind(path)) return "media";
   if (IMAGE_EXT[e]) return "image";
@@ -52,11 +82,34 @@ function kindOf(path: string): Kind {
   if (e === "csv" || e === "tsv") return "csv";
   if (e === "ipynb") return "notebook";
   if (e === "mmd" || e === "mermaid") return "mermaid";
+  if (e === "srt" || e === "vtt" || e === "ass" || e === "ssa") return "subtitle";
+  if (e === "json" || e === "jsonc") return "json";
+  if (e === "jsonl" || e === "ndjson") return "jsonl";
+  if (e === "log" || e === "out") return "log";
+  if (e === "html" || e === "htm") return "html";
+  if (e === "ttf" || e === "otf" || e === "woff" || e === "woff2") return "font";
+  if (lower.endsWith(".tar.gz") || e === "zip" || e === "tar" || e === "tgz" || e === "jar" || e === "apk" || e === "epub") return "archive";
+  if (e === "xlsx") return "xlsx";
+  if (e === "docx") return "docx";
+  if (e === "sqlite" || e === "sqlite3" || e === "db") return "sqlite";
   return "text";
 }
 
 /** Label of the rendered view for kinds that also have an editable source. */
-const RENDERED: Partial<Record<Kind, string>> = { markdown: msg("Preview"), csv: msg("Table"), notebook: msg("Notebook"), mermaid: msg("Diagram") };
+const RENDERED: Partial<Record<Kind, string>> = {
+  markdown: msg("Preview"),
+  csv: msg("Table"),
+  notebook: msg("Notebook"),
+  mermaid: msg("Diagram"),
+  subtitle: msg("Subtitles"),
+  json: msg("Tree"),
+  jsonl: msg("Table"),
+  log: msg("Log"),
+  html: msg("Preview"),
+};
+
+/** Binary/structured kinds that always render via a dedicated viewer (no plain text source). */
+const ONLY_RENDERED = new Set<Kind>(["image", "pdf", "media", "font", "archive", "xlsx", "docx", "sqlite"]);
 
 /** `path`: relative to the project, or the absolute path of a local file outside it, which is shown read-only and read as its name in
  *  its own folder. */
@@ -68,9 +121,13 @@ export function FileViewer(props: { project: Project; path: string; line?: numbe
     return { project: { ...props.project, path: root, remote: undefined }, path: name };
   };
   const kind = () => kindOf(props.path);
-  // Opening at a line (search hit, go to file) means the source.
-  const [mode, setMode] = createSignal<"rendered" | "source">(RENDERED[kindOf(props.path)] && !props.line ? "rendered" : "source");
-  const rendered = () => kind() === "image" || kind() === "pdf" || kind() === "media" || (!!RENDERED[kind()] && mode() === "rendered");
+  // Opening at a line (search hit, go to file) means the source. For JSON/HTML/Log, default to Source
+  // unless user clicks the Tree/Preview/Log toggle, except for Markdown/CSV/Notebook/Mermaid/Subtitle
+  // where rendered view is the primary reading mode.
+  const defaultRendered = (k: Kind) =>
+    (k === "markdown" || k === "csv" || k === "notebook" || k === "mermaid" || k === "subtitle" || k === "jsonl") && !props.line;
+  const [mode, setMode] = createSignal<"rendered" | "source">(defaultRendered(kindOf(props.path)) ? "rendered" : "source");
+  const rendered = () => ONLY_RENDERED.has(kind()) || (!!RENDERED[kind()] && mode() === "rendered");
   const [version, setVersion] = createSignal(0);
   // Zoom of what the viewer shows (1 = as it fits): buttons, and Ctrl (⌘ on a Mac) + wheel or a trackpad pinch over the content.
   // A PDF has its own viewer, with its own zoom.
@@ -126,6 +183,16 @@ export function FileViewer(props: { project: Project; path: string; line?: numbe
                 <Match when={kind() === "image"}><ImageView project={at().project} path={at().path} zoom={zoom()} /></Match>
                 <Match when={kind() === "pdf"}><PdfView project={at().project} path={at().path} /></Match>
                 <Match when={kind() === "media"}><MediaView project={at().project} path={at().path} /></Match>
+                <Match when={kind() === "subtitle"}><SubtitleView project={at().project} path={at().path} /></Match>
+                <Match when={kind() === "json"}><JsonTreeView project={at().project} path={at().path} /></Match>
+                <Match when={kind() === "jsonl"}><JsonlTableView project={at().project} path={at().path} /></Match>
+                <Match when={kind() === "log"}><AnsiLogView project={at().project} path={at().path} /></Match>
+                <Match when={kind() === "html"}><HtmlPreviewView project={at().project} path={at().path} /></Match>
+                <Match when={kind() === "font"}><FontPreviewView project={at().project} path={at().path} /></Match>
+                <Match when={kind() === "archive"}><ArchiveView project={at().project} path={at().path} /></Match>
+                <Match when={kind() === "xlsx"}><XlsxView project={at().project} path={at().path} /></Match>
+                <Match when={kind() === "docx"}><DocxView project={at().project} path={at().path} /></Match>
+                <Match when={kind() === "sqlite"}><SqliteView project={at().project} path={at().path} /></Match>
                 {/* Laid out again at the zoom, as a browser's own zoom does: lines wrap to the width, and the view scrolls. */}
                 <Match when={true}>
                   <div class="viewer-zoomed" style={{ zoom: zoom() }}>
@@ -146,13 +213,18 @@ export function FileViewer(props: { project: Project; path: string; line?: numbe
   );
 }
 
-/** An image at `zoom` of the size it fits the view at (1: fitted, as before). */
+/** An image at `zoom` of the size it fits the view at (1: fitted), with checkerboard toggle and resolution/size badge. */
 function ImageView(props: { project: Project; path: string; zoom: number }) {
   const [src, setSrc] = createSignal<string | null>(null);
-  // The size the image fits at, measured once it loads: what the zoom multiplies.
   const [fit, setFit] = createSignal<{ w: number; h: number } | null>(null);
+  const [natural, setNatural] = createSignal("");
   const [info, setInfo] = createSignal("");
+  const [checker, setChecker] = createSignal(false);
   const [loading, setLoading] = createSignal(true);
+  let wrapEl!: HTMLDivElement;
+  let dragging = false;
+  let dragStart = { x: 0, y: 0, sx: 0, sy: 0 };
+
   onMount(async () => {
     try {
       const f = await readFile(props.project.path, props.path, 40 << 20, true);
@@ -165,18 +237,43 @@ function ImageView(props: { project: Project; path: string; zoom: number }) {
     }
   });
   return (
-    <div class={`image-view${props.zoom !== 1 && fit() ? " zoomed" : ""}`} title={info()}>
+    <div
+      ref={wrapEl}
+      class={`image-view${props.zoom !== 1 && fit() ? " zoomed" : ""}${checker() ? " checkerboard" : ""}`}
+      title={info()}
+      onPointerDown={(e) => {
+        if (props.zoom <= 1 || e.button !== 0) return;
+        dragging = true;
+        dragStart = { x: e.clientX, y: e.clientY, sx: wrapEl.scrollLeft, sy: wrapEl.scrollTop };
+        e.currentTarget.setPointerCapture(e.pointerId);
+      }}
+      onPointerMove={(e) => {
+        if (!dragging) return;
+        wrapEl.scrollLeft = dragStart.sx - (e.clientX - dragStart.x);
+        wrapEl.scrollTop = dragStart.sy - (e.clientY - dragStart.y);
+      }}
+      onPointerUp={() => (dragging = false)}
+    >
       <LoadBar when={loading()} />
       <Show when={src()}>
         <img
           src={src()!}
           alt={props.path}
+          draggable={false}
           onLoad={(e) => {
-            const r = e.currentTarget.getBoundingClientRect();
+            const img = e.currentTarget;
+            const r = img.getBoundingClientRect();
             setFit({ w: r.width, h: r.height });
+            if (img.naturalWidth) setNatural(`${img.naturalWidth}×${img.naturalHeight}`);
           }}
           style={props.zoom !== 1 && fit() ? { width: `${fit()!.w * props.zoom}px`, height: `${fit()!.h * props.zoom}px` } : {}}
         />
+        <div class="image-meta-bar">
+          <span>{[natural(), info()].filter(Boolean).join(" · ")}</span>
+          <button type="button" class={`btn-subtle${checker() ? " on" : ""}`} onClick={() => setChecker(!checker())}>
+            {t("Grid")}
+          </button>
+        </div>
       </Show>
     </div>
   );
@@ -387,7 +484,10 @@ function TextEditor(props: { project: Project; path: string; line?: number; focu
       setFile(f);
       mtime = f.mtime;
       loadedSum = f.cksum ?? undefined;
-      if (f.binary) return setError(t("Binary file ({size} KB) — not shown.", { size: (f.size / 1024).toFixed(1) }));
+      if (f.binary) {
+        if (remote()) return setError(t("Binary file ({size} KB) — not shown.", { size: (f.size / 1024).toFixed(1) }));
+        return;
+      }
       const text = f.text ?? "";
       loadedText = text;
       if (!view) {
@@ -399,7 +499,14 @@ function TextEditor(props: { project: Project; path: string; line?: number; focu
             language.of([]),
             wrap.of(wrapExt()), size.of(sizeExt()),
             EditorView.updateListener.of((u) => {
-              if (u.docChanged) setDirty(u.state.doc.toString() !== loadedText);
+              if (u.docChanged) {
+                const isDirty = u.state.doc.toString() !== loadedText;
+                setDirty(isDirty);
+                if (isDirty) {
+                  const previewTab = store.workspace(props.project.id).tabs.find((t) => t.preview && t.root.type === "leaf" && t.root.pane.path === props.path);
+                  if (previewTab) store.pinTab(props.project.id, previewTab.id);
+                }
+              }
               if (u.selectionSet && !u.state.selection.main.empty) selection.changed();
             }),
           ],
@@ -545,7 +652,9 @@ function TextEditor(props: { project: Project; path: string; line?: number; focu
         )}
       </Show>
       <Show when={error()}><div class="muted">{error()}</div></Show>
-      <div class="cm-host" ref={host} onContextMenu={menu} />
+      <Show when={file()?.binary && !remote()} fallback={<div class="cm-host" ref={host} onContextMenu={menu} />}>
+        <HexView project={props.project} path={props.path} />
+      </Show>
     </>
   );
 }

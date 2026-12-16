@@ -19,7 +19,7 @@ fn index_lists_folders_with_a_trailing_slash() {
     std::fs::create_dir_all(root.join("docs")).unwrap();
     std::fs::write(root.join("src/ui/panel.rs"), "x").unwrap();
     std::fs::write(root.join("README.md"), "x").unwrap();
-    let mut index = walk_index(&root);
+    let mut index = walk_index(&root, true);
     index.sort();
     assert_eq!(index, ["README.md", "docs/", "src/", "src/ui/", "src/ui/panel.rs"]);
     let _ = std::fs::remove_dir_all(&root);
@@ -99,7 +99,7 @@ fn fuzzy_p95_on_fifty_thousand_files() {
     }
     assert_eq!(made, 50_000);
     let started = std::time::Instant::now();
-    let index = walk_index(&root);
+    let index = walk_index(&root, true);
     println!("index of {} entries built in {:?}", index.len(), started.elapsed());
     let queries = ["file", "view", "mod12 comp store", "src/file-7", "component-19 util", "zzz", "m3c4", "model 99", "ts", "module-24/component"];
     let mut times = Vec::new();
@@ -191,7 +191,7 @@ fn resolve_finds_git_ignored_folders_by_stat_and_windows_backslashes() {
     let root_s = root.to_string_lossy().replace('\\', "/");
     let index = FileIndex::default();
     // `output/` is git-ignored: not in the index, but the stat steps reach it.
-    let files = walk_index(&root);
+    let files = walk_index(&root, true);
     assert!(!files.iter().any(|p| p.starts_with("output")), "ignored folders stay out of the index: {files:?}");
     let backslashed = "output\\build".to_string();
     let out = resolve_local(&index, &root_s, None, &["output/build".into(), backslashed, "output/build/".into()]);
@@ -221,7 +221,7 @@ fn the_index_skips_venvs_node_modules_and_pycache() {
     write(&root, ".venv/lib/python/site.py");
     write(&root, ".cache/vi-venv/pyvenv.cfg");
     write(&root, ".cache/vi-venv/lib/x.py");
-    let files = walk_index(&root);
+    let files = walk_index(&root, true);
     assert!(files.iter().any(|p| p == "src/main.rs"), "{files:?}");
     for noise in ["node_modules", "__pycache__", ".venv", "vi-venv"] {
         assert!(!files.iter().any(|p| p.contains(noise)), "{noise} stays out of the index: {files:?}");
@@ -264,4 +264,56 @@ fn clean_candidate_shapes() {
     assert_eq!(clean_candidate("a/b/"), Some("a/b".into()));
     assert_eq!(clean_candidate("D:/x/y"), Some("D:/x/y".into()), "a drive keeps its colon");
     assert_eq!(clean_candidate(""), None);
+}
+
+#[test]
+fn rank_normalizes_windows_backslashes_quotes_and_line_numbers() {
+    let files: Vec<String> = [
+        "content/items/261215-pilot-castle-warm/output/hedingham-no-chimney.en.mp4",
+        "content/items/261214-old-castle/output/hedingham-no-chimney.en.mp4",
+        "src/main.rs",
+    ]
+    .map(String::from)
+    .to_vec();
+    let hits = rank(
+        &files,
+        "\"content\\items\\261215-pilot-castle-warm\\output\\hedingham-no-chimney.en.mp4\"",
+        10,
+        false,
+    );
+    assert_eq!(
+        hits[0].path,
+        "content/items/261215-pilot-castle-warm/output/hedingham-no-chimney.en.mp4"
+    );
+    let with_line = rank(&files, "src\\main.rs:42:5", 10, false);
+    assert_eq!(with_line[0].path, "src/main.rs");
+}
+
+#[test]
+fn walk_index_with_ignored_finds_output_artifacts_while_skipping_noise() {
+    let root = scratch("ignored-all");
+    std::fs::create_dir_all(root.join(".git")).unwrap();
+    std::fs::write(root.join(".gitignore"), "output/\n*.mp4\n").unwrap();
+    write(&root, "src/app.ts");
+    write(&root, "content/items/261215-pilot/output/hedingham-no-chimney.en.mp4");
+    write(&root, "node_modules/pkg/a.js");
+    write(&root, "target/debug/build.exe");
+    let tracked = walk_index(&root, true);
+    assert!(!tracked.iter().any(|p| p.ends_with(".mp4")), "tracked omits ignored mp4: {tracked:?}");
+    let all = walk_index(&root, false);
+    assert!(
+        all.iter().any(|p| p == "content/items/261215-pilot/output/hedingham-no-chimney.en.mp4"),
+        "include_ignored finds mp4 artifact: {all:?}"
+    );
+    assert!(!all.iter().any(|p| p.contains("node_modules")), "noise skipped");
+    assert!(!all.iter().any(|p| p.contains("target/debug")), "rust target/debug skipped");
+    let index = FileIndex::default();
+    let root_s = root.to_string_lossy().replace('\\', "/");
+    let resolved = resolve_local(&index, &root_s, None, &["hedingham-no-chimney.en.mp4".into()]);
+    assert_eq!(
+        resolved[0],
+        Some(Resolved { rel: "content/items/261215-pilot/output/hedingham-no-chimney.en.mp4".into(), is_dir: false }),
+        "resolve_local falls back to non-noise ignored index"
+    );
+    let _ = std::fs::remove_dir_all(&root);
 }

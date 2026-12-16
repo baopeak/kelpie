@@ -125,7 +125,21 @@ export function createLayoutFamily(ctx: StoreCtx) {
     ctx.deps.update((s) => (s.acceptedFlags = withAcceptances(s.acceptedFlags, projectId, head, flags)));
   }
 
-  function openFile(projectId: string, path: string, opts: { line?: number; diff?: boolean; staged?: boolean; rev?: Pane["rev"]; base?: string } = {}) {
+  function pinTab(projectId: string, tabId: string) {
+    ctx.deps.update((s) => {
+      const tab = s.workspaces[projectId]?.tabs.find((t) => t.id === tabId);
+      if (tab?.preview) tab.preview = false;
+    });
+  }
+
+  function pinPaneTab(projectId: string, paneId: string) {
+    ctx.deps.update((s) => {
+      const tab = s.workspaces[projectId]?.tabs.find((t) => t.preview && findPane(t.root, paneId));
+      if (tab) tab.preview = false;
+    });
+  }
+
+  function openFile(projectId: string, path: string, opts: { line?: number; diff?: boolean; staged?: boolean; rev?: Pane["rev"]; base?: string; pin?: boolean } = {}) {
     const kind = opts.diff ? "diff" : "file";
     if (!opts.diff) ctx.deps.recordRecent("file", path, projectId);
     const ws = ctx.deps.workspace(projectId);
@@ -133,11 +147,22 @@ export function createLayoutFamily(ctx: StoreCtx) {
       const pane = allPanes(tab.root).find((p) => p.kind === kind && p.path === path && !!p.staged === !!opts.staged && p.rev?.session === opts.rev?.session && p.rev?.n === opts.rev?.n && p.base === opts.base);
       if (pane) {
         if (opts.line) ctx.deps.setTabRoot(projectId, tab.id, replacePane(tab.root, pane.id, { ...pane, line: opts.line }));
+        if (opts.pin && tab.preview) pinTab(projectId, tab.id);
         ctx.deps.focusPane(projectId, tab.id, pane.id);
         return;
       }
     }
-    ctx.deps.addTab(projectId, { id: uid(), kind, path, line: opts.line, staged: opts.staged, rev: opts.rev, base: opts.base });
+    const nextPane: Pane = { id: uid(), kind, path, line: opts.line, staged: opts.staged, rev: opts.rev, base: opts.base };
+    // Reuse the workspace's single ephemeral preview tab when browsing files without pinning.
+    if (!opts.pin && !opts.diff) {
+      const previewTab = ws.tabs.find((t) => t.preview && t.root.type === "leaf" && t.root.pane.kind === "file");
+      if (previewTab && previewTab.root.type === "leaf") {
+        ctx.deps.setTabRoot(projectId, previewTab.id, replacePane(previewTab.root, previewTab.root.pane.id, nextPane), nextPane.id);
+        ctx.deps.focusPane(projectId, previewTab.id, nextPane.id);
+        return;
+      }
+    }
+    ctx.deps.addTab(projectId, nextPane, { preview: !opts.pin && !opts.diff });
   }
 
   /** Closes a pane. Terminal sessions are killed only when `kill` (default for exited ones). `back`: a sub-session shown in its
@@ -277,5 +302,5 @@ export function createLayoutFamily(ctx: StoreCtx) {
     });
   }
 
-  return { familyPaneOf, showInPane, inFloating, familyFallback, foldFamilyTabs, acceptFlags, openFile, closePane, updatePane, replacePaneIn, resizeSplit, setRightPanel, openSettings, setCollapsed, setWorktreesExpanded, markUnread, renameSession, showRightPanel, setSettings, replaceSettings, profileLaunch, setProfile };
+  return { familyPaneOf, showInPane, inFloating, familyFallback, foldFamilyTabs, acceptFlags, openFile, pinTab, pinPaneTab, closePane, updatePane, replacePaneIn, resizeSplit, setRightPanel, openSettings, setCollapsed, setWorktreesExpanded, markUnread, renameSession, showRightPanel, setSettings, replaceSettings, profileLaunch, setProfile };
 }

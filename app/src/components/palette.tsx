@@ -2,17 +2,31 @@
 // Prefixes narrow the scope (`>` commands, `@` sessions & projects, `#` files, `/` settings);
 // Tab cycles the scope. Keyboard shortcuts open it pre-scoped (Go to File → files, Jump → sessions).
 import { For, Show, createEffect, createMemo, createSignal, on, onMount, type JSX } from "solid-js";
+import { open as pickDialog } from "@tauri-apps/plugin-dialog";
 import { store, sessionLabel } from "../lib/store";
 import { visibleSessions } from "../lib/session-visibility";
 import { chordOf, commands } from "../lib/commands";
-import { basename, chordLabel, relTime } from "../lib/platform";
-import { quickOpen, type QuickOpenHit, type ResolvedPath } from "../lib/ipc";
+import { basename, chordLabel, isMac, relTime } from "../lib/platform";
+import { fileOpenDefault, quickOpen, revealEntry, type QuickOpenHit, type ResolvedPath } from "../lib/ipc";
 import { entryAvailable, settingsCatalog } from "../lib/settings-catalog";
 import { focusedSession, quickCommandsFor, runQuickCommand } from "../lib/quick-commands";
 import { resolvePath } from "../lib/path-resolve";
 import { revealInTree } from "../lib/tree-reveal";
 import { searchHistory } from "../lib/prompt-history";
 import { composeWith } from "../lib/send-to-agent";
+import {
+  consumeQuickOpenPrefill,
+  distinguishingSegments,
+  fileKindBadge,
+  formatFileSize,
+  looksLikePathSelection,
+  rankFileHits,
+  sanitizePathQuery,
+  type FinderScope,
+} from "../lib/file-finder";
+import { openQuickPeek } from "../lib/quick-peek-state";
+import { isRemote } from "../lib/remote";
+import { projectRelative } from "../chat/chat-links";
 import { Icon, KindGlyph } from "./icons";
 import { KeyHints } from "./key-hints";
 import { Modal } from "./modal";
@@ -32,6 +46,19 @@ const SCOPES: { id: SearchScope; label: string; prefix: string }[] = [
   { id: "history", label: msg("Prompts"), prefix: "!" },
 ];
 
+interface FileActionMeta {
+  project: Project;
+  path: string;
+  isDir: boolean;
+  line?: number;
+  uniqueSeg?: string;
+  sizeText?: string;
+  timeText?: string;
+  kindBadge?: string | null;
+  ignored?: boolean;
+  projectLabel?: string;
+}
+
 interface Item {
   key: string;
   label: string;
@@ -39,12 +66,18 @@ interface Item {
   chord?: string;
   marks?: number[];
   icon?: () => JSX.Element;
+  file?: FileActionMeta;
   run: () => void;
 }
 
 interface Group {
   title: string;
   items: Item[];
+}
+
+interface ScopedHit extends QuickOpenHit {
+  project: Project;
+  showProject?: boolean;
 }
 
 /** Subsequence fuzzy scorer for small in-memory lists. */
@@ -56,8 +89,6 @@ function fuzzy(query: string, text: string): { score: number; marks: number[] } 
   let ti = 0;
   let score = 0;
   let prev = -2;
-  // Runs of matched letters that begin inside a word: one is fine (a typo, a suffix), more
-  // means the letters were merely found scattered across the text.
   let midWordRuns = 0;
   for (const ch of q) {
     if (ch === " ") continue;
@@ -116,7 +147,6 @@ function projectItem(p: Project, marks?: number[]): Item {
   const parent = p.parentId ? store.state.projects.find((x) => x.id === p.parentId) : undefined;
   return {
     key: "p" + p.id,
-    // Worktrees read as "repo › branch"; marks index into the name, so keep it last.
     label: parent ? `${parent.name} › ${p.name}` : p.name,
     marks: parent && marks ? marks.map((m) => m + parent.name.length + 3) : marks,
     hint: `${info?.branch ? info.branch + (info.dirty ? "*" : "") + " · " : ""}${p.path}`,
@@ -126,17 +156,61 @@ function projectItem(p: Project, marks?: number[]): Item {
   };
 }
 
-function fileItem(projectId: string, path: string, indices: number[] = [], exact = false): Item {
+function openFileForProject(project: Project, path: string, opts: { line?: number; pin?: boolean } = {}) {
+  const real = store.state.projects.find((p) => p.id === project.id);
+  if (real) {
+    if (store.state.activeProject !== real.id) store.switchProject(real.id);
+    store.openFile(real.id, path, opts);
+    return;
+  }
+  // Folder-scope ad-hoc root: open inside Quick Peek or active project as an outside file.
+  const abs = `${project.path.replace(/[\\/]+$/, "")}/${path.replace(/^[\\/]+/, "")}`;
+  const active = store.activeProject();
+  if (active && !isRemote(active)) store.openFile(active.id, abs, opts);
+  else openQuickPeek(project, path, opts.line);
+}
+
+function fileItem(
+  project: Project,
+  path: string,
+  indices: number[] = [],
+  opts: { exact?: boolean; line?: number; mtime?: number; size?: number; ignored?: boolean; uniqueSeg?: string; showProject?: boolean } = {},
+): Item {
   const dir = path.endsWith("/");
-  const name = basename(path.replace(/\/+$/, ""));
+  const clean = path.replace(/\/+$/, "");
+  const name = basename(clean);
   const offset = path.length - name.length - (dir ? 1 : 0);
+  const meta: FileActionMeta = {
+    project,
+    path: clean,
+    isDir: dir,
+    line: opts.line,
+    uniqueSeg: opts.uniqueSeg,
+    sizeText: formatFileSize(opts.size),
+    timeText: opts.mtime ? relTime(opts.mtime * 1000) : "",
+    kindBadge: fileKindBadge(clean, dir),
+    ignored: opts.ignored,
+    projectLabel: opts.showProject ? project.name : undefined,
+  };
   return {
-    key: (exact ? "x" : "f") + projectId + path,
+    key: (opts.exact ? "x" : "f") + project.id + ":" + path,
     label: name,
-    hint: (exact ? t("Exact path") + " · " : "") + path,
+    hint: (opts.exact ? t("Exact path") + " · " : "") + clean,
     marks: indices.filter((i) => i >= offset && i < offset + name.length).map((i) => i - offset),
     icon: () => <Icon name={dir ? "folder" : "files"} size={14} />,
-    run: () => (dir ? void revealInTree(projectId, path) : store.openFile(projectId, path)),
+    file: meta,
+    run: () => {
+      if (dir) {
+        if (store.state.projects.some((p) => p.id === project.id)) {
+          if (store.state.activeProject !== project.id) store.switchProject(project.id);
+          void revealInTree(project.id, path);
+        } else if (!isRemote(project)) {
+          void revealEntry(project.path, clean).catch((e) => store.notify(String(e)));
+        }
+      } else {
+        openFileForProject(project, clean, { line: opts.line });
+      }
+    },
   };
 }
 
@@ -145,9 +219,25 @@ const sessionOrder = { waiting: 0, working: 1, idle: 2, exited: 3 } as const;
 export function Palette(props: { scope: SearchScope }) {
   let input!: HTMLInputElement;
   let list!: HTMLDivElement;
-  const [raw, setRaw] = createSignal(SCOPES.find((s) => s.id === props.scope)?.prefix ?? "");
+
+  const prefill = consumeQuickOpenPrefill();
+  const initialPrefix = SCOPES.find((s) => s.id === (prefill ? "files" : props.scope))?.prefix ?? "";
+  let initialQuery = prefill?.query ?? "";
+  // If user pressed Ctrl+Shift+O while highlighting a path in the page, pre-fill it automatically.
+  if (!initialQuery && props.scope === "files" && typeof window !== "undefined") {
+    const selText = window.getSelection?.()?.toString().trim() ?? "";
+    if (looksLikePathSelection(selText)) initialQuery = sanitizePathQuery(selText).query;
+  }
+
+  const [raw, setRaw] = createSignal(initialPrefix + initialQuery);
   const [sel, setSel] = createSignal(0);
-  const [files, setFiles] = createSignal<QuickOpenHit[]>([]);
+  const [files, setFiles] = createSignal<ScopedHit[]>([]);
+  const [fileScope, setFileScope] = createSignal<FinderScope>(prefill?.scope ?? "project");
+  const [customFolder, setCustomFolder] = createSignal<string>(prefill?.folder ?? "");
+  const [subpath, setSubpath] = createSignal<string>(prefill?.subpath ?? "");
+  const [includeIgnored, setIncludeIgnored] = createSignal<boolean>(prefill?.includeIgnored ?? false);
+  const [autoIgnored, setAutoIgnored] = createSignal<boolean>(false);
+
   const project = () => store.activeProject();
   onMount(() => {
     input.focus();
@@ -156,33 +246,105 @@ export function Palette(props: { scope: SearchScope }) {
 
   // Scope from the prefix, query without it.
   const scope = createMemo<SearchScope>(() => SCOPES.find((s) => s.prefix && raw().startsWith(s.prefix))?.id ?? "all");
-  const query = createMemo(() => {
+  const parsedQuery = createMemo(() => {
     const p = SCOPES.find((s) => s.id === scope())?.prefix ?? "";
-    return raw().slice(p.length).trim();
+    const text = raw().slice(p.length).trim();
+    if (scope() === "files") return sanitizePathQuery(text);
+    return { query: text, line: undefined };
+  });
+  const query = () => parsedQuery().query;
+
+  const targetProjects = createMemo<Project[]>(() => {
+    const p = project();
+    const fScope = fileScope();
+    if (fScope === "folder" && customFolder()) {
+      const folder = customFolder();
+      return [{ id: `__folder__:${folder}`, name: basename(folder.replace(/[\\/]+$/, "")) || folder, path: folder, color: "var(--accent)" }];
+    }
+    if (fScope === "all") return store.state.projects;
+    if (fScope === "repo" && p) {
+      const rootId = p.parentId ?? p.id;
+      return store.state.projects.filter((x) => x.id === rootId || x.parentId === rootId);
+    }
+    return p ? [p] : [];
   });
 
-  const [exact, setExact] = createSignal<ResolvedPath | null>(null);
+  const [exact, setExact] = createSignal<{ project: Project; hit: ResolvedPath } | null>(null);
   let seq = 0;
-  createEffect(on([query, scope], ([q, sc]) => {
-    const p = project();
-    if (!p || (sc !== "files" && sc !== "all") || (sc === "all" && !q)) {
+
+  createEffect(on([query, scope, fileScope, customFolder, subpath, includeIgnored], ([q, sc, fScope, _cf, sub, incIgn]) => {
+    const targets = targetProjects();
+    if (!targets.length || (sc !== "files" && sc !== "all") || (sc === "all" && !q)) {
       setFiles([]);
       setExact(null);
+      setAutoIgnored(false);
       return;
     }
     const mine = ++seq;
-    void quickOpen(p.path, q, sc === "files" ? 60 : 8, true).then((hits) => mine === seq && setFiles(hits)).catch(() => mine === seq && setFiles([]));
-    // A query written as a path: stat it in parallel, so a git-ignored folder or a file past the
-    // index's cap is still found, first. The cwd is the focused session's folder, as in a terminal.
-    if (/[\\/]/.test(q)) {
-      const s = focusedSession();
-      void resolvePath(p.path, s?.project_id === p.id ? s.cwd : undefined, q)
-        .then((hit) => mine === seq && setExact(hit))
+    const perLimit = sc === "files" ? (targets.length > 1 ? 30 : 60) : 8;
+    const active = project();
+    const s = focusedSession();
+    const cwdRel = active && s?.project_id === active.id ? projectRelative(active, s.cwd) ?? undefined : undefined;
+    const recentDirs = (store.state.recent ?? [])
+      .filter((r) => r.kind === "file" && r.projectId === active?.id)
+      .map((r) => {
+        const clean = r.id.replace(/\\/g, "/");
+        const i = clean.lastIndexOf("/");
+        return i > 0 ? clean.slice(0, i) : "";
+      })
+      .filter(Boolean);
+
+    const runSearch = async (withIgn: boolean): Promise<ScopedHit[]> => {
+      const all = await Promise.all(
+        targets.map(async (proj) => {
+          const hits = await quickOpen(proj.path, q, perLimit, true, {
+            includeIgnored: withIgn && !isRemote(proj),
+            subpath: fScope === "project" && sub ? sub : undefined,
+            withMeta: sc === "files" && !isRemote(proj),
+          }).catch(() => []);
+          return hits.map((h) => ({ ...h, project: proj, showProject: targets.length > 1 }));
+        }),
+      );
+      return rankFileHits(all.flat(), { query: q, cwdRel, recentDirs }).slice(0, sc === "files" ? 80 : 8);
+    };
+
+    void (async () => {
+      let res = await runSearch(incIgn);
+      let fellBack = false;
+      // Zero-hit auto-fallback into non-noise git-ignored files (e.g. `output/*.mp4`).
+      if (!res.length && q && sc === "files" && !incIgn && targets.some((t) => !isRemote(t))) {
+        res = await runSearch(true);
+        fellBack = res.length > 0;
+      }
+      if (mine !== seq) return;
+      setFiles(res);
+      setAutoIgnored(fellBack);
+    })();
+
+    // A query written as a path: stat it in parallel so exact/absolute/ignored files appear first.
+    if (/[\\/]/.test(q) && active) {
+      void resolvePath(active.path, s?.project_id === active.id ? s.cwd : undefined, q)
+        .then((hit) => mine === seq && setExact(hit ? { project: active, hit } : null))
         .catch(() => mine === seq && setExact(null));
     } else {
       setExact(null);
     }
   }));
+
+  const pickCustomFolder = async () => {
+    try {
+      const picked = await pickDialog({ directory: true, multiple: false, title: t("Search files in folder…") });
+      if (typeof picked === "string" && picked) {
+        setCustomFolder(picked);
+        setSubpath("");
+        setFileScope("folder");
+        setIncludeIgnored(true);
+        input.focus();
+      }
+    } catch {
+      /* user cancelled */
+    }
+  };
 
   const groups = createMemo<Group[]>(() => {
     const q = query();
@@ -195,7 +357,7 @@ export function Palette(props: { scope: SearchScope }) {
         if (recent.length >= 8) break;
         if (r.kind === "session" && store.sessions[r.id]) recent.push(sessionItem(store.sessions[r.id]));
         else if (r.kind === "project" && projectOf(r.id) && r.id !== store.state.activeProject) recent.push(projectItem(projectOf(r.id)!));
-        else if (r.kind === "file" && r.projectId === store.state.activeProject) recent.push(fileItem(r.projectId, r.id));
+        else if (r.kind === "file" && r.projectId === store.state.activeProject && project()) recent.push(fileItem(project()!, r.id));
       }
       if (recent.length) out.push({ title: t("Recent"), items: recent });
       const attention = visibleSessions(Object.values(store.sessions)).filter((s) => s.alive && (needsYou(s) > 0 || s.unread));
@@ -220,27 +382,50 @@ export function Palette(props: { scope: SearchScope }) {
         .sort((a, b) => b.m!.score - a.m!.score)
         .map((x) => projectItem(x.p, x.m!.marks));
       if (projects.length) out.push({ title: t("Projects"), items: projects.slice(0, sc === "all" ? 5 : 50) });
-      // Nothing by that name: offer to create it as a worktree of the current repository.
       const active = store.activeProject();
       const repo = active?.parentId ? projectOf(active.parentId) : active;
-      const exact = store.state.projects.some((p) => p.name.toLowerCase() === q.toLowerCase());
-      if (q && repo && store.projectInfo[repo.id]?.is_repo && !exact && sc === "sessions") {
+      const exactProj = store.state.projects.some((p) => p.name.toLowerCase() === q.toLowerCase());
+      if (q && repo && store.projectInfo[repo.id]?.is_repo && !exactProj && sc === "sessions") {
         out.push({ title: t("Create"), items: [{ key: "new-wt", label: t("Create worktree “{name}”", { name: q }), hint: t("in {project}", { project: repo.name }), icon: () => <Icon name="branch" size={14} />, run: () => openWorktreeDialog(repo.id, q) }] });
       }
     }
-    if ((sc === "all" || sc === "files") && project()) {
+    if ((sc === "all" || sc === "files") && targetProjects().length) {
       const exactHit = exact();
-      const items = files()
-        .filter((h) => !exactHit || h.path.replace(/\/+$/, "") !== exactHit.rel)
-        .map((h) => fileItem(project()!.id, h.path, h.indices));
-      if (exactHit) items.unshift(fileItem(project()!.id, exactHit.is_dir ? exactHit.rel + "/" : exactHit.rel, [], true));
-      if (items.length) out.push({ title: t("Files in {project}", { project: project()!.name }), items });
+      const rawHits = files().filter((h) => !exactHit || h.project.id !== exactHit.project.id || h.path.replace(/\/+$/, "") !== exactHit.hit.rel);
+      const uniqueMap = distinguishingSegments(rawHits.map((h) => h.path));
+      const line = parsedQuery().line;
+      const items = rawHits.map((h) =>
+        fileItem(h.project, h.path, h.indices, {
+          line,
+          mtime: h.mtime,
+          size: h.size,
+          ignored: h.ignored,
+          uniqueSeg: uniqueMap.get(h.path),
+          showProject: h.showProject,
+        }),
+      );
+      if (exactHit) {
+        const p = exactHit.hit.is_dir ? exactHit.hit.rel + "/" : exactHit.hit.rel;
+        items.unshift(fileItem(exactHit.project, p, [], { exact: true, line }));
+      }
+      if (items.length) {
+        const title =
+          fileScope() === "all"
+            ? t("Files across all projects")
+            : fileScope() === "repo"
+              ? t("Files in repo & worktrees")
+              : fileScope() === "folder" && customFolder()
+                ? t("Files in {project}", { project: customFolder() })
+                : subpath()
+                  ? t("Files in {project}", { project: `${project()?.name ?? ""}/${subpath()}` })
+                  : t("Files in {project}", { project: project()?.name ?? "" });
+        out.push({ title, items });
+      }
     }
     if (sc === "all" || sc === "commands") {
       const items = commandItems(q);
       if (items.length) out.push({ title: t("Commands"), items: sc === "all" ? items.slice(0, 6) : items });
     }
-    // Earlier composer prompts of this project: choosing one reopens it in the focused session.
     if (((sc === "all" && q) || sc === "history") && project()) {
       const p = project()!;
       const items = searchHistory(store.promptsFor(p.id), q, sc === "all" ? 3 : 50).map((text, i): Item => ({
@@ -295,20 +480,35 @@ export function Palette(props: { scope: SearchScope }) {
   }
 
   const flat = createMemo(() => groups().flatMap((g) => g.items));
-  // Results rebuild whenever any of 20 agents changes status: keep the highlight on the same
-  // item (by key) so Enter never opens something the user did not pick. New queries start at
-  // the top.
   let selKey: string | undefined;
   createEffect(() => (selKey = flat()[sel()]?.key));
   createEffect(on(flat, (items) => {
     const i = selKey ? items.findIndex((x) => x.key === selKey) : -1;
     setSel(i >= 0 ? i : 0);
   }, { defer: true }));
-  createEffect(on([query, scope], () => setSel(0), { defer: true }));
+  createEffect(on([query, scope, fileScope, includeIgnored], () => setSel(0), { defer: true }));
   createEffect(() => list?.querySelector(`[data-index="${sel()}"]`)?.scrollIntoView({ block: "nearest" }));
 
-  const choose = (item?: Item) => {
+  const choose = (item?: Item, mode: "open" | "peek" | "reveal" | "default" = "open") => {
     if (!item) return;
+    if (mode !== "open" && item.file) {
+      const f = item.file;
+      if (mode === "peek" && !f.isDir) {
+        store.setOverlay(null);
+        openQuickPeek(f.project, f.path, f.line);
+        return;
+      }
+      if (mode === "reveal" && !isRemote(f.project)) {
+        store.setOverlay(null);
+        void revealEntry(f.project.path, f.path).catch((e) => store.notify(String(e)));
+        return;
+      }
+      if (mode === "default" && !f.isDir && !isRemote(f.project)) {
+        store.setOverlay(null);
+        void fileOpenDefault(f.project.path, f.path).catch((e) => store.notify(String(e)));
+        return;
+      }
+    }
     store.setOverlay(null);
     item.run();
   };
@@ -327,7 +527,7 @@ export function Palette(props: { scope: SearchScope }) {
     ({
       all: t("Search sessions, projects, files, commands and settings…"),
       sessions: t("Jump to a session or project…"),
-      files: project() ? t("Go to file in {project}…", { project: project()!.name }) : t("Go to file in project…"),
+      files: project() ? t("Go to file in {project}… (paste any path)", { project: project()!.name }) : t("Go to file in project…"),
       commands: t("Run a command…"),
       settings: t("Find a setting…"),
       history: t("Search earlier prompts…"),
@@ -335,58 +535,188 @@ export function Palette(props: { scope: SearchScope }) {
 
   return (
     <Modal onClose={() => store.setOverlay(null)} escapeCloses={false} boxClass="palette">
-        <div class="palette-input">
-          <Icon name="search" size={15} />
-          <input
-            ref={input}
-            placeholder={placeholder()}
-            value={raw()}
-            onInput={(e) => setRaw(e.currentTarget.value)}
-            onKeyDown={(e) => {
-              const n = flat().length;
-              if (e.key === "ArrowDown") { e.preventDefault(); setSel((s) => (s + 1) % Math.max(1, n)); }
-              else if (e.key === "ArrowUp") { e.preventDefault(); setSel((s) => (s - 1 + n) % Math.max(1, n)); }
-              else if (e.key === "Enter") { e.preventDefault(); choose(flat()[sel()]); }
-              else if (e.key === "Escape") { e.preventDefault(); store.setOverlay(null); }
-              else if (e.key === "Tab") { e.preventDefault(); cycleScope(e.shiftKey ? -1 : 1); }
-            }}
-          />
-        </div>
-        <div class="scopes">
-          <For each={SCOPES}>
-            {(s) => (
-              <button class={`scope${scope() === s.id ? " on" : ""}`} onPointerDown={(e) => { e.preventDefault(); setScope(s.id); }}>
-                {t(s.label)}{s.prefix ? <span class="pfx">{s.prefix}</span> : null}
+      <div class="palette-input">
+        <Icon name="search" size={15} />
+        <input
+          ref={input}
+          placeholder={placeholder()}
+          value={raw()}
+          onInput={(e) => setRaw(e.currentTarget.value)}
+          onPaste={(e) => {
+            if (scope() !== "files") return;
+            const pasted = e.clipboardData?.getData("text");
+            if (!pasted || (!pasted.includes("\\") && !pasted.includes("\n") && !pasted.startsWith("file://"))) return;
+            e.preventDefault();
+            const clean = sanitizePathQuery(pasted);
+            const pfx = SCOPES.find((s) => s.id === "files")!.prefix;
+            setRaw(pfx + clean.query + (clean.line ? `:${clean.line}` : ""));
+          }}
+          onKeyDown={(e) => {
+            const n = flat().length;
+            if (e.key === "ArrowDown") { e.preventDefault(); setSel((s) => (s + 1) % Math.max(1, n)); }
+            else if (e.key === "ArrowUp") { e.preventDefault(); setSel((s) => (s - 1 + n) % Math.max(1, n)); }
+            else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); choose(flat()[sel()], "peek"); }
+            else if (e.key === "Enter" && e.altKey) { e.preventDefault(); choose(flat()[sel()], "default"); }
+            else if (e.key === "Enter" && e.shiftKey) { e.preventDefault(); choose(flat()[sel()], "reveal"); }
+            else if (e.key === "Enter") { e.preventDefault(); choose(flat()[sel()], "open"); }
+            else if (e.key === "Escape") { e.preventDefault(); store.setOverlay(null); }
+            else if (e.key === "Tab") { e.preventDefault(); cycleScope(e.shiftKey ? -1 : 1); }
+          }}
+        />
+      </div>
+      <div class="scopes">
+        <For each={SCOPES}>
+          {(s) => (
+            <button class={`scope${scope() === s.id ? " on" : ""}`} onPointerDown={(e) => { e.preventDefault(); setScope(s.id); }}>
+              {t(s.label)}{s.prefix ? <span class="pfx">{s.prefix}</span> : null}
+            </button>
+          )}
+        </For>
+      </div>
+      <Show when={scope() === "files"}>
+        <div class="palette-file-bar">
+          <div class="palette-file-scopes">
+            <button
+              type="button"
+              class={`pf-pill${fileScope() === "project" ? " on" : ""}`}
+              onPointerDown={(e) => { e.preventDefault(); setFileScope("project"); setSubpath(""); input.focus(); }}
+            >
+              {t("This project")}
+            </button>
+            <button
+              type="button"
+              class={`pf-pill${fileScope() === "repo" ? " on" : ""}`}
+              onPointerDown={(e) => { e.preventDefault(); setFileScope("repo"); setSubpath(""); input.focus(); }}
+            >
+              {t("Repo & worktrees")}
+            </button>
+            <button
+              type="button"
+              class={`pf-pill${fileScope() === "all" ? " on" : ""}`}
+              onPointerDown={(e) => { e.preventDefault(); setFileScope("all"); setSubpath(""); input.focus(); }}
+            >
+              {t("All projects")}
+            </button>
+            <button
+              type="button"
+              class={`pf-pill${fileScope() === "folder" ? " on" : ""}`}
+              onClick={() => void pickCustomFolder()}
+            >
+              {customFolder() && fileScope() === "folder" ? `📁 ${basename(customFolder())}` : t("Folder…")}
+            </button>
+            <Show when={subpath()}>
+              <button
+                type="button"
+                class="pf-pill on"
+                title={t("Clear folder filter")}
+                onClick={() => { setSubpath(""); input.focus(); }}
+              >
+                /{subpath()} ×
               </button>
-            )}
-          </For>
+            </Show>
+          </div>
+          <button
+            type="button"
+            class={`pf-pill${includeIgnored() || autoIgnored() ? " on" : ""}`}
+            title={t("Include git-ignored output folders (media, builds, logs) while skipping node_modules/.git")}
+            onPointerDown={(e) => { e.preventDefault(); setIncludeIgnored(!includeIgnored()); setAutoIgnored(false); input.focus(); }}
+          >
+            + {t("Ignored")}{autoIgnored() && !includeIgnored() ? " (auto)" : ""}
+          </button>
         </div>
-        <div class="items" ref={list}>
-          <For each={groups()}>
-            {(g) => (
-              <>
-                <div class="group">{g.title}</div>
-                <For each={g.items}>
-                  {(item) => {
-                    const i = () => flat().indexOf(item);
-                    return (
-                      <div class={`item${i() === sel() ? " sel" : ""}`} data-index={i()} onPointerMove={() => setSel(i())} onClick={() => choose(item)}>
-                        <Show when={item.icon}>{item.icon!()}</Show>
-                        <span class="label"><Highlight text={item.label} marks={item.marks} /></span>
-                        <Show when={item.hint}><span class="hint">{item.hint}</span></Show>
-                        <Show when={item.chord}><span class="kbd">{item.chord}</span></Show>
-                      </div>
-                    );
-                  }}
-                </For>
-              </>
-            )}
-          </For>
-          <Show when={flat().length === 0}>
-            <div class="muted">{scope() === "files" && !query() ? t("Type to search files") : t("No matches")}</div>
-          </Show>
-        </div>
-        <KeyHints items={[["Enter", t("Open")], ["Esc", t("Close")], ["↑↓", t("Move")], ["Tab", t("Scope")]]} />
+      </Show>
+      <div class="items" ref={list}>
+        <For each={groups()}>
+          {(g) => (
+            <>
+              <div class="group">{g.title}</div>
+              <For each={g.items}>
+                {(item) => {
+                  const i = () => flat().indexOf(item);
+                  const f = item.file;
+                  return (
+                    <div class={`item${i() === sel() ? " sel" : ""}`} data-index={i()} onPointerMove={() => setSel(i())} onClick={() => choose(item, "open")}>
+                      <Show when={item.icon}>{item.icon!()}</Show>
+                      <span class="label"><Highlight text={item.label} marks={item.marks} /></span>
+                      <Show when={f?.uniqueSeg}>
+                        <span class="pf-unique" title={f!.path}>{f!.uniqueSeg}</span>
+                      </Show>
+                      <Show when={f?.projectLabel}>
+                        <span class="pf-proj">{f!.projectLabel}</span>
+                      </Show>
+                      <Show when={item.hint}><span class="hint">{item.hint}</span></Show>
+                      <Show when={f?.kindBadge}>
+                        <span class="pf-badge">{f!.kindBadge}</span>
+                      </Show>
+                      <Show when={f?.ignored}>
+                        <span class="pf-badge muted">{t("ignored")}</span>
+                      </Show>
+                      <Show when={f?.sizeText}>
+                        <span class="pf-meta">{f!.sizeText}</span>
+                      </Show>
+                      <Show when={f?.timeText}>
+                        <span class="pf-meta">{f!.timeText}</span>
+                      </Show>
+                      <Show when={f && !f.isDir}>
+                        <span class="pf-actions" onClick={(e) => e.stopPropagation()}>
+                          <button
+                            type="button"
+                            class="icon-btn"
+                            title={t("Quick Peek") + ` (${isMac ? "⌘" : "Ctrl"}+Enter)`}
+                            onClick={() => choose(item, "peek")}
+                          >
+                            <Icon name="eye" size={12} />
+                          </button>
+                          <Show when={!isRemote(f!.project)}>
+                            <button
+                              type="button"
+                              class="icon-btn"
+                              title={(isMac ? t("Reveal in Finder") : t("Reveal in Explorer")) + " (Shift+Enter)"}
+                              onClick={() => choose(item, "reveal")}
+                            >
+                              <Icon name="folder" size={12} />
+                            </button>
+                            <button
+                              type="button"
+                              class="icon-btn"
+                              title={t("Open with Default App") + " (Alt+Enter)"}
+                              onClick={() => choose(item, "default")}
+                            >
+                              <Icon name="external" size={12} />
+                            </button>
+                          </Show>
+                        </span>
+                      </Show>
+                      <Show when={item.chord}><span class="kbd">{item.chord}</span></Show>
+                    </div>
+                  );
+                }}
+              </For>
+            </>
+          )}
+        </For>
+        <Show when={flat().length === 0}>
+          <div class="muted">{scope() === "files" && !query() ? t("Type to search files") : t("No matches")}</div>
+        </Show>
+      </div>
+      <KeyHints
+        items={
+          scope() === "files"
+            ? [
+                ["Enter", t("Open")],
+                [isMac ? "⌘+Enter" : "Ctrl+Enter", t("Quick Peek")],
+                ["Shift+Enter", t("Reveal")],
+                ["Alt+Enter", t("Open App")],
+                ["Esc", t("Close")],
+              ]
+            : [
+                ["Enter", t("Open")],
+                ["Esc", t("Close")],
+                ["↑↓", t("Move")],
+                ["Tab", t("Scope")],
+              ]
+        }
+      />
     </Modal>
   );
 }

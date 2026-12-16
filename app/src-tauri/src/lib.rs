@@ -24,6 +24,7 @@ mod plugins;
 mod quit;
 mod voice;
 mod remote;
+mod rich_inspect;
 mod screen;
 mod search;
 mod session_export;
@@ -699,6 +700,12 @@ pub fn run() {
             search::quick_open,
             search::path_resolve,
             search::search_text,
+            rich_inspect::fs_read_bytes_range,
+            rich_inspect::fs_inspect_archive,
+            rich_inspect::fs_read_archive_entry,
+            rich_inspect::fs_read_xlsx,
+            rich_inspect::fs_read_docx,
+            rich_inspect::fs_inspect_sqlite,
             watcher::fs_watch,
             watcher::fs_unwatch,
             git::git_status,

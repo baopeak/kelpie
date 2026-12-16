@@ -62,7 +62,7 @@ export interface StoreDeps {
   moveNotesToDaemon: () => Promise<void>;
 
   activeTab: (projectId: string) => Tab | undefined;
-  addTab: (projectId: string, pane: Pane, opts?: { background?: boolean }) => Tab;
+  addTab: (projectId: string, pane: Pane, opts?: { background?: boolean; preview?: boolean }) => Tab;
   setTabRoot: (projectId: string, tabId: string, root: LayoutNode, focus?: string) => void;
   focusPane: (projectId: string, tabId: string, paneId: string) => void;
   paneLocation: (sessionId: string) => { projectId: string; tabId: string; paneId: string } | null;

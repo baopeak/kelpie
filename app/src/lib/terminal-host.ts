@@ -26,7 +26,7 @@ import { typedText } from "./typed-text";
 import { osc52Text } from "./osc52";
 import { deviceQueryGate } from "./device-query-gate";
 import type { Settings } from "./types";
-import type { FileRef } from "../chat/chat-links";
+import { parseChatLink, type FileRef } from "../chat/chat-links";
 import { fileLinkProvider, linkOpenHint } from "./terminal-file-links";
 import { fitChunk } from "./stream-continuity";
 import { extractPromptText, railPositions, type PromptEntry, type PromptSource, type RailTick } from "./terminal-prompts";
@@ -147,11 +147,19 @@ export class TermView {
       fastScrollSensitivity: 5,
       smoothScrollDuration: 0,
       scrollOnUserInput: true,
-      // Links a program marks itself (OSC 8: the text shown may differ from the address): opened like the links found in the text,
-      // instead of xterm's default, a browser confirm() on any click. xterm keeps them to http(s).
+      // Links a program marks itself (OSC 8: the text shown may differ from the address): route `file://`
+      // hyperlinks to Kelpie's file opener and `http(s)` links to `openLink`.
       linkHandler: {
-        activate: (e, uri) => void (modified(e) && openLink(uri)),
-        hover: (_e, uri) => this.hoverLink({ url: uri }),
+        activate: (e, uri) => {
+          if (!modified(e)) return;
+          const parsed = parseChatLink(uri);
+          if (parsed.kind === "file") openFileLink(this.sessionId, { path: parsed.path, line: parsed.line }, e);
+          else openLink(uri);
+        },
+        hover: (_e, uri) => {
+          const parsed = parseChatLink(uri);
+          this.hoverLink(parsed.kind === "file" ? { file: { path: parsed.path, line: parsed.line } } : { url: uri });
+        },
         leave: () => this.hoverLink({ url: null }),
       },
     });
@@ -572,10 +580,12 @@ const views = new Map<string, TermView>();
 // cell backgrounds and no text. Each restore counts as a reset; views draw their glyphs again
 // once xterm's own restore handler has run.
 let gpuResets = 0;
-document.addEventListener("webglcontextlost", () => void gpuResets++, true);
-document.addEventListener("webglcontextrestored", () => setTimeout(() => {
-  for (const v of views.values()) v.redrawGlyphs();
-}), true);
+if (typeof document !== "undefined") {
+  document.addEventListener("webglcontextlost", () => void gpuResets++, true);
+  document.addEventListener("webglcontextrestored", () => setTimeout(() => {
+    for (const v of views.values()) v.redrawGlyphs();
+  }), true);
+}
 const parked: string[] = [];
 
 export function getView(sessionId: string, settings: Settings): TermView {
@@ -620,25 +630,27 @@ export function disposeView(sessionId: string) {
 // the window takes seconds to catch up when shown. So on-screen views unsubscribe while the
 // window is hidden, like parked ones, and replay only what they missed when it is shown.
 const waitingForShow = new Map<TermView, number>();
-document.addEventListener("visibilitychange", () => {
-  if (document.hidden) {
-    for (const v of views.values()) {
-      if (!v.visible || !v.attached || v.handle == null) continue;
-      waitingForShow.set(v, v.handle);
-      void v.detach();
+if (typeof document !== "undefined") {
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      for (const v of views.values()) {
+        if (!v.visible || !v.attached || v.handle == null) continue;
+        waitingForShow.set(v, v.handle);
+        void v.detach();
+      }
+      return;
     }
-    return;
-  }
-  const waiting = [...waitingForShow];
-  waitingForShow.clear();
-  for (const [v, handle] of waiting) {
-    // Disposed or parked meanwhile: its pane re-attaches it when shown.
-    if (views.get(v.sessionId) !== v || !v.visible || v.attached) continue;
-    // The newest handle asked for (a daemon reconnect while hidden asks again).
-    void v.attach(handle);
-  }
-  for (const v of views.values()) v.restoreWebgl();
-});
+    const waiting = [...waitingForShow];
+    waitingForShow.clear();
+    for (const [v, handle] of waiting) {
+      // Disposed or parked meanwhile: its pane re-attaches it when shown.
+      if (views.get(v.sessionId) !== v || !v.visible || v.attached) continue;
+      // The newest handle asked for (a daemon reconnect while hidden asks again).
+      void v.attach(handle);
+    }
+    for (const v of views.values()) v.restoreWebgl();
+  });
+}
 
 /** Daemon reconnected: handles may have changed, buffers must be rebuilt from snapshots. */
 export function resetStreams() {

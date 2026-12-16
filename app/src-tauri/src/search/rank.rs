@@ -15,6 +15,15 @@ pub struct QuickOpenHit {
     pub indices: Vec<u32>,
     /// A folder (its `path` ends in `/`); only returned when the caller asked for folders.
     pub is_dir: bool,
+    /// Last modification time (Unix seconds), populated when the caller asks for metadata.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mtime: Option<u64>,
+    /// File size in bytes, populated when the caller asks for metadata.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+    /// True when the entry came from the git-ignored index rather than tracked files.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ignored: Option<bool>,
 }
 
 /// Indexes at least this big are scored by several workers.
@@ -111,17 +120,47 @@ pub fn rank(files: &[String], query: &str, limit: usize, dirs: bool) -> Vec<Quic
     rank_on(files, query, limit, dirs, threads)
 }
 
+/// Normalizes a pasted query before fuzzy matching: strips quotes/backticks and `:line[:col]`,
+/// and turns Windows `\` into `/` so paths match the `/`-separated index.
+fn normalize_query(raw: &str) -> String {
+    let mut s = raw.trim().trim_matches(|ch| ch == '"' || ch == '\'' || ch == '`').replace('\\', "/");
+    for _ in 0..2 {
+        let Some(i) = s.rfind(':') else { break };
+        let digits = &s[i + 1..];
+        if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
+            break;
+        }
+        if i == 1 && s.as_bytes()[0].is_ascii_alphabetic() {
+            break;
+        }
+        s.truncate(i);
+    }
+    while let Some(rest) = s.strip_prefix("./") {
+        s = rest.to_string();
+    }
+    s
+}
+
 /// `rank` scored by `threads` workers (the same result whatever their number).
 pub fn rank_on(files: &[String], query: &str, limit: usize, dirs: bool, threads: usize) -> Vec<QuickOpenHit> {
-    let hit = |score: u32, path: &String, indices: Vec<u32>| QuickOpenHit { path: path.clone(), score, indices, is_dir: path.ends_with('/') };
-    let query = query.trim();
+    let hit = |score: u32, path: &String, indices: Vec<u32>| QuickOpenHit {
+        path: path.clone(),
+        score,
+        indices,
+        is_dir: path.ends_with('/'),
+        mtime: None,
+        size: None,
+        ignored: None,
+    };
+    let normalized = normalize_query(query);
+    let query = normalized.as_str();
     if query.is_empty() {
         return files.iter().filter(|p| dirs || !p.ends_with('/')).take(limit).map(|p| hit(0, p, vec![])).collect();
     }
     // A query written as a path (`a/b/c`, `a/b/`): the trailing separator asks for folders only,
     // and the segments get a bonus when they match successive path segments in order.
-    let as_path = query.ends_with(['/', '\\']);
-    let query = query.trim_end_matches(['/', '\\']);
+    let as_path = query.ends_with('/');
+    let query = query.trim_end_matches('/');
     if query.is_empty() {
         return files.iter().filter(|p| dirs || !p.ends_with('/')).filter(|p| !as_path || p.ends_with('/')).take(limit).map(|p| hit(0, p, vec![])).collect();
     }
