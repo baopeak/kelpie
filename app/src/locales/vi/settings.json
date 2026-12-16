@@ -588,5 +588,9 @@
   "Switched {agent} to “{account}”.": "Đã chuyển {agent} sang “{account}”.",
   "Switched {agent} to “{account}”. {n} running session(s) keep their current sign-in until restarted.": "Đã chuyển {agent} sang “{account}”. {n} phiên đang chạy vẫn giữ đăng nhập cũ cho đến khi khởi động lại.",
   "Only Claude Code, Codex, Antigravity and Devin sessions can change account.": "Chỉ các phiên Claude Code, Codex, Antigravity và Devin mới có thể đổi tài khoản.",
-  "Switch {name} to the account “{account}”? The agent restarts on that account.": "Chuyển {name} sang tài khoản “{account}”? Agent sẽ khởi động lại bằng tài khoản đó."
+  "Switch {name} to the account “{account}”? The agent restarts on that account.": "Chuyển {name} sang tài khoản “{account}”? Agent sẽ khởi động lại bằng tài khoản đó.",
+  "Pinned prompt strip in coding terminals": "Ghim thanh lệnh gần nhất trong terminal coding",
+  "Show the latest sent prompt above a coding-agent terminal, with prompt history and scrollbar markers to jump between turns.": "Hiển thị lệnh bạn vừa gửi ngay phía trên terminal agent lập trình, kèm lịch sử lệnh và vạch đánh dấu trên thanh cuộn để nhảy nhanh giữa các lượt.",
+  "Compact quota in status bar for CLI agents": "Thu gọn thanh hạn mức ở thanh trạng thái cho CLI",
+  "Collapse status-bar quota meters into one badge while a Claude Code or Devin terminal is focused, avoiding duplication with the CLI's own footer.": "Gom các thanh hạn mức ở thanh trạng thái thành một thẻ gọn khi đang mở terminal Claude Code hoặc Devin, tránh lặp lại với chân trang của CLI."
 }

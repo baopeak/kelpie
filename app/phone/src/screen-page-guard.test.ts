@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { holdPageStill, keyboardRoom, watchKeyboard } from "./screen-page-guard";
+import { holdPageStill, isEditableTarget, keepFocusOnPointerDown, keyboardRoom, watchKeyboard, watchKeyboardState, type KeyboardViewportState } from "./screen-page-guard";
 
 /** An event target that keeps what is added and removed, with the options given. */
 function target() {
@@ -82,6 +82,37 @@ describe("the page held still while the screen is open", () => {
     fire(box, "touchmove", late);
     expect(late.prevented, "a move the browser already scrolls with cannot be cancelled").toBe(false);
   });
+
+  it("cancels a single-finger touchstart on the picture while keepFocus is true, so touching the remote PC never blurs the text box", () => {
+    let focused = false;
+    const box = target();
+    const doc = target();
+    holdPageStill(box, doc, () => 1, () => focused);
+    const tapFree = event(1);
+    fire(box, "touchstart", tapFree);
+    expect(tapFree.prevented).toBe(false);
+    focused = true;
+    const tapWhileTyping = event(1);
+    fire(box, "touchstart", tapWhileTyping);
+    expect(tapWhileTyping.prevented, "single-finger tap on the picture preserves text-field focus while typing").toBe(true);
+  });
+});
+
+describe("focus retention on toolbar/composer pointerdown", () => {
+  it("prevents focus shift on buttons, gaps and disabled controls, while leaving editable fields alone", () => {
+    const fakeEl = (match: boolean) => ({ closest: () => (match ? {} : null) });
+    expect(isEditableTarget(fakeEl(true) as unknown as EventTarget)).toBe(true);
+    expect(isEditableTarget(fakeEl(false) as unknown as EventTarget)).toBe(false);
+    expect(isEditableTarget(null)).toBe(false);
+
+    let gapPrevented = false;
+    keepFocusOnPointerDown({ target: fakeEl(false), preventDefault: () => (gapPrevented = true) } as unknown as PointerEvent);
+    expect(gapPrevented).toBe(true);
+
+    let inputPrevented = false;
+    keepFocusOnPointerDown({ target: fakeEl(true), preventDefault: () => (inputPrevented = true) } as unknown as PointerEvent);
+    expect(inputPrevented).toBe(false);
+  });
 });
 
 describe("fitting the screen above the phone's keyboard", () => {
@@ -121,5 +152,47 @@ describe("fitting the screen above the phone's keyboard", () => {
     undo();
     expect(vv.removed.sort()).toEqual(["resize", "scroll"]);
     expect(doc.removed.sort()).toEqual(["focusin", "focusout"]);
+  });
+
+  it("keeps open=true on Android when clientHeight shrinks alongside visualViewport, and avoids duplicate box override", () => {
+    const vv = Object.assign(target(), { height: 850, width: 412, offsetTop: 0, scale: 1 });
+    let scrollY = 0;
+    const win = { scrollX: 0, get scrollY() { return scrollY; }, scrollTo(_x: number, y: number) { scrollY = y; } };
+    const doc = Object.assign(target(), { documentElement: { clientHeight: 850, clientWidth: 412 }, activeElement: { tagName: "TEXTAREA" } as unknown as Element | null });
+    const states: KeyboardViewportState[] = [];
+    const undo = watchKeyboardState(vv, win, doc, (s) => states.push(s));
+
+    // Frame 1 on Android: visualViewport shrinks before layout catches up.
+    vv.height = 520;
+    fire(vv, "resize", event(0));
+    expect(states.at(-1)).toEqual({ open: true, box: { top: 0, height: 520 } });
+
+    // Frame 2 on Android: layout resizes (`clientHeight` drops to 520 too) — keyboard is STILL open, and `box` becomes null so `inset: 0` rules.
+    doc.documentElement.clientHeight = 520;
+    fire(vv, "resize", event(0));
+    expect(states.at(-1)).toEqual({ open: true, box: null });
+
+    // Closing with hysteresis: still 70px shy of baseline (850 - 780 = 70 > 60) -> remains open until settled.
+    vv.height = 780;
+    doc.documentElement.clientHeight = 780;
+    fire(vv, "resize", event(0));
+    expect(states.at(-1)?.open).toBe(true);
+
+    // Fully closed -> open flips to false cleanly.
+    doc.activeElement = null;
+    vv.height = 850;
+    doc.documentElement.clientHeight = 850;
+    fire(vv, "resize", event(0));
+    expect(states.at(-1)).toEqual({ open: false, box: null });
+
+    // Orientation flip resets baseline without falsely flagging the keyboard as open.
+    vv.width = 850;
+    doc.documentElement.clientWidth = 850;
+    vv.height = 412;
+    doc.documentElement.clientHeight = 412;
+    fire(vv, "resize", event(0));
+    expect(states.at(-1)).toEqual({ open: false, box: null });
+
+    undo();
   });
 });

@@ -1,10 +1,12 @@
 // The phone app's frame: header with the connection indicator, the banners that say what is wrong,
 // and the inbox, the open session or Settings below.
-import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
+import { createEffect, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { watchKeyboardState } from "./screen-page-guard";
 import { clock, describeConn, ago } from "./conn-text";
 import { Inbox, STATE_WORDS } from "./inbox";
 import { t } from "./i18n";
-import { ask, canBoost, canStartSessions, closeSession, toggleBoost, conn, connected, device, deviceNews, forgetDevice, link, lastLiveAt, livePathNow, lockShown, movedHost, notPairedMessage, now, openId, paintedFrom, paired, pairDevice, pairing, pairShown, plainHttpOrigin, projects, remoteScreen, remoteScreens, stateBannerShown, sessions, setPairing, setTrustOpen, takeover, takeovers, trustOpen, tasksOpen, setTasksOpen } from "./phone-state";
+import { ask, canBoost, canSeeScreen, canStartSessions, closeSession, toggleBoost, conn, connected, device, deviceNews, forgetDevice, link, lastLiveAt, livePathNow, lockShown, movedHost, notPairedMessage, now, openId, openScreenPicker, paintedFrom, paired, pairDevice, pairing, pairShown, plainHttpOrigin, projects, remoteScreen, remoteScreens, stateBannerShown, sessions, setPairing, setTrustOpen, takeover, takeovers, trustOpen, tasksOpen, setTasksOpen } from "./phone-state";
+import { SessionSwitcher } from "./session-switcher";
 import { NewSessionSheet } from "./new-session";
 import { TasksSheet } from "./tasks-view";
 import { APP_VERSION, HOSTED, servedVersion, trustText, type ServedVersion } from "./hosted";
@@ -210,6 +212,36 @@ export function App() {
   const [sheet, setSheet] = createSignal(false);
   const [settings, setSettings] = createSignal(false);
   const [starting, setStarting] = createSignal(false);
+  const [switcher, setSwitcher] = createSignal(false);
+  // On iOS Safari the layout viewport does not shrink when the soft keyboard opens; pinning `#root` to the visual viewport keeps the
+  // header and the top of the session visible instead of panning them off-screen.
+  onMount(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const root = document.documentElement;
+    const clear = () => {
+      root.classList.remove("kb-vv");
+      root.style.removeProperty("--vv-top");
+      root.style.removeProperty("--vv-height");
+    };
+    const stop = watchKeyboardState(vv, window, document, (st) => {
+      if (remoteScreen() || !st.box) return clear();
+      root.classList.add("kb-vv");
+      root.style.setProperty("--vv-top", `${st.box.top}px`);
+      root.style.setProperty("--vv-height", `${st.box.height}px`);
+    });
+    onCleanup(() => {
+      stop();
+      clear();
+    });
+  });
+  createEffect(() => {
+    if (remoteScreen()) {
+      document.documentElement.classList.remove("kb-vv");
+      document.documentElement.style.removeProperty("--vv-top");
+      document.documentElement.style.removeProperty("--vv-height");
+    }
+  });
   // Settings has an entry of its own in the history, so the phone's own Back leaves it for where the person was.
   const onPop = () => setSettings(!!(history.state as { settings?: boolean } | null)?.settings);
   window.addEventListener("popstate", onPop);
@@ -249,26 +281,53 @@ export function App() {
   };
   const back = () => (inSettings() ? closeSettings() : remoteScreen() ? remoteScreens.close() : takeover() ? takeovers.close() : history.state?.s ? history.back() : closeSession());
   const onInbox = () => paired() && open() && !inSettings() && !openId() && !takeover() && !remoteScreen();
+  /** The currently open session (for header actions, colored state dot and quick switching). */
+  const openSessionRow = () => {
+    const id = openId();
+    return id && open() && !inSettings() && !takeover() && !remoteScreen() ? sessions().find((x) => x.id === id) : undefined;
+  };
   /** Under an open session's name: its state in a word, its agent and where it runs. */
   const subtitle = () => {
-    const id = openId();
-    const s = id && open() && !inSettings() && !takeover() && !remoteScreen() ? sessions().find((x) => x.id === id) : undefined;
+    const s = openSessionRow();
     return s ? [t(STATE_WORDS[groupOf(s)]), s.kind, whereOf(s, projects())].filter(Boolean).join(" · ") : "";
   };
+  const canSwitchSession = () => !!openSessionRow() && sessions().length > 1;
   return (
     <>
       <header id="top">
         <Show when={(inSettings() || openId() || takeover() || remoteScreen()) && open()}>
           <button class="icon" data-back aria-label={t("Back")} onClick={back}><Icon name="back" size={26} /></button>
         </Show>
-        <div class="title-block">
+        <div
+          class="title-block"
+          classList={{ tappable: canSwitchSession() }}
+          role={canSwitchSession() ? "button" : undefined}
+          tabIndex={canSwitchSession() ? 0 : undefined}
+          aria-label={canSwitchSession() ? t("Switch session") : undefined}
+          data-open-switcher={canSwitchSession() ? "1" : undefined}
+          onClick={() => canSwitchSession() && setSwitcher(true)}
+          onKeyDown={(e) => { if (canSwitchSession() && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); setSwitcher(true); } }}
+        >
           <Show when={paired() && (onInbox() || !open())}><Mark class="brand-mark" /></Show>
           <div class="title-text">
-            <h1>{title()}</h1>
-            <Show when={subtitle()}><span class="subtitle" data-subtitle>{subtitle()}</span></Show>
+            <h1 class="title-line">
+              <span class="title-name">{title()}</span>
+              <Show when={canSwitchSession()}><Icon name="chevronDown" size={16} class="title-chev" /></Show>
+            </h1>
+            <Show when={subtitle()}>
+              <span class="subtitle" data-subtitle>
+                <Show when={openSessionRow()}>{(s) => <span class={`sub-dot st-${groupOf(s())}`} aria-hidden="true" />}</Show>
+                <span>{subtitle()}</span>
+              </span>
+            </Show>
           </div>
           <Show when={onInbox() && badge() > 0}><span class="badge" aria-label={t("Sessions that need you")}>{badge()}</span></Show>
         </div>
+        <Show when={openSessionRow() && connected() && canSeeScreen()}>
+          <button class="icon" data-see-screen aria-label={t("See the computer's screen")} title={t("See the computer's screen")} onClick={openScreenPicker}>
+            <Icon name="monitor" size={21} />
+          </button>
+        </Show>
         <Show when={boostable()}>
           {(s) => (
             <button class={`icon boost${s().boosted ? " on" : ""}`} data-boost aria-pressed={!!s().boosted} disabled={!connected()}
@@ -277,7 +336,7 @@ export function App() {
             </button>
           )}
         </Show>
-        <Show when={paired() && lockShown().clear && !inSettings() && !remoteScreen() && !takeover()}>
+        <Show when={paired() && lockShown().clear && !inSettings() && !openSessionRow() && !remoteScreen() && !takeover()}>
           <button class="gear" data-open-settings aria-label={t("Settings")} onClick={openSettings}><Icon name="gear" size={22} /></button>
         </Show>
         <Show when={paired()}><ConnIndicator compact={!onInbox() || stateBannerShown()} onClick={() => setSheet(true)} /></Show>
@@ -301,6 +360,7 @@ export function App() {
       <Show when={onInbox() && lockShown().clear && canStartSessions()}>
         <button class="fab" data-open-new-session aria-label={t("Start a session")} disabled={!connected()} onClick={() => setStarting(true)}><Icon name="plus" size={22} /><span>{t("New session")}</span></button>
       </Show>
+      <Show when={switcher() && open()}><SessionSwitcher onClose={() => setSwitcher(false)} /></Show>
       <Show when={sheet()}><Sheet onClose={() => setSheet(false)} onSettings={openSettings} /></Show>
       <Show when={starting() && open() && canStartSessions()}><NewSessionSheet onClose={() => setStarting(false)} /></Show>
       <Show when={tasksOpen() && open()}><TasksSheet onClose={() => setTasksOpen(false)} /></Show>

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { EnterGuard } from "../../src/lib/composer-core";
-import { DEFAULT_CHIPS, growCap, insertChip, KeptHistory, MAX_CHIP_CHARS, MAX_CHIPS, parseChips, readChips, readHistory, SCREEN_DRAFT_KEY, SCREEN_HISTORY_KEY, SCREEN_TEXT_OPTS_API, screenTextRequest, typingPieces } from "./compose";
+import { DEFAULT_CHIPS, growCap, insertChip, isPrefixChip, KeptHistory, MAX_CHIP_CHARS, MAX_CHIPS, parseChips, readChips, readHistory, SCREEN_DRAFT_KEY, SCREEN_HISTORY_KEY, SCREEN_TEXT_OPTS_API, screenTextRequest, shouldTapSend, typingPieces } from "./compose";
 import { store, wipeTypedText } from "./storage";
 
 describe("quick chips", () => {
@@ -25,6 +25,18 @@ describe("quick chips", () => {
     // A selection is replaced; what follows the caret stays after it.
     expect(insertChip("say X please", 4, 5, "yes")).toEqual({ value: "say yes please", caret: 7 });
     expect(insertChip("a\n", 2, 2, "/clear")).toEqual({ value: "a\n/clear", caret: 8 });
+  });
+
+  it("distinguishes prefix chips from standalone chips that send on a single tap", () => {
+    expect(isPrefixChip("@")).toBe(true);
+    expect(isPrefixChip("/")).toBe(true);
+    expect(isPrefixChip("/review ")).toBe(true);
+    expect(isPrefixChip("yes")).toBe(false);
+    expect(shouldTapSend("yes", { tapSends: true, hasOnSend: true })).toBe(true);
+    expect(shouldTapSend("/compact", { tapSends: true, hasOnSend: true })).toBe(true);
+    expect(shouldTapSend("@", { tapSends: true, hasOnSend: true })).toBe(false);
+    expect(shouldTapSend("yes", { tapSends: false, hasOnSend: true })).toBe(false);
+    expect(shouldTapSend("yes", { tapSends: true, hasOnSend: true, sendDisabled: true })).toBe(false);
   });
 });
 

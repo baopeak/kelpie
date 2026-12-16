@@ -2161,6 +2161,7 @@ impl ChatSession {
             interrupted: g.interrupted,
             waiting_since: g.waiting_since,
             waits_for_window: g.q.items.front().is_some_and(|e| e.waiting_window),
+            last_prompt: None,
         }
     }
 

@@ -1,4 +1,4 @@
-import { Show, createEffect, createSignal, onCleanup, onMount } from "solid-js";
+import { For, Show, createEffect, createSignal, onCleanup, onMount } from "solid-js";
 import { store, sessionLabel } from "../lib/store";
 import { redact } from "../lib/ipc";
 import { getView, openTerminalLink, parkView, sessionAppearance } from "../lib/terminal-host";
@@ -8,6 +8,8 @@ import { fileRefMenuItems, linkMenuItems, sessionFiles } from "./path-menu";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { isMac } from "../lib/platform";
 import { isAgentKind, kindInfo, launchableAgents } from "../lib/agents";
+import { formatTime } from "../lib/i18n";
+import { isComposerDocked, toggleDockedComposer } from "../lib/composer-state";
 import { accountsOf, sessionAccount, switchSessionAccount } from "../lib/accounts";
 import { getCachedQuota, rankAccountsByQuota } from "../lib/quota-cache";
 import { shownName } from "../lib/identity-mask";
@@ -30,6 +32,23 @@ export function TerminalPane(props: { sessionId: string; focused: boolean }) {
   const view = getView(props.sessionId, store.state.settings);
   const [finding, setFinding] = createSignal(false);
   const [query, setQuery] = createSignal("");
+  const [historyOpen, setHistoryOpen] = createSignal(false);
+  let lastPhonePromptTs = 0;
+
+  // Record prompts submitted from a paired phone so Desktop's Pinned Prompt Strip and Gutter Rail stay in sync.
+  createEffect(() => {
+    const lp = session()?.last_prompt;
+    if (!lp || !lp.text || lp.ts === lastPhonePromptTs) return;
+    lastPhonePromptTs = lp.ts;
+    view.recordPrompt(lp.text, lp.source === "phone" ? "phone" : "composer", lp.ts);
+  });
+
+  const latestPrompt = () => {
+    const list = view.prompts();
+    return list.length ? list[list.length - 1] : null;
+  };
+  const showPinnedPrompt = () =>
+    store.state.settings.pinnedTerminalPrompt !== false && isAgentKind(session()?.kind ?? "") && !!latestPrompt();
   /** Background of the pane's own theme (its pick or its host's) around the terminal; the app's theme is the page's own. */
   const hostBg = () => {
     if (!paneTheme(props.sessionId) && !hostOf(session()?.remote)?.terminalTheme) return undefined;
@@ -175,7 +194,68 @@ export function TerminalPane(props: { sessionId: string; focused: boolean }) {
 
   return (
     <div class="term-wrap" data-session={props.sessionId} onContextMenu={menu} style={hostBg() ? { background: hostBg() } : undefined}>
-      <div ref={host} style={{ width: "100%", height: "100%" }} />
+      <Show when={showPinnedPrompt() && latestPrompt()}>
+        {(lp) => (
+          <div class="term-pinned-prompt" data-term-pinned>
+            <button type="button" class="term-pinned-main" title={lp().text} onClick={() => setHistoryOpen(!historyOpen())}>
+              <span class="term-pinned-glyph" aria-hidden="true">›</span>
+              <Show when={lp().source === "phone"}><span class="term-pinned-src" title={t("Sent from phone")}>📱</span></Show>
+              <span class="term-pinned-text">{lp().text}</span>
+              <span class="term-pinned-count">{view.prompts().length}</span>
+            </button>
+            <div class="term-pinned-tools">
+              <button type="button" class="icon-btn" title={t("Previous prompt") + hint("terminal.prevPrompt")} onClick={() => view.jumpPrompt(-1)}><Icon name="up" size={13} /></button>
+              <button type="button" class="icon-btn" title={t("Next prompt") + hint("terminal.nextPrompt")} onClick={() => view.jumpPrompt(1)}><Icon name="down" size={13} /></button>
+              <button type="button" class={`icon-btn${isComposerDocked(props.sessionId) ? " active" : ""}`} title={t("Dock input bar")} onClick={() => toggleDockedComposer(props.sessionId)}><Icon name="compose" size={13} /></button>
+            </div>
+            <Show when={historyOpen()}>
+              <div class="term-prompt-pop" role="dialog" aria-label={t("Session prompts")} onPointerDown={(e) => e.stopPropagation()}>
+                <For each={[...view.prompts()].reverse().slice(0, 12)}>
+                  {(p) => (
+                    <div class="term-prompt-row">
+                      <button
+                        type="button"
+                        class="term-prompt-jump"
+                        onClick={() => {
+                          view.scrollToPrompt(p.id);
+                          setHistoryOpen(false);
+                          view.focus();
+                        }}
+                      >
+                        <span class="term-prompt-time">{formatTime(p.ts)}</span>
+                        <Show when={p.source === "phone"}><span class="term-pinned-src">📱</span></Show>
+                        <span class="term-prompt-body">{p.text}</span>
+                      </button>
+                      <button type="button" class="icon-btn" title={t("Copy")} onClick={() => void writeText(p.text)}><Icon name="copy" size={12} /></button>
+                    </div>
+                  )}
+                </For>
+              </div>
+            </Show>
+          </div>
+        )}
+      </Show>
+      <div class="term-stage">
+        <div ref={host} style={{ width: "100%", height: "100%" }} />
+        <Show when={view.promptTicks().length > 0}>
+          <div class="term-prompt-rail" aria-hidden="true" data-term-prompt-rail>
+            <For each={view.promptTicks()}>
+              {(tick) => (
+                <button
+                  type="button"
+                  class="term-rail-tick"
+                  style={{ top: `${Math.round(tick.ratio * 96 + 2)}%` }}
+                  title={`${formatTime(tick.ts)} · ${tick.text}`}
+                  onClick={() => {
+                    view.scrollToPrompt(tick.id);
+                    view.focus();
+                  }}
+                />
+              )}
+            </For>
+          </div>
+        </Show>
+      </div>
       <Show when={view.scrolledAway().away}>
         <div class="scroll-pill" data-scroll-pill>
           <button class="icon-btn" title={t("Previous prompt") + hint("terminal.prevPrompt")} onClick={() => view.jumpPrompt(-1)}><Icon name="up" size={13} /></button>

@@ -11,7 +11,7 @@ import { visibleSessions } from "../lib/session-visibility";
 import { Icon } from "./icons";
 import { MicButton } from "./voice";
 import { isMac, basename, joinPath } from "../lib/platform";
-import { closeComposer, currentSelection, type ComposerRequest } from "../lib/composer-state";
+import { closeComposer, currentSelection, isComposerDocked, setComposerDocked, type ComposerRequest } from "../lib/composer-state";
 import { droppedFileMention, expandMentions, hasUnsafeName, issueMention, looksLikeMention, mentionAt, parseMentions, pathMention, pathReference, shellQuote, terminalMention, MAX_TOTAL_BYTES, type Mention, type MentionContext, type ShellStyle } from "../lib/mentions";
 import { stepHistory } from "../lib/prompt-history";
 import { gitContext, gitLog, isDir, listDir, quickOpen, readFile, redact, writeTempFile } from "../lib/ipc";
@@ -172,7 +172,7 @@ export function mentionContext(project: Project, session: SessionInfo, request: 
   };
 }
 
-export function Composer(props: { session: SessionInfo; project: Project; request: ComposerRequest }) {
+export function Composer(props: { session: SessionInfo; project: Project; request: ComposerRequest; docked?: boolean }) {
   let root!: HTMLDivElement;
   let textarea!: HTMLTextAreaElement;
   const session = () => store.sessions[props.session.id] ?? props.session;
@@ -376,12 +376,22 @@ export function Composer(props: { session: SessionInfo; project: Project; reques
         }
         // What is put in a shell by a mention (a file name, a dropped file) stays at the prompt for
         // the user to read and run: a name can be a script, and nothing here knows what it does.
-        await sendToSession(s, full, isAgentKind(s.kind) || (!looksLikeMention(text) && !pictures.length));
+        const submitNow = isAgentKind(s.kind) || (!looksLikeMention(text) && !pictures.length);
+        await sendToSession(s, full, submitNow);
+        if (submitNow) peekView(s.id)?.recordPrompt(text, "composer");
       }
       if (text.trim()) store.rememberPrompt(props.project.id, text);
       if (usedStaged) clearQuotes(props.project.id);
-      sent = true;
-      close();
+      if (props.docked) {
+        setText("");
+        drafts.delete(props.session.id);
+        position = -1;
+        setWalking(false);
+        textarea.focus();
+      } else {
+        sent = true;
+        close();
+      }
     } catch (e) {
       store.notify(errorText(e), undefined, 7000);
     } finally {
@@ -434,8 +444,10 @@ export function Composer(props: { session: SessionInfo; project: Project; reques
     return `${sessionLabel(s)}${s.chat ? ` · ${t("chat")}` : ""}`;
   };
 
+  const dockedHere = () => !!props.docked || isComposerDocked(props.session.id);
+
   return (
-    <div class={`composer-float${dropping() ? " dropping" : ""}`} ref={root} data-composer={props.session.id} onPointerDown={(e) => e.stopPropagation()}>
+    <div class={`${dockedHere() ? "composer-dock" : "composer-float"}${dropping() ? " dropping" : ""}`} ref={root} data-composer={props.session.id} data-composer-docked={dockedHere() ? "1" : undefined} onPointerDown={(e) => e.stopPropagation()}>
       <div class="composer-box">
         <Show when={suggestions().length}>
           <div class="composer-menu" role="listbox">
@@ -552,6 +564,9 @@ export function Composer(props: { session: SessionInfo; project: Project; reques
           <Show when={canAskSideQuestion(props.session)}>
             <button class="btn" style={{ height: "26px" }} title={t("Ask a temporary read-only agent without stopping this session")} onClick={() => openSideQuestion(props.session.id)}>{t("Side question")}</button>
           </Show>
+          <button class="btn" style={{ height: "26px" }} title={dockedHere() ? t("Float composer over terminal") : t("Dock composer as a dedicated input area below the terminal")} onClick={() => setComposerDocked(props.session.id, !dockedHere())}>
+            {dockedHere() ? t("Float") : t("Dock")}
+          </button>
           <button class="btn" style={{ height: "26px" }} onClick={() => close()}>{t("Close")}</button>
           <button class="btn primary" style={{ height: "26px" }} disabled={sending() || (!draft().trim() && !images().length && !(includeQuotes() && stagedQuotes().length > 0 && isAgentKind(session().kind)))} onClick={() => void send()}>{t("Send {key}", { key: isMac ? "↩" : "⏎" })}</button>
         </div>

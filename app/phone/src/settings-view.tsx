@@ -14,7 +14,7 @@ import { ALERT_PREFS_API } from "../../src/lib/attention";
 import type { AlertPrefs, QuietHours } from "./link";
 import { ALERT_KINDS, choosesKind, DEFAULT_QUIET, withKind, type AlertKind } from "./push";
 import { alertEvents, ask, alertPrefs, alertsError, alertsState, chooseAlerts, clearKept, computerOnTailscale, connected, daemonApi, device, forgetDevice, link, livePathNow, lockAppNow, lockInfo, lockShown, PAGE_METHOD, rtt, screenWhyNow, setTrustOpen, testAlert, turnAlertsOff, turnAlertsOn } from "./phone-state";
-import { applyDisplay, confirmCtrlC, defaultKeyBar, INBOX_VIEWS, inboxView, keyBar, LOCK_GRACE_CHOICES, lockGrace, moveKey, order, showStopped, TEXT_SIZES, textSize, toggleKey, vibrate, wrapLines, type InboxView, type LockGrace, type TextSize } from "./prefs";
+import { applyDisplay, chipTapSends, compactActionBar, confirmCtrlC, defaultKeyBar, INBOX_VIEWS, inboxView, keyBar, LOCK_GRACE_CHOICES, lockGrace, moveKey, order, showStopped, TEXT_SIZES, textSize, toggleKey, vibrate, wrapLines, type InboxView, type LockGrace, type TextSize } from "./prefs";
 import { setTheme, theme, type ThemeSetting } from "./theme";
 
 /** Alerts on this phone, with the computer's own push: what state they are in and the one thing to do next. */
@@ -268,6 +268,14 @@ function KeysSection() {
       <label class="row-check" data-setting="confirm-ctrl-c">
         <input type="checkbox" checked={confirmCtrlC.get()} onChange={(e) => confirmCtrlC.set(e.currentTarget.checked)} />
         <span>{t("Ask before sending Ctrl+C")}<span class="muted block">{t("Ctrl+C stops what the agent is doing. This asks first, from the key bar and from Ctrl with C in the reply box.")}</span></span>
+      </label>
+      <label class="row-check" data-setting="compact-action-bar">
+        <input type="checkbox" checked={compactActionBar.get()} onChange={(e) => compactActionBar.set(e.currentTarget.checked)} />
+        <span>{t("Compact key and quick-text bar")}<span class="muted block">{t("On: Keys and Quick texts share one row above the reply box to leave more room for the terminal.")}</span></span>
+      </label>
+      <label class="row-check" data-setting="chip-tap-sends">
+        <input type="checkbox" checked={chipTapSends.get()} onChange={(e) => chipTapSends.set(e.currentTarget.checked)} />
+        <span>{t("Tap a quick text to send it right away")}<span class="muted block">{t("When the reply box is empty, a single tap sends standalone quick texts without opening the keyboard; hold to insert.")}</span></span>
       </label>
     </section>
   );

@@ -57,6 +57,17 @@ export const textSize = choice<TextSize>("kelpie-text-size", TEXT_SIZES, "m");
 /** Long terminal lines wrap; off, they stay one line and the screen scrolls sideways. */
 export const wrapLines = flag("kelpie-wrap-lines", true);
 
+/** Coding-agent terminal sessions default to structured Reader view on the phone; raw shows every terminal row as-is. */
+export const TERM_VIEWS = ["smart", "raw"] as const;
+export type TermView = (typeof TERM_VIEWS)[number];
+export const termView = choice<TermView>("kelpie-term-view", TERM_VIEWS, "smart");
+
+/** One-row adaptive deck (Keys ⇄ Quick texts) over the reply box to reclaim vertical space on phones. */
+export const compactActionBar = flag("kelpie-compact-action-bar", true);
+
+/** Tapping a standalone quick chip sends it immediately when the reply box is empty (hold to insert instead). */
+export const chipTapSends = flag("kelpie-chip-tap-sends", true);
+
 /** Ctrl+C stops what the agent is doing: the key bar and Ctrl with "c" in the reply box ask first. */
 export const confirmCtrlC = flag("kelpie-confirm-ctrl-c", true);
 
@@ -80,7 +91,7 @@ export const rememberedVia = (pairingId: string): ViaId | null => readVia(store.
 export const rememberVia = (pairingId: string, via: ViaId) => store.set(viaKey(pairingId), via);
 
 /** The key bar's keys after Ctrl, which always comes first: the daemon's names for them, in the usual order. */
-export const KEY_IDS = ["esc", "tab", "shift-tab", "left", "up", "down", "right", "pgup", "pgdn", "ctrl-c", "enter"] as const;
+export const KEY_IDS = ["esc", "tab", "shift-tab", "left", "up", "down", "right", "pgup", "pgdn", "ctrl-c", "backspace", "enter"] as const;
 export type KeyId = (typeof KEY_IDS)[number];
 
 export interface KeyBarSetting {

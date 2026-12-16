@@ -13,5 +13,15 @@
   "Fix Selection with Agent…": "Nhờ agent sửa phần đã chọn…",
   "Fix Output with Agent…": "Nhờ agent sửa lỗi từ đầu ra…",
   "Explain Selection with Agent…": "Nhờ agent giải thích phần đã chọn…",
-  "Explain Output with Agent…": "Nhờ agent giải thích đầu ra…"
+  "Explain Output with Agent…": "Nhờ agent giải thích đầu ra…",
+  "Sent from phone": "Gửi từ điện thoại",
+  "Dock input bar": "Ghim khung nhập bên dưới",
+  "Session prompts": "Các câu lệnh trong phiên",
+  "Float composer over terminal": "Thả nổi khung nhập đè trên terminal",
+  "Dock composer as a dedicated input area below the terminal": "Ghim khung nhập thành vùng gõ riêng bên dưới terminal",
+  "Float": "Thả nổi",
+  "Dock": "Ghim đáy",
+  "Agent usage (collapsed while CLI status line is visible; click for details)": "Hạn mức agent (thu gọn khi CLI đang hiện thanh trạng thái riêng; bấm để xem chi tiết)",
+  "Quota {pct}%": "Hạn mức {pct}%",
+  "Quota": "Hạn mức"
 }

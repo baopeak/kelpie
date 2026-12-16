@@ -47,6 +47,17 @@ export function insertChip(value: string, start: number, end: number, chip: stri
   return { value: before + text + value.slice(end), caret: before.length + text.length };
 }
 
+/** Prefix chips (`@`, `/` or chips ending with a space) are meant to be completed before sending. */
+export function isPrefixChip(chip: string): boolean {
+  const s = chip.trim();
+  return s === "@" || s === "/" || chip.endsWith(" ");
+}
+
+/** Whether a single tap on `chip` sends immediately instead of inserting into the draft box. */
+export function shouldTapSend(chip: string, opts: { tapSends?: boolean; hasOnSend: boolean; sendDisabled?: boolean }): boolean {
+  return !!opts.tapSends && opts.hasOnSend && !opts.sendDisabled && !isPrefixChip(chip);
+}
+
 // ---------- the remote screen's text ----------
 
 /** The daemon API level that types a new line as Shift+Enter and presses Enter after a text when asked (`sc_text {nl, enter}`). */

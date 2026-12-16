@@ -23,7 +23,7 @@ import { t } from "../lib/i18n";
 import { confirmDialog } from "../lib/confirm-dialog";
 import { isLimited } from "../lib/limits";
 import { commandHint } from "../lib/commands";
-import { composerRequest, toggleComposer } from "../lib/composer-state";
+import { composerRequest, isComposerDocked, toggleComposer } from "../lib/composer-state";
 import { canAskSideQuestion, openSideQuestion } from "../lib/side-questions";
 import { SubSessionsBar } from "./sub-sessions-strip";
 import { ForkedFromLine } from "./forked-from";
@@ -43,8 +43,9 @@ export function PaneView(props: { pane: Pane; project: Project; tab: Tab }) {
   const multi = createMemo(() => allPanes(props.tab.root).length > 1);
   const session = () => (props.pane.sessionId ? store.sessions[props.pane.sessionId] : undefined);
   const focus = () => store.focusPane(props.project.id, props.tab.id, props.pane.id);
-  /** This pane's session has its composer open. */
-  const composing = () => !!props.pane.sessionId && composerRequest()?.sessionId === props.pane.sessionId;
+  /** This pane's session has its composer open (floating or docked). */
+  const dockedHere = () => !!props.pane.sessionId && props.pane.kind === "terminal" && isComposerDocked(props.pane.sessionId) && !!session()?.alive;
+  const composing = () => !!props.pane.sessionId && (composerRequest()?.sessionId === props.pane.sessionId || dockedHere());
   const close = async () => {
     const s = session();
     // A sub-session in its family's pane: closing it shows the session above it again (see `closePane`).
@@ -115,7 +116,7 @@ export function PaneView(props: { pane: Pane; project: Project; tab: Tab }) {
       {/* A moment's glow when this pane's session was just revealed (reveal-pulse.ts): where a click on a row or chip landed. */}
       <div class={`pane-pulse${pulseClass(props.pane.sessionId)}`} aria-hidden="true" />
       <Show when={!hasHeader()}>
-        <div class="pane-tools" data-hints>{tools()}</div>
+        <div class={`pane-tools${chatable() || (props.pane.kind === "terminal" && session()?.alive) ? " discoverable" : ""}`} data-hints>{tools()}</div>
       </Show>
       <Show when={hasHeader()}>
         <div class="pane-header" data-hints onPointerDown={(e) => multi() && startPaneDrag(e, props.project, props.tab, props.pane.id)} title={multi() ? t("Drag to move or swap this pane, or onto a tab") : undefined}
@@ -143,30 +144,35 @@ export function PaneView(props: { pane: Pane; project: Project; tab: Tab }) {
       <Show when={props.pane.kind === "terminal" || props.pane.kind === "chat" ? session() : undefined} keyed>
         {(s) => <Show when={isLimited(s)}><LimitBanner s={s} /></Show>}
       </Show>
-      <Show when={composing() && session() ? composerRequest() : null} keyed>
+      <Show when={!dockedHere() && composing() && session() ? composerRequest() : null} keyed>
         {(request) => <Composer session={session()!} project={props.project} request={request} />}
       </Show>
       <div class="pane-body">
-        <Switch fallback={<EmptyPane project={props.project} tab={props.tab} pane={props.pane} focused={focused()} />}>
-          <Match when={props.pane.kind === "terminal" && props.pane.sessionId} keyed>
-            {(id) => <TerminalPane sessionId={id} focused={focused()} />}
-          </Match>
-          <Match when={props.pane.kind === "chat" && props.pane.sessionId} keyed>
-            {(id) => <ChatPane sessionId={id} project={props.project} focused={focused()} />}
-          </Match>
-          <Match when={props.pane.kind === "file" && props.pane.path && props.pane.rev ? props.pane.rev : null} keyed>
-            {(rev) => <TurnFileView project={props.project} path={props.pane.path!} rev={rev} />}
-          </Match>
-          <Match when={props.pane.kind === "file" && props.pane.path} keyed>
-            {(path) => <FileViewer project={props.project} path={path} line={props.pane.line} focused={focused()} />}
-          </Match>
-          <Match when={props.pane.kind === "browser" && props.pane.id} keyed>
-            {(_id) => <BrowserPane pane={props.pane} project={props.project} tab={props.tab} focused={focused()} />}
-          </Match>
-          <Match when={props.pane.kind === "diff" && props.pane.path} keyed>
-            {(path) => <DiffView project={props.project} path={path} staged={!!props.pane.staged} rev={props.pane.rev} base={props.pane.base} />}
-          </Match>
-        </Switch>
+        <div class="pane-content">
+          <Switch fallback={<EmptyPane project={props.project} tab={props.tab} pane={props.pane} focused={focused()} />}>
+            <Match when={props.pane.kind === "terminal" && props.pane.sessionId} keyed>
+              {(id) => <TerminalPane sessionId={id} focused={focused()} />}
+            </Match>
+            <Match when={props.pane.kind === "chat" && props.pane.sessionId} keyed>
+              {(id) => <ChatPane sessionId={id} project={props.project} focused={focused()} />}
+            </Match>
+            <Match when={props.pane.kind === "file" && props.pane.path && props.pane.rev ? props.pane.rev : null} keyed>
+              {(rev) => <TurnFileView project={props.project} path={props.pane.path!} rev={rev} />}
+            </Match>
+            <Match when={props.pane.kind === "file" && props.pane.path} keyed>
+              {(path) => <FileViewer project={props.project} path={path} line={props.pane.line} focused={focused()} />}
+            </Match>
+            <Match when={props.pane.kind === "browser" && props.pane.id} keyed>
+              {(_id) => <BrowserPane pane={props.pane} project={props.project} tab={props.tab} focused={focused()} />}
+            </Match>
+            <Match when={props.pane.kind === "diff" && props.pane.path} keyed>
+              {(path) => <DiffView project={props.project} path={path} staged={!!props.pane.staged} rev={props.pane.rev} base={props.pane.base} />}
+            </Match>
+          </Switch>
+        </div>
+        <Show when={dockedHere() && session()}>
+          {(s) => <Composer session={s()} project={props.project} request={composerRequest()?.sessionId === s().id ? composerRequest()! : { sessionId: s().id }} docked />}
+        </Show>
       </div>
     </div>
   );

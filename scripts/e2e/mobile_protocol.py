@@ -424,7 +424,8 @@ async def main(d):
     seen = set()
     for m in phone.log[mark:]:
         if m["type"] == "screen" and m["id"] == t["id"]:
-            for _, text in m["rows"]:
+            for row in m["rows"]:
+                text = row[1]
                 if text.startswith("T=") and text not in seen:
                     seen.add(text)
                     lags.append(m["_w"] * 1000 - int(text[2:]))

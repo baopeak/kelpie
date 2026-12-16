@@ -515,6 +515,9 @@ impl Conn {
                     // Skipped when someone else typed meanwhile or a prompt came up: the text is on the
                     // prompt line, not sent.
                     let entered = session.enter_if(typed);
+                    if entered {
+                        session.record_prompt(text, "phone");
+                    }
                     return Ok((!entered || req.get("req").is_some()).then(|| json!({"type": "ack", "entered": entered})));
                 }
             }

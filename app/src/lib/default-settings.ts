@@ -19,6 +19,8 @@ export const defaultSettings: Settings = {
   projectFilter: "all",
   projectSort: "manual",
   usageMeters: true,
+  compactQuotaInCli: true,
+  pinnedTerminalPrompt: true,
   quotaAgents: {},
   memoryMeter: true,
   costCap: 0,

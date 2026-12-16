@@ -1,22 +1,35 @@
-// Quick chips over a text box: the person's own short texts (compose.ts keeps them), in one row that scrolls sideways. A tap puts one in the
-// box at the caret; holding one sends it at once, alone, where the box offers that. The pencil edits the list, one chip a line. A press never
-// takes the focus from the box, so the phone's keyboard stays up.
+// Quick chips over a text box: the person's own short texts (compose.ts keeps them), in one row that scrolls sideways.
+// Standalone commands (`yes`, `no`, `continue`, `/compact`) send on a single tap when `tapSends` is enabled and the box
+// is empty (avoiding an unnecessary keyboard popup + drop bounce), while holding inserts to edit. Prefix chips (`@` or
+// trailing space) always insert into the box. A press never takes focus from an already-focused box.
 import { createSignal, For, onCleanup, Show } from "solid-js";
-import { chips, DEFAULT_CHIPS, parseChips } from "./compose";
+import { chips, DEFAULT_CHIPS, parseChips, shouldTapSend } from "./compose";
 import { Icon } from "./icons";
 import { t } from "./i18n";
 
-/** How long a finger stays on a chip for it to be sent instead of put in the box. */
+/** How long a finger stays on a chip for the secondary action (send or insert). */
 const HOLD_MS = 500;
 /** A finger that moves farther than this scrolls the row: neither a tap nor a hold. */
 const SLOP_PX = 10;
 
-export function QuickChips(props: { onInsert: (chip: string) => void; onSend?: (chip: string) => void; disabled?: boolean; sendDisabled?: boolean }) {
+export function QuickChips(props: {
+  onInsert: (chip: string) => void;
+  onSend?: (chip: string) => void;
+  /** When true, tapping a standalone chip sends immediately and holding inserts it into the box. */
+  tapSends?: boolean;
+  disabled?: boolean;
+  sendDisabled?: boolean;
+  /** Optional leading switcher button when hosted inside the compact 1-row action deck. */
+  switchLabel?: string;
+  onSwitch?: () => void;
+}) {
   const [editing, setEditing] = createSignal<string | null>(null);
   let timer: ReturnType<typeof setTimeout> | undefined;
   let start: { x: number; y: number } | null = null;
   let held = false;
   onCleanup(() => clearTimeout(timer));
+
+  const instant = (chip: string) => shouldTapSend(chip, { tapSends: props.tapSends, hasOnSend: !!props.onSend, sendDisabled: props.sendDisabled });
 
   const down = (e: PointerEvent, chip: string) => {
     // The box keeps the focus.
@@ -24,7 +37,13 @@ export function QuickChips(props: { onInsert: (chip: string) => void; onSend?: (
     start = { x: e.clientX, y: e.clientY };
     held = false;
     clearTimeout(timer);
-    if (props.onSend && !props.sendDisabled) {
+    if (instant(chip)) {
+      // Secondary hold action: insert into the box to edit before sending.
+      timer = setTimeout(() => {
+        held = true;
+        props.onInsert(chip);
+      }, HOLD_MS);
+    } else if (props.onSend && !props.sendDisabled) {
       timer = setTimeout(() => {
         held = true;
         props.onSend?.(chip);
@@ -39,7 +58,10 @@ export function QuickChips(props: { onInsert: (chip: string) => void; onSend?: (
   };
   const up = (chip: string) => {
     clearTimeout(timer);
-    if (start && !held) props.onInsert(chip);
+    if (start && !held) {
+      if (instant(chip)) props.onSend?.(chip);
+      else props.onInsert(chip);
+    }
     start = null;
   };
   const cancel = () => {
@@ -66,15 +88,30 @@ export function QuickChips(props: { onInsert: (chip: string) => void; onSend?: (
       </div>
     }>
       <div class="quick-chips" role="toolbar" aria-label={t("Quick texts")} data-quick-chips>
+        <Show when={props.onSwitch && props.switchLabel}>
+          <button type="button" class="quick-chip deck-switch" data-deck-switch onPointerDown={(e) => e.preventDefault()} onClick={props.onSwitch}>
+            {props.switchLabel}
+          </button>
+        </Show>
         <For each={chips.get()}>
-          {(chip) => (
-            <button type="button" class="quick-chip" classList={{ slash: chip.startsWith("/") }} disabled={props.disabled} title={props.onSend ? t("Tap to put it in the box, hold to send it") : undefined}
-              onPointerDown={(e) => down(e, chip)} onPointerMove={move} onPointerUp={() => up(chip)} onPointerCancel={cancel} onPointerLeave={cancel}
-              onContextMenu={(e) => e.preventDefault()}
-              onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); props.onInsert(chip); } }} data-chip={chip}>
-              {chip}
-            </button>
-          )}
+          {(chip) => {
+            const tapSend = () => instant(chip);
+            return (
+              <button
+                type="button"
+                class="quick-chip"
+                classList={{ slash: chip.startsWith("/"), instant: tapSend() }}
+                disabled={props.disabled}
+                title={tapSend() ? t("Tap to send, hold to insert into the box") : props.onSend ? t("Tap to put it in the box, hold to send it") : undefined}
+                onPointerDown={(e) => down(e, chip)} onPointerMove={move} onPointerUp={() => up(chip)} onPointerCancel={cancel} onPointerLeave={cancel}
+                onContextMenu={(e) => e.preventDefault()}
+                onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (tapSend()) props.onSend?.(chip); else props.onInsert(chip); } }}
+                data-chip={chip}
+              >
+                {chip}
+              </button>
+            );
+          }}
         </For>
         <button type="button" class="quick-chip edit" aria-label={t("Edit quick texts")} onPointerDown={(e) => e.preventDefault()} onClick={() => setEditing(chips.get().join("\n"))} data-chips-edit-open>
           <Icon name="edit" size={16} />
