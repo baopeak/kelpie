@@ -1,5 +1,5 @@
 import { Show, createEffect, createSignal, onCleanup, onMount } from "solid-js";
-import { store } from "../lib/store";
+import { store, sessionLabel } from "../lib/store";
 import { redact } from "../lib/ipc";
 import { getView, openTerminalLink, parkView, sessionAppearance } from "../lib/terminal-host";
 import { Icon } from "./icons";
@@ -19,7 +19,8 @@ import { hostOf } from "../lib/ssh-hosts";
 import { paneTheme } from "../lib/terminal-appearance";
 import { openPaneAppearance } from "./pane-appearance";
 import { selectionSource } from "../lib/composer-state";
-import { sendSelectionToAgent } from "../lib/send-to-agent";
+import { chooseAgentAndSend, sendSelectionToAgent, stageQuoteForPrompt } from "../lib/send-to-agent";
+import { buildTerminalDiagnosticPrompt } from "../lib/terminal-diagnostics";
 import { canAskSideQuestion, openSideQuestion } from "../lib/side-questions";
 
 export function TerminalPane(props: { sessionId: string; focused: boolean }) {
@@ -96,14 +97,36 @@ export function TerminalPane(props: { sessionId: string; focused: boolean }) {
   const menu = (e: MouseEvent) => {
     const s = session();
     const picked = view.term.hasSelection() ? view.term.getSelection() : "";
+    const at = () => new MouseEvent("contextmenu", { clientX: e.clientX, clientY: e.clientY });
+    const askDiagnostic = (mode: "fix" | "explain") => {
+      if (!s?.project_id) return;
+      const projectId = s.project_id;
+      const name = sessionLabel(s);
+      const clickAt = at();
+      const source = picked ? Promise.resolve(picked) : sessionTranscript(s, 100);
+      void source
+        .then((raw) => {
+          const prompt = buildTerminalDiagnosticPrompt(raw, mode, name);
+          if (!prompt) return store.notify(t("Terminal output is empty."));
+          chooseAgentAndSend(clickAt, projectId, prompt);
+        })
+        .catch((err) => store.notify(String(err)));
+    };
     const items: MenuItem[] = [
       { label: t("Copy"), hint: isMac ? "⌘C" : "Ctrl+C", run: () => view.term.hasSelection() && void writeText(view.term.getSelection()) },
       { label: t("Paste"), hint: isMac ? "⌘V" : "Ctrl+V", run: () => void view.pasteFromClipboard() },
       { label: t("Select All"), run: () => view.term.selectAll() },
       ...(picked && s?.project_id
         ? [
-            { label: t("Send Selection to Agent…"), run: () => sendSelectionToAgent(new MouseEvent("contextmenu", { clientX: e.clientX, clientY: e.clientY }), s.project_id!, { text: picked, source: "terminal" }) },
+            { label: t("Send Selection to Agent…"), run: () => sendSelectionToAgent(at(), s.project_id!, { text: picked, source: "terminal" }) },
+            { label: t("Stage Quote for Prompt"), run: () => stageQuoteForPrompt(s.project_id!, { source: "terminal", text: picked, sessionLabel: sessionLabel(s) }) },
             ...(canAskSideQuestion(s) ? [{ label: t("Ask a side question…"), run: () => openSideQuestion(s.id, { text: picked, source: "terminal" }) }] : []),
+          ]
+        : []),
+      ...(s?.project_id
+        ? [
+            { label: picked ? t("Fix Selection with Agent…") : t("Fix Output with Agent…"), run: () => askDiagnostic("fix") },
+            { label: picked ? t("Explain Selection with Agent…") : t("Explain Output with Agent…"), run: () => askDiagnostic("explain") },
           ]
         : []),
       { label: t("Copy Context"), run: () => void transcript().then(redact).then((text) => writeText(text)).then(() => store.notify(t("Copied the last 400 lines"))) },

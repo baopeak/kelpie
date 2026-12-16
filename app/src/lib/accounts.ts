@@ -14,14 +14,24 @@ import { uid, isMac, isWindows } from "./platform";
 import { kindInfo } from "./agents";
 import type { AgentAccount, SessionInfo } from "./types";
 import { shownEmail, shownName } from "./identity-mask";
-import { setCachedQuota } from "./quota-cache";
+import { getCachedQuota, rankAccountsByQuota, setCachedQuota } from "./quota-cache";
 
 export type AccountAgent = "claude" | "codex" | "omp" | "agy" | "devin";
+export type QuotaAccountAgent = "claude" | "codex" | "agy" | "devin";
 const ALL_AGENTS: AccountAgent[] = ["claude", "codex", "omp", "agy", "devin"];
 // Linux agy is not offered: its Secret Service attributes differ from go-keyring's (unverified).
 export const ACCOUNT_AGENTS: AccountAgent[] = ALL_AGENTS.filter((a) => a !== "agy" || isMac || isWindows);
+export const QUOTA_ACCOUNT_AGENTS: QuotaAccountAgent[] = (["claude", "codex", "agy", "devin"] as QuotaAccountAgent[]).filter(
+  (a) => a !== "agy" || isMac || isWindows,
+);
 export const isAccountAgent = (kind: string): kind is AccountAgent => (ALL_AGENTS as string[]).includes(kind);
+export const isQuotaAccountAgent = (kind: string): kind is QuotaAccountAgent => (QUOTA_ACCOUNT_AGENTS as string[]).includes(kind);
 export const isSwapAgent = (kind: string): kind is "agy" | "devin" => kind === "agy" || kind === "devin";
+
+export interface ActivateReport {
+  switched: boolean;
+  running_processes: number;
+}
 
 const HOME_VAR: Record<"claude" | "codex", string> = { claude: "CLAUDE_CONFIG_DIR", codex: "CODEX_HOME" };
 
@@ -173,21 +183,79 @@ function setActiveAccountPointer(agent: AccountAgent, id: string | null) {
   store.setSettings({ activeAccounts: active });
 }
 
-/** Which account new sessions of `agent` use. For swap agents this is the machine-wide sign-in:
- *  it is swapped right away (a running agent of the same kind keeps running and may pick it up,
- *  which the confirm says); a refusal leaves the pointer where it was. */
+/** Whether new sessions of `agent` automatically route to the highest-quota account. */
+export function autoPickEnabled(agent: QuotaAccountAgent): boolean {
+  return !!store.state.settings.autoPickAccount?.[agent];
+}
+
+export function setAutoPickAccount(agent: QuotaAccountAgent, on: boolean) {
+  const next = { ...(store.state.settings.autoPickAccount ?? {}) };
+  if (on) next[agent] = true;
+  else delete next[agent];
+  store.setSettings({ autoPickAccount: next });
+}
+
+/** Returns the configured account (Default or extra) with the highest remaining cached quota. */
+export function bestAccountByQuota(agent: QuotaAccountAgent): { id: string | null; account: AgentAccount | null; remaining: number | null } | null {
+  const extras = accountsOf(agent);
+  if (!extras.length) return null;
+  const candidates: { item: AgentAccount | null; cached: ReturnType<typeof getCachedQuota> }[] = [
+    { item: null, cached: getCachedQuota(agent, null) },
+    ...extras.map((a) => ({ item: a, cached: getCachedQuota(agent, a.id) })),
+  ];
+  const ranked = rankAccountsByQuota(candidates);
+  const top = ranked[0];
+  if (!top) return null;
+  return { id: top.item?.id ?? null, account: top.item, remaining: top.remaining };
+}
+
+/** Resolves which account id a new session should use, honoring explicit choice first, then
+ *  `autoPickAccount` when enabled and multiple accounts exist, otherwise the active account. */
+export function resolveAccountForLaunch(kind: string, explicitId?: string | null): string | null | undefined {
+  if (explicitId) return explicitId;
+  if (isQuotaAccountAgent(kind) && autoPickEnabled(kind) && accountsOf(kind).length > 0) {
+    const best = bestAccountByQuota(kind);
+    if (best && best.remaining !== null) return best.id ?? "default";
+  }
+  return undefined;
+}
+
+/** Switches `agent` to the account with the highest remaining cached quota. */
+export async function pickBestAccount(agent: QuotaAccountAgent): Promise<void> {
+  const best = bestAccountByQuota(agent);
+  if (!best) return;
+  await setActiveAccount(agent, best.id);
+  const name = best.account ? shownName(best.account.label) : t("Default");
+  store.notify(
+    best.remaining !== null
+      ? t("Switched {agent} to “{account}” ({pct}% left).", { agent: kindInfo(agent).label, account: name, pct: best.remaining })
+      : t("Switched {agent} to “{account}”.", { agent: kindInfo(agent).label, account: name }),
+  );
+}
+
+/** Which account new sessions of `agent` use. For swap agents this updates the machine-wide sign-in
+ *  immediately without requiring running CLIs to be closed (already-running sessions keep their
+ *  in-memory token until restarted). */
 export async function setActiveAccount(agent: AccountAgent, id: string | null) {
   if (!isSwapAgent(agent)) return setActiveAccountPointer(agent, id);
-  const running = Object.values(store.sessions).filter((s) => s.alive && s.kind === agent && !s.remote).length;
-  if (running) {
-    const ok = await confirmDialog(t("{n} running {agent} sessions keep running and may pick up the new account.", { n: running, agent: kindInfo(agent).label }));
-    if (!ok) return;
-  }
   try {
-    await invoke("account_activate", { agent, id });
+    const rep = await invoke<ActivateReport>("account_activate", { agent, id });
     setActiveAccountPointer(agent, id);
+    const label = id ? shownName(accountsOf(agent).find((a) => a.id === id)?.label ?? id) : t("Default");
+    if (rep?.running_processes) {
+      store.notify(
+        t("Switched {agent} to “{account}”. {n} running session(s) keep their current sign-in until restarted.", {
+          agent: kindInfo(agent).label,
+          account: label,
+          n: rep.running_processes,
+        }),
+        undefined,
+        6000,
+      );
+    }
     // Lazy: usage-ledger imports the store, which imports this module.
     void import("./usage-ledger").then((m) => m.refreshUsage());
+    if (isQuotaAccountAgent(agent)) void refreshAccountQuotas(agent, true);
   } catch (e) {
     store.notify(t("Could not switch the account: {error}", { error: errorText(e) }), undefined, 10000);
   }
@@ -197,7 +265,7 @@ export async function setActiveAccount(agent: AccountAgent, id: string | null) {
  *  never switched (the sign-in is the other machine's). Returns false when the switch was refused. */
 export async function activateForSession(agent: AccountAgent, id: string | null): Promise<boolean> {
   try {
-    await invoke("account_activate", { agent, id });
+    await invoke<ActivateReport>("account_activate", { agent, id });
     setActiveAccountPointer(agent, id);
     return true;
   } catch (e) {
@@ -214,10 +282,10 @@ export function renameAccount(id: string, label: string) {
 /** Why a session cannot move to another account (`null`: it can). `target`: an account id; null =
  *  the agent's own default sign-in. */
 export function switchRefusal(s: Pick<SessionInfo, "kind" | "chat" | "remote" | "agent_session_id" | "env">, target: AgentAccount | null): string | null {
-  if (s.kind !== "claude" && s.kind !== "codex") return t("Only Claude Code and Codex sessions can change account.");
-  if (s.chat) return t("A chat view session cannot change account: open it in the terminal first.");
+  if (!isQuotaAccountAgent(s.kind)) return t("Only Claude Code, Codex, Antigravity and Devin sessions can change account.");
+  if (s.chat && !isSwapAgent(s.kind)) return t("A chat view session cannot change account: open it in the terminal first.");
   if (s.remote) return t("A session on another machine keeps its account.");
-  if (!s.agent_session_id) return t("This session has no conversation yet, so there is nothing to carry over.");
+  if (!isSwapAgent(s.kind) && !s.agent_session_id) return t("This session has no conversation yet, so there is nothing to carry over.");
   const current = sessionAccount(s);
   if ((current?.id ?? null) === (target?.id ?? null)) return t("The session is already on that account.");
   return null;
@@ -232,18 +300,37 @@ interface TranscriptMove {
 const accountTranscript = (s: SessionInfo, target: AgentAccount | null, apply: boolean) =>
   invoke<TranscriptMove>("account_transcript", { agent: s.kind, from: sessionHome(s) ?? null, to: target?.dir ?? null, cwd: s.cwd, conversation: s.agent_session_id, apply });
 
-/** Moves a terminal session to another account: copies its conversation into that account's home,
- *  stops the agent and starts it again there on the same conversation. Refuses, with the reason,
- *  when the conversation cannot be carried over; nothing is stopped before that is known. */
+/** Moves a session to another account: for Claude/Codex copies its conversation into that account's
+ *  home and restarts it there; for Antigravity/Devin swaps the active credential slot and restarts
+ *  the session so it picks up the new sign-in right away. */
 export async function switchSessionAccount(s: SessionInfo, target: AgentAccount | null) {
   const name = sessionLabel(s);
   const refusal = switchRefusal(s, target);
   if (refusal) return store.notify(refusal, undefined, 8000);
+  const who = target?.label ?? t("Default");
+  if (isSwapAgent(s.kind)) {
+    const agent = s.kind;
+    if (!(await confirmDialog(t("Switch {name} to the account “{account}”? The agent restarts on that account.", { name, account: who })))) return;
+    try {
+      await invoke<ActivateReport>("account_activate", { agent, id: target?.id ?? null });
+      setActiveAccountPointer(agent, target?.id ?? null);
+      if (s.alive) {
+        await daemon("session.kill", { handle: s.handle });
+        const end = Date.now() + 8000;
+        while (store.sessions[s.id]?.alive && Date.now() < end) await new Promise((r) => setTimeout(r, 100));
+      }
+      await daemon("session.set_env_restart", { handle: s.handle, env: { KELPIE_ACCOUNT: target?.id ?? "default" } });
+      store.notify(t("{name} now runs on the account “{account}”.", { name, account: who }));
+      void refreshAccountQuotas(agent, true);
+    } catch (e) {
+      store.notify(t("Could not switch {name}: {error}", { name, error: errorText(e) }), undefined, 10000);
+    }
+    return;
+  }
   const agent = s.kind as "claude" | "codex";
   try {
     const plan = await accountTranscript(s, target, false);
     if (plan.refusal) return store.notify(t(plan.refusal), undefined, 10000);
-    const who = target?.label ?? t("Default");
     if (!(await confirmDialog(t("Switch {name} to the account “{account}”? The agent restarts and continues the same conversation there.", { name, account: who })))) return;
     if (s.alive) {
       await daemon("session.kill", { handle: s.handle });
@@ -266,8 +353,10 @@ export async function switchSessionAccount(s: SessionInfo, target: AgentAccount 
 }
 
 /** Signs in in the floating terminal: the agent's own login flow, on that account. Swap agents
- *  are prepared first (the live sign-in is captured, then cleared so the login starts fresh). */
-export async function signIn(agent: AccountAgent, acct: AgentAccount | null): Promise<string | null> {
+ *  snapshot the previous live credential into its slot first (never revoking it via logout) and
+ *  run `agy login` / `devin auth login` directly so adding an account never requires manual logout
+ *  or shutting down running CLIs. */
+export async function signIn(agent: AccountAgent, acct: AgentAccount | null, opts: { activate?: boolean } = {}): Promise<string | null> {
   let args: string[];
   let env: Record<string, string> | undefined;
   if (agent === "claude") {
@@ -282,14 +371,19 @@ export async function signIn(agent: AccountAgent, acct: AgentAccount | null): Pr
   } else {
     try {
       await invoke("account_prepare_sign_in", { agent, id: acct?.id ?? null });
-      // The machine-wide sign-in belongs to this account now: the pointer and the next
-      // launch must agree with it.
-      setActiveAccountPointer(agent, acct?.id ?? null);
+      if (opts.activate !== false) {
+        setActiveAccountPointer(agent, acct?.id ?? null);
+      }
     } catch (e) {
       store.notify(t("Could not prepare the sign-in: {error}", { error: errorText(e) }), undefined, 10000);
       return null;
     }
-    args = agent === "devin" ? ["devin", "auth", "login", "--process-model", "in-process"] : ["agy"];
+    if (agent === "devin") {
+      args = ["devin", "auth", "login", "--process-model", "in-process"];
+    } else {
+      args = ["agy", "login"];
+      env = { AGY_CLI_DISABLE_AUTO_UPDATE: "true" };
+    }
   }
   if (!store.state.settings.floatingTerminal) store.setSettings({ floatingTerminal: true });
   return store.newFloating("custom", { args, env, name: t("Sign in · {name}", { name: acct?.label ?? t("Default") }) });
@@ -297,7 +391,8 @@ export async function signIn(agent: AccountAgent, acct: AgentAccount | null): Pr
 
 /** 1-step add & sign-in: creates a temporary slot, launches sign-in in the floating terminal,
  *  polls until signed in, auto-labels from the account email, closes the sign-in tab, and
- *  activates (or offers a 1-click toast action to activate). */
+ *  activates (or for swap agents with `activate` off, restores the previous active account so
+ *  the user is never logged out of their existing account). Cancelling restores the previous slot. */
 export async function quickAddAccount(
   agent: AccountAgent,
   opts: { activate?: boolean; onDone?: (acct: AgentAccount) => void } = {},
@@ -310,22 +405,43 @@ export async function quickAddAccount(
     store.notify(t("Could not add the account: {error}", { error: errorText(e) }), undefined, 8000);
     return null;
   }
-  const floatingId = await signIn(agent, acct);
+  const wantActivate = !!opts.activate;
+  const floatingId = await signIn(agent, acct, { activate: wantActivate });
   if (floatingId === null && isSwapAgent(agent)) {
-    // Prepare failed (e.g., agy running or swap-slot conflict): clean up the empty slot we just made.
+    // Prepare failed (e.g., swap-slot conflict): clean up the empty slot we just made.
     await removeAccount(acct).catch(() => {});
     return null;
   }
   const deadline = Date.now() + 5 * 60_000;
+  let busy = false;
+  const cleanupCancelled = async () => {
+    if (isSwapAgent(agent)) {
+      const restored = await invoke<string | null>("account_cancel_sign_in", { agent, id: acct.id }).catch(() => null);
+      if (restored) setActiveAccountPointer(agent, restored === "default" ? null : restored);
+    }
+    const stillThere = accountsOf(agent).find((a) => a.id === acct.id);
+    if (stillThere && stillThere.label === placeholder) {
+      await removeAccount(stillThere).catch(() => {});
+    }
+  };
   const pollTimer = window.setInterval(() => {
+    if (busy) return;
     const stillExists = accountsOf(agent).some((a) => a.id === acct.id);
-    if (!stillExists || Date.now() > deadline) {
+    const floatingClosed = floatingId ? !(store.state.floating?.sessions ?? []).includes(floatingId) : false;
+    if (!stillExists || Date.now() > deadline || floatingClosed) {
       clearInterval(pollTimer);
+      if (stillExists) void cleanupCancelled();
       return;
     }
-    void accountStatus(agent, acct.dir)
+    busy = true;
+    const check = isSwapAgent(agent)
+      ? invoke<boolean>("account_complete_sign_in", { agent, id: acct.id, activate: wantActivate }).then((captured) =>
+          captured ? accountStatus(agent, acct.dir) : null,
+        )
+      : accountStatus(agent, acct.dir).then((st) => (st.signed_in ? st : null));
+    void check
       .then((st) => {
-        if (!st.signed_in) return;
+        if (!st?.signed_in) return;
         clearInterval(pollTimer);
         const others = accountsOf(agent)
           .filter((a) => a.id !== acct.id)
@@ -335,20 +451,22 @@ export async function quickAddAccount(
         const updated: AgentAccount = { ...acct, label };
         if (floatingId) void store.closeFloating(floatingId).catch(() => {});
         opts.onDone?.(updated);
-        if (opts.activate && !isSwapAgent(agent)) {
+        if (wantActivate) {
           setActiveAccountPointer(agent, acct.id);
           store.notify(t("Signed in and switched {agent} to “{account}”.", { agent: kindInfo(agent).label, account: shownName(label) }));
-        } else if (!isSwapAgent(agent)) {
+        } else {
           store.notify(
             t("Added {agent} account “{account}”.", { agent: kindInfo(agent).label, account: shownName(label) }),
             { label: t("Use now"), run: () => void setActiveAccount(agent, acct.id) },
             8000,
           );
-        } else {
-          store.notify(t("Added and activated {agent} account “{account}”.", { agent: kindInfo(agent).label, account: shownName(label) }));
         }
+        if (isQuotaAccountAgent(agent)) void refreshAccountQuotas(agent, true);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        busy = false;
+      });
   }, 1500);
   return acct;
 }
@@ -492,26 +610,38 @@ export async function copyConfigFromDefault(acct: AgentAccount): Promise<void> {
 // ---------- Background multi-account quota refresh ----------
 
 const lastMultiQuotaFetch: Partial<Record<string, number>> = {};
+const [quotaRefreshing, setQuotaRefreshing] = createSignal<Partial<Record<QuotaAccountAgent, boolean>>>({});
+export { quotaRefreshing };
 
-/** Refreshes cached quota for all configured homes of a per-session agent (`claude` / `codex`),
- *  rate-limited per agent so switching popovers never hammers vendor endpoints. */
-export async function refreshAccountQuotas(agent: "claude" | "codex", force = false): Promise<void> {
+/** Refreshes cached quota for all configured accounts of any quota-bearing agent
+ *  (`claude`, `codex`, `agy`, `devin`), rate-limited per agent unless `force` is true. */
+export async function refreshAccountQuotas(agent: QuotaAccountAgent, force = false): Promise<void> {
   const now = Date.now();
-  const minGap = agent === "claude" ? 15_000 : 60_000;
+  const minGap = agent === "claude" ? 20_000 : 30_000;
   if (!force && now - (lastMultiQuotaFetch[agent] ?? 0) < minGap) return;
   lastMultiQuotaFetch[agent] = now;
+  setQuotaRefreshing((prev) => ({ ...prev, [agent]: true }));
   const list: { id: string | null; dir: string | null }[] = [
     { id: null, dir: null },
     ...accountsOf(agent).map((a) => ({ id: a.id, dir: a.dir })),
   ];
-  for (const item of list) {
-    try {
-      const u = await usageFetchAccount(agent, item.dir);
-      if (u?.windows?.length) {
-        setCachedQuota(agent, item.id, { windows: u.windows, at: u.updated_at ?? Date.now(), plan: u.plan });
+  try {
+    for (const item of list) {
+      try {
+        const u = await usageFetchAccount(agent, isSwapAgent(agent) ? null : item.dir, isSwapAgent(agent) ? item.id ?? "default" : null, force);
+        if (u?.windows?.length) {
+          setCachedQuota(agent, item.id, { windows: u.windows, at: u.updated_at ?? Date.now(), plan: u.plan });
+        }
+      } catch {
+        /* per-account failure is quiet */
       }
-    } catch {
-      /* per-account failure is quiet */
     }
+  } finally {
+    setQuotaRefreshing((prev) => ({ ...prev, [agent]: false }));
   }
+}
+
+/** Refreshes cached quota for all configured accounts across every quota-bearing agent. */
+export async function refreshAllAccountQuotas(force = false): Promise<void> {
+  await Promise.all(QUOTA_ACCOUNT_AGENTS.map((a) => refreshAccountQuotas(a, force)));
 }

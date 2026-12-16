@@ -201,7 +201,7 @@ export interface Tab {
   name?: string;
 }
 
-type RightPanel = "files" | "git" | "search" | "history" | "issues" | "turns" | "review" | "plan" | "saved" | "processes" | "side" | null;
+type RightPanel = "files" | "git" | "search" | "history" | "issues" | "turns" | "review" | "plan" | "saved" | "processes" | "side" | "notes" | null;
 
 export interface Workspace {
   tabs: Tab[];
@@ -341,10 +341,16 @@ export interface Settings {
   askBeforeStop: boolean;
   /** With automatic startup on, the window opens minimized at sign-in. The registration itself is the operating system's. */
   startMinimized: boolean;
-  /** Extra Claude Code / Codex sign-ins (lib/accounts.ts). */
+  /** Extra Claude Code / Codex / OMP / Antigravity / Devin sign-ins (lib/accounts.ts). */
   accounts: AgentAccount[];
   /** Account new sessions use, by agent; absent = the agent's default sign-in. */
   activeAccounts: Partial<Record<"claude" | "codex" | "omp" | "agy" | "devin", string>>;
+  /** When enabled for an agent, new sessions automatically pick the account with the highest remaining cached quota. */
+  autoPickAccount?: Partial<Record<"claude" | "codex" | "agy" | "devin", boolean>>;
+  /** Reusable parameterized prompt & workflow templates (Prompt Library). */
+  promptTemplates?: PromptTemplate[];
+  /** Per-project persistent Markdown scratchpad / context notes (referenced via `@notepad`). */
+  projectNotes?: Record<string, string>;
   /** `ssh -F` file for remote projects (empty: ssh's default, ~/.ssh/config). */
   sshConfig: string;
   /** Saved hosts logged in as root where starting Claude Code in Yolo mode (it then asks for
@@ -383,6 +389,22 @@ export interface QuickCommand {
   enter: boolean;
   /** null = every project. */
   projectId: string | null;
+}
+
+/** A reusable parameterized prompt / workflow template (Prompt Library). */
+export interface PromptTemplate {
+  id: string;
+  title: string;
+  description?: string;
+  /** Template body supporting `{{var}}`, `{{var:default}}` and workspace vars (`{{project}}`, `{{branch}}`, `{{cwd}}`, `{{file}}`). */
+  body: string;
+  tags?: string[];
+  /** Optional suggested agent kind ("claude", "codex", "agy", etc.). */
+  agent?: string;
+  /** "builtin" | "user" | "project" (loaded from `.kelpie/prompts/*.md`). */
+  source?: "builtin" | "user" | "project";
+  /** Relative path when loaded from a project file. */
+  path?: string;
 }
 
 export interface HistoryItem {

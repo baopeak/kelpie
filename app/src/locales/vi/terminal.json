@@ -8,5 +8,10 @@
   "Terminal: Next Prompt": "Terminal: Prompt sau",
   "Terminal: Scroll to Bottom": "Terminal: Cuộn xuống cuối",
   "Ctrl+click to open": "Ctrl+nhấp để mở",
-  "⌘+click to open": "⌘+nhấp để mở"
+  "⌘+click to open": "⌘+nhấp để mở",
+  "Terminal output is empty.": "Đầu ra terminal đang trống.",
+  "Fix Selection with Agent…": "Nhờ agent sửa phần đã chọn…",
+  "Fix Output with Agent…": "Nhờ agent sửa lỗi từ đầu ra…",
+  "Explain Selection with Agent…": "Nhờ agent giải thích phần đã chọn…",
+  "Explain Output with Agent…": "Nhờ agent giải thích đầu ra…"
 }

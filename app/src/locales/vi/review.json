@@ -131,5 +131,15 @@
   "The file's copy: and link: are not approved, so the checks run without them. Approve them by creating a worktree with the file ticked.": "copy: và link: của tệp chưa được duyệt nên các bước kiểm tra chạy mà không có chúng. Hãy duyệt bằng cách tạo worktree với tệp được chọn.",
   "The work is merged; only the cleanup is left": "Công việc đã được hợp nhất; chỉ còn việc dọn dẹp",
   "(new since you approved the checks)": "(mới kể từ lần bạn duyệt các bước kiểm tra)",
-  "Cancelled before the worktree was removed. The work is merged into {base}; the worktree and its branch stay.": "Đã huỷ trước khi gỡ worktree. Công việc đã được hợp nhất vào {base}; worktree và nhánh của nó được giữ lại."
+  "Cancelled before the worktree was removed. The work is merged into {base}; the worktree and its branch stay.": "Đã huỷ trước khi gỡ worktree. Công việc đã được hợp nhất vào {base}; worktree và nhánh của nó được giữ lại.",
+  "Annotate (Comment / Suggest / Cut)…": "Chú thích (Nhận xét / Đề xuất / Cắt bỏ)…",
+  "Annotate lines {start}–{end}": "Chú thích dòng {start}–{end}",
+  "Write the suggested replacement…": "Viết đoạn thay thế đề xuất…",
+  "Why cut or remove this? (optional)": "Lý do cắt bỏ phần này (không bắt buộc)",
+  "Standard review note or question": "Ghi chú đánh giá hoặc câu hỏi thông thường",
+  "Suggest": "Đề xuất",
+  "Propose a replacement or rewrite": "Đề xuất viết lại hoặc thay thế đoạn này",
+  "Mark section or lines to remove from scope": "Đánh dấu phần hoặc dòng cần cắt bỏ khỏi phạm vi",
+  "Annotation type": "Loại chú thích",
+  "Remove this section": "Cắt bỏ phần này"
 }

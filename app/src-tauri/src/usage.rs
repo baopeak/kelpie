@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 
 use crate::fs_ops::{err, home, CmdResult};
 
-mod agy;
+pub(crate) mod agy;
 mod claude;
 mod copilot;
 mod cursor;
@@ -169,23 +169,129 @@ fn default_codex_dir() -> PathBuf {
     env_dir("CODEX_HOME").unwrap_or_else(|| home().join(".codex"))
 }
 
-fn codex_usage(agent: &ureq::Agent, dir: &Path) -> ProviderUsage {
-    let auth: Option<Value> = std::fs::read_to_string(dir.join("auth.json")).ok().and_then(|s| serde_json::from_str(&s).ok());
-    let tokens = auth.as_ref().map(|a| &a["tokens"]);
-    let Some(token) = tokens.and_then(|t| t["access_token"].as_str()).filter(|t| !t.is_empty()) else {
-        return ProviderUsage::failed("not signed in with ChatGPT");
+fn codex_dir_lock(dir: &Path) -> parking_lot::MutexGuard<'static, ()> {
+    use std::collections::HashMap;
+    static LOCKS: parking_lot::Mutex<Option<HashMap<String, &'static parking_lot::Mutex<()>>>> = parking_lot::Mutex::new(None);
+    let key = dir.to_string_lossy().replace('\\', "/").to_lowercase();
+    let lock = {
+        let mut map = LOCKS.lock();
+        *map.get_or_insert_with(HashMap::new).entry(key).or_insert_with(|| Box::leak(Box::new(parking_lot::Mutex::new(()))))
     };
+    lock.lock()
+}
+
+/// Codex CLI's public OAuth client ID for ChatGPT sign-in token refresh.
+const CODEX_OAUTH_CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
+const CODEX_TOKEN_URL: &str = "https://auth.openai.com/oauth/token";
+
+fn codex_token_expired(token: &str, now_ms: u64) -> bool {
+    jwt_claims(token)
+        .and_then(|c| c["exp"].as_u64())
+        .is_some_and(|exp| exp * 1000 <= now_ms + 60_000)
+}
+
+/// Safely refreshes a Codex `auth.json` OAuth token under a per-directory lock. Re-reads the file
+/// under the lock and compares before writing so a running `codex` CLI is never raced.
+fn refresh_codex_token(agent: &ureq::Agent, dir: &Path, now_ms: u64) -> Result<(String, Option<String>), String> {
+    let _guard = codex_dir_lock(dir);
+    let path = dir.join("auth.json");
+    let raw = std::fs::read_to_string(&path).map_err(|_| "auth.json unreadable".to_string())?;
+    let mut doc: Value = serde_json::from_str(&raw).map_err(|_| "auth.json invalid".to_string())?;
+    let tokens = doc.get("tokens").ok_or_else(|| "no tokens".to_string())?;
+    let account = tokens["account_id"].as_str().filter(|s| !s.is_empty()).map(str::to_string);
+    if let Some(tok) = tokens["access_token"].as_str().filter(|t| !t.is_empty()) {
+        if !codex_token_expired(tok, now_ms) {
+            return Ok((tok.to_string(), account));
+        }
+    }
+    let refresh_token = tokens["refresh_token"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "no refresh token".to_string())?
+        .to_string();
+
+    let payload = json!({
+        "grant_type": "refresh_token",
+        "refresh_token": refresh_token,
+        "client_id": CODEX_OAUTH_CLIENT_ID,
+    });
+    let mut resp = agent
+        .post(CODEX_TOKEN_URL)
+        .header("Content-Type", "application/json")
+        .header("Accept", "application/json")
+        .header("User-Agent", USER_AGENT)
+        .send(payload.to_string())
+        .map_err(|_| "refresh network error".to_string())?;
+    if resp.status().as_u16() != 200 {
+        return Err(format!("refresh HTTP {}", resp.status().as_u16()));
+    }
+    let text = resp.body_mut().read_to_string().map_err(|_| "refresh unreadable".to_string())?;
+    let body: Value = serde_json::from_str(&text).map_err(|_| "refresh invalid json".to_string())?;
+    let new_access = body["access_token"].as_str().filter(|t| !t.is_empty()).ok_or_else(|| "missing access_token".to_string())?.to_string();
+    let new_refresh = body["refresh_token"].as_str().filter(|t| !t.is_empty()).map(str::to_string);
+    let new_id = body["id_token"].as_str().filter(|t| !t.is_empty()).map(str::to_string);
+
+    if std::fs::read_to_string(&path).ok().as_deref() == Some(raw.as_str()) {
+        if let Some(obj) = doc.get_mut("tokens").and_then(Value::as_object_mut) {
+            obj.insert("access_token".into(), Value::String(new_access.clone()));
+            if let Some(rt) = new_refresh {
+                obj.insert("refresh_token".into(), Value::String(rt));
+            }
+            if let Some(id_t) = new_id {
+                obj.insert("id_token".into(), Value::String(id_t));
+            }
+            if let Ok(bytes) = serde_json::to_vec_pretty(&doc) {
+                let _ = kelpie_proto::durable::write(&path, &bytes);
+            }
+        }
+    }
+    Ok((new_access, account))
+}
+
+fn call_codex_wham(agent: &ureq::Agent, token: &str, account: Option<&str>) -> Result<Value, String> {
     let mut req = agent
         .get("https://chatgpt.com/backend-api/wham/usage")
         .header("Authorization", &format!("Bearer {token}"))
         .header("User-Agent", USER_AGENT)
         .header("OpenAI-Beta", "codex-1")
         .header("originator", "kelpie");
-    if let Some(account) = tokens.and_then(|t| t["account_id"].as_str()) {
-        req = req.header("ChatGPT-Account-Id", account);
+    if let Some(acc) = account {
+        req = req.header("ChatGPT-Account-Id", acc);
     }
-    match read_json(req.call()) {
+    read_json(req.call())
+}
+
+fn codex_usage(agent: &ureq::Agent, dir: &Path, now_ms: u64) -> ProviderUsage {
+    let auth: Option<Value> = std::fs::read_to_string(dir.join("auth.json")).ok().and_then(|s| serde_json::from_str(&s).ok());
+    let tokens = auth.as_ref().map(|a| &a["tokens"]);
+    let has_refresh = tokens.and_then(|t| t["refresh_token"].as_str()).is_some_and(|t| !t.is_empty());
+    let mut token = tokens.and_then(|t| t["access_token"].as_str()).unwrap_or_default().to_string();
+    let mut account = tokens.and_then(|t| t["account_id"].as_str()).filter(|s| !s.is_empty()).map(str::to_string);
+    if token.is_empty() && !has_refresh {
+        return ProviderUsage::failed("not signed in with ChatGPT");
+    }
+    let mut refreshed = false;
+    if (token.is_empty() || codex_token_expired(&token, now_ms)) && has_refresh {
+        refreshed = true;
+        if let Ok((fresh, acc)) = refresh_codex_token(agent, dir, now_ms) {
+            token = fresh;
+            account = acc.or(account);
+        }
+    }
+    if token.is_empty() {
+        return ProviderUsage::failed("sign-in expired: run the agent once to refresh it");
+    }
+    match call_codex_wham(agent, &token, account.as_deref()) {
         Ok(body) => codex_report(&body),
+        Err(e) if !refreshed && has_refresh && e.starts_with("sign-in expired") => {
+            match refresh_codex_token(agent, dir, now_ms) {
+                Ok((fresh, acc)) => match call_codex_wham(agent, &fresh, acc.as_deref().or(account.as_deref())) {
+                    Ok(body) => codex_report(&body),
+                    Err(e2) => ProviderUsage::failed(e2),
+                },
+                Err(_) => ProviderUsage::failed(e),
+            }
+        }
         Err(e) => ProviderUsage::failed(e),
     }
 }
@@ -219,15 +325,63 @@ fn default_gemini_dir() -> PathBuf {
 
 const CODE_ASSIST: &str = "https://cloudcode-pa.googleapis.com/v1internal";
 
+/// Refreshes Gemini CLI's `oauth_creds.json` if `refresh_token` and `client_id` are stored in the file.
+fn refresh_gemini_token(agent: &ureq::Agent, dir: &Path, now_ms: u64) -> Option<String> {
+    let path = dir.join("oauth_creds.json");
+    let raw = std::fs::read_to_string(&path).ok()?;
+    let mut doc: Value = serde_json::from_str(&raw).ok()?;
+    let refresh_token = doc["refresh_token"].as_str().filter(|s| !s.is_empty())?.to_string();
+    let client_id = doc["client_id"].as_str().filter(|s| !s.is_empty())?.to_string();
+    let client_secret = doc["client_secret"].as_str().filter(|s| !s.is_empty()).map(str::to_string);
+    let mut form = vec![
+        ("grant_type", "refresh_token".to_string()),
+        ("refresh_token", refresh_token),
+        ("client_id", client_id),
+    ];
+    if let Some(secret) = client_secret {
+        form.push(("client_secret", secret));
+    }
+    let mut resp = agent
+        .post("https://oauth2.googleapis.com/token")
+        .header("Accept", "application/json")
+        .header("User-Agent", USER_AGENT)
+        .send_form(form)
+        .ok()?;
+    if resp.status().as_u16() != 200 {
+        return None;
+    }
+    let text = resp.body_mut().read_to_string().ok()?;
+    let body: Value = serde_json::from_str(&text).ok()?;
+    let access = body["access_token"].as_str().filter(|s| !s.is_empty())?.to_string();
+    let expires_in = body["expires_in"].as_u64().unwrap_or(3599);
+    if std::fs::read_to_string(&path).ok().as_deref() == Some(raw.as_str()) {
+        if let Some(obj) = doc.as_object_mut() {
+            obj.insert("access_token".into(), Value::String(access.clone()));
+            obj.insert("expiry_date".into(), json!(now_ms + expires_in * 1000));
+            if let Ok(bytes) = serde_json::to_vec_pretty(&doc) {
+                let _ = kelpie_proto::durable::write(&path, &bytes);
+            }
+        }
+    }
+    Some(access)
+}
+
 /// Gemini CLI's quota, as its `/stats` reads it: Code Assist's `retrieveUserQuota` for the project its login uses, with the
 /// access token from `oauth_creds.json`. Only Code Assist Standard and Enterprise logins have one since June 2026; others
-/// get a 403. The token is not refreshed here: past its expiry it waits for Gemini CLI to refresh it.
+/// get a 403.
 fn gemini_usage(agent: &ureq::Agent, dir: &Path, now_ms: u64) -> ProviderUsage {
     let creds: Option<Value> = std::fs::read_to_string(dir.join("oauth_creds.json")).ok().and_then(|s| serde_json::from_str(&s).ok());
     let Some(creds) = creds else { return ProviderUsage::failed("not signed in with Google") };
-    let Some(token) = creds["access_token"].as_str().filter(|t| !t.is_empty()) else { return ProviderUsage::failed("not signed in with Google") };
-    if creds["expiry_date"].as_u64().is_some_and(|at| at <= now_ms + 60_000) {
-        return ProviderUsage::failed("sign-in expired: run the agent once to refresh it");
+    let mut token = creds["access_token"].as_str().unwrap_or_default().to_string();
+    if token.is_empty() && creds["refresh_token"].as_str().is_none() {
+        return ProviderUsage::failed("not signed in with Google");
+    }
+    if token.is_empty() || creds["expiry_date"].as_u64().is_some_and(|at| at <= now_ms + 60_000) {
+        if let Some(fresh) = refresh_gemini_token(agent, dir, now_ms) {
+            token = fresh;
+        } else {
+            return ProviderUsage::failed("sign-in expired: run the agent once to refresh it");
+        }
     }
     let post = |method: &str, body: Value| {
         let resp = agent
@@ -270,26 +424,36 @@ fn gemini_windows(body: &Value) -> Vec<UsageWindow> {
 }
 
 /// Every provider's windows for the active accounts (`*_dir` = an account's config home; none = the agent's default).
-/// Each provider fails independently. `manual`: the person asked (Refresh), so Antigravity's CLI may run before its
-/// usual interval.
+/// Each provider fails independently. `manual`: the person asked (Refresh), so caches can bypass their auto TTL.
 #[tauri::command]
-pub async fn usage_fetch(claude_dir: Option<String>, codex_dir: Option<String>, manual: Option<bool>) -> CmdResult<UsageReport> {
+pub async fn usage_fetch(
+    claude_dir: Option<String>,
+    codex_dir: Option<String>,
+    agy_id: Option<String>,
+    devin_id: Option<String>,
+    manual: Option<bool>,
+) -> CmdResult<UsageReport> {
     let claude_dir = claude_dir.filter(|d| !d.is_empty()).map(PathBuf::from).unwrap_or_else(claude::default_dir);
     let codex_dir = codex_dir.filter(|d| !d.is_empty()).map(PathBuf::from).unwrap_or_else(default_codex_dir);
     let manual = manual.unwrap_or(false);
     tauri::async_runtime::spawn_blocking(move || {
         let agent = agent();
         let now = now_ms();
+        let data_dir = kelpie_proto::data_dir();
         std::thread::scope(|s| {
+            let claude = s.spawn(|| claude::usage(&agent, &data_dir, &claude_dir, now, manual));
             let gemini = s.spawn(|| gemini_usage(&agent, &default_gemini_dir(), now));
-            let agy = s.spawn(|| agy::usage(manual));
-            let devin = s.spawn(|| devin::usage(&agent));
+            let agy = s.spawn(|| agy::usage(&agent, agy_id.as_deref(), manual));
+            let devin = s.spawn(|| match devin_id.as_deref().filter(|id| !id.is_empty()) {
+                Some(id) => devin::usage_for_account(&agent, Some(id)),
+                None => devin::usage(&agent),
+            });
             let copilot = s.spawn(|| copilot::usage(&agent));
             let cursor = s.spawn(|| cursor::usage(&agent, now));
             let kimi = s.spawn(|| kimi::usage(&agent, now));
-            let codex = codex_usage(&agent, &codex_dir);
+            let codex = codex_usage(&agent, &codex_dir, now);
             UsageReport {
-                claude: claude::usage(&kelpie_proto::data_dir(), &claude_dir, now),
+                claude: claude.join().unwrap_or_default(),
                 codex,
                 gemini: gemini.join().unwrap_or_default(),
                 agy: agy.join().unwrap_or_default(),
@@ -304,19 +468,29 @@ pub async fn usage_fetch(claude_dir: Option<String>, codex_dir: Option<String>, 
     .map_err(err)
 }
 
-/// Usage for one per-session account (`claude` or `codex`), so the Accounts panel and switcher
-/// can refresh non-default accounts in the background without polling every other provider.
+/// Usage for one account of any quota-bearing multi-account agent (`claude`, `codex`, `agy`, `devin`),
+/// so the Accounts modal, status-bar switcher and rate-limit banner can refresh every account's live
+/// quota in the background without switching active accounts or shutting down running CLIs.
 #[tauri::command]
-pub async fn usage_fetch_account(agent: String, dir: Option<String>) -> CmdResult<ProviderUsage> {
-    if !matches!(agent.as_str(), "claude" | "codex") {
-        return Err(format!("per-account usage fetch is only supported for Claude Code and Codex, not {agent}"));
+pub async fn usage_fetch_account(
+    agent: String,
+    dir: Option<String>,
+    id: Option<String>,
+    manual: Option<bool>,
+) -> CmdResult<ProviderUsage> {
+    if !matches!(agent.as_str(), "claude" | "codex" | "agy" | "devin") {
+        return Err(format!("per-account usage fetch is not supported for {agent}"));
     }
     let dir = dir.filter(|d| !d.is_empty()).map(PathBuf::from);
+    let manual = manual.unwrap_or(false);
     tauri::async_runtime::spawn_blocking(move || {
+        let http = self::agent();
         let now = now_ms();
         match agent.as_str() {
-            "claude" => claude::usage(&kelpie_proto::data_dir(), &dir.unwrap_or_else(claude::default_dir), now),
-            _ => codex_usage(&self::agent(), &dir.unwrap_or_else(default_codex_dir)),
+            "claude" => claude::usage(&http, &kelpie_proto::data_dir(), &dir.unwrap_or_else(claude::default_dir), now, manual),
+            "codex" => codex_usage(&http, &dir.unwrap_or_else(default_codex_dir), now),
+            "agy" => agy::usage(&http, id.as_deref(), manual),
+            _ => devin::usage_for_account(&http, id.as_deref()),
         }
     })
     .await
@@ -352,10 +526,10 @@ mod tests {
         let agent = agent();
         let now = now_ms();
         for (name, u) in [
-            ("claude", claude::usage(&kelpie_proto::data_dir(), &claude::default_dir(), now)),
-            ("codex", codex_usage(&agent, &default_codex_dir())),
+            ("claude", claude::usage(&agent, &kelpie_proto::data_dir(), &claude::default_dir(), now, true)),
+            ("codex", codex_usage(&agent, &default_codex_dir(), now)),
             ("gemini", gemini_usage(&agent, &default_gemini_dir(), now)),
-            ("agy", agy::usage(true)),
+            ("agy", agy::usage(&agent, None, true)),
             ("devin", devin::usage(&agent)),
             ("copilot", copilot::usage(&agent)),
             ("cursor", cursor::usage(&agent, now)),

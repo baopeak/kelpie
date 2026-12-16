@@ -3,7 +3,7 @@
 //! `config.json`). The sign-in of every account but the live one sits in a slot of the OS
 //! credential store; switching captures the live credential into the owner's slot, writes the
 //! target's in place and verifies the bytes. Credential bytes are never logged, returned or
-//! part of an error. Nothing here ever kills a process: a running agy refuses the switch.
+//! part of an error. Nothing here ever kills a process.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -69,46 +69,86 @@ impl LiveStore for FileLiveStore {
     }
 }
 
-/// agy's sign-in: the one OS credential entry shared by the CLI, the app and the IDE.
+/// agy's sign-in: the OS credential entry shared by the CLI, the app and the IDE.
+/// Current agy (>= 1.5.x) stores its unified sign-in under `gemini:antigravity-unified`; older
+/// releases used `gemini:antigravity`. We read unified first with legacy fallback, write unified
+/// (mirroring legacy only when already present), and clear both so `agy login` never sees a stale
+/// session and asks for manual logout.
 struct AgyLiveStore;
 
-fn agy_entry() -> Result<keyring::Entry, keyring::Error> {
+fn agy_entry(account: &str) -> Result<keyring::Entry, keyring::Error> {
     #[cfg(target_os = "windows")]
     {
-        keyring::Entry::new_with_target("gemini:antigravity", "gemini", "antigravity")
+        let target = format!("gemini:{account}");
+        keyring::Entry::new_with_target(&target, "gemini", account)
     }
     #[cfg(target_os = "macos")]
     {
-        keyring::Entry::new("gemini", "antigravity")
+        keyring::Entry::new("gemini", account)
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
+        let _ = account;
         Err(keyring::Error::NoEntry)
     }
 }
 
+const AGY_UNIFIED_KEY: &str = "antigravity-unified";
+const AGY_LEGACY_KEY: &str = "antigravity";
+
+fn agy_mirror_file() -> Option<PathBuf> {
+    let p = crate::fs_ops::home().join(".gemini").join("antigravity-cli").join("antigravity-oauth-token");
+    p.is_file().then_some(p)
+}
+
 impl LiveStore for AgyLiveStore {
     fn read(&self) -> CmdResult<Option<Vec<u8>>> {
-        let entry = agy_entry().map_err(|e| format!("the OS credential store is not reachable: {e}"))?;
-        match entry.get_secret() {
-            Ok(b) if !b.is_empty() => Ok(Some(b)),
-            Ok(_) => Ok(None),
-            Err(keyring::Error::NoEntry) => Ok(None),
-            Err(e) => Err(format!("could not read the Antigravity sign-in: {e}")),
+        for key in [AGY_UNIFIED_KEY, AGY_LEGACY_KEY] {
+            let entry = agy_entry(key).map_err(|e| format!("the OS credential store is not reachable: {e}"))?;
+            match entry.get_secret() {
+                Ok(b) if !b.is_empty() => return Ok(Some(b)),
+                Ok(_) | Err(keyring::Error::NoEntry) => continue,
+                Err(e) => return Err(format!("could not read the Antigravity sign-in: {e}")),
+            }
         }
+        // Headless / fallback file mirror used by agy when keyring is empty.
+        if let Some(mirror) = agy_mirror_file() {
+            if let Ok(b) = std::fs::read(&mirror) {
+                if !b.is_empty() {
+                    return Ok(Some(b));
+                }
+            }
+        }
+        Ok(None)
     }
 
     fn write(&self, data: &[u8]) -> CmdResult<()> {
-        let entry = agy_entry().map_err(|e| format!("the OS credential store is not reachable: {e}"))?;
-        entry.set_secret(data).map_err(|e| format!("could not write the Antigravity sign-in: {e}"))
+        let unified = agy_entry(AGY_UNIFIED_KEY).map_err(|e| format!("the OS credential store is not reachable: {e}"))?;
+        unified.set_secret(data).map_err(|e| format!("could not write the Antigravity sign-in: {e}"))?;
+        // Keep legacy entry in sync only if it already exists on this machine.
+        if let Ok(legacy) = agy_entry(AGY_LEGACY_KEY) {
+            if matches!(legacy.get_secret(), Ok(b) if !b.is_empty()) {
+                let _ = legacy.set_secret(data);
+            }
+        }
+        if let Some(mirror) = agy_mirror_file() {
+            let _ = kelpie_proto::durable::write(&mirror, data);
+        }
+        Ok(())
     }
 
     fn clear(&self) -> CmdResult<()> {
-        let entry = agy_entry().map_err(|e| format!("the OS credential store is not reachable: {e}"))?;
-        match entry.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(e) => Err(format!("could not clear the Antigravity sign-in: {e}")),
+        for key in [AGY_UNIFIED_KEY, AGY_LEGACY_KEY] {
+            let entry = agy_entry(key).map_err(|e| format!("the OS credential store is not reachable: {e}"))?;
+            match entry.delete_credential() {
+                Ok(()) | Err(keyring::Error::NoEntry) => {}
+                Err(e) => return Err(format!("could not clear the Antigravity sign-in: {e}")),
+            }
         }
+        if let Some(mirror) = agy_mirror_file() {
+            let _ = std::fs::remove_file(mirror);
+        }
+        Ok(())
     }
 }
 
@@ -224,31 +264,55 @@ fn owner_file(root: &Path, agent: &str) -> PathBuf {
     root.join(agent).join("live.json")
 }
 
+fn parse_owner_value(v: Option<&Value>) -> Option<Owner> {
+    match v {
+        Some(Value::String(s)) if s == "default" => Some(Owner::Default),
+        Some(Value::String(s)) if !s.is_empty() => Some(Owner::Account(s.clone())),
+        Some(Value::Null) => Some(Owner::Nobody),
+        _ => None,
+    }
+}
+
+fn owner_to_value(owner: &Owner) -> Value {
+    match owner {
+        Owner::Default => Value::String("default".into()),
+        Owner::Account(id) => Value::String(id.clone()),
+        Owner::Nobody => Value::Null,
+    }
+}
+
 pub(crate) fn read_owner(root: &Path, agent: &str) -> CmdResult<Owner> {
     let text = match std::fs::read_to_string(owner_file(root, agent)) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Owner::Default),
         Err(e) => return Err(format!("could not read the account state: {e}")),
     };
-    match serde_json::from_str::<Value>(&text).ok().map(|v| v["owner"].clone()) {
-        Some(Value::String(s)) if s == "default" => Ok(Owner::Default),
-        Some(Value::String(s)) => Ok(Owner::Account(s)),
-        Some(Value::Null) => Ok(Owner::Nobody),
-        _ => Err("the account state is not readable, so nothing was switched".into()),
-    }
+    let parsed = serde_json::from_str::<Value>(&text).ok();
+    parse_owner_value(parsed.as_ref().and_then(|v| v.get("owner")))
+        .ok_or_else(|| "the account state is not readable, so nothing was switched".into())
+}
+
+fn read_previous_owner(root: &Path, agent: &str) -> Option<Owner> {
+    let text = std::fs::read_to_string(owner_file(root, agent)).ok()?;
+    let parsed = serde_json::from_str::<Value>(&text).ok()?;
+    parse_owner_value(parsed.get("previous_owner"))
 }
 
 fn write_owner(root: &Path, agent: &str, owner: &Owner) -> CmdResult<()> {
+    write_owner_state(root, agent, owner, None)
+}
+
+fn write_owner_state(root: &Path, agent: &str, owner: &Owner, previous: Option<&Owner>) -> CmdResult<()> {
     let file = owner_file(root, agent);
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir).map_err(err)?;
     }
-    let owner = match owner {
-        Owner::Default => Value::String("default".into()),
-        Owner::Account(id) => Value::String(id.clone()),
-        Owner::Nobody => Value::Null,
-    };
-    kelpie_proto::durable::write(&file, serde_json::to_string(&serde_json::json!({ "owner": owner })).unwrap_or_default().as_bytes()).map_err(err)
+    let mut obj = serde_json::Map::new();
+    obj.insert("owner".into(), owner_to_value(owner));
+    if let Some(prev) = previous {
+        obj.insert("previous_owner".into(), owner_to_value(prev));
+    }
+    kelpie_proto::durable::write(&file, serde_json::to_string(&Value::Object(obj)).unwrap_or_default().as_bytes()).map_err(err)
 }
 
 /// Per-owner metadata (`email`, `plan`, `org_id` — never a secret), kept in the account's folder.
@@ -278,7 +342,7 @@ pub(crate) fn write_meta(root: &Path, agent: &str, owner: &Owner, patch: impl Fn
 
 // ---------- the switch ----------
 
-fn lock_for(agent: &str) -> parking_lot::MutexGuard<'static, ()> {
+pub(crate) fn lock_for(agent: &str) -> parking_lot::MutexGuard<'static, ()> {
     static LOCKS: Mutex<Option<HashMap<String, &'static Mutex<()>>>> = Mutex::new(None);
     let lock = {
         let mut locks = LOCKS.lock();
@@ -287,14 +351,15 @@ fn lock_for(agent: &str) -> parking_lot::MutexGuard<'static, ()> {
     lock.lock()
 }
 
-/// agy / Antigravity running anywhere on the machine: a live process could write the old sign-in
-/// back over a swap. Read-only; nothing is ever killed.
+// Informational count of running agy / Antigravity processes. Switching and sign-in are never
+// hard-blocked by this: the UI uses it only to note that already-running sessions keep their
+// in-memory token until restarted.
 #[cfg(test)]
 thread_local! {
-    static AGY_RUNNING_OVERRIDE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    static AGY_RUNNING_OVERRIDE: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
 }
 
-fn agy_running() -> bool {
+pub(crate) fn agy_running_count() -> usize {
     #[cfg(test)]
     if let Some(v) = AGY_RUNNING_OVERRIDE.with(|c| c.get()) {
         return v;
@@ -304,10 +369,16 @@ fn agy_running() -> bool {
     sys.refresh_processes(ProcessesToUpdate::All, true);
     sys.processes()
         .values()
-        .any(|p| matches!(p.name().to_string_lossy().to_lowercase().as_str(), "agy" | "agy.exe" | "antigravity" | "antigravity.exe"))
+        .filter(|p| matches!(p.name().to_string_lossy().to_lowercase().as_str(), "agy" | "agy.exe" | "antigravity" | "antigravity.exe"))
+        .count()
 }
 
-const AGY_RUNNING_REFUSAL: &str = "Close Antigravity (agy sessions, the app and the IDE) before switching its account: a running agy can write the old sign-in back.";
+/// Result of activating a swap account.
+#[derive(Serialize, Default, Debug, Clone, PartialEq)]
+pub struct ActivateReport {
+    pub switched: bool,
+    pub running_processes: usize,
+}
 
 /// `devin.org_id` in a `config.json` text.
 fn org_id_in(config: &Path) -> Option<String> {
@@ -335,31 +406,52 @@ pub(crate) fn known_email_of(meta: &Value) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Non-secret identity (`email`, `plan`) read in-memory from a live swap credential.
-/// Never logs or returns raw credential bytes.
-pub(crate) fn live_identity(agent: &str, bytes: &[u8]) -> (Option<String>, Option<String>) {
+/// Non-secret identity (`email`, `plan`) read in-memory from a credential blob.
+/// Set `allow_live_cli` only when `bytes` came from the machine-wide live store (never for an
+/// inactive slot, because the CLI status command inspects the live sign-in).
+pub(crate) fn live_identity_ex(agent: &str, bytes: &[u8], allow_live_cli: bool) -> (Option<String>, Option<String>) {
     if let Ok(v) = serde_json::from_slice::<Value>(bytes) {
-        let email = v["email"]
+        let email = v["id_token_email"]
             .as_str()
+            .or_else(|| v["email"].as_str())
+            .or_else(|| v["account_email"].as_str())
             .or_else(|| v["account"]["email"].as_str())
             .or_else(|| v["user"]["email"].as_str())
+            .or_else(|| v["token"]["email"].as_str())
+            .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_string)
             .or_else(|| v["id_token"].as_str().and_then(jwt_email))
+            .or_else(|| v["token"]["id_token"].as_str().and_then(jwt_email))
             .or_else(|| v["tokens"]["id_token"].as_str().and_then(jwt_email));
         let plan = v["plan"]
             .as_str()
             .or_else(|| v["tier"].as_str())
+            .or_else(|| v["subscription_tier"].as_str())
+            .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_string);
         if email.is_some() || plan.is_some() {
             return (email, plan);
         }
     }
-    if agent == "devin" {
-        return devin_auth_status(bytes).unwrap_or((None, None));
+    if allow_live_cli {
+        if agent == "devin" {
+            return devin_auth_status(bytes).unwrap_or((None, None));
+        }
+        if agent == "agy" {
+            if let Some(email) = agy_auth_status(bytes) {
+                return (Some(email), None);
+            }
+        }
     }
     (None, None)
+}
+
+/// Non-secret identity (`email`, `plan`) read in-memory from the live swap credential.
+/// Never logs or returns raw credential bytes.
+pub(crate) fn live_identity(agent: &str, bytes: &[u8]) -> (Option<String>, Option<String>) {
+    live_identity_ex(agent, bytes, true)
 }
 
 fn record_identity(root: &Path, agent: &str, owner: &Owner, email: Option<&str>, plan: Option<&str>, devin_config: Option<&Path>) -> CmdResult<()> {
@@ -430,16 +522,16 @@ fn sha256(data: &Option<Vec<u8>>) -> Option<String> {
 /// `target`: the account id, `None` = the default sign-in. Steps: capture the live credential
 /// into the owner's slot, write the target's (an empty slot leaves the agent signed out),
 /// verify the bytes and roll back on a mismatch, then record the owner. `devin_config` is
-/// `Some` for Devin (its `org_id` moves with the account).
-pub(crate) fn activate_with(root: &Path, agent: &str, target: Option<&str>, devin_config: Option<&Path>, live: &dyn LiveStore, slots: &dyn SlotStore) -> CmdResult<()> {
+/// `Some` for Devin (its `org_id` moves with the account). Never refuses solely because `agy` is
+/// running: already-running processes hold their own token in memory and new sessions use the
+/// switched slot immediately.
+pub(crate) fn activate_with(root: &Path, agent: &str, target: Option<&str>, devin_config: Option<&Path>, live: &dyn LiveStore, slots: &dyn SlotStore) -> CmdResult<ActivateReport> {
     let _lock = lock_for(agent);
     let owner = read_owner(root, agent)?;
-    let target_owner = target.map(|id| Owner::Account(id.to_string())).unwrap_or(Owner::Default);
+    let target_owner = target.filter(|s| !s.is_empty() && *s != "default").map(|id| Owner::Account(id.to_string())).unwrap_or(Owner::Default);
+    let running_processes = if agent == "agy" { agy_running_count() } else { 0 };
     if owner == target_owner {
-        return Ok(());
-    }
-    if agent == "agy" && agy_running() {
-        return Err(AGY_RUNNING_REFUSAL.into());
+        return Ok(ActivateReport { switched: false, running_processes });
     }
     let captured = capture(root, agent, &owner, devin_config, live, slots)?;
     let incoming = slots.get(agent, &target_owner.slot_id())?;
@@ -483,22 +575,189 @@ pub(crate) fn activate_with(root: &Path, agent: &str, target: Option<&str>, devi
         }
         return Err(e);
     }
-    Ok(())
+    Ok(ActivateReport { switched: true, running_processes })
 }
 
-/// Steps 1–3 of a switch, then the live store emptied so the agent's own login starts fresh.
-/// Never `devin auth logout`: that may revoke the token.
+/// Snapshots the current live sign-in safely into its owner's slot (preserving its refresh token:
+/// never runs `agy logout` or `devin auth logout`), remembers `previous_owner` so cancelling or
+/// non-activating sign-ins restore the previous account automatically, and clears ONLY the local
+/// live entry so `agy login` / `devin auth login` starts fresh without requiring manual logout.
 pub(crate) fn prepare_sign_in_with(root: &Path, agent: &str, target: Option<&str>, devin_config: Option<&Path>, live: &dyn LiveStore, slots: &dyn SlotStore) -> CmdResult<()> {
     let _lock = lock_for(agent);
     let owner = read_owner(root, agent)?;
-    let target_owner = target.map(|id| Owner::Account(id.to_string())).unwrap_or(Owner::Default);
-    // Even with owner == target this clears the live entry, so a running agy always refuses.
-    if agent == "agy" && agy_running() {
-        return Err(AGY_RUNNING_REFUSAL.into());
-    }
+    let target_owner = target.filter(|s| !s.is_empty() && *s != "default").map(|id| Owner::Account(id.to_string())).unwrap_or(Owner::Default);
     capture(root, agent, &owner, devin_config, live, slots)?;
     live.clear()?;
-    write_owner(root, agent, &target_owner)
+    let prev = if owner != target_owner && !matches!(owner, Owner::Nobody) {
+        Some(&owner)
+    } else {
+        None
+    };
+    write_owner_state(root, agent, &target_owner, prev)
+}
+
+/// Finishes a sign-in started by [`prepare_sign_in_with`]: captures the newly authenticated live
+/// credential into `target`'s slot and metadata, and when `activate` is false restores the
+/// previous live owner automatically so adding an account never logs out or disrupts the active one.
+/// Returns `Ok(true)` if a new sign-in was captured, `Ok(false)` if the live store is still empty.
+pub(crate) fn complete_sign_in_with(
+    root: &Path,
+    agent: &str,
+    target: Option<&str>,
+    activate: bool,
+    devin_config: Option<&Path>,
+    live: &dyn LiveStore,
+    slots: &dyn SlotStore,
+) -> CmdResult<bool> {
+    let _lock = lock_for(agent);
+    let target_owner = target.filter(|s| !s.is_empty() && *s != "default").map(|id| Owner::Account(id.to_string())).unwrap_or(Owner::Default);
+    let Some(bytes) = live.read()? else {
+        return Ok(false);
+    };
+    let (live_email, live_plan) = live_identity(agent, &bytes);
+    slots.set(agent, &target_owner.slot_id(), &bytes)?;
+    record_identity(root, agent, &target_owner, live_email.as_deref(), live_plan.as_deref(), devin_config)?;
+    let prev = read_previous_owner(root, agent);
+    if !activate {
+        if let Some(prev_owner) = prev.filter(|p| *p != target_owner && !matches!(p, Owner::Nobody)) {
+            if let Some(prev_bytes) = slots.get(agent, &prev_owner.slot_id())? {
+                live.write(&prev_bytes)?;
+                if let Some(config) = devin_config {
+                    let _ = devin_apply_org_id(root, agent, &prev_owner, config);
+                }
+                write_owner(root, agent, &prev_owner)?;
+                return Ok(true);
+            }
+        }
+    }
+    write_owner(root, agent, &target_owner)?;
+    Ok(true)
+}
+
+/// Cancels an unfinished sign-in prepared by [`prepare_sign_in_with`], restoring `previous_owner`
+/// back into the live store so the user is never left signed out.
+pub(crate) fn cancel_sign_in_with(
+    root: &Path,
+    agent: &str,
+    target: Option<&str>,
+    devin_config: Option<&Path>,
+    live: &dyn LiveStore,
+    slots: &dyn SlotStore,
+) -> CmdResult<Option<String>> {
+    let _lock = lock_for(agent);
+    let target_owner = target.filter(|s| !s.is_empty() && *s != "default").map(|id| Owner::Account(id.to_string())).unwrap_or(Owner::Default);
+    let current = read_owner(root, agent)?;
+    let Some(prev_owner) = read_previous_owner(root, agent) else {
+        return Ok(None);
+    };
+    if current != target_owner || matches!(prev_owner, Owner::Nobody) {
+        return Ok(None);
+    }
+    // Only restore if the user did not finish signing in (live store is still empty).
+    if live.read()?.is_some() {
+        return Ok(None);
+    }
+    if let Some(prev_bytes) = slots.get(agent, &prev_owner.slot_id())? {
+        live.write(&prev_bytes)?;
+        if let Some(config) = devin_config {
+            let _ = devin_apply_org_id(root, agent, &prev_owner, config);
+        }
+        write_owner(root, agent, &prev_owner)?;
+        return Ok(Some(prev_owner.slot_id()));
+    }
+    Ok(None)
+}
+
+/// Reads the raw credential bytes for any swap account (`None` / `"default"` = default slot).
+/// Returns `(bytes, is_live_owner)`. Never logs or returns bytes across IPC.
+pub(crate) fn read_account_bytes(
+    root: &Path,
+    agent: &str,
+    id: Option<&str>,
+    live: &dyn LiveStore,
+    slots: &dyn SlotStore,
+) -> CmdResult<(Option<Vec<u8>>, bool)> {
+    let target = id.filter(|s| !s.is_empty() && *s != "default").map(|s| Owner::Account(s.to_string())).unwrap_or(Owner::Default);
+    let owner = read_owner(root, agent).unwrap_or(Owner::Nobody);
+    if owner == target {
+        return Ok((live.read()?, true));
+    }
+    Ok((slots.get(agent, &target.slot_id())?, false))
+}
+
+/// Temporarily places `target`'s credential in the live store while running `f` (e.g. `agy usage`
+/// to refresh an expired access token for an inactive account), captures any refreshed bytes back
+/// into `target`'s slot, and unconditionally restores the previous live store via an RAII guard.
+pub(crate) fn with_borrowed_live<T, F>(
+    root: &Path,
+    agent: &str,
+    id: Option<&str>,
+    live: &dyn LiveStore,
+    slots: &dyn SlotStore,
+    f: F,
+) -> CmdResult<T>
+where
+    F: FnOnce() -> T,
+{
+    let _lock = lock_for(agent);
+    let target = id.filter(|s| !s.is_empty() && *s != "default").map(|s| Owner::Account(s.to_string())).unwrap_or(Owner::Default);
+    let owner = read_owner(root, agent)?;
+    if owner == target {
+        let out = f();
+        // Keep the live owner's backup slot up to date if the CLI refreshed the token.
+        if let Ok(Some(fresh)) = live.read() {
+            let (e, p) = live_identity(agent, &fresh);
+            let _ = slots.set(agent, &target.slot_id(), &fresh);
+            let _ = record_identity(root, agent, &target, e.as_deref(), p.as_deref(), None);
+        }
+        return Ok(out);
+    }
+    let Some(target_bytes) = slots.get(agent, &target.slot_id())? else {
+        return Err("not signed in".into());
+    };
+    let prev_live = live.read()?;
+
+    struct RestoreGuard<'a> {
+        live: &'a dyn LiveStore,
+        prev: Option<Vec<u8>>,
+        restored: bool,
+    }
+    impl<'a> RestoreGuard<'a> {
+        fn restore_now(&mut self) {
+            if self.restored {
+                return;
+            }
+            self.restored = true;
+            match &self.prev {
+                Some(b) => {
+                    let _ = self.live.write(b);
+                }
+                None => {
+                    let _ = self.live.clear();
+                }
+            }
+        }
+    }
+    impl Drop for RestoreGuard<'_> {
+        fn drop(&mut self) {
+            self.restore_now();
+        }
+    }
+
+    let mut guard = RestoreGuard { live, prev: prev_live, restored: false };
+    live.write(&target_bytes)?;
+    let out = f();
+    // Save any freshly refreshed token from the live store back into the inactive account's slot
+    // BEFORE restoring the previous live account!
+    if let Ok(Some(fresh)) = live.read() {
+        if fresh != target_bytes {
+            let _ = slots.set(agent, &target.slot_id(), &fresh);
+        }
+        let (e, p) = live_identity(agent, &fresh);
+        let _ = record_identity(root, agent, &target, e.as_deref(), p.as_deref(), None);
+    }
+    guard.restore_now();
+    Ok(out)
 }
 
 /// Removing the account that owns the live sign-in: switch to the default when it has a slot,
@@ -518,7 +777,7 @@ pub(crate) fn remove_live_owner_with(root: &Path, agent: &str, id: &str, devin_c
         // live credential back into the slot just deleted.
         write_owner(root, agent, &Owner::Nobody)?;
     }
-    activate_with(root, agent, None, devin_config, live, slots)
+    activate_with(root, agent, None, devin_config, live, slots).map(|_| ())
 }
 
 // ---------- out-of-band CLI sign-in detection ----------
@@ -651,6 +910,73 @@ pub(crate) fn parse_devin_status(text: &str) -> (Option<String>, Option<String>)
     (pick("Email:"), pick("Plan:"))
 }
 
+/// Parses `"Signed in as user@example.com (Google OAuth)."` from `agy login --status`.
+pub(crate) fn parse_agy_status(text: &str) -> Option<String> {
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("Signed in as ") {
+            let email = rest.split_whitespace().next().map(|s| s.trim_end_matches('.'))?;
+            if email.contains('@') {
+                return Some(email.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Cached email from `agy login --status` (run at most once per credential hash when the live
+/// blob does not expose an email field directly). Skipped under the e2e hook or unit tests.
+fn agy_auth_status(credential: &[u8]) -> Option<String> {
+    if cfg!(test) || live_hook_dir().is_some() {
+        return None;
+    }
+    let hash = sha2::Sha256::digest(credential).iter().map(|x| format!("{x:02x}")).collect::<String>();
+    static CACHE: Mutex<Option<(String, Option<String>)>> = Mutex::new(None);
+    if let Some((h, cached)) = &*CACHE.lock() {
+        if h == &hash {
+            return cached.clone();
+        }
+    }
+    let out = run_agy_status();
+    let parsed = out.as_deref().and_then(parse_agy_status);
+    *CACHE.lock() = Some((hash, parsed.clone()));
+    parsed
+}
+
+fn run_agy_status() -> Option<String> {
+    let mut cmd = std::process::Command::new("agy");
+    cmd.env("AGY_CLI_DISABLE_AUTO_UPDATE", "true")
+        .args(["login", "--status"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .stdin(std::process::Stdio::null());
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt as _;
+        use kelpie_proto::command::CREATE_NO_WINDOW;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = cmd.spawn().ok()?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(6);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => {
+                let mut buf = String::new();
+                use std::io::Read as _;
+                child.stdout.take()?.read_to_string(&mut buf).ok()?;
+                return Some(buf);
+            }
+            Ok(Some(_)) => return None,
+            Ok(None) if std::time::Instant::now() < deadline => std::thread::sleep(std::time::Duration::from_millis(50)),
+            Ok(None) => {
+                let _ = child.kill();
+                return None;
+            }
+            Err(_) => return None,
+        }
+    }
+}
+
 fn run_devin_status() -> Option<String> {
     let mut cmd = std::process::Command::new("devin");
     cmd.args(["auth", "status", "--process-model", "in-process"]);
@@ -742,11 +1068,11 @@ mod tests {
             let root = std::env::temp_dir().join(format!("kelpie-swap-{}-{n}", std::process::id()));
             let _ = std::fs::remove_dir_all(&root);
             std::fs::create_dir_all(&root).unwrap();
-            AGY_RUNNING_OVERRIDE.with(|c| c.set(Some(false)));
+            AGY_RUNNING_OVERRIDE.with(|c| c.set(Some(0)));
             Fixture { root, store: MemStore::default() }
         }
 
-        fn activate(&self, agent: &str, target: Option<&str>, devin_config: Option<&Path>) -> CmdResult<()> {
+        fn activate(&self, agent: &str, target: Option<&str>, devin_config: Option<&Path>) -> CmdResult<ActivateReport> {
             activate_with(&self.root, agent, target, devin_config, &self.store, &self.store)
         }
     }
@@ -1006,5 +1332,77 @@ mod tests {
         adopt_live_with(&f.root, "agy", "match", Some("b"), None, &f.store, &f.store).unwrap();
         assert_eq!(read_owner(&f.root, "agy").unwrap(), Owner::Account("b".into()));
         assert_eq!(f.store.slots.lock().get("c").cloned(), Some(cred_c));
+    }
+
+    #[test]
+    fn agy_live_identity_reads_id_token_email_and_nested_token() {
+        let blob = br#"{"token":{"access_token":"ya29.x","refresh_token":"1//r"},"auth_method":"consumer","id_token_email":"dev@google.com"}"#;
+        let (email, _plan) = live_identity("agy", blob);
+        assert_eq!(email.as_deref(), Some("dev@google.com"));
+        assert_eq!(parse_agy_status("Signed in as alice@example.com (Google OAuth).\n").as_deref(), Some("alice@example.com"));
+        assert_eq!(parse_agy_status("Not signed in."), None);
+    }
+
+    #[test]
+    fn switching_agy_succeeds_while_agy_is_running_and_reports_count() {
+        let f = Fixture::new();
+        AGY_RUNNING_OVERRIDE.with(|c| c.set(Some(2)));
+        f.store.slots.lock().insert("a".into(), b"cred-A".to_vec());
+        f.store.slots.lock().insert("b".into(), b"cred-B".to_vec());
+        let r = f.activate("agy", Some("a"), None).unwrap();
+        assert!(r.switched);
+        assert_eq!(r.running_processes, 2);
+        let r2 = f.activate("agy", Some("b"), None).unwrap();
+        assert!(r2.switched);
+        assert_eq!(r2.running_processes, 2);
+        assert_eq!(*f.store.live_data.lock(), Some(b"cred-B".to_vec()));
+    }
+
+    #[test]
+    fn zero_logout_sign_in_restores_previous_owner_on_cancel_or_non_activate() {
+        let f = Fixture::new();
+        let cred_a = br#"{"id_token_email":"alice@example.com","token":{"access_token":"a"}}"#.to_vec();
+        let cred_b = br#"{"id_token_email":"bob@example.com","token":{"access_token":"b"}}"#.to_vec();
+        *f.store.live_data.lock() = Some(cred_a.clone());
+        // Prepare sign-in for new slot "b" without losing "default" (Alice).
+        prepare_sign_in_with(&f.root, "agy", Some("b"), None, &f.store, &f.store).unwrap();
+        assert_eq!(*f.store.live_data.lock(), None);
+        assert_eq!(f.store.slots.lock().get("default").cloned(), Some(cred_a.clone()));
+        // Cancel before login finishes -> Alice is restored automatically!
+        let restored = cancel_sign_in_with(&f.root, "agy", Some("b"), None, &f.store, &f.store).unwrap();
+        assert_eq!(restored.as_deref(), Some("default"));
+        assert_eq!(*f.store.live_data.lock(), Some(cred_a.clone()));
+        assert_eq!(read_owner(&f.root, "agy").unwrap(), Owner::Default);
+
+        // Now complete sign-in for "b" with activate=false -> Bob is saved in slot "b", Alice is restored live!
+        prepare_sign_in_with(&f.root, "agy", Some("b"), None, &f.store, &f.store).unwrap();
+        *f.store.live_data.lock() = Some(cred_b.clone());
+        assert!(complete_sign_in_with(&f.root, "agy", Some("b"), false, None, &f.store, &f.store).unwrap());
+        assert_eq!(f.store.slots.lock().get("b").cloned(), Some(cred_b));
+        assert_eq!(*f.store.live_data.lock(), Some(cred_a));
+        assert_eq!(read_owner(&f.root, "agy").unwrap(), Owner::Default);
+    }
+
+    #[test]
+    fn with_borrowed_live_updates_inactive_slot_and_restores_active_account() {
+        let f = Fixture::new();
+        let cred_a = br#"{"id_token_email":"alice@example.com","token":{"access_token":"a"}}"#.to_vec();
+        let cred_b = br#"{"id_token_email":"bob@example.com","token":{"access_token":"b-old"}}"#.to_vec();
+        let cred_b_fresh = br#"{"id_token_email":"bob@example.com","token":{"access_token":"b-new"}}"#.to_vec();
+        *f.store.live_data.lock() = Some(cred_a.clone());
+        f.store.slots.lock().insert("b".into(), cred_b);
+
+        let seen = with_borrowed_live(&f.root, "agy", Some("b"), &f.store, &f.store, || {
+            // Simulate agy usage refreshing the token in the live store.
+            let was = f.store.live_data.lock().clone();
+            *f.store.live_data.lock() = Some(cred_b_fresh.clone());
+            was
+        })
+        .unwrap();
+        assert!(seen.is_some());
+        // Active live account (Alice) is restored byte-for-byte; inactive slot (Bob) got the refreshed token!
+        assert_eq!(*f.store.live_data.lock(), Some(cred_a));
+        assert_eq!(f.store.slots.lock().get("b").cloned(), Some(cred_b_fresh));
+        assert_eq!(read_meta(&f.root, "agy", &Owner::Account("b".into()))["email"].as_str(), Some("bob@example.com"));
     }
 }

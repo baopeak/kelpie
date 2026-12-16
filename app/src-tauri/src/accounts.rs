@@ -234,7 +234,7 @@ fn read_json(path: &Path) -> Option<Value> {
 /// `Claude Code-credentials`, or with a custom `CLAUDE_CONFIG_DIR` that name plus `-` and the
 /// first 8 hex digits of the SHA-256 of the directory path. Read only to say whether an account is signed in.
 #[cfg(target_os = "macos")]
-fn claude_keychain_json(dir: &Path) -> Option<Value> {
+pub(crate) fn claude_keychain_json(dir: &Path) -> Option<Value> {
     use sha2::Digest as _;
     let service = if dir == home().join(".claude") {
         "Claude Code-credentials".to_string()
@@ -251,7 +251,7 @@ fn claude_keychain_json(dir: &Path) -> Option<Value> {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn claude_keychain_json(_dir: &Path) -> Option<Value> {
+pub(crate) fn claude_keychain_json(_dir: &Path) -> Option<Value> {
     None
 }
 
@@ -304,17 +304,18 @@ fn swap_status(agent: &str, id: &str) -> AccountStatus {
     };
     let live = live_store(agent);
     let slots = slot_store();
-    let present = if mine { live.read().unwrap_or(None).is_some() } else { slots.get(agent, id).unwrap_or(None).is_some() };
+    let bytes = if mine { live.read().unwrap_or(None) } else { slots.get(agent, id).unwrap_or(None) };
+    let present = bytes.is_some();
     let owner = if id == "default" { Owner::Default } else { Owner::Account(id.to_string()) };
     let meta = read_meta(&root, agent, &owner);
     let mut email = meta["email"].as_str().map(str::to_string);
     let mut plan = meta["plan"].as_str().map(str::to_string);
-    // Read non-secret live identity (email/plan) when this account owns the live sign-in, and
-    // record `last_known_email` only when the slot had none or matches the live email (never
-    // clobber a different owner's metadata before conflict resolution).
-    if mine && present {
-        if let Some(bytes) = live.read().unwrap_or(None) {
-            let (e, p) = crate::account_swap::live_identity(agent, &bytes);
+    // Read non-secret identity (email/plan) from the account's credential bytes (live or inactive
+    // slot for agy; live only for devin since devin calls the CLI). Record `last_known_email`
+    // only when the slot had none or matches the observed email (never clobber on conflict).
+    if let Some(bytes) = bytes.as_deref() {
+        if mine || agent == "agy" {
+            let (e, p) = crate::account_swap::live_identity_ex(agent, bytes, mine);
             if e.is_some() || p.is_some() {
                 let recorded = crate::account_swap::known_email_of(&meta);
                 let email_conflict = match (e.as_deref(), recorded.as_deref()) {
@@ -383,7 +384,7 @@ pub async fn account_live(agent: String) -> CmdResult<Option<String>> {
 
 /// Puts the machine-wide sign-in of a swap agent onto an account (`id`: none = the default).
 #[tauri::command]
-pub async fn account_activate(agent: String, id: Option<String>) -> CmdResult<()> {
+pub async fn account_activate(agent: String, id: Option<String>) -> CmdResult<crate::account_swap::ActivateReport> {
     crate::fs_ops::blocking(move || {
         valid_agent(&agent)?;
         if !is_swap_agent(&agent) {
@@ -392,13 +393,17 @@ pub async fn account_activate(agent: String, id: Option<String>) -> CmdResult<()
         let live = crate::account_swap::live_store(&agent);
         let slots = crate::account_swap::slot_store();
         let config = (agent == "devin").then(crate::account_swap::devin_config_path);
-        crate::account_swap::activate_with(&accounts_root(), &agent, id.as_deref(), config.as_deref(), live.as_ref(), slots.as_ref())
+        let rep = crate::account_swap::activate_with(&accounts_root(), &agent, id.as_deref(), config.as_deref(), live.as_ref(), slots.as_ref())?;
+        if agent == "agy" {
+            crate::usage::agy::invalidate(id.as_deref());
+        }
+        Ok(rep)
     })
     .await
 }
 
 /// Like [`account_activate`], but leaves the live store empty so the agent's own login starts
-/// fresh on the target account.
+/// fresh on the target account (saving the previous live owner to restore on cancel/non-activate).
 #[tauri::command]
 pub async fn account_prepare_sign_in(agent: String, id: Option<String>) -> CmdResult<()> {
     crate::fs_ops::blocking(move || {
@@ -410,6 +415,43 @@ pub async fn account_prepare_sign_in(agent: String, id: Option<String>) -> CmdRe
         let slots = crate::account_swap::slot_store();
         let config = (agent == "devin").then(crate::account_swap::devin_config_path);
         crate::account_swap::prepare_sign_in_with(&accounts_root(), &agent, id.as_deref(), config.as_deref(), live.as_ref(), slots.as_ref())
+    })
+    .await
+}
+
+/// Captures a newly finished swap-agent sign-in into `id`'s slot and restores the previous active
+/// account when `activate` is false (so adding a secondary account never logs out the current one).
+#[tauri::command]
+pub async fn account_complete_sign_in(agent: String, id: Option<String>, activate: bool) -> CmdResult<bool> {
+    crate::fs_ops::blocking(move || {
+        valid_agent(&agent)?;
+        if !is_swap_agent(&agent) {
+            return Err(format!("{agent} accounts do not need switching: their sign-in is per session"));
+        }
+        let live = crate::account_swap::live_store(&agent);
+        let slots = crate::account_swap::slot_store();
+        let config = (agent == "devin").then(crate::account_swap::devin_config_path);
+        let captured = crate::account_swap::complete_sign_in_with(&accounts_root(), &agent, id.as_deref(), activate, config.as_deref(), live.as_ref(), slots.as_ref())?;
+        if captured && agent == "agy" {
+            crate::usage::agy::invalidate(id.as_deref());
+        }
+        Ok(captured)
+    })
+    .await
+}
+
+/// Restores the previous live owner if a swap-agent sign-in was cancelled before finishing.
+#[tauri::command]
+pub async fn account_cancel_sign_in(agent: String, id: Option<String>) -> CmdResult<Option<String>> {
+    crate::fs_ops::blocking(move || {
+        valid_agent(&agent)?;
+        if !is_swap_agent(&agent) {
+            return Err(format!("{agent} accounts do not need switching: their sign-in is per session"));
+        }
+        let live = crate::account_swap::live_store(&agent);
+        let slots = crate::account_swap::slot_store();
+        let config = (agent == "devin").then(crate::account_swap::devin_config_path);
+        crate::account_swap::cancel_sign_in_with(&accounts_root(), &agent, id.as_deref(), config.as_deref(), live.as_ref(), slots.as_ref())
     })
     .await
 }

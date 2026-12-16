@@ -8,6 +8,7 @@
 // 64 KB; beyond that the agent gets a path to read instead (a temporary file for text that has no
 // file of its own; on another machine the last lines instead, since a local file means nothing there).
 import { utf8Bytes as bytes } from "./platform";
+import { parseAnnotation } from "./review-annotations";
 import type { ReviewNote } from "./types";
 
 export const MAX_SNIPPET_LINES = 200;
@@ -17,7 +18,7 @@ export const MAX_TOTAL_BYTES = 64 * 1024;
 const AT_PATH_AGENTS = new Set(["claude", "codex", "gemini"]);
 export const readsAtPath = (kind: string) => AT_PATH_AGENTS.has(kind);
 
-type MentionKind = "path" | "selection" | "diff" | "note" | "issue" | "terminal";
+type MentionKind = "path" | "selection" | "diff" | "note" | "notepad" | "quotes" | "plan" | "commits" | "issue" | "terminal";
 
 export interface Mention {
   kind: MentionKind;
@@ -28,7 +29,7 @@ export interface Mention {
   end: number;
 }
 
-const KEYWORDS = new Set(["selection", "diff", "note", "issue", "terminal"]);
+const KEYWORDS = new Set(["selection", "diff", "note", "notepad", "quotes", "plan", "commits", "issue", "terminal"]);
 
 /** A path or name as typed after `@`: quoted unless it is made of plain characters. */
 function quoted(text: string): string {
@@ -142,6 +143,14 @@ export interface MentionContext {
   /** The issue as text; null when no connected tracker has it. */
   issue(ref: string): Promise<string | null>;
   notes(): ReviewNote[];
+  /** Persistent project scratchpad text (Notes tab), if any. */
+  notepad?(): string;
+  /** Formatted staged quotes from the unified quote tray, if any. */
+  quotes?(): Promise<string>;
+  /** Active project specs/plans task checklist summary, if any. */
+  plan?(): Promise<string>;
+  /** Recent git commits summary, if any. */
+  commits?(): Promise<string>;
   /** Masks credentials in text that comes from elsewhere. */
   redact(text: string): Promise<string>;
   /** Saves text too long to inline and returns the path of the file. */
@@ -197,7 +206,12 @@ export function formatNotes(notes: ReviewNote[]): string {
   return notes
     .slice()
     .sort((a, b) => a.path.localeCompare(b.path) || a.line - b.line)
-    .map((n) => `- ${n.path}:${n.line}${n.side === "old" ? " (removed line)" : ""}${n.text.trim() ? ` \`${n.text.trim().slice(0, 120)}\`` : ""}: ${n.note}`)
+    .map((n) => {
+      const parsed = parseAnnotation(n.note);
+      const tag = parsed.kind === "replace" ? "[Suggested replacement] " : parsed.kind === "remove" ? "[Cut / remove] " : "";
+      const body = parsed.body || (parsed.kind === "remove" ? "Remove this section / cut from scope" : "");
+      return `- ${n.path}:${n.line}${n.side === "old" ? " (removed line)" : ""}${n.text.trim() ? ` \`${n.text.trim().slice(0, 120)}\`` : ""}: ${tag}${body}`;
+    })
     .join("\n");
 }
 
@@ -328,6 +342,44 @@ export async function expandMentions(text: string, ctx: MentionContext, kind: st
           }
           const body = formatNotes(notes);
           ref = await snippet("Review notes on the current changes", "the review notes below", "", body, stashed("notes", body), true);
+          break;
+        }
+        case "notepad": {
+          const raw = ctx.notepad?.() ?? "";
+          if (!raw.trim()) {
+            problems.push(m);
+            break;
+          }
+          const safe = await ctx.redact(raw);
+          ref = await snippet("Project scratchpad notes", "the project scratchpad below", "markdown", safe, stashed("notepad", safe), true);
+          break;
+        }
+        case "quotes": {
+          const raw = (await ctx.quotes?.()) ?? "";
+          if (!raw.trim()) {
+            problems.push(m);
+            break;
+          }
+          ref = await snippet("Staged quotes", "the staged quotes below", "markdown", raw, stashed("quotes", raw), true);
+          break;
+        }
+        case "plan": {
+          const raw = (await ctx.plan?.()) ?? "";
+          if (!raw.trim()) {
+            problems.push(m);
+            break;
+          }
+          ref = await snippet("Active project plan and tasks", "the project plan below", "markdown", raw, stashed("plan", raw), true);
+          break;
+        }
+        case "commits": {
+          const raw = (await ctx.commits?.()) ?? "";
+          if (!raw.trim()) {
+            problems.push(m);
+            break;
+          }
+          const safe = await ctx.redact(raw);
+          ref = await snippet("Recent git commits", "the recent commits below", "text", safe, stashed("commits", safe), true);
           break;
         }
       }

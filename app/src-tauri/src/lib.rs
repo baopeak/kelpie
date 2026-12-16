@@ -751,6 +751,8 @@ pub fn run() {
             accounts::account_activate,
             accounts::account_adopt_live,
             accounts::account_attach,
+            accounts::account_cancel_sign_in,
+            accounts::account_complete_sign_in,
             accounts::account_copy_config,
             accounts::account_create,
             accounts::account_detect_cli_change,

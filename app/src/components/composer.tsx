@@ -12,9 +12,9 @@ import { Icon } from "./icons";
 import { MicButton } from "./voice";
 import { isMac, basename, joinPath } from "../lib/platform";
 import { closeComposer, currentSelection, type ComposerRequest } from "../lib/composer-state";
-import { droppedFileMention, expandMentions, hasUnsafeName, issueMention, looksLikeMention, mentionAt, pathMention, pathReference, shellQuote, terminalMention, MAX_TOTAL_BYTES, type Mention, type MentionContext, type ShellStyle } from "../lib/mentions";
+import { droppedFileMention, expandMentions, hasUnsafeName, issueMention, looksLikeMention, mentionAt, parseMentions, pathMention, pathReference, shellQuote, terminalMention, MAX_TOTAL_BYTES, type Mention, type MentionContext, type ShellStyle } from "../lib/mentions";
 import { stepHistory } from "../lib/prompt-history";
-import { gitContext, isDir, listDir, quickOpen, readFile, redact, writeTempFile } from "../lib/ipc";
+import { gitContext, gitLog, isDir, listDir, quickOpen, readFile, redact, writeTempFile } from "../lib/ipc";
 import { createPictures } from "../lib/composer-pictures";
 import { AttachedPictures } from "./image-lightbox";
 import { sendToSession } from "../lib/send-to-agent";
@@ -24,6 +24,11 @@ import { peekView } from "../lib/terminal-host";
 import { isAgentKind } from "../lib/agents";
 import { canAskSideQuestion, openSideQuestion } from "../lib/side-questions";
 import { gitlabIssues, gitlabProject, jiraIssues, linearIssues, type Issue } from "../lib/integrations";
+import { projectNotepadText } from "../lib/project-notes";
+import { clearQuotes, formatStagedQuotes, quoteLabel, quotePreview, quotesFor, removeQuote, updateQuoteNote } from "../lib/quote-tray";
+import { estimatePromptTokens, formatRecentCommits, formatSpecsSummary, formatTokenEstimate } from "../lib/terminal-diagnostics";
+import { isSpecFile, MAX_BYTES as SPEC_MAX_BYTES, parseSpec, SPEC_ROOTS, type SpecDoc } from "../lib/spec-index";
+import { openBroadcast } from "../lib/broadcast-state";
 import type { Project, SessionInfo } from "../lib/types";
 
 interface Suggestion { label: string; detail?: string; insert: string; /** More follows (`terminal:`): no space, menu stays. */ more?: boolean }
@@ -31,8 +36,12 @@ interface Suggestion { label: string; detail?: string; insert: string; /** More 
 const windows = /Win/.test(navigator.platform);
 const KEYWORDS: { name: string; detail: string; more?: boolean }[] = [
   { name: "selection", detail: msg("The selection in an editor, diff or terminal") },
+  { name: "quotes", detail: msg("Staged quotes collected in the quote tray") },
   { name: "diff", detail: msg("Uncommitted changes") },
+  { name: "commits", detail: msg("Recent git commits") },
+  { name: "plan", detail: msg("Active project specs and task checklists") },
   { name: "note", detail: msg("Review notes on the diff") },
+  { name: "notepad", detail: msg("Project scratchpad notes") },
   { name: "terminal:", detail: msg("Recent output of another session"), more: true },
   { name: "issue:", detail: msg("An issue from Linear, Jira or GitLab"), more: true },
 ];
@@ -60,11 +69,38 @@ function shellStyle(s: SessionInfo): ShellStyle {
 function problemText(m: Mention): string {
   switch (m.kind) {
     case "selection": return t("@selection: nothing is selected in an editor, a diff or a terminal");
+    case "quotes": return t("@quotes: no quotes are staged in the quote tray");
     case "diff": return t("@diff: there are no uncommitted changes");
+    case "commits": return t("@commits: no git commits were found");
+    case "plan": return t("@plan: no specs or plans were found in this project");
     case "note": return t("@note: there are no review notes");
+    case "notepad": return t("@notepad: the project scratchpad is empty");
     case "terminal": return m.arg ? t("@terminal: no session named {name}", { name: m.arg }) : t("@terminal: no other terminal is running");
     default: return m.arg ? t("@issue: {name} was not found in a connected tracker", { name: m.arg }) : t("@issue: this session was not started on an issue, write @issue:KEY");
   }
+}
+
+/** Lightweight on-demand read of active specs/plans (`plans/`, `specs/`, `.kiro/specs/`, `docs/plans/`) for `@plan`. */
+async function readProjectPlansSummary(root: string): Promise<string> {
+  const docs: SpecDoc[] = [];
+  const queue: { dir: string; depth: number }[] = SPEC_ROOTS.map((dir) => ({ dir, depth: 0 }));
+  const maxFiles = 30;
+  while (queue.length && docs.length < maxFiles) {
+    const { dir, depth } = queue.shift()!;
+    const entries = await listDir(root, dir).catch(() => null);
+    if (!entries) continue;
+    for (const e of entries) {
+      if (docs.length >= maxFiles) break;
+      const rel = `${dir}/${e.name}`;
+      if (e.is_dir) {
+        if (depth < 2) queue.push({ dir: rel, depth: depth + 1 });
+      } else if (isSpecFile(rel)) {
+        const f = await readFile(root, rel, SPEC_MAX_BYTES).catch(() => null);
+        if (f && !f.binary && f.text) docs.push(parseSpec(rel, f.text, f.mtime, f.size));
+      }
+    }
+  }
+  return formatSpecsSummary(docs);
 }
 
 const issueText = (i: Issue) => [`${i.key}: ${i.title}`, i.url, i.state && `State: ${i.state}`, i.description && `\n${i.description}`].filter(Boolean).join("\n");
@@ -127,6 +163,10 @@ export function mentionContext(project: Project, session: SessionInfo, request: 
       return hit ? issueText(hit) : null;
     },
     notes: () => store.notesFor(project.id),
+    notepad: () => projectNotepadText(project.id),
+    quotes: () => formatStagedQuotes(quotesFor(project.id), redact),
+    plan: () => readProjectPlansSummary(project.path),
+    commits: () => gitLog(project.path).then((list) => formatRecentCommits(list)).catch(() => ""),
     redact,
     stash: (label, text) => writeTempFile(label, "txt", toBase64(new TextEncoder().encode(text))),
   };
@@ -145,8 +185,17 @@ export function Composer(props: { session: SessionInfo; project: Project; reques
   const [found, setFound] = createSignal<Suggestion[]>([]);
   const [sending, setSending] = createSignal(false);
   const [dropping, setDropping] = createSignal(false);
+  const [includeQuotes, setIncludeQuotes] = createSignal(true);
   /** An earlier prompt is on screen (↑ / ↓): its mentions are not completions until the user types. */
   const [walking, setWalking] = createSignal(false);
+  const stagedQuotes = () => quotesFor(props.project.id);
+  const estimatedTokens = () => {
+    const base = draft();
+    const quotesExtra = includeQuotes() && stagedQuotes().length && !parseMentions(base).some((m) => m.kind === "quotes")
+      ? stagedQuotes().map((q) => `${q.note}\n${q.text}`).join("\n")
+      : "";
+    return estimatePromptTokens(`${base}\n${quotesExtra}`);
+  };
 
   const kindDetail = (s: SessionInfo) => (s.alive ? s.kind : t("exited"));
   const token = () => (walking() ? null : mentionAt(draft(), caret()));
@@ -288,7 +337,8 @@ export function Composer(props: { session: SessionInfo; project: Project; reques
   async function send() {
     const text = draft();
     const s = session();
-    if (sending() || (!text.trim() && !images().length)) return;
+    const hasStaged = includeQuotes() && stagedQuotes().length > 0 && isAgentKind(s.kind);
+    if (sending() || (!text.trim() && !images().length && !hasStaged)) return;
     if (!s.alive) return store.notify(t("This session has ended"));
     setSending(true);
     try {
@@ -298,7 +348,10 @@ export function Composer(props: { session: SessionInfo; project: Project; reques
       const bracketed = !s.chat && !!peekView(s.id)?.term.modes.bracketedPasteMode;
       // A shell, or any program that is not an agent, only gets paths, quoted for it.
       const shell = !s.chat && !isAgentKind(s.kind) ? shellStyle(s) : undefined;
-      const out = await expandMentions(text, mentionContext(props.project, s, props.request), s.kind, { inline: s.chat || bracketed, shell, remote: !!s.remote, windows: windows && !s.remote });
+      const explicitQuotes = parseMentions(text).some((m) => m.kind === "quotes");
+      const usedStaged = hasStaged || (explicitQuotes && stagedQuotes().length > 0);
+      const effectiveText = hasStaged && !explicitQuotes ? (text.trim() ? `${text}\n\nContext: @quotes` : "@quotes") : text;
+      const out = await expandMentions(effectiveText, mentionContext(props.project, s, props.request), s.kind, { inline: s.chat || bracketed, shell, remote: !!s.remote, windows: windows && !s.remote });
       if (disposed) return;
       if (out.refused.length) {
         return store.notify(out.refused.map((r) => (r.reason === "remote" ? t("{name}: text too long to inline cannot be sent to a session on another machine", { name: r.mention.arg || r.mention.kind }) : t("{name}: this name cannot be written safely for a terminal", { name: JSON.stringify(r.mention.arg) }))).join("\n"), undefined, 8000);
@@ -325,7 +378,8 @@ export function Composer(props: { session: SessionInfo; project: Project; reques
         // the user to read and run: a name can be a script, and nothing here knows what it does.
         await sendToSession(s, full, isAgentKind(s.kind) || (!looksLikeMention(text) && !pictures.length));
       }
-      store.rememberPrompt(props.project.id, text);
+      if (text.trim()) store.rememberPrompt(props.project.id, text);
+      if (usedStaged) clearQuotes(props.project.id);
       sent = true;
       close();
     } catch (e) {
@@ -404,6 +458,44 @@ export function Composer(props: { session: SessionInfo; project: Project; reques
             </For>
           </div>
         </Show>
+        <Show when={stagedQuotes().length}>
+          <div class="quote-tray" data-quote-tray>
+            <div class="quote-tray-head">
+              <label class="quote-tray-toggle">
+                <input type="checkbox" checked={includeQuotes()} onChange={(e) => setIncludeQuotes(e.currentTarget.checked)} />
+                <span>
+                  {stagedQuotes().length === 1
+                    ? t("1 staged quote")
+                    : t("{n} staged quotes", { n: stagedQuotes().length })}
+                </span>
+              </label>
+              <span class="muted-inline">{t("Use @quotes or auto-attach")}</span>
+              <span class="spacer" />
+              <button class="link-btn" onClick={() => clearQuotes(props.project.id)}>{t("Clear")}</button>
+            </div>
+            <div class="quote-tray-list">
+              <For each={stagedQuotes()}>
+                {(q) => (
+                  <div class="quote-chip">
+                    <div class="quote-chip-top">
+                      <span class="quote-source">{quoteLabel(q)}</span>
+                      <span class="quote-preview" title={q.text}>{quotePreview(q)}</span>
+                      <button class="icon-btn" title={t("Remove quote")} onClick={() => removeQuote(props.project.id, q.id)}>
+                        <Icon name="close" size={11} />
+                      </button>
+                    </div>
+                    <input
+                      class="quote-note-input"
+                      placeholder={t("Optional note for this quote…")}
+                      value={q.note}
+                      onInput={(e) => updateQuoteNote(props.project.id, q.id, e.currentTarget.value)}
+                    />
+                  </div>
+                )}
+              </For>
+            </div>
+          </div>
+        </Show>
         <AttachedPictures images={images()} onRemove={remove} />
         <textarea
           ref={textarea}
@@ -427,13 +519,41 @@ export function Composer(props: { session: SessionInfo; project: Project; reques
         <div class="composer-row">
           <Icon name="compose" size={12} />
           <span class="composer-target">{target()}</span>
+          <Show when={estimatedTokens() > 0}>
+            <span class={`token-chip${estimatedTokens() > 4000 ? " warn" : ""}`} title={t("Estimated prompt size (approximate UTF-8 token count)")}>
+              {formatTokenEstimate(estimatedTokens())}
+            </span>
+          </Show>
           <span class="spacer" />
           <MicButton field={() => textarea} />
+          <button
+            class="btn"
+            style={{ height: "26px" }}
+            title={t("Broadcast this prompt to multiple live sessions")}
+            onClick={() => {
+              const current = draft();
+              close();
+              openBroadcast(current);
+            }}
+          >
+            {t("Broadcast…")}
+          </button>
+          <button
+            class="btn"
+            style={{ height: "26px" }}
+            title={t("Open Prompt Library (reusable templates & workflows)")}
+            onClick={() => {
+              close();
+              store.setOverlay("prompt-library");
+            }}
+          >
+            {t("Templates")}
+          </button>
           <Show when={canAskSideQuestion(props.session)}>
             <button class="btn" style={{ height: "26px" }} title={t("Ask a temporary read-only agent without stopping this session")} onClick={() => openSideQuestion(props.session.id)}>{t("Side question")}</button>
           </Show>
           <button class="btn" style={{ height: "26px" }} onClick={() => close()}>{t("Close")}</button>
-          <button class="btn primary" style={{ height: "26px" }} disabled={sending() || (!draft().trim() && !images().length)} onClick={() => void send()}>{t("Send {key}", { key: isMac ? "↩" : "⏎" })}</button>
+          <button class="btn primary" style={{ height: "26px" }} disabled={sending() || (!draft().trim() && !images().length && !(includeQuotes() && stagedQuotes().length > 0 && isAgentKind(session().kind)))} onClick={() => void send()}>{t("Send {key}", { key: isMac ? "↩" : "⏎" })}</button>
         </div>
       </div>
     </div>

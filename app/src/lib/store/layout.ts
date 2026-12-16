@@ -11,7 +11,7 @@ import { agentFolder, agentsAt, hostOf, isHostKeyError, layoutTarget, layoutTarg
 import { confirmRootStart } from "../root-user";
 import { LayoutNode, LayoutTemplate, Pane, SessionInfo, SessionKind, SessionTarget, Tab } from "../types";
 import { pulseSession } from "../reveal-pulse";
-import { activateForSession, activeAccount, isSwapAgent } from "../accounts";
+import { activateForSession, activeAccount, isSwapAgent, resolveAccountForLaunch } from "../accounts";
 
 export function createLayout(ctx: StoreCtx) {
   const { state, sessions, setSessions, overlay, zoomed } = ctx;
@@ -118,7 +118,8 @@ export function createLayout(ctx: StoreCtx) {
       ctx.deps.notify(t("“{agent}” has no terminal interface: start it as a chat.", { agent: presetFor(kind)?.label ?? kind }));
       return;
     }
-    const launch = ctx.deps.profileLaunch(kind, { account: opts.account });
+    const chosenAccount = resolveAccountForLaunch(kind, opts.account);
+    const launch = ctx.deps.profileLaunch(kind, { account: chosenAccount });
     const target = opts.target ?? projectTarget(project);
     // Machine-wide accounts (agy/devin): the sign-in is swapped before launch on this machine,
     // never for a session that runs elsewhere.
@@ -126,7 +127,7 @@ export function createLayout(ctx: StoreCtx) {
       if (target) {
         delete launch.env?.KELPIE_ACCOUNT;
       } else if ((state.settings.accounts ?? []).some((a) => a.agent === kind)) {
-        const id = opts.account === "default" ? null : opts.account ?? activeAccount(kind)?.id ?? null;
+        const id = chosenAccount === "default" ? null : chosenAccount ?? activeAccount(kind)?.id ?? null;
         if (!(await activateForSession(kind, id))) return;
       }
     }

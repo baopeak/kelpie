@@ -29,6 +29,7 @@ import { RunsPage } from "./runs-page";
 import { TasksPage } from "./tasks-page";
 import { RemoteDialog } from "./remote-dialog";
 import { AccountsModal, AccountSwitchModal } from "./accounts-modal";
+import { PromptLibraryModal } from "./prompt-library-modal";
 import { checkOutOfBandSignIns } from "../lib/accounts";
 import { RootUserDialogHost } from "./root-user-dialog";
 import { CloseDialogHost } from "./close-dialog";
@@ -81,6 +82,7 @@ const TryDialog = lazy(() => import("./try-dialog"));
 const UpdateDialog = lazy(() => import("./update-dialog"));
 const QuickAnswer = lazy(() => import("./quick-answer"));
 const SideQuestionDialog = lazy(() => import("./side-question-dialog"));
+const BroadcastModal = lazy(() => import("./broadcast-modal").then((m) => ({ default: m.BroadcastModal })));
 const CostPage = lazy(() => import("./cost-page"));
 const PrioritiesPage = lazy(() => import("./priorities-page"));
 
@@ -262,6 +264,8 @@ export function App() {
         <Match when={store.overlay() === "settings"}><SettingsPage /></Match>
         <Match when={store.overlay() === "accounts"}><AccountsModal /></Match>
         <Match when={store.overlay() === "account-switch"}><AccountSwitchModal /></Match>
+        <Match when={store.overlay() === "prompt-library"}><PromptLibraryModal /></Match>
+        <Match when={store.overlay() === "broadcast"}><BroadcastModal /></Match>
         <Match when={store.overlay() === "newsession"}><NewSessionMenu /></Match>
         <Match when={store.overlay() === "board"}><Board /></Match>
         <Match when={store.overlay() === "runs"}><RunsPage /></Match>

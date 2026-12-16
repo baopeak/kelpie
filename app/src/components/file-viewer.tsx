@@ -28,8 +28,10 @@ import { ZOOM_MAX, ZOOM_MIN, zoomByWheel, zoomStep } from "../lib/viewer-zoom";
 import { selectionSource } from "../lib/composer-state";
 import { lexMarkdownBlocks } from "../lib/checkpoints";
 import { markdownSelectionLines } from "../lib/markdown-selection";
-import { sendSelectionToAgent } from "../lib/send-to-agent";
+import { sendSelectionToAgent, stageQuoteForPrompt } from "../lib/send-to-agent";
 import { openSideQuestion, sideQuestionTarget } from "../lib/side-questions";
+import { canSaveAnnotation, encodeAnnotation, type AnnotationKind } from "../lib/review-annotations";
+import { AnnotationKindPicker, ReviewNotesBar } from "./review-notes-bar";
 
 const EDIT_LIMIT = 5 << 20; // larger files open read-only (first 5 MiB)
 const RECHECK_MS = 5000;
@@ -112,6 +114,9 @@ export function FileViewer(props: { project: Project; path: string; line?: numbe
           <Icon name="refresh" size={13} />
         </button>
       </div>
+      <Show when={!outside()}>
+        <ReviewNotesBar project={at().project} path={at().path} />
+      </Show>
       <div class="viewer-body" ref={body}>
         <Show when={rendered()} fallback={<TextEditor project={at().project} path={at().path} line={props.line} focused={props.focused} locked={outside()} named={outside() ? props.path : undefined} zoom={zoom()} />}>
           {/* A rendered view reads its file once: a reload makes it again. */}
@@ -182,6 +187,7 @@ function MarkdownView(props: { project: Project; path: string; canComment: boole
   const [loading, setLoading] = createSignal(true);
   const [drafting, setDrafting] = createSignal<number | null>(null);
   const [draftText, setDraftText] = createSignal("");
+  const [draftKind, setDraftKind] = createSignal<AnnotationKind>("comment");
   const [draftQuote, setDraftQuote] = createSignal("");
   let el!: HTMLDivElement;
 
@@ -225,12 +231,14 @@ function MarkdownView(props: { project: Project; path: string; canComment: boole
     const selection = { text, path: props.path, startLine: range.startLine, endLine: range.endLine };
     openContextMenu(e, [
       { label: t("Send to agent…"), run: () => sendSelectionToAgent(at, props.project.id, selection) },
+      { label: t("Stage Quote for Prompt"), run: () => stageQuoteForPrompt(props.project.id, { source: "markdown", text, path: props.path, startLine: range.startLine, endLine: range.endLine }) },
       ...(props.canComment
         ? [{
-            label: t("Add comment"),
+            label: t("Annotate (Comment / Suggest / Cut)…"),
             run: () => {
               setDraftQuote(text);
               setDraftText("");
+              setDraftKind("comment");
               setDrafting(range.startLine);
             },
           }]
@@ -242,11 +250,10 @@ function MarkdownView(props: { project: Project; path: string; canComment: boole
 
   const saveNote = () => {
     const line = drafting();
-    const note = draftText().trim();
-    if (line && note) {
+    const kind = draftKind();
+    if (line && canSaveAnnotation(kind, draftText())) {
       const first = (draftQuote().split("\n").find((l) => l.trim()) ?? "").trim().slice(0, 200);
-      store.addNote(props.project.id, { path: props.path, line, side: "new", text: first, note });
-      store.notify(t("Added a review note. Send it to an agent from any diff."));
+      store.addNote(props.project.id, { path: props.path, line, side: "new", text: first, note: encodeAnnotation(kind, draftText()) });
     }
     setDrafting(null);
     setDraftText("");
@@ -263,18 +270,30 @@ function MarkdownView(props: { project: Project; path: string; canComment: boole
               <div data-line={b.line} data-end-line={b.endLine} innerHTML={b.html} />
               <Show when={drafting() === b.line}>
                 <div class="md-note-input">
-                  <textarea
-                    class="commit-box"
-                    placeholder={t("What should change here?")}
-                    value={draftText()}
-                    ref={(ta) => queueMicrotask(() => ta.focus())}
-                    onInput={(ev) => setDraftText(ev.currentTarget.value)}
-                    onKeyDown={(ev) => {
-                      if (ev.key === "Escape") setDrafting(null);
-                      if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) saveNote();
-                    }}
-                  />
-                  <button class="btn primary" onClick={saveNote}>{t("Add note")}</button>
+                  <div class="md-note-col">
+                    <AnnotationKindPicker kind={draftKind()} onChange={setDraftKind} />
+                    <textarea
+                      class="commit-box"
+                      placeholder={
+                        draftKind() === "replace"
+                          ? t("Write the suggested replacement…")
+                          : draftKind() === "remove"
+                            ? t("Why cut or remove this? (optional)")
+                            : t("What should change here?")
+                      }
+                      value={draftText()}
+                      ref={(ta) => queueMicrotask(() => ta.focus())}
+                      onInput={(ev) => setDraftText(ev.currentTarget.value)}
+                      onKeyDown={(ev) => {
+                        if (ev.key === "Escape") setDrafting(null);
+                        if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) saveNote();
+                      }}
+                    />
+                  </div>
+                  <div class="md-note-actions">
+                    <button class="btn primary" disabled={!canSaveAnnotation(draftKind(), draftText())} onClick={saveNote}>{t("Add note")}</button>
+                    <button class="btn" onClick={() => setDrafting(null)}>{t("Cancel")}</button>
+                  </div>
                 </div>
               </Show>
             </>
@@ -301,6 +320,9 @@ function TextEditor(props: { project: Project; path: string; line?: number; focu
   const [dirty, setDirty] = createSignal(false);
   const [external, setExternal] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
+  const [editorNote, setEditorNote] = createSignal<{ line: number; endLine: number; text: string } | null>(null);
+  const [editorNoteKind, setEditorNoteKind] = createSignal<AnnotationKind>("comment");
+  const [editorNoteBody, setEditorNoteBody] = createSignal("");
   let mtime = 0;
   let loadedText = "";
   /** On a host, the `cksum` of the file's bytes as last read or written (what a save must still find there). */
@@ -427,6 +449,16 @@ function TextEditor(props: { project: Project; path: string; line?: number; focu
   // Reload, or the Explorer's Refresh.
   createEffect(on(refreshAsk, (a) => asksFor(a, props.project.path, props.path) && void load(false), { defer: true }));
 
+  const saveEditorNote = () => {
+    const target = editorNote();
+    const kind = editorNoteKind();
+    if (!target || !canSaveAnnotation(kind, editorNoteBody())) return setEditorNote(null);
+    const first = (target.text.split("\n").find((l) => l.trim()) ?? "").trim().slice(0, 200);
+    store.addNote(props.project.id, { path: props.path, line: target.line, side: "new", text: first, note: encodeAnnotation(kind, editorNoteBody()) });
+    setEditorNote(null);
+    setEditorNoteBody("");
+  };
+
   /** With a selection the menu offers it to an agent; without one the native menu stays. */
   const menu = (e: MouseEvent) => {
     const sel = picked();
@@ -441,6 +473,17 @@ function TextEditor(props: { project: Project; path: string; line?: number; focu
       ]),
       null,
       { label: t("Send Selection to Agent…"), run: () => sendSelectionToAgent(at(), props.project.id, sel) },
+      { label: t("Stage Quote for Prompt"), run: () => stageQuoteForPrompt(props.project.id, { source: "file", text: sel.text, path: sel.path, startLine: sel.startLine, endLine: sel.endLine }) },
+      ...(!props.locked
+        ? [{
+            label: t("Annotate (Comment / Suggest / Cut)…"),
+            run: () => {
+              setEditorNote({ line: sel.startLine ?? 1, endLine: sel.endLine ?? sel.startLine ?? 1, text: sel.text });
+              setEditorNoteKind("comment");
+              setEditorNoteBody("");
+            },
+          }]
+        : []),
       ...(sideQuestionTarget(props.project.id) ? [{ label: t("Ask a side question…"), run: () => openSideQuestion(sideQuestionTarget(props.project.id)!.id, sel) }] : []),
     ]);
   };
@@ -462,6 +505,44 @@ function TextEditor(props: { project: Project; path: string; line?: number; focu
             <button class="btn" style={{ height: "22px" }} onClick={() => { setDirty(false); setExternal(false); void load(true); }}>{t("Reload")}</button>
           </Show>
         </div>
+      </Show>
+      <Show when={editorNote()}>
+        {(n) => (
+          <div class="editor-note-bar">
+            <div class="note-draft-head">
+              <span class="muted">
+                {n().endLine > n().line
+                  ? t("Annotate lines {start}–{end}", { start: n().line, end: n().endLine })
+                  : t("Note on line {line}", { line: n().line })}
+              </span>
+              <AnnotationKindPicker kind={editorNoteKind()} onChange={setEditorNoteKind} />
+            </div>
+            <div class="md-note-input" style={{ margin: 0 }}>
+              <textarea
+                class="commit-box"
+                rows={2}
+                value={editorNoteBody()}
+                placeholder={
+                  editorNoteKind() === "replace"
+                    ? t("Write the suggested replacement…")
+                    : editorNoteKind() === "remove"
+                      ? t("Why cut or remove this? (optional)")
+                      : t("What should change here?")
+                }
+                ref={(ta) => queueMicrotask(() => ta.focus())}
+                onInput={(ev) => setEditorNoteBody(ev.currentTarget.value)}
+                onKeyDown={(ev) => {
+                  if (ev.key === "Escape") setEditorNote(null);
+                  if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) saveEditorNote();
+                }}
+              />
+              <div class="md-note-actions">
+                <button class="btn primary" disabled={!canSaveAnnotation(editorNoteKind(), editorNoteBody())} onClick={saveEditorNote}>{t("Add note")}</button>
+                <button class="btn" onClick={() => setEditorNote(null)}>{t("Cancel")}</button>
+              </div>
+            </div>
+          </div>
+        )}
       </Show>
       <Show when={error()}><div class="muted">{error()}</div></Show>
       <div class="cm-host" ref={host} onContextMenu={menu} />

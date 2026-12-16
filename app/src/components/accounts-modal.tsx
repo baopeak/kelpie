@@ -9,6 +9,8 @@ import {
   activeAccount,
   isSwapAgent,
   quickAddAccount,
+  quotaRefreshing,
+  refreshAllAccountQuotas,
   setActiveAccount,
   type AccountAgent,
   type AccountStatus,
@@ -23,6 +25,7 @@ import { Modal } from "./modal";
 import { AccountsManager } from "./settings/account-settings";
 
 export function AccountsModal() {
+  const refreshingAny = () => Object.values(quotaRefreshing()).some(Boolean);
   return (
     <Modal onClose={() => store.setOverlay(null)} boxClass="accounts-modal">
       <div class="accounts-modal-head">
@@ -33,9 +36,19 @@ export function AccountsModal() {
             <div class="dim">{t("Add, inspect, and switch agent accounts")}</div>
           </div>
         </div>
-        <button class="icon-btn" title={t("Close")} onClick={() => store.setOverlay(null)}>
-          <Icon name="close" size={15} />
-        </button>
+        <div class="accounts-modal-actions">
+          <button
+            class="btn mini"
+            disabled={refreshingAny()}
+            title={t("Refresh live quota for all accounts")}
+            onClick={() => void refreshAllAccountQuotas(true)}
+          >
+            <Icon name="refresh" size={12} /> {refreshingAny() ? t("Refreshing…") : t("Refresh quotas")}
+          </button>
+          <button class="icon-btn" title={t("Close")} onClick={() => store.setOverlay(null)}>
+            <Icon name="close" size={15} />
+          </button>
+        </div>
       </div>
       <div class="accounts-modal-body">
         <AccountsManager showFilter />
@@ -68,6 +81,7 @@ export function AccountSwitchModal() {
 
   onMount(() => {
     input.focus();
+    void refreshAllAccountQuotas();
     for (const agent of ACCOUNT_AGENTS) {
       void accountStatus(agent, null)
         .then((st) => setStatuses((prev) => ({ ...prev, [`${agent}:default`]: st })))

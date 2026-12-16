@@ -7,7 +7,7 @@
 // nothing sets it again for this stop.
 import { Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { store, sessionLabel } from "../lib/store";
-import { accountsOf, isAccountAgent, switchSessionAccount, sessionAccount } from "../lib/accounts";
+import { accountsOf, isAccountAgent, isQuotaAccountAgent, refreshAccountQuotas, switchSessionAccount, sessionAccount } from "../lib/accounts";
 import { getCachedQuota, rankAccountsByQuota } from "../lib/quota-cache";
 import { cancelContinue, continueTime, scheduleContinue, scheduled, usageFor } from "../lib/limits";
 import { nextClockTime, resetTime } from "../lib/limit-time";
@@ -41,6 +41,9 @@ export default function LimitBanner(props: { s: SessionInfo }) {
   };
   onMount(() => {
     void check();
+    if (isQuotaAccountAgent(props.s.kind)) {
+      void refreshAccountQuotas(props.s.kind);
+    }
     // The meter moves on: a limit reached later in the day gets its time when it is next asked.
     const every = window.setInterval(() => reset() == null && void check(), 60_000);
     onCleanup(() => clearInterval(every));
