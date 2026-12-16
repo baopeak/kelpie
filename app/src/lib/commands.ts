@@ -28,6 +28,7 @@ import { focusedSession, newSpec } from "./quick-commands";
 import { CHECKPOINT_API } from "./checkpoint-api";
 import { PROCESS_API } from "./process-api";
 import { toggleComposer } from "./composer-state";
+import { openBroadcast } from "./broadcast-state";
 import { conversationCommands, restartKeepingConversation, runConversationCommand } from "./agent-actions";
 import { canAskSideQuestion, openSideQuestion } from "./side-questions";
 
@@ -103,6 +104,8 @@ export const commands: Command[] = [
   { id: "panel.turns", label: msg("Agent Turns and Undo"), run: () => store.showRightPanel("turns"), when: () => hasProject() && store.daemonApi() >= CHECKPOINT_API },
   // Always bound: with no live session the chord must not fall through to the webview's DevTools shortcut.
   { id: "composer.open", label: msg("Compose Prompt…"), win: "mod+shift+i", mac: "mod+shift+i", run: () => { const s = focusedSession(); if (s?.alive) toggleComposer(s.id); else store.notify(t("Focus a running session to compose a prompt in")); } },
+  { id: "prompts.open", label: msg("Prompt Library…"), win: "mod+shift+y", mac: "mod+shift+y", run: () => store.setOverlay(store.overlay() === "prompt-library" ? null : "prompt-library") },
+  { id: "broadcast.open", label: msg("Broadcast Prompt…"), win: "mod+shift+x", mac: "mod+shift+x", run: () => (store.overlay() === "broadcast" ? store.setOverlay(null) : openBroadcast()) },
   {
     id: "sidequestion.ask", label: msg("Ask a Side Question"), win: "mod+shift+q", mac: "mod+alt+s",
     when: () => canAskSideQuestion(focusedSession()),
@@ -199,6 +202,7 @@ export const commands: Command[] = [
     },
   },
   { id: "panel.plan", label: msg("Plan (specs and tasks)"), run: () => store.showRightPanel("plan"), when: hasProject },
+  { id: "panel.notes", label: msg("Project Scratchpad (Notes)"), run: () => store.showRightPanel("notes"), when: hasProject },
   { id: "panel.processes", label: msg("Processes and Ports"), run: () => store.showRightPanel("processes"), when: () => hasProject() && store.daemonApi() >= PROCESS_API },
   { id: "spec.new", label: msg("New Spec…"), run: newSpec, when: hasProject },
   { id: "panel.review", label: msg("Review Queue"), run: () => store.showRightPanel("review"), when: () => { const a = store.activeProject(); return !!a && !a.remote && !!store.projectInfo[a.parentId ?? a.id]?.is_repo; } },

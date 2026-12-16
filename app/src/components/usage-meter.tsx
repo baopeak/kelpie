@@ -14,12 +14,16 @@ import {
   attachAccount,
   discoverOmpProfiles,
   isAccountAgent,
+  isQuotaAccountAgent,
   isSwapAgent,
+  pickBestAccount,
   quickAddAccount,
+  quotaRefreshing,
   refreshAccountQuotas,
   setActiveAccount,
   type AccountAgent,
   type AccountStatus,
+  type QuotaAccountAgent,
 } from "../lib/accounts";
 import { cachedRemaining, getCachedQuota, QUOTA_CACHE_MAX_AGE, setCachedQuota, type CachedQuota } from "../lib/quota-cache";
 import { agentPresets, kindInfo } from "../lib/agents";
@@ -63,10 +67,10 @@ const warned = new Set<string>();
 
 /** Agents whose provider says their plan limits, and where Kelpie reads them (the card's source line). */
 const PROVIDERS: Record<string, string> = {
-  claude: msg("Claude Code's status line, in the sessions Kelpie starts"),
+  claude: msg("Claude Code's status line and OAuth usage endpoint, per account"),
   codex: msg("ChatGPT usage endpoint, with Codex's own sign-in"),
   gemini: msg("Google Code Assist quota, with Gemini CLI's own sign-in"),
-  agy: msg("Antigravity's own CLI (agy usage), at most every 15 minutes"),
+  agy: msg("Antigravity Code Assist quota API and CLI, per account"),
   devin: msg("Devin's quota page, with the Devin CLI's own sign-in"),
   copilot: msg("GitHub Copilot quota, with the Copilot CLI's own sign-in"),
   cursor: msg("Cursor usage page, with the Cursor CLI's own sign-in"),
@@ -346,7 +350,7 @@ function CardAccounts(props: { agent: AccountAgent; onClose: () => void }) {
         .then((st) => setStatuses((prev) => ({ ...prev, [r.id ?? "default"]: st })))
         .catch(() => {});
     }
-    if (props.agent === "claude" || props.agent === "codex") {
+    if (isQuotaAccountAgent(props.agent)) {
       void refreshAccountQuotas(props.agent);
     }
     if (props.agent === "omp") {
@@ -388,11 +392,7 @@ function CardAccounts(props: { agent: AccountAgent; onClose: () => void }) {
                 <Show when={quota()}>
                   {(q) => (
                     <span class={`quota-account-pct${q().remaining <= 5 ? " critical" : q().remaining <= 20 ? " warn" : ""}`}>
-                      {swap()
-                        ? q().resetsAt
-                          ? `~${q().remaining}% · ${formatTime(q().resetsAt!)}`
-                          : `~${q().remaining}% (${formatTime(q().at)})`
-                        : `${q().remaining}%`}
+                      {q().resetsAt ? `${q().remaining}% · ${remainText(q().resetsAt) || formatTime(q().resetsAt!)}` : `${q().remaining}%`}
                     </span>
                   )}
                 </Show>
@@ -427,6 +427,25 @@ function CardAccounts(props: { agent: AccountAgent; onClose: () => void }) {
         >
           <Icon name="plus" size={11} /> {t("Add account")}
         </button>
+        <Show when={isQuotaAccountAgent(props.agent) && accountsOf(props.agent).length > 0}>
+          <button
+            type="button"
+            class="btn mini"
+            title={t("Switch to the account with the highest remaining quota")}
+            onClick={() => void pickBestAccount(props.agent as QuotaAccountAgent)}
+          >
+            {t("Best quota")}
+          </button>
+          <button
+            type="button"
+            class="icon-btn mini"
+            disabled={!!quotaRefreshing()[props.agent as QuotaAccountAgent]}
+            title={t("Refresh all account quotas")}
+            onClick={() => void refreshAccountQuotas(props.agent as QuotaAccountAgent, true)}
+          >
+            <Icon name="refresh" size={11} />
+          </button>
+        </Show>
         <button
           type="button"
           class="btn mini"
@@ -533,7 +552,7 @@ export function UsageMeters() {
   const fetchUsage = (manual = false) => {
     setBusy(true);
     if (store.daemonApi() >= USAGE_API) void refreshUsage();
-    void usageFetch(activeAccount("claude")?.dir, activeAccount("codex")?.dir, manual)
+    void usageFetch(activeAccount("claude")?.dir, activeAccount("codex")?.dir, manual, activeAccount("agy")?.id ?? null, activeAccount("devin")?.id ?? null)
       .then((r) => {
         for (const [p, u] of Object.entries(r)) {
           if (u?.windows.length) setCachedQuota(p, accountKey(p), { windows: u.windows, at: u.updated_at ?? Date.now(), plan: u.plan });

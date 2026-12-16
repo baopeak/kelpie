@@ -6,6 +6,7 @@ import { t } from "./i18n";
 import { focusedSession, typeInto } from "./quick-commands";
 import { openComposer } from "./composer-state";
 import { pathMention, type Selection } from "./mentions";
+import { addQuote, quotesFor, type NewQuoteInput } from "./quote-tray";
 import { redact } from "./ipc";
 import { getController } from "../chat/mode-switch";
 import { isAgentKind, kindInfo, launchableAgents } from "./agents";
@@ -19,11 +20,12 @@ function agentSessions(projectId: string): SessionInfo[] {
     .sort((a, b) => b.last_activity - a.last_activity);
 }
 
-/** `submit` false leaves the text at the prompt for the user to read and send (terminals only). */
-export async function sendToSession(s: SessionInfo, text: string, submit = true) {
+/** `submit` false leaves the text at the prompt for the user to read and send (terminals only).
+ *  `reveal` false keeps the current workspace/project focus (used by multi-session Broadcast). */
+export async function sendToSession(s: SessionInfo, text: string, submit = true, reveal = true) {
   if (s.chat) await getController(s).send(text);
   else await typeInto(s, text, submit, 250);
-  store.revealSession(s.id);
+  if (reveal) store.revealSession(s.id);
 }
 
 /** A new session of `kind` in the project that starts with `text` as its first prompt, credentials masked first. */
@@ -81,4 +83,23 @@ export function composeWith(projectId: string, draft: string) {
   const target = focused?.alive && focused.project_id === projectId ? focused : agentSessions(projectId)[0];
   if (!target) return store.notify(t("Focus or start a session to compose a prompt in"));
   openComposer(target.id, { draft });
+}
+
+/** Stages a snippet in the project's unified quote tray and notifies with a quick Composer action. */
+export function stageQuoteForPrompt(projectId: string, input: NewQuoteInput) {
+  const res = addQuote(projectId, input);
+  if (res.reason === "full") {
+    store.notify(t("Quote tray is full (20 quotes max). Clear or send staged quotes first."));
+    return;
+  }
+  if (res.reason === "duplicate") {
+    store.notify(t("That snippet is already staged in the quote tray."));
+    return;
+  }
+  if (!res.quote) return;
+  const count = quotesFor(projectId).length;
+  store.notify(
+    count === 1 ? t("Staged 1 quote for prompt.") : t("Staged {n} quotes for prompt.", { n: count }),
+    { label: t("Compose"), run: () => composeWith(projectId, "") },
+  );
 }

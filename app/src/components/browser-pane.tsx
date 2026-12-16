@@ -7,7 +7,7 @@ import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { store } from "../lib/store";
 import { uid } from "../lib/platform";
 import { anyCovering } from "../lib/overlays";
-import { chooseAgentAndSend, sendSelectionToAgent } from "../lib/send-to-agent";
+import { chooseAgentAndSend, sendSelectionToAgent, stageQuoteForPrompt } from "../lib/send-to-agent";
 import {
   annotationPrompt, browserBounds, browserDesign, browserDevtools, browserGo, browserLabel, browserNavigate, browserOpen, browserScreenshot, browserVisible, browserState as state, markPageSeen, onBrowserEvent, setBrowserState as setState,
   type Annotation, type PageSelection, type Pick, type Rect,
@@ -120,6 +120,7 @@ export function BrowserPane(props: { pane: Pane; project: Project; tab: Tab; foc
     const selection = { text: sel.text, source: "page" as const, url: sel.url, title: sel.title };
     openContextMenu(at, [
       { label: t("Send to agent…"), run: () => sendSelectionToAgent(at, props.project.id, selection) },
+      { label: t("Stage Quote for Prompt"), run: () => stageQuoteForPrompt(props.project.id, { source: "page", text: sel.text, url: sel.url, title: sel.title }) },
       {
         label: t("Add comment"),
         run: () => {

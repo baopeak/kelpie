@@ -447,3 +447,54 @@ describe("readsAtPath", () => {
     expect(["claude", "codex", "gemini", "shell", "omp", "custom"].filter(readsAtPath)).toEqual(["claude", "codex", "gemini"]);
   });
 });
+
+describe("@notepad mention", () => {
+  it("inlines redacted project scratchpad notes or reports a problem when empty", async () => {
+    const empty = await expandMentions("Read @notepad", fake({}, { notepad: () => "   " }), "claude");
+    expect(empty.problems.map((p) => p.kind)).toEqual(["notepad"]);
+    expect(empty.text).toBe("Read @notepad");
+
+    const filled = await expandMentions("Use @notepad", fake({}, { notepad: () => "# Plan\n- keep API stable" }), "claude");
+    expect(filled.problems).toEqual([]);
+    expect(filled.inlined).toBe(true);
+    expect(filled.text).toContain("the project scratchpad below");
+    expect(filled.text).toContain("keep API stable");
+  });
+});
+
+describe("@quotes, @plan and @commits mentions", () => {
+  it("inlines staged quotes, project plans and redacted commits, or reports empty problems", async () => {
+    expect((await expandMentions("@quotes @plan @commits", fake({}), "claude")).problems.map((p) => p.kind)).toEqual([
+      "quotes",
+      "plan",
+      "commits",
+    ]);
+
+    const r = await expandMentions(
+      "Review @quotes against @plan and @commits",
+      fake({}, {
+        quotes: async () => "Quote 1 (`a.ts:1`):\n```ts\nconst a = 1;\n```",
+        plan: async () => "## auth (1/2 done)\n- [ ] Add OAuth",
+        commits: async () => "abc1234 feat: init sk-secret12345 (Dev)",
+      }),
+      "claude",
+    );
+    expect(r.problems).toEqual([]);
+    expect(r.inlined).toBe(true);
+    expect(r.text).toContain("the staged quotes below");
+    expect(r.text).toContain("the project plan below");
+    expect(r.text).toContain("the recent commits below");
+    expect(r.text).toContain("abc1234 feat: init [redacted] (Dev)");
+    expect(r.text).not.toContain("sk-secret12345");
+  });
+
+  it("formats typed review annotations in formatNotes", () => {
+    const notes: ReviewNote[] = [
+      { id: "1", path: "plan.md", line: 5, side: "new", text: "old step", note: "[cut] Skip this phase", at: 0 },
+      { id: "2", path: "plan.md", line: 9, side: "new", text: "use polling", note: "[suggest] use SSE", at: 0 },
+    ];
+    expect(formatNotes(notes)).toBe(
+      "- plan.md:5 `old step`: [Cut / remove] Skip this phase\n- plan.md:9 `use polling`: [Suggested replacement] use SSE",
+    );
+  });
+});

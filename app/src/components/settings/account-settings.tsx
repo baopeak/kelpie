@@ -12,26 +12,34 @@ import {
   activeAccount,
   adoptCliChange,
   attachAccount,
+  autoPickEnabled,
   checkOutOfBandSignIns,
   cliChanges,
   copyConfigFromDefault,
   discoverOmpProfiles,
   dismissCliChange,
   envHome,
+  isQuotaAccountAgent,
   isSwapAgent,
+  pickBestAccount,
   quickAddAccount,
+  quotaRefreshing,
   refreshAccountQuotas,
+  refreshAllAccountQuotas,
   removeAccount,
   renameAccount,
   setActiveAccount,
+  setAutoPickAccount,
   signIn,
   type AccountAgent,
+  type QuotaAccountAgent,
 } from "../../lib/accounts";
 import { cachedRemaining, getCachedQuota } from "../../lib/quota-cache";
+import { chipRows } from "../../lib/quota";
 import { kindInfo } from "../../lib/agents";
 import type { AgentAccount } from "../../lib/types";
 import { Icon, KindGlyph } from "../icons";
-import { SettingRow } from "./setting-row";
+import { SettingRow, Toggle } from "./setting-row";
 import { confirmDialog } from "../../lib/confirm-dialog";
 import { shownEmail, shownName } from "../../lib/identity-mask";
 
@@ -39,22 +47,48 @@ import { shownEmail, shownName } from "../../lib/identity-mask";
 const [tick, setTick] = createSignal(0);
 
 function QuotaBadge(props: { agent: AccountAgent; accountId: string | null }) {
-  const info = createMemo(() => {
-    const cached = getCachedQuota(props.agent, props.accountId);
-    return cachedRemaining(cached);
+  const cached = createMemo(() => getCachedQuota(props.agent, props.accountId));
+  const info = createMemo(() => cachedRemaining(cached()));
+  const rows = createMemo(() => {
+    const c = cached();
+    if (!c?.windows?.length) return [];
+    return chipRows(c.windows, props.agent);
+  });
+  const detailTitle = createMemo(() => {
+    const c = cached();
+    if (!c?.windows?.length) return "";
+    const now = Date.now();
+    const lines = c.windows.map((w) => {
+      const resetPassed = w.resets_at != null && w.resets_at <= now;
+      const left = resetPassed ? 100 : Math.max(0, Math.min(100, Math.round(100 - w.used_percent)));
+      const head = w.model ? `${w.label} · ${w.model}` : w.label;
+      const reset = !resetPassed && w.resets_at ? ` (${t("resets {time}", { time: formatTime(w.resets_at) })})` : "";
+      return `${head}: ${left}% left${reset}`;
+    });
+    lines.push(t("Last observed quota at {time}", { time: formatTime(c.at) }));
+    return lines.join("\n");
   });
   return (
     <Show when={info()}>
       {(q) => {
-        const swap = isSwapAgent(props.agent);
         const text = () => {
-          if (!swap) return t("{pct}% left", { pct: q().remaining });
-          if (q().resetsAt) return t("~{pct}% · resets {time}", { pct: q().remaining, time: formatTime(q().resetsAt!) });
-          return t("~{pct}% (at {time})", { pct: q().remaining, time: formatTime(q().at) });
+          const rs = rows();
+          if (rs.length >= 2) {
+            const now = Date.now();
+            return rs
+              .map((w) => {
+                const left = w.resets_at != null && w.resets_at <= now ? 100 : Math.max(0, Math.min(100, Math.round(100 - w.used_percent)));
+                const tag = w.label === "week" ? t("W") : w.label;
+                return `${tag} ${left}%`;
+              })
+              .join(" · ");
+          }
+          if (q().resetsAt) return t("{pct}% left · {time}", { pct: q().remaining, time: formatTime(q().resetsAt!) });
+          return t("{pct}% left", { pct: q().remaining });
         };
         const cls = () => (q().remaining <= 5 ? " critical" : q().remaining <= 20 ? " warn" : "");
         return (
-          <span class={`badge accounts-quota-pill${cls()}`} title={t("Last observed quota at {time}", { time: formatTime(q().at) })}>
+          <span class={`badge accounts-quota-pill${cls()}`} title={detailTitle()}>
             {text()}
           </span>
         );
@@ -203,12 +237,40 @@ function AgentAccounts(props: { agent: AccountAgent; filter: string; ompFound: s
           <span class={`accounts-kind-pill${swap() ? " swap" : ""}`}>
             {swap() ? t("One sign-in per computer") : t("Runs side by side")}
           </span>
+          <span style={{ flex: 1 }} />
+          <Show when={isQuotaAccountAgent(props.agent) && accountsOf(props.agent).length > 0}>
+            <label class="accounts-autopick" title={t("Automatically pick the account with the highest remaining quota for new sessions")}>
+              <span>{t("Auto-pick best")}</span>
+              <Toggle
+                on={autoPickEnabled(props.agent as QuotaAccountAgent)}
+                label={t("Auto-pick highest quota account for {agent}", { agent: kindInfo(props.agent).label })}
+                onChange={(v) => setAutoPickAccount(props.agent as QuotaAccountAgent, v)}
+              />
+            </label>
+            <button
+              class="btn mini"
+              title={t("Switch to the account with the highest remaining quota")}
+              onClick={() => void pickBestAccount(props.agent as QuotaAccountAgent)}
+            >
+              {t("Pick best")}
+            </button>
+          </Show>
+          <Show when={isQuotaAccountAgent(props.agent)}>
+            <button
+              class="icon-btn mini"
+              disabled={!!quotaRefreshing()[props.agent as QuotaAccountAgent]}
+              title={t("Refresh quotas for all {agent} accounts", { agent: kindInfo(props.agent).label })}
+              onClick={() => void refreshAccountQuotas(props.agent as QuotaAccountAgent, true)}
+            >
+              <Icon name="refresh" size={12} />
+            </button>
+          </Show>
         </div>
         <Show when={swap()}>
           <p class="dim">
             {props.agent === "devin"
-              ? t("Devin keeps one sign-in for the whole computer (the CLI and Devin's other apps on it): switching changes it everywhere, and only one account can be in use at a time.")
-              : t("{agent} keeps one sign-in for the whole computer (CLI, app and IDE): switching changes it everywhere, and only one account can be in use at a time.", { agent: kindInfo(props.agent).label })}
+              ? t("Devin keeps one sign-in for the whole computer: Kelpie snapshots every account into secure slots so you can switch or add accounts without logging out, and loads each account's quota independently.")
+              : t("{agent} keeps one sign-in for the whole computer: Kelpie snapshots every account into secure slots so you can add accounts without logging out, switch without closing running CLIs, and load quota for every account.", { agent: kindInfo(props.agent).label })}
           </p>
         </Show>
         <Show when={cliChange()}>
@@ -285,8 +347,7 @@ export function AccountsManager(props: { showFilter?: boolean }) {
     onCleanup(() => clearInterval(timer));
     void checkOutOfBandSignIns(true);
     loadOmp();
-    void refreshAccountQuotas("claude");
-    void refreshAccountQuotas("codex");
+    void refreshAllAccountQuotas();
   });
   return (
     <div class="accounts">

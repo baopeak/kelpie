@@ -5,4 +5,16 @@
 .composer-float.dropping .composer-box { border-color: var(--accent); border-style: dashed; }
 .composer-float textarea { min-height: 56px; width: 100%; box-sizing: border-box; }
 .composer-row .composer-target { color: var(--text-dim); }
+.token-chip { font-family: var(--font-mono); font-size: 11px; padding: 1px 6px; border-radius: 999px; background: var(--bg-hover); color: var(--text-dim); border: 1px solid var(--border); flex: none; }
+.token-chip.warn { background: color-mix(in srgb, var(--waiting) 18%, transparent); color: var(--waiting); border-color: color-mix(in srgb, var(--waiting) 45%, transparent); }
+.quote-tray { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--bg-elev) 70%, transparent); }
+.quote-tray-head { display: flex; align-items: center; gap: 8px; font-size: 11.5px; }
+.quote-tray-toggle { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: var(--text); cursor: pointer; }
+.quote-tray-list { display: flex; flex-direction: column; gap: 5px; max-height: 150px; overflow-y: auto; }
+.quote-chip { display: flex; flex-direction: column; gap: 4px; padding: 5px 8px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg); }
+.quote-chip-top { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 11.5px; }
+.quote-source { font-family: var(--font-mono); font-size: 11px; color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); padding: 1px 5px; border-radius: 4px; flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quote-preview { flex: 1; min-width: 0; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quote-note-input { width: 100%; box-sizing: border-box; font-size: 11.5px; padding: 3px 6px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg-elev); color: var(--text); outline: none; }
+.quote-note-input:focus { border-color: var(--accent); }
 :root[data-theme="light"] .composer-float .composer-box { box-shadow: 0 10px 30px rgba(20,30,50,.18); }

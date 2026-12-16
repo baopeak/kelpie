@@ -5,8 +5,8 @@
 import { createEffect } from "solid-js";
 import { reconcile } from "solid-js/store";
 import { store, sessionLabel } from "./store";
-import { daemon, usageFetch } from "./ipc";
-import { sessionHome } from "./accounts";
+import { daemon, usageFetch, usageFetchAccount } from "./ipc";
+import { isQuotaAccountAgent, sessionAccount, sessionHome } from "./accounts";
 import { NOTIFY_API, describeCancelled } from "./notify-events";
 import { errorText, t } from "./i18n";
 import type { ProviderUsage, SessionInfo } from "./types";
@@ -19,7 +19,11 @@ export const isLimited = (s: SessionInfo | undefined): s is SessionInfo => !!s &
 
 /** The usage windows of the account this session runs on. */
 export async function usageFor(s: SessionInfo): Promise<ProviderUsage | null> {
-  if (s.kind !== "claude" && s.kind !== "codex") return null;
+  if (!isQuotaAccountAgent(s.kind)) return null;
+  if (s.kind === "agy" || s.kind === "devin") {
+    const id = sessionAccount(s)?.id ?? null;
+    return usageFetchAccount(s.kind, null, id).catch(() => null);
+  }
   const home = sessionHome(s);
   const report = await usageFetch(s.kind === "claude" ? home : undefined, s.kind === "codex" ? home : undefined);
   return report[s.kind];

@@ -1,8 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 
-const settings: { accounts: unknown[]; activeAccounts: Record<string, string> } = { accounts: [], activeAccounts: {} };
-vi.mock("./store", () => ({ store: { state: { settings } }, sessionLabel: () => "label" }));
-vi.mock("./ipc", () => ({ daemon: vi.fn(), usageFetchAccount: vi.fn() }));
+const settings: {
+  accounts: unknown[];
+  activeAccounts: Record<string, string>;
+  autoPickAccount?: Record<string, boolean>;
+} = { accounts: [], activeAccounts: {}, autoPickAccount: {} };
+vi.mock("./store", () => ({ store: { state: { settings }, setSettings: vi.fn(), notify: vi.fn() }, sessionLabel: () => "label" }));
+const usageFetchAccountMock = vi.fn();
+vi.mock("./ipc", () => ({ daemon: vi.fn(), usageFetchAccount: usageFetchAccountMock }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("./platform", () => ({ uid: () => "id", isMac: false, isWindows: true }));
 vi.mock("./confirm-dialog", () => ({ confirmDialog: vi.fn() }));
@@ -19,9 +24,17 @@ describe("switchRefusal", () => {
     expect(switchRefusal(session({ env: { CLAUDE_CONFIG_DIR: work.dir } }), null)).toBeNull();
   });
 
+  it("allows Antigravity and Devin sessions to switch accounts even without a saved conversation id", () => {
+    const agyWork = { id: "ag-work", agent: "agy", label: "Work", dir: "C:\\accounts\\agy\\ag-work" } as const;
+    settings.accounts = [agyWork];
+    expect(switchRefusal(session({ kind: "agy", agent_session_id: null, env: {} }), agyWork)).toBeNull();
+    expect(switchRefusal(session({ kind: "agy", agent_session_id: null, env: { KELPIE_ACCOUNT: "ag-work" } }), agyWork)).toContain("already");
+    settings.accounts = [work];
+  });
+
   it("refuses with the reason when the conversation cannot be carried over", () => {
-    expect(switchRefusal(session({ kind: "shell" }), work)).toContain("Only Claude Code and Codex");
-    expect(switchRefusal(session({ kind: "omp" }), work)).toContain("Only Claude Code and Codex");
+    expect(switchRefusal(session({ kind: "shell" }), work)).toContain("Only Claude Code, Codex, Antigravity and Devin");
+    expect(switchRefusal(session({ kind: "omp" }), work)).toContain("Only Claude Code, Codex, Antigravity and Devin");
     expect(switchRefusal(session({ chat: true }), work)).toContain("chat view");
     expect(switchRefusal(session({ remote: { dest: "box", tmux: false } }), work)).toContain("another machine");
     expect(switchRefusal(session({ agent_session_id: null }), work)).toContain("no conversation");
@@ -34,7 +47,8 @@ describe("switchRefusal", () => {
 });
 
 
-const { homeEnv, envHome, accountEnv, sessionAccount, sessionHome, accountArgs, isSwapAgent, autoAccountLabel } = await import("./accounts");
+const { homeEnv, envHome, accountEnv, sessionAccount, sessionHome, accountArgs, isSwapAgent, autoAccountLabel, bestAccountByQuota, resolveAccountForLaunch, refreshAccountQuotas } = await import("./accounts");
+const { setCachedQuota } = await import("./quota-cache");
 
 describe("homeEnv / envHome carry the home of claude, codex and omp sessions", () => {
   it("claude and codex get their config dir variable, omp the profile's base name", () => {
@@ -93,5 +107,38 @@ describe("autoAccountLabel", () => {
   it("falls back to a numbered agent label when email is absent", () => {
     expect(autoAccountLabel(null, [], "OMP")).toBe("OMP 2");
     expect(autoAccountLabel("", ["OMP 2"], "OMP")).toBe("OMP 3");
+  });
+});
+
+describe("multi-account quota refresh and smart auto-pick", () => {
+  it("refreshes every agy account by slot id and caches its windows", async () => {
+    const agy2 = { id: "ag2", agent: "agy", label: "Work AGY", dir: "C:/data/accounts/agy/ag2" } as const;
+    settings.accounts = [agy2];
+    usageFetchAccountMock.mockReset();
+    usageFetchAccountMock.mockImplementation(async (_agent: string, _dir: string | null, id: string | null) => ({
+      windows: [{ label: "5h", used_percent: id === "ag2" ? 15 : 80, resets_at: Date.now() + 3600_000 }],
+      error: null,
+      updated_at: Date.now(),
+    }));
+    await refreshAccountQuotas("agy", true);
+    expect(usageFetchAccountMock).toHaveBeenCalledWith("agy", null, "default", true);
+    expect(usageFetchAccountMock).toHaveBeenCalledWith("agy", null, "ag2", true);
+    const best = bestAccountByQuota("agy");
+    expect(best?.id).toBe("ag2");
+    expect(best?.remaining).toBe(85);
+  });
+
+  it("resolveAccountForLaunch routes to the highest-quota account when autoPickAccount is on", () => {
+    const c2 = { id: "c2", agent: "claude", label: "Claude 2", dir: "C:/data/accounts/claude/c2" } as const;
+    settings.accounts = [c2];
+    settings.autoPickAccount = { claude: true };
+    const now = Date.now();
+    setCachedQuota("claude", null, { windows: [{ label: "5h", used_percent: 90, resets_at: now + 3600_000 }], at: now });
+    setCachedQuota("claude", "c2", { windows: [{ label: "5h", used_percent: 20, resets_at: now + 3600_000 }], at: now });
+    expect(resolveAccountForLaunch("claude")).toBe("c2");
+    // Explicit account always wins over auto-pick.
+    expect(resolveAccountForLaunch("claude", "default")).toBe("default");
+    settings.autoPickAccount = {};
+    expect(resolveAccountForLaunch("claude")).toBeUndefined();
   });
 });

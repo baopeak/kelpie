@@ -46,7 +46,45 @@ fn login(credentials: &str, config: &Value) -> Option<Login> {
 pub fn usage(agent: &ureq::Agent) -> ProviderUsage {
     let Ok(credentials) = std::fs::read_to_string(credentials_file()) else { return ProviderUsage::failed(NOT_SIGNED_IN) };
     let config = read_json_file(&config_file()).unwrap_or(Value::Null);
-    let Some(l) = login(&credentials, &config) else { return ProviderUsage::failed(NOT_SIGNED_IN) };
+    usage_from_parts(agent, &credentials, &config)
+}
+
+/// Usage for any managed Devin account (`id`: None / "default" = default account, else slot id),
+/// reading its stored credential slot + `account.json` `org_id` without switching or closing Devin.
+pub fn usage_for_account(agent: &ureq::Agent, id: Option<&str>) -> ProviderUsage {
+    let root = crate::accounts::accounts_root();
+    let live = crate::account_swap::live_store("devin");
+    let slots = crate::account_swap::slot_store();
+    let (bytes, is_live) = match crate::account_swap::read_account_bytes(&root, "devin", id, live.as_ref(), slots.as_ref()) {
+        Ok(v) => v,
+        Err(_) => return ProviderUsage::failed(NOT_SIGNED_IN),
+    };
+    let Some(bytes) = bytes else {
+        return ProviderUsage::failed(NOT_SIGNED_IN);
+    };
+    let Ok(credentials) = String::from_utf8(bytes) else {
+        return ProviderUsage::failed(NOT_SIGNED_IN);
+    };
+    let owner = match id.filter(|s| !s.is_empty() && *s != "default") {
+        Some(s) => crate::account_swap::Owner::Account(s.to_string()),
+        None => crate::account_swap::Owner::Default,
+    };
+    let config = if is_live {
+        read_json_file(&crate::account_swap::devin_config_path()).unwrap_or(Value::Null)
+    } else {
+        let meta = crate::account_swap::read_meta(&root, "devin", &owner);
+        if let Some(org) = meta["org_id"].as_str().filter(|s| !s.is_empty()) {
+            serde_json::json!({ "devin": { "org_id": org } })
+        } else {
+            // Fall back to live config only if no per-account org_id was captured yet.
+            read_json_file(&crate::account_swap::devin_config_path()).unwrap_or(Value::Null)
+        }
+    };
+    usage_from_parts(agent, &credentials, &config)
+}
+
+fn usage_from_parts(agent: &ureq::Agent, credentials: &str, config: &Value) -> ProviderUsage {
+    let Some(l) = login(credentials, config) else { return ProviderUsage::failed(NOT_SIGNED_IN) };
     let resp = agent
         .get(&format!("https://{}/api/{}/billing/quota/usage", l.host, l.org))
         .header("Authorization", &format!("Bearer {}", l.token))

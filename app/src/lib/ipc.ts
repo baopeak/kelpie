@@ -265,12 +265,13 @@ export const agentRun = (kind: string, prompt: string, cwd: string, env?: Record
 
 /** `count`: also refresh prompt counts in the background (`agent-history-counted` when done). */
 export const agentHistoryList = (count = true, homes?: { claude: string[]; codex: string[] }) => invoke<HistoryItem[]>("agent_history_list", { count, homes });
-/** Usage of the given accounts (config homes; absent = the agents' default sign-in). */
-/** `manual`: the person asked (Refresh); Antigravity's CLI then runs before its usual 15 minutes. */
-export const usageFetch = (claudeDir?: string, codexDir?: string, manual = false) => invoke<UsageReport>("usage_fetch", { claudeDir, codexDir, manual });
-/** Usage of one per-session account (Claude Code / Codex), for background multi-account quota refresh. */
-export const usageFetchAccount = (agent: "claude" | "codex", dir?: string | null) =>
-  invoke<import("./types").ProviderUsage>("usage_fetch_account", { agent, dir: dir ?? null });
+/** Usage of the given accounts (config homes / swap ids; absent = the agents' default/live sign-in). */
+/** `manual`: the person asked (Refresh); bypasses auto-poll caches. */
+export const usageFetch = (claudeDir?: string, codexDir?: string, manual = false, agyId?: string | null, devinId?: string | null) =>
+  invoke<UsageReport>("usage_fetch", { claudeDir, codexDir, agyId: agyId ?? null, devinId: devinId ?? null, manual });
+/** Usage of one account for any quota-bearing multi-account agent (`claude` / `codex` / `agy` / `devin`). */
+export const usageFetchAccount = (agent: "claude" | "codex" | "agy" | "devin", dir?: string | null, id?: string | null, manual = false) =>
+  invoke<import("./types").ProviderUsage>("usage_fetch_account", { agent, dir: dir ?? null, id: id ?? null, manual });
 export const memoryStats = (daemonPid: number | null) => invoke<MemoryStats>("memory_stats", { daemonPid });
 export const agentLatestSession = (kind: string, cwd: string, home?: string) =>
   invoke<{ id: string; path: string } | null>("agent_latest_session", { kind, cwd, home });

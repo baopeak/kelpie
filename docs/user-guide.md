@@ -259,19 +259,13 @@ into a "+N" chip, coloured by the worst of what it hides.
 
 Where the numbers come from:
 
-- **Claude Code**: its own status line. Claude Code passes a status line the plan's 5-hour and weekly limits after
-  each answer; the Claude sessions Kelpie starts get a status line from Kelpie that keeps them and then shows your
-  own status line exactly as before (from your user or project settings; Kelpie never edits them). Kelpie reads no
-  Claude token for this. The numbers therefore come only once a Claude Code session started in Kelpie has had an
-  answer: the card says when they were reported, and after an hour without a session the chip is dimmed. Sessions
-  started outside Kelpie do not report. A custom status line also hides some of Claude Code's footer hints
-  (such as `? for shortcuts`), as it does when you set one yourself.
-- **Antigravity**: its own CLI, `agy usage --json`, at most every 15 minutes (Refresh runs it sooner). It asks no
-  model and starts no conversation; Kelpie reads no Antigravity token.
+- **Claude Code**: hybrid status line and Anthropic OAuth usage endpoint per config home. When a Kelpie Claude session recently reported limits through its status line, Kelpie uses those numbers without extra requests; otherwise (including for inactive accounts or freshly reset windows) it queries Anthropic's OAuth usage endpoint with that account's own token, refreshes an expired file-backed token under a per-directory lock, and backs off automatically on rate limits.
+- **Antigravity**: per-account quota via the Code Assist quota API using each account's stored OAuth token, falling back to `agy usage --json` (with auto-update disabled) when an access token needs refreshing. Every configured account is queried independently without closing running `agy` processes or changing the active sign-in.
 - **Codex, Gemini CLI, Devin, GitHub Copilot, Cursor and Kimi**: the agent's own sign-in (`~/.codex/auth.json`,
   `~/.gemini/oauth_creds.json`, the Devin CLI's `credentials.toml`, the Copilot CLI's credential, the Cursor CLI's
   `auth.json`, the Kimi CLI's `kimi-code.json`), sent only to that vendor's usage endpoint. Tokens stay in Kelpie's
-  Rust core and are never refreshed or rewritten by Kelpie: an expired one waits until you use the agent again.
+  Rust core; Codex and file-backed Gemini credentials refresh automatically under a per-directory lock when expired, and
+  every Devin slot is queried directly from its stored credential and organization metadata.
   Gemini CLI has a quota only with Code Assist Standard or Enterprise. Copilot's login is read from Windows
   Credential Manager or the CLI's plain-text config, not from the macOS keychain (that would ask for your password).
   Several of these endpoints are the vendors' internal ones and may change; the full list is in the architecture
@@ -579,10 +573,23 @@ Type `@` to mention:
 - **files and folders** (`@src/app.ts`, `@"my docs/read me.md"`);
 - **`@selection`**: what is selected in an editor, a diff or a terminal (also *Send Selection to
   Agent…* in their right-click menus, which opens the composer of the agent you pick);
-- **`@diff`** (uncommitted changes), **`@note`** (your review notes);
+- **`@quotes`**: snippets you collected in the **unified quote tray** (*Stage Quote for Prompt*
+  in the right-click menu of a code editor, diff, Markdown preview, terminal or browser pane, up to
+  20 per project, each with an optional note); when quotes are staged, Composer shows them above
+  the message field and attaches them automatically for agent sessions unless you untick the box;
+- **`@diff`** (uncommitted changes), **`@commits`** (the last 15 git commits), **`@plan`** (active
+  specs and task checklists from `plans/`, `specs/`, `.kiro/specs/` and `docs/plans/`),
+  **`@note`** (your review notes), **`@notepad`** (the project scratchpad);
 - **`@terminal:<session>`**: the recent output of another session, **`@issue:<key>`**: an issue
   from Linear, Jira or GitLab (a bare `@issue` is the issue the session was started on). Secrets in
-  both are masked before they are sent.
+  terminal output, page quotes, commits, scratchpad notes and issues are masked before they are sent.
+
+The composer footer shows an approximate UTF-8 token estimate (`~N tok`) as you write, and offers
+**Broadcast…** (`Ctrl+Shift+X` / `⌘⇧X`, or *Broadcast Prompt…* in the palette) to send one prompt
+to multiple live terminal and chat sessions at once across the current project, its worktrees or all
+projects. Sessions waiting for your input stay unchecked by default so a broadcast never submits into
+an approval prompt by accident, and shell sessions leave text at the prompt unless you tick *Press
+Enter in shell sessions*.
 
 Claude Code, Codex and Gemini read `@path` themselves, so they get the path. Other programs get
 the content, fenced and labelled with where it came from; a snippet of more than 200 lines, or
@@ -701,7 +708,9 @@ prompt**; for a terminal it is a startup command.
 ### Terminals
 
 Right-click a terminal for copy / paste / select all / clear, **Copy Context** (the last 400
-lines as text), **Appearance…**, splits, your quick commands and hand-offs. `Ctrl/⌘+click` on an address opens it; on a file path
+lines as text), **Stage Quote for Prompt** (when text is selected), **Fix Output with Agent…** /
+**Explain Output with Agent…** (redacts the selection or the last 100 lines and sends a diagnostic
+prompt to a running or new agent), **Appearance…**, splits, your quick commands and hand-offs. `Ctrl/⌘+click` on an address opens it; on a file path
 (`src/a.ts:42`, `D:\w\x.py`, or a bare `name.py`) it opens the file in Kelpie's viewer at that line, looked for from session's folder, then the project's, then by its name in the project. A folder path (`output/build/`) becomes a link once Kelpie has confirmed it exists on disk — a plain `and/or` or `km/h` never does — and clicking it reveals the folder in the file tree; hold `Shift` for the OS file manager instead. Git-ignored paths are found too: the lookup asks the disk before the index. Resting the pointer on a link shows a reminder of the key. Right-click a path for *Open*, *Copy Relative*, *Copy Path*, *Copy Name* and *Reveal in Explorer*, or an address for *Open Link* and *Copy Link*. Settings → Terminal → *Colour
 theme* offers Dracula, Nord, One Dark, Tokyo Night, Catppuccin, Gruvbox, Solarized, GitHub
 Light, Monokai, Material Dark, Ayu Dark and Light, Rosé Pine and Rosé Pine Dawn, Everforest Dark,
@@ -876,10 +885,13 @@ The acceptance holds for that commit only, so a new commit asks again, and it st
 chip's tooltip as *accepted for this commit*. When the change cannot be read, the line is shown
 without this check and the tooltip says why.
 
-**Review notes**: in a diff, click the gutter (`+`) to note a line; notes on all files of
-the project collect in a bar above the diff. **Send to agent ▾** sends them as one prompt to
-a running agent or a new one; resolve notes once addressed. `F7` / `Shift+F7` move between
-changes. The session daemon keeps the notes (so another agent can write them too, see *Review with…*
+**Review notes and typed annotations**: in a diff, click the gutter (`+`) to annotate a line, or
+select text in a Markdown plan/spec preview or source file and choose **Annotate (Comment / Suggest / Cut)…**.
+Each annotation carries a kind — **Comment** (a standard review note), **Suggest** (a proposed
+replacement or rewrite) or **Cut** (lines or sections to remove from scope). Notes across all files of
+the project appear in a bar above both diffs and open project files, where **Send to agent ▾** formats
+them with their annotation tags and sends them as one prompt to a running or new agent; resolve notes
+once addressed. `F7` / `Shift+F7` move between diff changes. The session daemon keeps the notes (so another agent can write them too, see *Review with…*
 below); notes you wrote with an older daemon move over by themselves the first time, after a copy of
 the app state is made.
 
@@ -1017,16 +1029,20 @@ carry their account **per session**: each account gets its own config folder
 profile name in `OMP_PROFILE`) and you sign in once in a terminal Kelpie opens there. Two
 sessions of the same agent can sit side by side on different accounts, each keeping its own.
 Antigravity and Devin instead keep **one sign-in for the whole computer** — the CLI, the IDE
-and every other app share it — so Kelpie switches it before a session starts: it saves the
-current sign-in into the OS credential store under the account it belongs to, writes the target
-account's in its place, and switches back the same way. Only one of their accounts is in use at
-a time, the change is machine-wide, and a running session of the same agent may pick the new
-account up — Kelpie warns before switching while sessions are live. Because a running
-Antigravity can write the old sign-in back over a switch, close agy sessions, the app and the
-IDE first; Kelpie refuses rather than touching it, and never kills anything. Devin sessions run
-with `--process-model in-process` so the CLI does not outlive the session. Inactive
-Antigravity/Devin sign-ins stay in the OS credential store (Windows Credential Manager,
-macOS Keychain), never in Kelpie's own files.
+and every other app share it — so Kelpie snapshots every account into secure slots in the OS
+credential store (Windows Credential Manager, macOS Keychain), never in Kelpie's own files.
+Switching saves the current live credential into its owner's slot and writes the target account's
+credential in place without requiring you to close running `agy` processes (already-running
+sessions keep their in-memory token until restarted, while new sessions pick up the switched
+account immediately). Adding a new Antigravity or Devin account snapshots the active account first
+and runs `agy login` / `devin auth login` without revoking the old sign-in; if you cancel or add
+without activating immediately, Kelpie restores the previous active account automatically. Devin
+sessions run with `--process-model in-process` so the CLI does not outlive the session.
+
+The Accounts modal and status-bar quota cards fetch live quota for every configured Claude Code,
+Codex, Antigravity and Devin account (**Refresh quotas** updates all of them on demand). Enable
+**Auto-pick best** for an agent with multiple accounts so new sessions automatically route to the
+account with the highest remaining quota, or click **Pick best** / **Best quota** to switch at once.
 
 The *active* account per agent is the one new sessions, chat view, automations and AI actions
 use; right-click a usage meter to switch, and each account has its own meter. The new-session
@@ -1039,11 +1055,31 @@ you keep by hand? *Use an existing folder…* / *Use an existing profile…* att
 account instead of adding a fresh one. Removing such an account only forgets it; the folder
 stays exactly as it is.
 
-A running Claude Code or Codex session can move to another account (*Switch account…* in the
-usage-limit strip): Kelpie copies the conversation into that account's folder, stops the agent and
-starts it again there on the same conversation. It refuses, with the reason and before stopping
-anything, when the target is not signed in, already holds a different or newer conversation with the same id (an older copy from an earlier switch is replaced, so you can switch back and forth),
-or the conversation is over 1 GB; sessions in chat view or on another machine do not switch.
+A running Claude Code, Codex, Antigravity or Devin session can move to another account (*Switch
+account…* in the usage-limit strip): for Claude Code and Codex, Kelpie copies the conversation
+into that account's folder, stops the agent and starts it again there on the same conversation;
+for Antigravity and Devin, Kelpie activates the chosen slot and restarts the session on it.
+Claude Code and Codex switches refuse, with the reason and before stopping anything, when the
+target is not signed in, already holds a different or newer conversation with the same id (an
+older copy from an earlier switch is replaced, so you can switch back and forth), or the
+conversation is over 1 GB; sessions in chat view or on another machine do not switch.
+
+### Prompt Library and Project Scratchpad
+
+**Prompt Library** (`Ctrl+Shift+Y` / `⌘⇧Y`, Command Palette, or the *Templates* button in Compose
+Prompt) keeps reusable, parameterized workflows for every agent. It combines curated built-in
+templates (code review, TDD bug fix, architecture plan, security audit, safe refactor, regression
+tests, PR summary, codepath trace), personal templates saved in settings, and repository-shared
+Markdown files in `.kelpie/prompts/*.md` (optional YAML frontmatter for `title`, `description`,
+`tags`, and `agent`). Placeholders such as `{{goal}}` or `{{focus:security}}` become inline form
+fields, while `{{project}}`, `{{branch}}`, `{{cwd}}`, and `{{file}}` fill from the current
+workspace automatically. Send the rendered prompt directly to the focused session, open it in
+Compose Prompt to attach `@diff` or images, or start a new agent session with it.
+
+**Project Scratchpad** (the **Notes** tab in the right panel, or *Project Scratchpad (Notes)* in
+the palette) gives each project a persistent Markdown notepad for architecture decisions, repro
+steps, endpoints, or checklists. Type `@notepad` in Compose Prompt to inject the redacted
+scratchpad into any agent, or click **Send to agent** directly from the panel.
 
 ### Orchestration runs
 
@@ -2204,6 +2240,8 @@ App shortcuts use `Ctrl+Shift` on Windows so plain `Ctrl+letter` keys reach the 
 | Open browser | Ctrl+Shift+U | ⌘⇧U |
 | Dictate (start / stop) | Ctrl+Shift+Space | ⌘⇧Space |
 | Composer (write a prompt with @ mentions) | Ctrl+Shift+I | ⌘⇧I |
+| Prompt Library | Ctrl+Shift+Y | ⌘⇧Y |
+| Broadcast Prompt to live sessions | Ctrl+Shift+X | ⌘⇧X |
 | Ask a side question | Ctrl+Shift+Q | ⌘⌥S |
 | Close all editor tabs | Ctrl+Alt+W | ⌘⌥W |
 | Next / previous change (diff) | F7 / Shift+F7 | F7 / ⇧F7 |

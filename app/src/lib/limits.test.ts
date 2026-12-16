@@ -8,8 +8,12 @@ vi.mock("./store", () => ({
   store: { sessions, addInbox: (i: (typeof inbox)[number]) => inbox.push(i), notify: vi.fn(), connected: () => true, daemonApi: () => 12 },
   sessionLabel: (s: { name: string }) => s.name,
 }));
-vi.mock("./ipc", () => ({ daemon: vi.fn(async () => reply.current), usageFetch: vi.fn() }));
-vi.mock("./accounts", () => ({ sessionHome: () => undefined }));
+vi.mock("./ipc", () => ({ daemon: vi.fn(async () => reply.current), usageFetch: vi.fn(), usageFetchAccount: vi.fn() }));
+vi.mock("./accounts", () => ({
+  sessionHome: () => undefined,
+  sessionAccount: () => null,
+  isQuotaAccountAgent: (k: string) => ["claude", "codex", "agy", "devin"].includes(k),
+}));
 
 const { loadScheduled, scheduled } = await import("./limits");
 

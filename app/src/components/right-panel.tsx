@@ -11,6 +11,7 @@ import { bookmarks } from "../lib/chat-bookmarks";
 import { CHECKPOINT_API } from "../lib/checkpoint-api";
 import { PROCESS_API } from "../lib/process-api";
 import { inReview } from "../lib/review-queue";
+import { projectNotepadText } from "../lib/project-notes";
 import type { Project } from "../lib/types";
 import { t } from "../lib/i18n";
 
@@ -20,6 +21,7 @@ const ReviewPanel = lazy(() => import("./review-panel"));
 const PlanPanel = lazy(() => import("./plan-panel"));
 const ProcessesPanel = lazy(() => import("./processes-panel"));
 const SidePanel = lazy(() => import("./side-panel").then((m) => ({ default: m.SidePanel })));
+const NotesPanel = lazy(() => import("./notes-panel").then((m) => ({ default: m.NotesPanel })));
 
 export function RightPanel(props: { project: Project }) {
   const panel = () => store.workspace(props.project.id).rightPanel;
@@ -77,13 +79,15 @@ export function RightPanel(props: { project: Project }) {
   };
 
   const savedCount = () => bookmarks.inProject(props.project.id).length;
+  const hasNotes = () => !!projectNotepadText(props.project.id).trim();
 
-  const tab = (id: "files" | "git" | "history" | "issues" | "turns" | "review" | "plan" | "saved" | "processes" | "side", label: string) => (
+  const tab = (id: "files" | "git" | "history" | "issues" | "turns" | "review" | "plan" | "saved" | "processes" | "side" | "notes", label: string) => (
     <button class={`ptab${panel() === id || (id === "files" && panel() === "search") ? " active" : ""}`} onClick={() => store.showRightPanel(id)}>
       {label}
       {id === "git" && gitState.status()?.files.length ? ` ${gitState.status()!.files.length}` : ""}
       {id === "review" && reviewCount() ? ` ${reviewCount()}` : ""}
       {id === "saved" && savedCount() ? ` ${savedCount()}` : ""}
+      {id === "notes" && hasNotes() ? " ●" : ""}
     </button>
   );
 
@@ -98,6 +102,7 @@ export function RightPanel(props: { project: Project }) {
         <Show when={store.daemonApi() >= CHECKPOINT_API}>{tab("turns", t("Turns"))}</Show>
         <Show when={reviewable()}>{tab("review", t("Review"))}</Show>
         {tab("plan", t("Plan"))}
+        {tab("notes", t("Notes"))}
         {tab("saved", t("Saved"))}
         <Show when={store.daemonApi() >= PROCESS_API}>{tab("processes", t("Processes"))}</Show>
         <Show when={sideSessionOf(store.focusedSession() ?? undefined)}>{tab("side", t("Side question"))}</Show>
@@ -111,6 +116,7 @@ export function RightPanel(props: { project: Project }) {
           <Match when={panel() === "turns" && store.daemonApi() >= CHECKPOINT_API}><TurnTimeline project={props.project} /></Match>
           <Match when={panel() === "review"}><ReviewPanel project={props.project} /></Match>
           <Match when={panel() === "plan"}><PlanPanel project={props.project} /></Match>
+          <Match when={panel() === "notes"}><NotesPanel project={props.project} /></Match>
           <Match when={panel() === "saved"}><BookmarksPanel project={props.project} /></Match>
           <Match when={panel() === "processes" && store.daemonApi() >= PROCESS_API}><ProcessesPanel project={props.project} /></Match>
           <Match when={panel() === "side"}><SidePanel /></Match>

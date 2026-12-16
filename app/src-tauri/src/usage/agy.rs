@@ -1,62 +1,292 @@
-//! Antigravity: its own CLI says the account's quota, `agy usage --json` (the same as `/usage` in a session). Kelpie
-//! reads no Antigravity token. Checked on agy 1.5.24: the command asks Code Assist `loadCodeAssist` and
-//! `fetchAvailableModels` and nothing else (no model request, no conversation, 0 tokens in its answer); it starts agy's
-//! own update check at most every 15 minutes as any agy start does. On Windows that check starts `agy --bg-updater`
-//! detached, which runs `agy --version` in a console of its own: with Windows Terminal as the default terminal that is a
-//! window flashing open and shut, whatever window flags Kelpie passes (and `AGY_CLI_DISABLE_AUTO_UPDATE` does not stop
-//! it, agy 1.5.24). So on Windows Kelpie asks only while agy's last update check is under 15 minutes old (agy then
-//! skips it): the numbers follow while the person uses agy, which is when they change. Kelpie only reads that file's
-//! time, never writes it, so agy's own updates are untouched. Its log goes to a temporary file that is removed, so no
-//! file is left behind. It runs at most every 15 minutes, or on Refresh (the app keeps 30 s between those), with a
-//! time limit, no shell and no window.
+//! Antigravity (`agy`) per-account subscription quota.
+//!
+//! Two-tier loader so EVERY configured Antigravity account (active or inactive slot) gets live
+//! quota without logging out, without closing running `agy` / Antigravity processes, and without
+//! console-window flashes on Windows:
+//!
+//! 1. **Direct Cloud Code Assist API (fast path)**: reads the account's own stored OAuth token
+//!    (live store if it owns the live sign-in, else its keyring slot) and queries
+//!    `loadCodeAssist` + `retrieveUserQuotaSummary` (with `fetchAvailableModels` fallback).
+//!    Zero subprocesses, zero keyring mutations, instant parallel fetch across all accounts.
+//! 2. **Authoritative `agy usage --json` fallback**: when the slot's access token has expired (or
+//!    the direct API declines it), runs `agy usage --json` with `AGY_CLI_DISABLE_AUTO_UPDATE=true`
+//!    and `CREATE_NO_WINDOW`. For an inactive slot, uses `account_swap::with_borrowed_live` so
+//!    `agy` refreshes the token into that account's slot while an RAII guard unconditionally
+//!    restores the live keyring afterwards.
+//!
+//! Cached per account id (never a single global cache across accounts).
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
-use super::{home, now_ms, num, reset_ms, window_label, ProviderUsage, UsageWindow};
+use super::{home, now_ms, num, parse_iso_ms, reset_ms, window_label, ProviderUsage, UsageWindow, NOT_SIGNED_IN};
 
 /// The quiet error when agy says nothing Kelpie understands (the app then shows its own measure).
 pub const NO_QUOTA: &str = "no quota in Antigravity's answer";
-const EVERY: Duration = Duration::from_secs(15 * 60);
-const MANUAL_EVERY: Duration = Duration::from_secs(30);
+const AUTO_TTL: Duration = Duration::from_secs(5 * 60);
+const MANUAL_TTL: Duration = Duration::from_secs(30);
 const TIMEOUT: Duration = Duration::from_secs(30);
 
-static LAST: Mutex<Option<(Instant, ProviderUsage)>> = Mutex::new(None);
+const CLOUD_CODE_ENDPOINTS: &[&str] = &[
+    "https://daily-cloudcode-pa.googleapis.com/v1internal",
+    "https://cloudcode-pa.googleapis.com/v1internal",
+];
+const AGY_USER_AGENT: &str = "antigravity/cli";
 
-pub fn usage(manual: bool) -> ProviderUsage {
-    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((at, u)) = last.as_ref() {
-        if at.elapsed() < if manual { MANUAL_EVERY } else { EVERY } {
-            return u.clone();
+static CACHE: Mutex<Option<HashMap<String, (Instant, ProviderUsage)>>> = Mutex::new(None);
+
+/// Invalidates cached quota for one Antigravity account (`None` / `"default"` = default) or all.
+pub fn invalidate(account_id: Option<&str>) {
+    let mut map = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(m) = map.as_mut() else { return };
+    match account_id.filter(|s| !s.is_empty()) {
+        Some(id) => {
+            m.remove(id);
+        }
+        None => m.clear(),
+    }
+}
+
+fn cache_key(account_id: Option<&str>) -> String {
+    account_id.filter(|s| !s.is_empty()).unwrap_or("default").to_string()
+}
+
+/// Fetches quota for any Antigravity account (`account_id`: None / "default" = default, else id).
+/// When `account_id` is None for the status-bar poll, callers can pass the active owner id so the
+/// cache is strictly scoped to that account.
+pub fn usage(agent: &ureq::Agent, account_id: Option<&str>, manual: bool) -> ProviderUsage {
+    let root = crate::accounts::accounts_root();
+    let resolved_id: String = match account_id.filter(|s| !s.is_empty()) {
+        Some(id) => id.to_string(),
+        None => match crate::account_swap::read_owner(&root, "agy").ok() {
+            Some(crate::account_swap::Owner::Account(id)) => id,
+            _ => "default".to_string(),
+        },
+    };
+    let key = cache_key(Some(&resolved_id));
+    let ttl = if manual { MANUAL_TTL } else { AUTO_TTL };
+
+    {
+        let map = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, u)) = map.as_ref().and_then(|m| m.get(&key)) {
+            if at.elapsed() < ttl {
+                return u.clone();
+            }
         }
     }
-    let Some(exe) = find_agy() else { return ProviderUsage::failed("no Antigravity CLI (agy) found") };
-    if cfg!(windows) && !update_check_recent(&home(), SystemTime::now()) {
-        // Asking now would start agy's update check and flash its console: keep what was last said.
-        return last.as_ref().map(|(_, u)| u.clone()).unwrap_or_else(|| ProviderUsage::failed(WAITS_FOR_AGY));
-    }
-    let u = match run(&exe) {
-        Some(out) => ProviderUsage { updated_at: Some(now_ms()), ..report(&out) },
-        None => ProviderUsage::failed("agy usage did not answer"),
+
+    let live = crate::account_swap::live_store("agy");
+    let slots = crate::account_swap::slot_store();
+    let bytes = match crate::account_swap::read_account_bytes(&root, "agy", Some(&key), live.as_ref(), slots.as_ref()) {
+        Ok((Some(b), _)) => b,
+        Ok((None, _)) => return ProviderUsage::failed(NOT_SIGNED_IN),
+        Err(e) => return ProviderUsage::failed(e),
     };
-    *last = Some((Instant::now(), u.clone()));
+
+    let now = now_ms();
+    let mut plan: Option<String> = None;
+
+    // Tier 1: Direct Cloud Code Assist API using this account's own access token (no CLI spawn,
+    // no keyring mutation, works in parallel for every stored account).
+    if let Some(tok) = parse_token(&bytes) {
+        let valid = tok.expiry_ms.is_none_or(|exp| exp > now + 60_000);
+        if valid {
+            if let Ok((windows, detected_plan)) = fetch_direct(agent, &tok.access_token) {
+                plan = detected_plan;
+                if let Some(ref p) = plan {
+                    let owner = if key == "default" {
+                        crate::account_swap::Owner::Default
+                    } else {
+                        crate::account_swap::Owner::Account(key.clone())
+                    };
+                    let _ = crate::account_swap::write_meta(&root, "agy", &owner, |m| {
+                        m.insert("plan".into(), Value::String(p.clone()));
+                    });
+                }
+                if !windows.is_empty() {
+                    let u = ProviderUsage { windows, plan, updated_at: Some(now), error: None };
+                    store_cache(&key, u.clone());
+                    return u;
+                }
+            }
+        }
+    }
+
+    // Tier 2: Fall back to `agy usage --json` (with auto-update disabled so Windows never flashes
+    // a console). For inactive accounts this temporarily borrows the live keyring under a mutex
+    // with an RAII restore guard, letting `agy` refresh the expired access token into the slot!
+    let Some(exe) = find_agy() else {
+        return ProviderUsage { plan, ..ProviderUsage::failed("no Antigravity CLI (agy) found") };
+    };
+    let cli_out = crate::account_swap::with_borrowed_live(&root, "agy", Some(&key), live.as_ref(), slots.as_ref(), || run(&exe));
+    let u = match cli_out {
+        Ok(Some(out)) => {
+            let mut rep = report(&out);
+            rep.updated_at = Some(now_ms());
+            if rep.plan.is_none() {
+                rep.plan = plan;
+            }
+            rep
+        }
+        Ok(None) => ProviderUsage { plan, ..ProviderUsage::failed("agy usage did not answer") },
+        Err(e) => ProviderUsage { plan, ..ProviderUsage::failed(e) },
+    };
+    if !u.windows.is_empty() {
+        store_cache(&key, u.clone());
+    }
     u
 }
 
-/// The quiet error before agy has been used lately (Windows): the chip then shows Kelpie's own measure.
-pub const WAITS_FOR_AGY: &str = "Antigravity's quota is read while agy is in use";
-/// How long agy skips its update check after one (its `auto_updater`, "less than 15 minutes ago"), with a margin.
-const UPDATE_FAST_PATH: Duration = Duration::from_secs(14 * 60);
+fn store_cache(key: &str, u: ProviderUsage) {
+    let mut map = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    map.get_or_insert_with(HashMap::new).insert(key.to_string(), (Instant::now(), u));
+}
 
-/// True while agy's last update check (`~/.gemini/antigravity-cli/last_check.timestamp`, by its time) is recent
-/// enough that `agy usage` skips the next one.
-fn update_check_recent(home: &std::path::Path, now: SystemTime) -> bool {
-    let stamp = home.join(".gemini").join("antigravity-cli").join("last_check.timestamp");
-    std::fs::metadata(stamp).and_then(|m| m.modified()).ok().and_then(|at| now.duration_since(at).ok()).is_some_and(|age| age < UPDATE_FAST_PATH)
+struct ParsedToken {
+    access_token: String,
+    expiry_ms: Option<u64>,
+}
+
+/// Extracts `access_token` and `expiry` from `agy`'s keyring JSON (supports both the nested
+/// `{"token":{"access_token":...,"expiry":...}}` shape and a flat `{"access_token":...}` shape).
+fn parse_token(bytes: &[u8]) -> Option<ParsedToken> {
+    let v: Value = serde_json::from_slice(bytes).ok()?;
+    let tok_obj = v.get("token").filter(|t| t.is_object()).unwrap_or(&v);
+    let access_token = tok_obj["access_token"].as_str().filter(|s| !s.is_empty())?.to_string();
+    let expiry_ms = tok_obj["expiry"]
+        .as_str()
+        .and_then(parse_iso_ms)
+        .or_else(|| reset_ms(&tok_obj["expiry_date"]))
+        .or_else(|| reset_ms(&tok_obj["expires_at"]));
+    Some(ParsedToken { access_token, expiry_ms })
+}
+
+fn fetch_direct(agent: &ureq::Agent, access_token: &str) -> Result<(Vec<UsageWindow>, Option<String>), String> {
+    let mut last_err = "direct quota unavailable".to_string();
+    for base in CLOUD_CODE_ENDPOINTS {
+        let post = |method: &str, body: Value| -> Result<Value, String> {
+            let mut resp = agent
+                .post(&format!("{base}:{method}"))
+                .header("Authorization", &format!("Bearer {access_token}"))
+                .header("Content-Type", "application/json")
+                .header("User-Agent", AGY_USER_AGENT)
+                .send(body.to_string())
+                .map_err(|e| e.to_string())?;
+            if resp.status().as_u16() != 200 {
+                return Err(format!("HTTP {}", resp.status().as_u16()));
+            }
+            let text = resp.body_mut().read_to_string().map_err(|_| "unreadable".to_string())?;
+            serde_json::from_str(&text).map_err(|_| "invalid json".to_string())
+        };
+
+        let (project, plan) = match post(
+            "loadCodeAssist",
+            json!({ "metadata": { "ideType": "ANTIGRAVITY", "platform": std::env::consts::OS, "pluginType": "GEMINI" } }),
+        ) {
+            Ok(v) => {
+                let proj = v["cloudaicompanionProject"]
+                    .as_str()
+                    .or_else(|| v["cloudaicompanionProject"]["id"].as_str())
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
+                let plan = v["paidTier"]["name"]
+                    .as_str()
+                    .or_else(|| v["currentTier"]["name"].as_str())
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
+                (proj, plan)
+            }
+            Err(e) => {
+                last_err = e;
+                continue;
+            }
+        };
+
+        let payload = match &project {
+            Some(p) => json!({ "project": p }),
+            None => json!({}),
+        };
+
+        // Try retrieveUserQuotaSummary first (matches `agy usage --json` groups + 5h/weekly buckets).
+        if let Ok(summary) = post("retrieveUserQuotaSummary", payload.clone()) {
+            let w = parse_groups(&summary["groups"]);
+            if !w.is_empty() {
+                return Ok((w, plan));
+            }
+        }
+
+        // Fallback: fetchAvailableModels (carries per-model `quotaInfo.remainingFraction`).
+        if let Ok(avail) = post("fetchAvailableModels", payload) {
+            let w = parse_available_models(&avail);
+            if !w.is_empty() {
+                return Ok((w, plan));
+            }
+        }
+    }
+    Err(last_err)
+}
+
+/// Parses `groups[]` from either `retrieveUserQuotaSummary` (`displayName`, `remainingFraction`,
+/// `resetTime`) or `agy usage --json` (`name`, `remaining_fraction`, `reset_time`).
+fn parse_groups(groups: &Value) -> Vec<UsageWindow> {
+    let mut windows = Vec::new();
+    for g in groups.as_array().into_iter().flatten() {
+        let model = g["displayName"]
+            .as_str()
+            .or_else(|| g["name"].as_str())
+            .filter(|n| !n.is_empty())
+            .map(str::to_string);
+        for b in g["buckets"].as_array().into_iter().flatten() {
+            let left = num(&b["remainingFraction"]).or_else(|| num(&b["remaining_fraction"]));
+            let mins = b["window"].as_str().and_then(minutes);
+            let (Some(left), Some(mins)) = (left, mins) else { continue };
+            let reset = reset_ms(&b["resetTime"]).or_else(|| reset_ms(&b["reset_time"]));
+            windows.push(UsageWindow::new(window_label(mins), (1.0 - left.clamp(0.0, 1.0)) * 100.0, reset, model.clone()));
+        }
+    }
+    windows
+}
+
+/// Parses `fetchAvailableModels` response (`models` as object map or array with `quotaInfo`),
+/// keeping the tightest remaining fraction per model family.
+fn parse_available_models(body: &Value) -> Vec<UsageWindow> {
+    let mut by_group: Vec<UsageWindow> = Vec::new();
+    let mut push_model = |name: &str, quota: &Value| {
+        let Some(left) = num(&quota["remainingFraction"]).or_else(|| num(&quota["remaining_fraction"])) else { return };
+        let group = if name.to_ascii_lowercase().contains("gemini") {
+            "Gemini Models"
+        } else if name.to_ascii_lowercase().contains("claude") || name.to_ascii_lowercase().contains("gpt") {
+            "Claude and GPT models"
+        } else {
+            name
+        };
+        let reset = reset_ms(&quota["resetTime"]).or_else(|| reset_ms(&quota["reset_time"]));
+        let w = UsageWindow::new("5h", (1.0 - left.clamp(0.0, 1.0)) * 100.0, reset, Some(group.to_string()));
+        match by_group.iter_mut().find(|x| x.model.as_deref() == Some(group)) {
+            Some(existing) if existing.used_percent < w.used_percent => *existing = w,
+            Some(_) => {}
+            None => by_group.push(w),
+        }
+    };
+    if let Some(arr) = body["models"].as_array() {
+        for m in arr {
+            let name = m["displayName"].as_str().or_else(|| m["name"].as_str()).unwrap_or("");
+            if !name.is_empty() {
+                push_model(name, &m["quotaInfo"]);
+            }
+        }
+    } else if let Some(obj) = body["models"].as_object() {
+        for (k, m) in obj {
+            let name = m["displayName"].as_str().unwrap_or(k);
+            push_model(name, &m["quotaInfo"]);
+        }
+    }
+    by_group
 }
 
 /// agy on PATH, else where its installer puts it (a desktop app may not see the shell's PATH).
@@ -76,11 +306,19 @@ fn find_agy() -> Option<PathBuf> {
     })
 }
 
-/// Runs `agy usage --json` with its log in a temporary file, removed afterwards; its JSON answer, or None.
+/// Runs `agy usage --json` with auto-update disabled (`AGY_CLI_DISABLE_AUTO_UPDATE=true`) and its
+/// log in a temporary file, removed afterwards; returns its JSON answer, or None.
 fn run(exe: &std::path::Path) -> Option<Value> {
     let log = std::env::temp_dir().join(format!("kelpie-agy-usage-{}-{}.log", std::process::id(), now_ms()));
     let mut cmd = Command::new(exe);
-    cmd.arg("--log-file").arg(&log).args(["usage", "--json"]).current_dir(std::env::temp_dir()).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    cmd.env("AGY_CLI_DISABLE_AUTO_UPDATE", "true")
+        .arg("--log-file")
+        .arg(&log)
+        .args(["usage", "--json"])
+        .current_dir(std::env::temp_dir())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt as _;
@@ -96,7 +334,7 @@ fn run_with_timeout(mut cmd: Command, timeout: Duration) -> Option<Vec<u8>> {
     use std::io::Read as _;
     let mut child = cmd.spawn().ok()?;
     let stdout = child.stdout.take()?;
-    // Read on a thread of its own: a process agy leaves running (its updater) could hold the pipe open past its exit.
+    // Read on a thread of its own: a child process could hold the pipe open past its exit.
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let mut out = Vec::new();
@@ -140,14 +378,7 @@ fn minutes(window: &str) -> Option<u64> {
 /// `command.data.groups[]` (models that share limits) with their `buckets[]`: `remaining_fraction` 0–1, `window`,
 /// `reset_time`. A group's name labels its windows.
 fn report(v: &Value) -> ProviderUsage {
-    let mut windows = Vec::new();
-    for g in v.pointer("/command/data/groups").and_then(Value::as_array).into_iter().flatten() {
-        let model = g["name"].as_str().filter(|n| !n.is_empty()).map(str::to_string);
-        for b in g["buckets"].as_array().into_iter().flatten() {
-            let (Some(left), Some(mins)) = (num(&b["remaining_fraction"]), b["window"].as_str().and_then(minutes)) else { continue };
-            windows.push(UsageWindow::new(window_label(mins), (1.0 - left.clamp(0.0, 1.0)) * 100.0, reset_ms(&b["reset_time"]), model.clone()));
-        }
-    }
+    let windows = v.pointer("/command/data/groups").map(parse_groups).unwrap_or_default();
     if windows.is_empty() {
         return ProviderUsage::failed(NO_QUOTA);
     }
@@ -159,7 +390,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// The shape `agy usage --json` printed on agy 1.5.24 (numbers and texts changed).
+    /// The shape `agy usage --json` printed on agy 1.5.24/1.5.31 (numbers and texts changed).
     fn answer() -> Value {
         json!({
             "conversation_id": "", "status": "SUCCESS", "response": "…", "duration_seconds": 0, "num_turns": 0,
@@ -187,6 +418,45 @@ mod tests {
     }
 
     #[test]
+    fn parses_direct_retrieve_user_quota_summary_and_available_models() {
+        let summary = json!({
+            "groups": [{
+                "displayName": "Gemini Models",
+                "buckets": [
+                    {"window": "weekly", "remainingFraction": 0.6, "resetTime": "2026-12-23T00:00:00Z"},
+                    {"window": "5h", "remainingFraction": 0.9, "resetTime": "2026-12-16T09:00:00Z"}
+                ]
+            }]
+        });
+        let w = parse_groups(&summary["groups"]);
+        let got: Vec<(&str, i64, Option<&str>)> = w.iter().map(|x| (x.label.as_str(), x.used_percent.round() as i64, x.model.as_deref())).collect();
+        assert_eq!(got, [("week", 40, Some("Gemini Models")), ("5h", 10, Some("Gemini Models"))]);
+
+        let models = json!({
+            "models": [
+                {"displayName": "Gemini 4 Neon", "quotaInfo": {"remainingFraction": 0.85, "resetTime": "2026-12-16T09:00:00Z"}},
+                {"displayName": "Gemini 4 Carbon", "quotaInfo": {"remainingFraction": 0.70, "resetTime": "2026-12-16T09:00:00Z"}},
+                {"displayName": "Claude Opus 5.5", "quotaInfo": {"remainingFraction": 0.95}}
+            ]
+        });
+        let mw = parse_available_models(&models);
+        let mgot: Vec<(&str, i64, Option<&str>)> = mw.iter().map(|x| (x.label.as_str(), x.used_percent.round() as i64, x.model.as_deref())).collect();
+        assert_eq!(mgot, [("5h", 30, Some("Gemini Models")), ("5h", 5, Some("Claude and GPT models"))]);
+    }
+
+    #[test]
+    fn parses_nested_and_flat_token_blobs() {
+        let nested = br#"{"token":{"access_token":"ya29.abc","expiry":"2026-12-16T08:00:00Z"},"id_token_email":"u@example.com"}"#;
+        let t1 = parse_token(nested).unwrap();
+        assert_eq!(t1.access_token, "ya29.abc");
+        assert_eq!(t1.expiry_ms, parse_iso_ms("2026-12-16T08:00:00Z"));
+        let flat = br#"{"access_token":"ya29.flat","expiry_date":1800000000000}"#;
+        let t2 = parse_token(flat).unwrap();
+        assert_eq!(t2.access_token, "ya29.flat");
+        assert_eq!(t2.expiry_ms, Some(1_800_000_000_000));
+    }
+
+    #[test]
     fn anything_else_is_quiet() {
         for v in [json!({}), json!({"status": "ERROR", "response": "You are not logged into Antigravity."}), json!({"command": {"data": {"groups": [{"buckets": [{"window": "fortnightly", "remaining_fraction": 0.5}]}]}}}), json!("text")] {
             assert_eq!(report(&v).error.as_deref(), Some(NO_QUOTA), "{v}");
@@ -202,19 +472,6 @@ mod tests {
         assert_eq!(minutes("2w"), Some(20160));
         assert_eq!(minutes("h"), None);
         assert_eq!(minutes(""), None);
-    }
-
-    #[test]
-    fn asks_only_while_agy_s_update_check_is_recent() {
-        let home = std::env::temp_dir().join(format!("kelpie-agy-stamp-{}", std::process::id()));
-        let dir = home.join(".gemini").join("antigravity-cli");
-        std::fs::create_dir_all(&dir).unwrap();
-        let now = SystemTime::now();
-        assert!(!update_check_recent(&home, now), "no stamp: agy would check for updates");
-        std::fs::write(dir.join("last_check.timestamp"), "").unwrap();
-        assert!(update_check_recent(&home, now + Duration::from_secs(60)));
-        assert!(!update_check_recent(&home, now + Duration::from_secs(15 * 60)));
-        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
