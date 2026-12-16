@@ -761,6 +761,8 @@ const NONE: GestureOut = { ops: [] };
  */
 export class Gestures {
   mode: "trackpad" | "direct" = "trackpad";
+  /** Zoomed in (`view.zoom > 1`): when true, two fingers moving together scroll the computer instead of panning the phone's view (pinching still zooms). */
+  zoomScroll = false;
   /** Where the computer's cursor is, in source pixels (the computer says it; trackpad mode moves it). */
   cursor = { x: 0, y: 0 };
 
@@ -929,8 +931,8 @@ export class Gestures {
         if (!p) return NONE;
         if (this.state === "two") {
           if (Math.abs(p.d - this.pinch0.d) > 24) this.state = "pinch";
-          // Moving together: zoomed in, the view moves with the fingers (a pinch's pan); otherwise the computer scrolls.
-          else if (Math.hypot(p.mid.x - this.pinch0.mid.x, p.mid.y - this.pinch0.mid.y) > TAP_SLOP) this.state = (this.pinch0.view?.zoom ?? 1) > 1 ? "pinch" : "scroll2";
+          // Moving together: zoomed in, the view moves with the fingers unless `zoomScroll` turns two-finger slides into remote scrolling.
+          else if (Math.hypot(p.mid.x - this.pinch0.mid.x, p.mid.y - this.pinch0.mid.y) > TAP_SLOP) this.state = (this.pinch0.view?.zoom ?? 1) > 1 && !this.zoomScroll ? "pinch" : "scroll2";
           else return NONE;
         }
         if (this.state === "pinch") {
@@ -1202,6 +1204,7 @@ export interface ScreenState {
   /** `pick`: choosing what to see; `starting`; `live`; `frozen`: nothing for a while, input off; `ended`. */
   phase: "pick" | "starting" | "live" | "frozen" | "ended";
   targets: TargetRow[] | null;
+  target: string | null;
   sc: string | null;
   title: string;
   kind: string;
@@ -1237,7 +1240,7 @@ export interface ScreenState {
   retry: { target: string; at: number; attempt: number } | null;
 }
 
-const fresh = (): ScreenState => ({ phase: "pick", targets: null, sc: null, title: "", kind: "", remote: "live", os: "windows", stats: null, encoder: "hw", message: null, text: null, stuck: false, t0: null, age: null, graceLeft: null, paths: null, relay: null, via: "auto", usedVia: null, path: null, pathStats: null, p2pFailed: false, retry: null });
+const fresh = (): ScreenState => ({ phase: "pick", targets: null, target: null, sc: null, title: "", kind: "", remote: "live", os: "windows", stats: null, encoder: "hw", message: null, text: null, stuck: false, t0: null, age: null, graceLeft: null, paths: null, relay: null, via: "auto", usedVia: null, path: null, pathStats: null, p2pFailed: false, retry: null });
 
 /** Why a screen ended, in the phone's words; the reason codes are the daemon's and the helper's. */
 export function endedText(reason: string, t: (s: string) => string): string {
@@ -1521,7 +1524,7 @@ export class ScreenSession {
     this.heardAt = this.mediaAt = this.decodedAt = now;
     this.ages = [];
     this.chosen = via ?? "auto";
-    this.patch({ phase: "live", sc: r.sc, title: r.title ?? "", kind: r.kind ?? "", os: hostOs(r.os), encoder: r.encoder ?? "hw", t0: typeof r.t0 === "number" ? r.t0 : null, usedVia: r.via ?? null, path: null, pathStats: null });
+    this.patch({ phase: "live", sc: r.sc, target, title: r.title ?? "", kind: r.kind ?? "", os: hostOs(r.os), encoder: r.encoder ?? "hw", t0: typeof r.t0 === "number" ? r.t0 : null, usedVia: r.via ?? null, path: null, pathStats: null });
     // Peer to peer from the start (the computer waits for it), or Automatic moving onto it from the relay once it opens.
     const kind = peerFor(this.chosen, r.via, pathRows(this.state?.paths, this.state?.relay, this.side(), this.t));
     if (kind) void this.openPeer(kind === "turn");
@@ -1628,6 +1631,50 @@ export class ScreenSession {
     this.peer?.close();
     this.nextPeer?.close();
     this.peer = this.nextPeer = null;
+  }
+
+  /** Refresh the list of screens and windows while viewing one, so the menu can switch without leaving the live view. */
+  async refreshTargets(): Promise<boolean> {
+    const phase = this.phase();
+    if (phase !== "live" && phase !== "frozen") return false;
+    const sc = this.state?.sc;
+    const r = await this.port.targets();
+    if (!this.state || this.state.sc !== sc || (this.state.phase !== "live" && this.state.phase !== "frozen")) return false;
+    if (r.t === "ack") {
+      this.patch({ targets: r.targets ?? [], os: hostOs(r.os) });
+      return true;
+    }
+    return false;
+  }
+
+  /** Switch to another monitor or window directly from the live menu, preserving the chosen path and Face ID verification when routed through the relay. */
+  async switchTarget(target: string): Promise<boolean> {
+    if (!this.state || (this.state.phase !== "live" && this.state.phase !== "frozen")) return false;
+    if (!target || target === this.state.target) return false;
+    const oldSc = this.state.sc;
+    const via = this.state.paths ? this.state.via : null;
+    let recheck: Record<string, unknown> | undefined;
+    if (via && needsProof(via, this.port.route())) {
+      const proof = await this.port.proof(target);
+      if (!this.state || this.state.sc !== oldSc || (this.state.phase !== "live" && this.state.phase !== "frozen")) return false;
+      if (!proof) {
+        this.patch({ message: this.t("Not verified, so the screen was not started. Try again when you are ready.") });
+        return false;
+      }
+      recheck = proof;
+    }
+    this.stopRetry();
+    this.queue = [];
+    this.unwatch();
+    this.closePeers();
+    this.order.reset();
+    this.early = 0;
+    this.earlyKey = false;
+    this.patch({ phase: "starting", sc: null, message: null, retry: null, path: null, pathStats: null, remote: "live", stuck: false });
+    if (oldSc) await this.port.stop(oldSc);
+    if (this.phase() !== "starting") return false;
+    await this.begin(target, via, recheck, 0, false);
+    return this.state?.phase === "live";
   }
 
   /** The way from now on, chosen in the live view: the computer switches, and a peer is opened for a way that needs one. */

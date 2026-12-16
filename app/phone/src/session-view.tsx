@@ -4,13 +4,17 @@ import { createMemo, createSignal, Show } from "solid-js";
 import { CommandBlock } from "./command-block";
 import { ChatView } from "./chat-view";
 import { ago, clock } from "./conn-text";
-import { Composer } from "./composer";
-import { KeyBar } from "./key-bar";
+import { Composer, recentSentFor } from "./composer";
+import { KeyBar, pressKey } from "./key-bar";
 import { PromptCard } from "./prompt-card";
 import { PullLine } from "./pull-line-view";
 import { TerminalText } from "./terminal-text";
-import { canSeeScreen, canTakeOver, canType, connected, dataState, device, dismissNotice, lastLiveAt, notice as sessionNotice, now, openScreenPicker, openTakeoverPicker, paintedFrom, screen, sessions, stateBannerShown } from "./phone-state";
+import { isAgentTerminalKind, parseTerminalScreen } from "./term-blocks";
+import { compactActionBar, termView } from "./prefs";
+import { groupOf, labelOf } from "./inbox-order";
+import { canType, connected, dataState, device, dismissNotice, lastLiveAt, notice as sessionNotice, now, openSession, paintedFrom, screen, sessions, stateBannerShown } from "./phone-state";
 import { Icon } from "./icons";
+import { keepFocusOnPointerDown } from "./screen-page-guard";
 import { promptKey } from "./screen-sync";
 import { t } from "./i18n";
 
@@ -23,14 +27,18 @@ function AgeChip() {
   );
 }
 
-/** An agent stuck on a sign-in in a browser pane, or on a dialog of the computer: the pane, or the computer's screen, can be driven from here (a device given control only). */
-function TakeOverButton(props: { project: string | null }) {
+/** Alert pill when another live session needs the person while they are viewing this one: 1 tap jumps straight there. */
+function OtherWaitingPill(props: { currentId: string }) {
+  const other = createMemo(() => sessions().find((x) => x.id !== props.currentId && x.alive && groupOf(x) === "needs"));
   return (
-    <Show when={canTakeOver() || canSeeScreen()}>
-      <div class="takeover-entry">
-        <Show when={canTakeOver()}><button class="btn" data-take-over disabled={!connected()} onClick={() => openTakeoverPicker(props.project)}>{t("Take over a browser pane")}</button></Show>
-        <Show when={canSeeScreen()}><button class="btn" data-see-screen disabled={!connected()} onClick={openScreenPicker}>{t("See the computer's screen")}</button></Show>
-      </div>
+    <Show when={other()}>
+      {(s) => (
+        <button type="button" class="other-waiting" data-other-waiting={s().id} onClick={() => openSession(s().id)}>
+          <Icon name="needs" size={16} />
+          <span class="other-waiting-text">{t("{name} needs you", { name: labelOf(s()) })}</span>
+          <Icon name="forward" size={16} />
+        </button>
+      )}
     </Show>
   );
 }
@@ -38,20 +46,36 @@ function TakeOverButton(props: { project: string | null }) {
 export function SessionView(props: { id: string }) {
   const row = createMemo(() => sessions().find((s) => s.id === props.id));
   const [notice, setNotice] = createSignal<string | null>(null);
+  const [actionDeck, setActionDeck] = createSignal<"keys" | "chips">("keys");
   const waiting = () => !!row()?.alive && row()?.status === "waiting";
   const stale = () => !connected();
+  const isAgent = () => isAgentTerminalKind(row()?.kind);
+  const parsed = createMemo(() =>
+    isAgent()
+      ? parseTerminalScreen(screen().rows, screen().styles, {
+          kind: row()?.kind,
+          hasPrompt: waiting() && !!screen().prompt,
+          recentSent: recentSentFor(props.id),
+        })
+      : undefined,
+  );
+  const sendKeyNow = (key: string) => pressKey(props.id, key, setNotice);
+  const sendInterrupt = (hint: "esc2" | "esc") => {
+    pressKey(props.id, "esc", setNotice);
+    if (hint === "esc2") setTimeout(() => pressKey(props.id, "esc", setNotice), 120);
+  };
 
   return (
     <Show when={row()}>
       {(s) => (
         <Show
           when={!s().chat}
-          fallback={<><TakeOverButton project={s().project_id} /><PullLine project={s().project_id} /><ChatView row={s()} dim={stale()} /></>}
+          fallback={<><OtherWaitingPill currentId={props.id} /><PullLine project={s().project_id} /><ChatView row={s()} dim={stale()} /></>}
         >
           <div class="session" data-id={props.id} classList={{ dim: stale() }}>
             <div class="session-top">
               <AgeChip />
-              <TakeOverButton project={s().project_id} />
+              <OtherWaitingPill currentId={props.id} />
               <PullLine project={s().project_id} />
               {/* The banner says it already, when it shows. */}
               <Show when={stale() && !stateBannerShown() && (paintedFrom() ?? lastLiveAt())}>
@@ -72,7 +96,18 @@ export function SessionView(props: { id: string }) {
                 {(_key) => <PromptCard id={props.id} prompt={screen().prompt!} waitingSince={screen().waitingSince ?? s().waiting_since} canType={canType()} wait={screen().wait} />}
               </Show>
             </Show>
-            <TerminalText rows={screen().rows.length ? screen().rows : ["…"]} styles={screen().rows.length ? screen().styles : []} dim={stale()} />
+            <TerminalText
+              rows={screen().rows.length ? screen().rows : ["…"]}
+              styles={screen().rows.length ? screen().styles : []}
+              dim={stale()}
+              parsed={parsed()}
+              mode={isAgent() ? termView.get() : "raw"}
+              canSwitchMode={isAgent()}
+              onModeChange={(m) => termView.set(m)}
+              canType={canType() && s().alive && connected()}
+              onSendKey={sendKeyNow}
+              onInterrupt={sendInterrupt}
+            />
             <Show
               when={canType() && s().alive}
               fallback={
@@ -82,9 +117,26 @@ export function SessionView(props: { id: string }) {
                 </div>
               }
             >
-              <div class="composer">
-                <KeyBar id={props.id} onResult={setNotice} />
-                <Composer id={props.id} notice={notice()} setNotice={setNotice} />
+              <div class="composer" onPointerDown={keepFocusOnPointerDown}>
+                <Show when={!compactActionBar.get() || actionDeck() === "keys"}>
+                  <KeyBar
+                    id={props.id}
+                    onResult={setNotice}
+                    hints={parsed()?.hints}
+                    onInterrupt={sendInterrupt}
+                    switchLabel={compactActionBar.get() ? t("Quick") : undefined}
+                    onSwitch={compactActionBar.get() ? () => setActionDeck("chips") : undefined}
+                  />
+                </Show>
+                <Composer
+                  id={props.id}
+                  notice={notice()}
+                  setNotice={setNotice}
+                  tuiDraft={parsed()?.tuiDraft?.text ?? null}
+                  showQuickChips={!compactActionBar.get() || actionDeck() === "chips"}
+                  chipSwitchLabel={compactActionBar.get() ? t("Keys") : undefined}
+                  onChipSwitch={compactActionBar.get() ? () => setActionDeck("keys") : undefined}
+                />
               </div>
             </Show>
           </div>

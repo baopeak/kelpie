@@ -567,5 +567,9 @@
   "Could not copy settings: {error}": "Không thể sao chép cài đặt: {error}",
   "Accounts: Manage Accounts…": "Tài khoản: Quản lý tài khoản…",
   "Accounts: Switch Account…": "Tài khoản: Chuyển tài khoản…",
-  "Accounts: Add Account…": "Tài khoản: Thêm tài khoản…"
+  "Accounts: Add Account…": "Tài khoản: Thêm tài khoản…",
+  "Pinned prompt strip in coding terminals": "Ghim thanh lệnh gần nhất trong terminal coding",
+  "Show the latest sent prompt above a coding-agent terminal, with prompt history and scrollbar markers to jump between turns.": "Hiển thị lệnh bạn vừa gửi ngay phía trên terminal agent lập trình, kèm lịch sử lệnh và vạch đánh dấu trên thanh cuộn để nhảy nhanh giữa các lượt.",
+  "Compact quota in status bar for CLI agents": "Thu gọn thanh hạn mức ở thanh trạng thái cho CLI",
+  "Collapse status-bar quota meters into one badge while a Claude Code or Devin terminal is focused, avoiding duplication with the CLI's own footer.": "Gom các thanh hạn mức ở thanh trạng thái thành một thẻ gọn khi đang mở terminal Claude Code hoặc Devin, tránh lặp lại với chân trang của CLI."
 }

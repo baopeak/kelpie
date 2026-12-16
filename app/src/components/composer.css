@@ -4,5 +4,9 @@
 .composer-float .composer-box { max-width: none; margin: 0; box-shadow: 0 10px 30px rgb(var(--shadow-rgb) / calc(.4 * var(--shadow-k))); }
 .composer-float.dropping .composer-box { border-color: var(--accent); border-style: dashed; }
 .composer-float textarea { min-height: 56px; width: 100%; box-sizing: border-box; }
+.composer-dock { flex: none; padding: 8px 10px 10px; border-top: 1px solid var(--border-strong); background: var(--bg-elev-1); }
+.composer-dock .composer-box { max-width: none; margin: 0; border-left: 3px solid var(--accent); box-shadow: none; }
+.composer-dock.dropping .composer-box { border-color: var(--accent); border-style: dashed; }
+.composer-dock textarea { min-height: 44px; width: 100%; box-sizing: border-box; }
 .composer-row .composer-target { color: var(--text-dim); }
 :root[data-theme="light"] .composer-float .composer-box { box-shadow: 0 10px 30px rgba(20,30,50,.18); }

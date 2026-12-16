@@ -8,5 +8,15 @@
   "Terminal: Next Prompt": "Terminal: Prompt sau",
   "Terminal: Scroll to Bottom": "Terminal: Cuộn xuống cuối",
   "Ctrl+click to open": "Ctrl+nhấp để mở",
-  "⌘+click to open": "⌘+nhấp để mở"
+  "⌘+click to open": "⌘+nhấp để mở",
+  "Sent from phone": "Gửi từ điện thoại",
+  "Dock input bar": "Ghim khung nhập bên dưới",
+  "Session prompts": "Các câu lệnh trong phiên",
+  "Float composer over terminal": "Thả nổi khung nhập đè trên terminal",
+  "Dock composer as a dedicated input area below the terminal": "Ghim khung nhập thành vùng gõ riêng bên dưới terminal",
+  "Float": "Thả nổi",
+  "Dock": "Ghim đáy",
+  "Agent usage (collapsed while CLI status line is visible; click for details)": "Hạn mức agent (thu gọn khi CLI đang hiện thanh trạng thái riêng; bấm để xem chi tiết)",
+  "Quota {pct}%": "Hạn mức {pct}%",
+  "Quota": "Hạn mức"
 }

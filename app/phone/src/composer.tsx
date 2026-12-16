@@ -15,22 +15,46 @@ import { history } from "./history";
 import { insertChip } from "./compose";
 import { QuickChips } from "./quick-chips";
 import { MicButton } from "./mic-button";
+import { chipTapSends } from "./prefs";
+import { keepFocusOnPointerDown } from "./screen-page-guard";
 import { store } from "./storage";
 import { t } from "./i18n";
 
 const draftKey = (id: string) => `kelpie-draft:${id}`;
+/** Recent non-secret prompts sent from this phone per session (for tagging user input in Reader mode). */
+const [recentSentMap, setRecentSentMap] = createSignal<Record<string, string[]>>({});
+export const recentSentFor = (id: string): string[] => recentSentMap()[id] ?? [];
+function rememberSent(id: string, text: string) {
+  const clean = text.trim();
+  if (!clean) return;
+  setRecentSentMap((all) => {
+    const prev = all[id] ?? [];
+    const next = [clean, ...prev.filter((x) => x !== clean)].slice(0, 20);
+    return { ...all, [id]: next };
+  });
+}
 
-export function Composer(props: { id: string; notice: string | null; setNotice: (message: string | null) => void }) {
+export function Composer(props: {
+  id: string;
+  notice: string | null;
+  setNotice: (message: string | null) => void;
+  tuiDraft?: string | null;
+  showQuickChips?: boolean;
+  chipSwitchLabel?: string;
+  onChipSwitch?: () => void;
+}) {
   let box!: HTMLTextAreaElement;
   const guard = new EnterGuard();
   const latch = new SendLatch();
   const [sending, setSending] = createSignal(false);
   const [paste, setPaste] = createSignal<string | null>(null);
   const [force, setForce] = createSignal(false);
+  const [hasDraftText, setHasDraftText] = createSignal(false);
 
   // The draft of this session comes back where it was left.
   createEffect(on(() => props.id, (id) => {
     box.value = store.get(draftKey(id)) ?? "";
+    setHasDraftText(!!box.value.trim());
     grow();
   }));
 
@@ -39,6 +63,7 @@ export function Composer(props: { id: string; notice: string | null; setNotice: 
     box.style.height = `${Math.min(box.scrollHeight, 140)}px`;
   };
   const saveDraft = () => {
+    setHasDraftText(!!box.value.trim());
     if (box.value) store.set(draftKey(props.id), box.value);
     else store.del(draftKey(props.id));
   };
@@ -61,7 +86,10 @@ export function Composer(props: { id: string; notice: string | null; setNotice: 
     setSending(false);
     if (!r) return;
     if (r.ok) {
-      if (!secret) history.sent(check.text);
+      if (!secret) {
+        history.sent(check.text);
+        rememberSent(props.id, check.text);
+      }
       // What was typed while it was on its way stays.
       if (chip === undefined) box.value = unsentRest(box.value, check.text);
       saveDraft();
@@ -120,15 +148,16 @@ export function Composer(props: { id: string; notice: string | null; setNotice: 
       setPaste(text);
     }
   };
-  /** A quick text at the caret. */
+  /** A quick text at the caret. Keeps an open keyboard up without popping a closed keyboard open unless it is a prefix chip (`@`). */
   const putChip = (chip: string) => {
+    const wasFocused = document.activeElement === box;
     const r = insertChip(box.value, box.selectionStart, box.selectionEnd, chip);
     box.value = r.value;
     box.setSelectionRange(r.caret, r.caret);
     history.edited();
     saveDraft();
     grow();
-    box.focus();
+    if (wasFocused || chip === "@" || chip.endsWith(" ")) box.focus({ preventScroll: true });
   };
 
   const acceptPaste = () => {
@@ -138,12 +167,27 @@ export function Composer(props: { id: string; notice: string | null; setNotice: 
     box.setRangeText(text, box.selectionStart, box.selectionEnd, "end");
     saveDraft();
     grow();
-    box.focus();
+    box.focus({ preventScroll: true });
   };
 
   return (
     <div class="send">
-      <QuickChips onInsert={putChip} onSend={(chip) => void submit(false, chip)} disabled={!connected()} sendDisabled={sending()} />
+      <Show when={props.showQuickChips !== false}>
+        <QuickChips
+          onInsert={putChip}
+          onSend={(chip) => void submit(false, chip)}
+          tapSends={chipTapSends.get() && !hasDraftText()}
+          disabled={!connected()}
+          sendDisabled={sending()}
+          switchLabel={props.chipSwitchLabel}
+          onSwitch={props.onChipSwitch}
+        />
+      </Show>
+      <Show when={props.tuiDraft && hasDraftText()}>
+        <div class="tui-draft-warn" role="status" data-tui-draft-warn>
+          {t("The computer already has an unsent draft: sending from here will append to it.")}
+        </div>
+      </Show>
       <Show when={paste() !== null}>
         <div class="confirm" role="alert">
           <span>{t("Paste {n} characters?", { n: paste()!.length })}</span>
@@ -286,19 +330,20 @@ export function ChatComposer(props: { id: string; alive: boolean }) {
   };
   /** A quick text at the caret. */
   const putChip = (chip: string) => {
+    const wasFocused = document.activeElement === box;
     const r = insertChip(box.value, box.selectionStart, box.selectionEnd, chip);
     box.value = r.value;
     box.setSelectionRange(r.caret, r.caret);
     saveDraft();
     grow();
-    box.focus();
+    if (wasFocused || chip === "@" || chip.endsWith(" ")) box.focus({ preventScroll: true });
   };
   /** Puts a message's text back in the box, ahead of what is there. */
   const putBack = (text: string) => {
     box.value = box.value.trim() ? `${text}\n${box.value}` : text;
     saveDraft();
     grow();
-    box.focus();
+    box.focus({ preventScroll: true });
   };
 
   /** `chip`: a quick text sent as it is, the box left alone. */
@@ -354,7 +399,7 @@ export function ChatComposer(props: { id: string; alive: boolean }) {
   const heldHead = () => (queue()[0]?.needsWindow ? queue()[0] : undefined);
 
   return (
-    <div class="composer chat-composer">
+    <div class="composer chat-composer" onPointerDown={keepFocusOnPointerDown}>
       <Show when={queue().length || onTheWay().length}>
         <div class="chips">
           <For each={queue()}>

@@ -50,6 +50,8 @@ export interface SessionInfo {
   report?: SubReport;
   /** Temporary read-only side question of `parent` (daemon API addition); hidden from ordinary session lists. */
   side?: boolean;
+  /** Most recent user prompt submitted to this session (additive, e.g. from mobile). */
+  last_prompt?: { text: string; ts: number; source: string } | null;
 }
 
 /** A sub-session's last report: what its row shows. `auto`: Kelpie worked it out from the session's state (waiting for the user,
@@ -252,6 +254,10 @@ export interface Settings {
   profiles: AgentProfile[];
   /** Agents' plan usage in the status bar (reads the agents' own sign-in). */
   usageMeters: boolean;
+  /** Collapse duplicate status-bar quota meters into one compact chip when the focused terminal runs an agent with its own status line. */
+  compactQuotaInCli?: boolean;
+  /** Show the pinned last-prompt bar at the top of coding-agent terminal panes. */
+  pinnedTerminalPrompt?: boolean;
   /** Per agent kind, whether it has a chip in the status bar; an agent not listed has one when it has data. */
   quotaAgents?: Record<string, boolean>;
   memoryMeter: boolean;

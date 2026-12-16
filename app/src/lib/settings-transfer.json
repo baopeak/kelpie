@@ -5,7 +5,7 @@
     "costCapEsc", "theme", "density", "uiScale", "hideIdentity", "tips", "tipsSeen", "agentPermissions", "hiddenAgents", "sideQuestionAgent", "sideQuestionModels",
     "sideQuestionLines", "hibernate", "hibernateMinutes", "keepAwake", "prioritizeVisible", "checkpoints", "agentsScripting", "autoContinue", "notificationSound", "updateChecks",
     "terminalTheme", "customThemes", "wordWrap", "aiAgent", "autoWorktree", "floatingTerminal", "mascot", "mascotMotion", "resumeSessions", "daemonOnClose", "askBeforeStop", "startMinimized",
-    "integrations", "localhostInBrowser", "agentWebTabs", "voice", "language", "screenStopHotkey", "screenCrispText"
+    "integrations", "localhostInBrowser", "agentWebTabs", "pinnedTerminalPrompt", "compactQuotaInCli", "voice", "language", "screenStopHotkey", "screenCrispText"
   ],
   "excluded": [
     "profiles", "quickCommands", "layouts", "accounts", "activeAccounts", "sshConfig", "rootYoloOk", "skippedUpdate", "registryAgents", "phoneGroups"

@@ -1,11 +1,13 @@
-// The keys a phone keyboard lacks. Ctrl is sticky for one key: arm it, then type a letter in the reply box
-// and Ctrl+that letter is sent instead of the letter. Which keys show, and in what order, is the person's choice
-// (Settings); Ctrl always comes first. Hidden for chat sessions.
+// The keys a phone keyboard lacks. Ctrl is sticky for one key: arm it, then tap one of the quick Ctrl
+// chord pills (no soft keyboard needed) or type a letter in the reply box to send Ctrl+that letter.
+// Contextual pills advertised by the running agent TUI (Esc×2 interrupt, Ctrl+O expand, Shift+Tab mode)
+// surface automatically at the start of the row for 1-tap control.
 import { createSignal, For, onCleanup, Show } from "solid-js";
 import { keyResultText } from "./notice";
 import { connected, sendKey } from "./phone-state";
 import { confirmCtrlC, keyBar, shownKeys, type KeyId } from "./prefs";
-import { t } from "./i18n";
+import type { TuiHint } from "./term-blocks";
+import { msg, t } from "./i18n";
 
 const [ctrlArmed, setCtrlArmed] = createSignal(false);
 export { ctrlArmed, setCtrlArmed };
@@ -26,8 +28,20 @@ export const KEYS: Record<KeyId, { label: string; title?: string }> = {
   pgup: { label: "PgUp" },
   pgdn: { label: "PgDn" },
   "ctrl-c": { label: "Ctrl+C" },
+  backspace: { label: "⌫", title: "Backspace" },
   enter: { label: "Enter" },
 };
+
+/** Most-used Ctrl chords surfaced directly in the bar when Ctrl is armed (2 taps, zero soft-keyboard popup). */
+export const CTRL_CHORDS: readonly { letter: string; label: string; hint: string }[] = [
+  { letter: "c", label: "⌃C", hint: msg("Stop") },
+  { letter: "o", label: "⌃O", hint: msg("Expand") },
+  { letter: "u", label: "⌃U", hint: msg("Clear line") },
+  { letter: "l", label: "⌃L", hint: msg("Clear") },
+  { letter: "d", label: "⌃D", hint: msg("EOF") },
+  { letter: "z", label: "⌃Z", hint: msg("Suspend") },
+  { letter: "r", label: "⌃R", hint: msg("Search") },
+];
 
 /** A Ctrl+C waiting for the person to say Send: what sends it. */
 const [askingCtrlC, setAskingCtrlC] = createSignal<(() => void) | null>(null);
@@ -40,7 +54,15 @@ export function pressKey(id: string, key: string, onResult: (message: string | n
   else go();
 }
 
-export function KeyBar(props: { id: string; onResult: (message: string | null) => void }) {
+export function KeyBar(props: {
+  id: string;
+  onResult: (message: string | null) => void;
+  hints?: TuiHint[];
+  onInterrupt?: (hint: "esc2" | "esc") => void;
+  /** Optional switcher button placed at the start of the row when compact 1-row deck is active. */
+  switchLabel?: string;
+  onSwitch?: () => void;
+}) {
   // A question about another session, or one left when this bar goes, is not asked any more.
   onCleanup(() => setAskingCtrlC(null));
   const press = (key: string) => {
@@ -52,29 +74,72 @@ export function KeyBar(props: { id: string; onResult: (message: string | null) =
     setAskingCtrlC(null);
     go?.();
   };
+  const hints = () => props.hints ?? [];
   return (
     <>
       <Show when={askingCtrlC()}>
         <div class="confirm" role="alert" data-ctrl-c-confirm>
           <span>{t("Send Ctrl+C? It stops what the agent is doing.")}</span>
-          <button class="btn" data-ctrl-c-cancel onClick={() => setAskingCtrlC(null)}>{t("Cancel")}</button>
-          <button class="btn primary" data-ctrl-c-send disabled={!connected()} onClick={send}>{t("Send")}</button>
+          <button type="button" class="btn" data-ctrl-c-cancel onClick={() => setAskingCtrlC(null)}>{t("Cancel")}</button>
+          <button type="button" class="btn primary" data-ctrl-c-send disabled={!connected()} onClick={send}>{t("Send")}</button>
         </div>
       </Show>
       <div class="keys" role="toolbar" aria-label={t("Keys")}>
+        <Show when={props.onSwitch && props.switchLabel}>
+          <button type="button" class="key deck-switch" data-deck-switch onPointerDown={(e) => e.preventDefault()} onClick={props.onSwitch}>
+            {props.switchLabel}
+          </button>
+        </Show>
         <button
+          type="button"
           class="key" classList={{ armed: ctrlArmed() }} aria-pressed={ctrlArmed()} disabled={!connected()}
-          onMouseDown={(e) => e.preventDefault()} onClick={() => setCtrlArmed(!ctrlArmed())}
+          onPointerDown={(e) => e.preventDefault()} onClick={() => setCtrlArmed(!ctrlArmed())}
         >
           Ctrl
         </button>
-        <For each={shownKeys(keyBar.get())}>
-          {(k) => (
-            <button class="key" data-key={k} title={KEYS[k].title} disabled={!connected()} onMouseDown={(e) => e.preventDefault()} onClick={() => press(k)}>
-              {KEYS[k].label}
+        <Show
+          when={!ctrlArmed()}
+          fallback={
+            <For each={CTRL_CHORDS}>
+              {(c) => (
+                <button
+                  type="button"
+                  class="key chord"
+                  data-ctrl-chord={c.letter}
+                  disabled={!connected()}
+                  onPointerDown={(e) => e.preventDefault()}
+                  onClick={() => press(`ctrl-${c.letter}`)}
+                >
+                  <span>{c.label}</span>
+                  <span class="chord-hint">{t(c.hint)}</span>
+                </button>
+              )}
+            </For>
+          }
+        >
+          <Show when={hints().includes("esc2")}>
+            <button type="button" class="key ctx danger" data-hint-key="esc2" disabled={!connected()} onPointerDown={(e) => e.preventDefault()} onClick={() => props.onInterrupt ? props.onInterrupt("esc2") : press("esc")}>
+              {t("Esc×2")}
             </button>
-          )}
-        </For>
+          </Show>
+          <Show when={hints().includes("ctrl-o")}>
+            <button type="button" class="key ctx" data-hint-key="ctrl-o" disabled={!connected()} onPointerDown={(e) => e.preventDefault()} onClick={() => press("ctrl-o")}>
+              {t("Expand ⌃O")}
+            </button>
+          </Show>
+          <Show when={hints().includes("shift-tab")}>
+            <button type="button" class="key ctx" data-hint-key="shift-tab" disabled={!connected()} onPointerDown={(e) => e.preventDefault()} onClick={() => press("shift-tab")}>
+              {t("Mode ⇧Tab")}
+            </button>
+          </Show>
+          <For each={shownKeys(keyBar.get())}>
+            {(k) => (
+              <button type="button" class="key" data-key={k} title={KEYS[k].title} disabled={!connected()} onPointerDown={(e) => e.preventDefault()} onClick={() => press(k)}>
+                {KEYS[k].label}
+              </button>
+            )}
+          </For>
+        </Show>
       </div>
     </>
   );

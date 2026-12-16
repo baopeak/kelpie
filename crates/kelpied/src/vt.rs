@@ -283,13 +283,15 @@ impl Vt {
             if cursor_shown && at.line.0 == line {
                 out.cursor = Some((out.lines.len(), row_in_line * cols + at.column.0));
             }
-            for col in 0..visible_len(row, cols) {
+            let wraps = row[Column(cols - 1)].flags.contains(Flags::WRAPLINE);
+            let row_len = if wraps { cols } else { visible_len(row, cols) };
+            for col in 0..row_len {
                 let cell = &row[Column(col)];
                 if !cell.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
                     chars.push((if cell.c == '\0' { ' ' } else { cell.c }, style_of(cell)));
                 }
             }
-            if row[Column(cols - 1)].flags.contains(Flags::WRAPLINE) {
+            if wraps {
                 row_in_line += 1;
             } else {
                 while chars.last().is_some_and(|(c, _)| *c == ' ') {
@@ -700,6 +702,15 @@ mod tests {
         let tail = vt.tail_lines(5);
         assert_eq!(tail.lines, vec!["abcdefghij"]);
         assert_eq!(tail.styles, vec![vec![(8, 1, -1, 0), (2, 2, -1, 0)]]);
+    }
+
+    #[test]
+    fn tail_lines_preserves_space_at_wrap_boundary() {
+        // Space at the last column of a wrapped row must stay between the two words.
+        let mut vt = Vt::new(10, 4, 100);
+        vt.feed(b"hello wor next");
+        let tail = vt.tail_lines(5);
+        assert_eq!(tail.lines, vec!["hello wor next"]);
     }
 
     #[test]

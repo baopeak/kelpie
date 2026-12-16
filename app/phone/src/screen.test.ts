@@ -1730,3 +1730,108 @@ describe("the remote screen's shortcut deck and lockable modifiers", () => {
     expect(modChar(null, ["ctrl"])).toBeNull();
   });
 });
+
+describe("zoomed two-finger scroll and live target switching", () => {
+  const frame = (zoom = 2.5): Frame => ({
+    el: { left: 0, top: 0, width: 400, height: 300 },
+    srcW: 1600,
+    srcH: 1200,
+    view: { zoom, cx: 800, cy: 600 },
+  });
+
+  it("scrolls the computer instead of panning when zoomScroll is enabled, while pinch still zooms", () => {
+    const g = new Gestures();
+    g.zoomScroll = true;
+    const f = frame(2.5);
+    g.down({ id: 1, x: 180, y: 150 }, 0, f);
+    g.down({ id: 2, x: 220, y: 150 }, 10, f);
+    // Parallel slide upward by 40 px: emits wheel ops and does not change the zoomed viewport.
+    g.move({ id: 1, x: 180, y: 110 }, 20, f);
+    const scrolled = g.move({ id: 2, x: 220, y: 110 }, 25, f);
+    expect(scrolled.view).toBeUndefined();
+    expect(scrolled.ops.some((o) => o.k === "wheel" && o.dy > 0)).toBe(true);
+    g.up({ id: 1, x: 180, y: 110 }, 30, f);
+    g.up({ id: 2, x: 220, y: 110 }, 35, f);
+
+    // Spreading fingers apart by > 24 px still enters pinch mode and zooms.
+    g.down({ id: 3, x: 180, y: 150 }, 100, f);
+    g.down({ id: 4, x: 220, y: 150 }, 110, f);
+    const pinched = g.move({ id: 4, x: 280, y: 150 }, 120, f);
+    expect(pinched.ops).toEqual([]);
+    expect((pinched.view?.zoom ?? 0)).toBeGreaterThan(2.5);
+  });
+
+  it("refreshes targets and switches to another window while live without losing Face ID protection", async () => {
+    let scSeq = 0;
+    const stopped: string[] = [];
+    const started: string[] = [];
+    let proofResult: Record<string, unknown> | null = { ok: true };
+    let targetCall = 0;
+    const port: ScreenPort = {
+      targets: async () => {
+        targetCall++;
+        return {
+          t: "ack",
+          os: "windows",
+          paths: [{ id: "relay", ok: true }],
+          targets: targetCall === 1
+            ? [{ id: "m:0", kind: "monitor", title: "Main", app: "", shortcut: null, w: 1920, h: 1080, minimized: false, primary: true }]
+            : [
+                { id: "m:0", kind: "monitor", title: "Main", app: "", shortcut: null, w: 1920, h: 1080, minimized: false, primary: true },
+                { id: "w:9", kind: "window", title: "Code", app: "Code", shortcut: "ide", w: 1200, h: 800, minimized: false, primary: false },
+              ],
+        };
+      },
+      start: async (target) => {
+        started.push(target);
+        return { t: "ack", sc: `sc-${++scSeq}`, title: target === "m:0" ? "Main" : "Code", kind: target.startsWith("m:") ? "monitor" : "window", via: "relay", os: "windows" };
+      },
+      stop: async (sc) => { stopped.push(sc); return { t: "ack" }; },
+      rebind: async () => ({ t: "ack" }),
+      input: () => {},
+      text: async () => ({ t: "ack", result: "sent" }),
+      ack: () => {},
+      keyframe: () => {},
+      resume: () => {},
+      sharpen: () => {},
+      kick: () => {},
+      route: () => "relay",
+      hosted: () => false,
+      remembered: () => null,
+      remember: () => {},
+      proof: async () => proofResult,
+      now: () => 1000,
+      serverNow: () => 1000,
+      setTimeout: (fn) => setTimeout(fn, 10_000),
+      clearTimeout: (id) => clearTimeout(id as ReturnType<typeof setTimeout>),
+    };
+    const s = new ScreenSession(port, () => {});
+    await s.openPicker();
+    await s.pick("m:0");
+    expect(s.state?.phase).toBe("live");
+    expect(s.state?.target).toBe("m:0");
+
+    // Refresh targets while live keeps stream active and populates newly opened windows.
+    expect(await s.refreshTargets()).toBe(true);
+    expect(s.state?.phase).toBe("live");
+    expect(s.state?.targets?.map((r) => r.id)).toEqual(["m:0", "w:9"]);
+
+    // Cancelling Face ID leaves the existing live stream untouched.
+    proofResult = null;
+    expect(await s.switchTarget("w:9")).toBe(false);
+    expect(s.state?.phase).toBe("live");
+    expect(s.state?.sc).toBe("sc-1");
+    expect(stopped).toEqual([]);
+
+    // Verified Face ID stops old stream and starts the new target.
+    proofResult = { ok: true };
+    expect(await s.switchTarget("w:9")).toBe(true);
+    expect(stopped).toEqual(["sc-1"]);
+    expect(started).toEqual(["m:0", "w:9"]);
+    expect(s.state?.phase).toBe("live");
+    expect(s.state?.sc).toBe("sc-2");
+    expect(s.state?.target).toBe("w:9");
+    expect(s.state?.title).toBe("Code");
+    s.close();
+  });
+});

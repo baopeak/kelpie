@@ -514,7 +514,7 @@ export function QuotaAgentToggles() {
   );
 }
 
-export function UsageMeters() {
+export function UsageMeters(props: { compact?: boolean } = {}) {
   const [busy, setBusy] = createSignal(false);
   const [open, setOpen] = createSignal<{ kinds: string[]; pinned: boolean } | null>(null);
   const [choosing, setChoosing] = createSignal(false);
@@ -639,8 +639,35 @@ export function UsageMeters() {
   onCleanup(() => setCovering("quota", false));
   const cardEntries = () => (open()?.kinds ?? []).map((k) => candidates().find((e) => e.kind === k) ?? entry(k));
 
+  const compactSummary = createMemo(() => {
+    const list = chips();
+    let maxPct = -1;
+    for (const e of list) {
+      for (const w of e.usage?.windows ?? []) {
+        if (w.used_percent > maxPct) maxPct = w.used_percent;
+      }
+    }
+    const lvl = worstLevel(list.map(levelOf));
+    return { count: list.length, maxPct: maxPct >= 0 ? Math.round(maxPct) : null, level: lvl };
+  });
+
   return (
-    <span ref={root} class="meters quota" data-quota>
+    <span ref={root} class="meters quota" data-quota data-quota-compact={props.compact ? "1" : undefined}>
+      <Show
+        when={!props.compact || !chips().length}
+        fallback={
+          <button
+            type="button"
+            class={`quota-chip quota-compact ${compactSummary().level}`}
+            title={t("Agent usage (collapsed while CLI status line is visible; click for details)")}
+            onClick={(ev) => { ev.stopPropagation(); openFor(chips().map((e) => e.kind), true); }}
+          >
+            <Icon name="clock" size={13} />
+            <span>{compactSummary().maxPct != null ? t("Quota {pct}%", { pct: compactSummary().maxPct! }) : t("Quota")}</span>
+            <LevelMark level={compactSummary().level} />
+          </button>
+        }
+      >
       <span ref={chipsBox} class="quota-chips">
       <For each={visible()}>{(e) => <Chip entry={e} onOpen={(k, pin) => openFor([k], pin)} onLeave={leave} />}</For>
       <Show when={hidden().length}>
@@ -656,6 +683,7 @@ export function UsageMeters() {
         </button>
       </Show>
       </span>
+      </Show>
       <span class="item clickable" title={t("Usage & cost")} onClick={(ev) => { ev.stopPropagation(); store.setOverlay("cost"); }}>{t("Cost")}</span>
       <Show when={open()}>
         <div class="quota-pop" role="dialog" aria-label={t("Agent usage")} onPointerDown={(ev) => ev.stopPropagation()} onClick={(ev) => ev.stopPropagation()}

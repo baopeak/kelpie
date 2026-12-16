@@ -1,5 +1,6 @@
 import { For, Show, createMemo, createSignal, onCleanup, onMount, createEffect, on } from "solid-js";
 import { store } from "../lib/store";
+import { findPane } from "../lib/layout";
 import { visibleSessions } from "../lib/session-visibility";
 import { Icon } from "./icons";
 import { MemoryMeter, UsageMeters } from "./usage-meter";
@@ -78,6 +79,19 @@ export function StatusBar() {
     return info?.is_repo ? info.branch ?? t("detached") : null;
   };
 
+  // Collapse duplicate quota bars in Kelpie's status bar when the focused terminal runs a CLI that draws its own status line (Claude Code / Devin).
+  const compactQuota = createMemo(() => {
+    if (store.state.settings.compactQuotaInCli === false) return false;
+    const p = store.activeProject();
+    if (!p) return false;
+    const ws = store.workspace(p.id);
+    const tab = ws.tabs.find((x) => x.id === ws.activeTab);
+    const pane = tab ? findPane(tab.root, tab.focus) : undefined;
+    if (!pane || pane.kind !== "terminal" || !pane.sessionId) return false;
+    const s = store.sessions[pane.sessionId];
+    return !!s?.alive && !s.chat && (s.kind === "claude" || s.kind === "devin");
+  });
+
   return (
     <div class="statusbar" data-hints>
       <span class="item" title={store.connected() ? t("Session daemon connected") : t("Session daemon not connected")}>
@@ -107,7 +121,7 @@ export function StatusBar() {
         )}
       </Show>
       <For each={pluginStatusItems()}>{({ plugin, item }) => <PluginStatus plugin={plugin} item={item} />}</For>
-      <Show when={store.state.settings.usageMeters}><UsageMeters /></Show>
+      <Show when={store.state.settings.usageMeters}><UsageMeters compact={compactQuota()} /></Show>
       <Show when={store.state.settings.memoryMeter}><MemoryMeter /></Show>
       <ResourceMeter />
       <Show when={store.lastSwitchMs() != null}>

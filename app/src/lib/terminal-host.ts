@@ -29,6 +29,7 @@ import type { Settings } from "./types";
 import type { FileRef } from "../chat/chat-links";
 import { fileLinkProvider, linkOpenHint } from "./terminal-file-links";
 import { fitChunk } from "./stream-continuity";
+import { extractPromptText, railPositions, type PromptEntry, type PromptSource, type RailTick } from "./terminal-prompts";
 
 /** A session's own appearance over the app's (its host's overrides, a theme picked for its pane); set by lib/ssh-hosts.ts. */
 let appearanceOf: (sessionId: string) => { host?: AppearanceOverrides; pane?: string } = () => ({});
@@ -111,6 +112,12 @@ export class TermView {
   }
   /** Lines where the user pressed Enter (prompts sent to a shell or an agent), oldest first. */
   private marks: IMarker[] = [];
+  private markByPromptId = new Map<number, IMarker>();
+  private nextPromptId = 1;
+  private readonly promptLogState = createSignal<PromptEntry[]>([]);
+  readonly prompts = this.promptLogState[0];
+  private readonly railTickState = createSignal<RailTick[]>([]);
+  readonly promptTicks = this.railTickState[0];
   /** Scrolled away from the bottom, and how many lines arrived since (for "jump to bottom"). */
   private readonly scrollState = createSignal({ away: false, newLines: 0 });
   readonly scrolledAway = this.scrollState[0];
@@ -178,7 +185,10 @@ export class TermView {
     this.term.attachCustomKeyEventHandler((e) => this.onKey(e));
     this.term.textarea?.addEventListener("focus", () => (this.focused = true));
     this.term.onScroll(() => this.updateScroll());
-    this.term.onWriteParsed(() => this.scrollState[0]().away && this.updateScroll());
+    this.term.onWriteParsed(() => {
+      if (this.scrollState[0]().away) this.updateScroll();
+      if (this.markByPromptId.size) this.refreshRail();
+    });
   }
 
   private updateScroll() {
@@ -214,17 +224,76 @@ export class TermView {
     this.updateScroll();
   }
 
-  /** Remembers the cursor line when the user submits a line (not in a full-screen program,
-   *  whose screen has no history to jump through). */
+  /** Records a submitted user prompt (keyboard Enter, Composer or Phone) for the Pinned Prompt Strip and Gutter Rail. */
+  recordPrompt(rawText: string, source: PromptSource, ts = Date.now()) {
+    const text = extractPromptText(rawText);
+    const normal = this.term.buffer.active.type === "normal";
+    let marker: IMarker | null = null;
+    if (normal) {
+      const last = this.marks[this.marks.length - 1];
+      const line = this.term.buffer.active.baseY + this.term.buffer.active.cursorY;
+      if (!last || last.isDisposed || last.line !== line) {
+        marker = this.term.registerMarker(0) ?? null;
+        if (marker) {
+          this.marks.push(marker);
+          if (this.marks.length > 1000) this.marks.shift()?.dispose();
+        }
+      } else {
+        marker = last;
+      }
+    }
+    if (!text) {
+      if (marker) this.refreshRail();
+      return;
+    }
+    const id = this.nextPromptId++;
+    if (marker) this.markByPromptId.set(id, marker);
+    const entry: PromptEntry = { id, text, ts, source, line: marker ? marker.line : null };
+    const next = [...this.promptLogState[0](), entry].slice(-50);
+    // Prune marker references dropped from the 50-entry prompt log.
+    if (this.markByPromptId.size > 50) {
+      const keep = new Set(next.map((e) => e.id));
+      for (const k of this.markByPromptId.keys()) if (!keep.has(k)) this.markByPromptId.delete(k);
+    }
+    this.promptLogState[1](next);
+    this.refreshRail();
+  }
+
+  /** Scrolls directly to a recorded prompt entry if its normal-buffer marker is still live. */
+  scrollToPrompt(id: number): boolean {
+    const m = this.markByPromptId.get(id);
+    if (!m || m.isDisposed || m.line < 0) return false;
+    const b = this.term.buffer.active;
+    let y = m.line;
+    while (y > 0 && b.getLine(y)?.isWrapped) y--;
+    this.term.scrollToLine(Math.max(0, y - 1));
+    this.updateScroll();
+    return true;
+  }
+
+  private refreshRail() {
+    const b = this.term.buffer.active;
+    if (b.type !== "normal") {
+      if (this.railTickState[0]().length) this.railTickState[1]([]);
+      return;
+    }
+    const total = b.length;
+    const entries = this.promptLogState[0]().map((e) => {
+      const m = this.markByPromptId.get(e.id);
+      return { ...e, line: m && !m.isDisposed && m.line >= 0 ? m.line : null };
+    });
+    this.railTickState[1](railPositions(entries, total));
+  }
+
+  /** Remembers the cursor line when the user submits a line (works for both normal and alt-screen prompt history). */
   private markPrompt() {
-    if (this.term.buffer.active.type !== "normal") return;
-    const last = this.marks[this.marks.length - 1];
-    const line = this.term.buffer.active.baseY + this.term.buffer.active.cursorY;
-    if (last && !last.isDisposed && last.line === line) return;
-    const m = this.term.registerMarker(0);
-    if (!m) return;
-    this.marks.push(m);
-    if (this.marks.length > 1000) this.marks.shift()?.dispose();
+    const b = this.term.buffer.active;
+    const y = b.baseY + b.cursorY;
+    let start = y;
+    while (start > 0 && b.getLine(start)?.isWrapped) start--;
+    let raw = "";
+    for (let row = start; row <= y; row++) raw += b.getLine(row)?.translateToString(true) ?? "";
+    this.recordPrompt(raw, "kbd");
   }
 
   private input(data: string, binary = false) {

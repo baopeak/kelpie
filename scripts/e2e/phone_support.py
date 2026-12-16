@@ -624,8 +624,8 @@ class Phone:
             return
         old = [] if m["base"] is None else held[m["base"]]
         lines = (old[m["shift"]:] + [""] * m["height"])[: m["height"]]
-        for i, text in m["rows"]:
-            lines[i] = text
+        for row in m["rows"]:
+            lines[row[0]] = row[1]
         # The daemon builds on `base` from now on: older screens are not needed. A whole frame says nothing of that: it may have
         # heard only an earlier acknowledgement, so nothing is let go for one, beyond the bound. As the page does (screen-sync.ts).
         if m["base"] is not None:

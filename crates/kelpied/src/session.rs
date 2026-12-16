@@ -170,6 +170,17 @@ pub struct SessionInfo {
     /// and everything behind it waits too. The app says so outside the chat pane, which may be closed.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub waits_for_window: bool,
+    /// Preview of the last prompt submitted to this session (e.g. from a paired phone), used by the desktop Pinned Prompt Strip.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_prompt: Option<PromptPreview>,
+}
+
+/// Short summary of a user prompt submitted to a terminal session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PromptPreview {
+    pub text: String,
+    pub ts: u64,
+    pub source: String,
 }
 
 /// How long after typed text its Enter follows (the desktop waits the same: `typeInto`).
@@ -427,6 +438,7 @@ struct Inner {
     last_activity: u64,
     /// `last_activity` as of the last broadcast; output alone re-broadcasts at most every 30 s.
     broadcast_activity: u64,
+    last_prompt: Option<PromptPreview>,
     /// A first prompt typed once the program has started and gone quiet (agents that take no
     /// prompt argument, automations, hand-offs).
     pending_prompt: Option<PendingPrompt>,
@@ -525,6 +537,7 @@ impl Session {
                 answered_prompt: None,
                 last_activity: 0,
                 broadcast_activity: 0,
+                last_prompt: None,
                 pending_prompt: None,
                 last_output: None,
                 interrupted: false,
@@ -1465,7 +1478,25 @@ impl Session {
             interrupted: g.interrupted,
             waiting_since: g.waiting_since,
             waits_for_window: false,
+            last_prompt: g.last_prompt.clone(),
         }
+    }
+
+    /// Records the latest user prompt submitted to this session (truncated safely on char boundaries to 160 chars).
+    pub fn record_prompt(&self, raw: &str, source: &str) {
+        let first = raw.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+        if first.is_empty() {
+            return;
+        }
+        let preview: String = if first.chars().count() > 160 {
+            let mut s: String = first.chars().take(159).collect();
+            s.push('…');
+            s
+        } else {
+            first.to_string()
+        };
+        let mut g = self.inner.lock();
+        g.last_prompt = Some(PromptPreview { text: preview, ts: now_millis(), source: source.to_string() });
     }
 
     /// Recomputes status; returns the new info when anything user-visible changed.

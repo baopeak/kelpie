@@ -89,9 +89,18 @@ const PATHS: Record<string, () => JSX.Element> = {
       <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8" />
     </>
   ),
+  keyboardDown: () => (
+    <>
+      <rect x="2.5" y="4" width="19" height="11" rx="2" />
+      <path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M8 11.5h8M9 18l3 3 3-3" />
+    </>
+  ),
+  chevronDown: () => <path d="M6 9l6 6 6-6" />,
+  chevronUp: () => <path d="M18 15l-6-6-6 6" />,
+  stop: () => <rect x="6" y="6" width="12" height="12" rx="2" />,
 };
 
-export type IconName = "back" | "forward" | "plus" | "close" | "gear" | "lock" | "monitor" | "globe" | "needs" | "working" | "done" | "idle" | "stopped" | "alert" | "offline" | "info" | "refresh" | "bolt" | "command" | "menu" | "keyboard" | "mic" | "history" | "paste" | "edit" | "newline" | "send" | "mouse" | "fit" | "touch";
+export type IconName = "back" | "forward" | "plus" | "close" | "gear" | "lock" | "monitor" | "globe" | "needs" | "working" | "done" | "idle" | "stopped" | "alert" | "offline" | "info" | "refresh" | "bolt" | "command" | "menu" | "keyboard" | "keyboardDown" | "chevronDown" | "chevronUp" | "stop" | "mic" | "history" | "paste" | "edit" | "newline" | "send" | "mouse" | "fit" | "touch";
 
 export function Icon(props: { name: IconName; size?: number; class?: string }): JSX.Element {
   return (

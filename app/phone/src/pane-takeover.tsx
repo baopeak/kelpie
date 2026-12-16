@@ -1,7 +1,9 @@
 // Taking over a browser pane of the computer: the list of panes, then the pane's picture, which a finger drives (tap, scroll, a long press to
 // drag), a field for text (a password goes as one message, said as sent or not sent), the keys a form needs, and Stop. The logic is takeover.ts.
-import { createSignal, For, onCleanup, Show } from "solid-js";
+import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { drawnBox, Gesture, KEYS, toPage, type TkOp } from "./takeover";
+import { holdPageStill, keepFocusOnPointerDown, watchKeyboardState, type KeyboardViewportState } from "./screen-page-guard";
+import { Icon } from "./icons";
 import { connected, takeover, takeovers } from "./phone-state";
 import { t } from "./i18n";
 
@@ -34,9 +36,19 @@ function Picker() {
 function Live() {
   const s = () => takeover()!;
   let img!: HTMLImageElement;
+  let screenBox!: HTMLDivElement;
+  let field!: HTMLInputElement;
   const gesture = new Gesture();
   const [text, setText] = createSignal("");
+  const [hideText, setHideText] = createSignal(true);
+  const [keyboard, setKeyboard] = createSignal<KeyboardViewportState>({ open: false, box: null });
   const live = () => s().phase === "live" && connected();
+
+  onMount(() => {
+    onCleanup(holdPageStill(screenBox, document, () => window.visualViewport?.scale ?? 1, () => document.activeElement === field));
+    const vv = window.visualViewport;
+    if (vv) onCleanup(watchKeyboardState(vv, window, document, setKeyboard));
+  });
 
   // A frame is acknowledged once the image is decoded and on screen: the computer sends the next one then. One that cannot be decoded is acknowledged
   // all the same, so the stream goes on, and the screen says the picture is behind.
@@ -59,6 +71,7 @@ function Live() {
   const send = (ops: TkOp[]) => live() && takeovers.input(ops);
   // Each finger by its pointer id: only the first one drives the page, and a second one (a pinch) gives the gesture up.
   const down = (e: PointerEvent) => {
+    if (document.activeElement === field) e.preventDefault();
     const p = at(e);
     if (!p || !live()) return;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
@@ -77,12 +90,12 @@ function Live() {
   onCleanup(() => send(gesture.cancel(-1)));
 
   return (
-    <div class="takeover" classList={{ dim: !live() }} data-phase={s().phase}>
+    <div class="takeover" classList={{ dim: !live(), keyboard: keyboard().open }} data-phase={s().phase} data-keyboard={keyboard().open ? "up" : undefined}>
       <div class="takeover-head">
         <span class="takeover-title">{s().title || s().host}<Show when={s().frame?.meta.window === "popup"}> · {t("sign-in window")}</Show></span>
         <button class="btn danger" data-takeover-stop onClick={() => void takeovers.stop()}>{t("Stop")}</button>
       </div>
-      <div class="takeover-screen" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={cancel}>
+      <div class="takeover-screen" ref={screenBox} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={cancel}>
         {/* Hidden on the computer, the last picture is not shown: it would look live, and nothing sent would reach the page. */}
         <Show when={s().phase !== "hidden"} fallback={
           <div class="takeover-hidden" role="status" data-takeover-hidden>
@@ -98,12 +111,16 @@ function Live() {
           <div class="takeover-lost" role="status">{t("Connection lost: nothing is sent until the picture is back.")}</div>
         </Show>
       </div>
-      <div class="composer">
+      <div class="composer" onPointerDown={keepFocusOnPointerDown}>
         <div class="keybar">
-          <For each={KEYS}>{(k) => <button class="btn" disabled={!live()} aria-label={k} onClick={() => send([{ k: "key", key: k }])}>{KEY_LABELS[k]}</button>}</For>
+          <For each={KEYS}>{(k) => <button type="button" class="btn" disabled={!live()} aria-label={k} onClick={() => send([{ k: "key", key: k }])}>{KEY_LABELS[k]}</button>}</For>
+          <button type="button" class="btn" classList={{ primary: hideText() }} aria-pressed={hideText()} onClick={() => setHideText(!hideText())} data-takeover-hide>{t("Hide")}</button>
         </div>
         <form class="takeover-text" onSubmit={(e) => { e.preventDefault(); void sendText(); }}>
-          <input class="field" type="password" autocomplete="off" autocapitalize="off" spellcheck={false} placeholder={t("Text to type into the page")} value={text()} onInput={(e) => setText(e.currentTarget.value)} disabled={!live()} />
+          <input ref={field} class="field" type={hideText() ? "password" : "text"} autocomplete="off" autocapitalize="off" spellcheck={false} placeholder={t("Text to type into the page")} value={text()} onInput={(e) => setText(e.currentTarget.value)} disabled={!live()} />
+          <Show when={keyboard().open}>
+            <button type="button" class="btn screen-kb-hide" aria-label={t("Hide keyboard")} title={t("Hide keyboard")} onClick={() => field.blur()} data-takeover-kb-hide><Icon name="keyboardDown" size={18} /></button>
+          </Show>
           <button class="btn primary" disabled={!live() || !text() || s().text === "sending"}>{t("Type it")}</button>
         </form>
         <Show when={s().text}>

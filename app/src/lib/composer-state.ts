@@ -16,17 +16,37 @@ export interface ComposerRequest {
 const [request, setRequest] = createSignal<ComposerRequest | null>(null);
 export const composerRequest = request;
 
+/** Sessions whose composer is pinned as a dedicated bottom input zone below the terminal (Input/Output separation). */
+const [docked, setDocked] = createSignal<Record<string, boolean>>({});
+export const isComposerDocked = (sessionId: string) => !!docked()[sessionId];
+export function setComposerDocked(sessionId: string, on: boolean) {
+  setDocked((cur) => (!!cur[sessionId] === on ? cur : { ...cur, [sessionId]: on }));
+}
+export function toggleDockedComposer(sessionId: string) {
+  const next = !isComposerDocked(sessionId);
+  setComposerDocked(sessionId, next);
+  if (next && request()?.sessionId !== sessionId) openComposer(sessionId);
+}
+
 export function openComposer(sessionId: string, opts: Omit<ComposerRequest, "sessionId"> = {}) {
   store.revealSession(sessionId);
   setRequest({ sessionId, ...opts });
 }
 
-export const closeComposer = () => setRequest(null);
+export function closeComposer() {
+  const cur = request();
+  if (cur && isComposerDocked(cur.sessionId)) setComposerDocked(cur.sessionId, false);
+  setRequest(null);
+}
 
 /** The pane toolbar's Compose button and Ctrl+Shift+I: open this session's composer, or close it. */
 export function toggleComposer(sessionId: string) {
-  if (request()?.sessionId === sessionId) closeComposer();
-  else openComposer(sessionId);
+  if (request()?.sessionId === sessionId || isComposerDocked(sessionId)) {
+    setComposerDocked(sessionId, false);
+    if (request()?.sessionId === sessionId) setRequest(null);
+  } else {
+    openComposer(sessionId);
+  }
 }
 
 // ---------- selections ----------

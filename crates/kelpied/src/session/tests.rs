@@ -613,3 +613,27 @@ fn the_side_flag_defaults_off_and_round_trips_only_when_on() {
     let missing: SessionSpec = serde_json::from_value(plain).unwrap();
     assert!(!missing.side, "old state and old clients mean an ordinary session");
 }
+
+#[test]
+fn record_prompt_trims_utf8_and_serializes_only_when_present() {
+    let (s, _rx) = fake::running(1, "s-prompt", "claude");
+    let before = serde_json::to_value(s.info()).unwrap();
+    assert!(before.get("last_prompt").is_none(), "wire omits last_prompt until a prompt is sent");
+
+    s.record_prompt("   \n\t  ", "phone");
+    assert!(s.info().last_prompt.is_none(), "whitespace-only prompts are ignored");
+
+    // Multi-byte Vietnamese text longer than 160 chars is truncated cleanly on a char boundary.
+    let long_vi = "Tiếp tục kiểm tra và tối ưu giao diện ".repeat(10);
+    s.record_prompt(&format!("  {long_vi}  "), "phone");
+    let info = s.info();
+    let p = info.last_prompt.as_ref().expect("recorded prompt");
+    assert_eq!(p.source, "phone");
+    assert!(p.ts > 0);
+    assert!(p.text.chars().count() <= 161, "capped at 160 chars plus ellipsis");
+    assert!(p.text.ends_with('…'));
+
+    let after = serde_json::to_value(&info).unwrap();
+    assert_eq!(after["last_prompt"]["source"], "phone");
+    assert_eq!(after["last_prompt"]["text"], p.text);
+}
