@@ -112,8 +112,10 @@ export const autostartGet = () => invoke<boolean>("autostart_get");
 /** Writes or removes the sign-in registration; enabling rewrites the executable path and arguments. */
 export const autostartSet = (enabled: boolean, minimized: boolean) => invoke<void>("autostart_set", { enabled, minimized });
 
+export interface LocalStat { abs: string; is_dir: boolean }
 export const canonicalPath = (path: string) => invoke<string>("fs_canonical", { path });
 export const isDir = (path: string) => invoke<boolean>("fs_is_dir", { path });
+export const statLocal = (path: string) => invoke<LocalStat | null>("fs_stat_local", { path });
 export const listDir = (root: string, path: string) => invoke<DirEntry[]>("fs_list_dir", { root, path });
 export const readFile = (root: string, path: string, maxBytes?: number, asBase64 = false) =>
   invoke<FileContent>("fs_read_file", { root, path, maxBytes, asBase64 });
@@ -331,7 +333,7 @@ export const agentRun = (kind: string, prompt: string, cwd: string, env?: Record
   daemon<{ text: string }>("agent.run", { kind, prompt, cwd, env, timeout_s: timeoutS }).then((r) => r.text);
 
 /** `count`: also refresh prompt counts in the background (`agent-history-counted` when done). */
-export const agentHistoryList = (count = true, homes?: { claude: string[]; codex: string[] }) => invoke<HistoryItem[]>("agent_history_list", { count, homes });
+export const agentHistoryList = (count = true, homes?: { claude: string[]; codex: string[]; omp?: string[] }) => invoke<HistoryItem[]>("agent_history_list", { count, homes });
 /** Usage of the given accounts (config homes / swap ids; absent = the agents' default/live sign-in). */
 /** `manual`: the person asked (Refresh); bypasses auto-poll caches. */
 export const usageFetch = (claudeDir?: string, codexDir?: string, manual = false, agyId?: string | null, devinId?: string | null) =>
@@ -339,6 +341,15 @@ export const usageFetch = (claudeDir?: string, codexDir?: string, manual = false
 /** Usage of one account for any quota-bearing multi-account agent (`claude` / `codex` / `agy` / `devin`). */
 export const usageFetchAccount = (agent: "claude" | "codex" | "agy" | "devin", dir?: string | null, id?: string | null, manual = false) =>
   invoke<import("./types").ProviderUsage>("usage_fetch_account", { agent, dir: dir ?? null, id: id ?? null, manual });
+export interface AccountUsageReq { key: string; agent: "claude" | "codex" | "agy" | "devin"; dir?: string | null; id?: string | null }
+export interface AccountUsageResp { key: string; usage: import("./types").ProviderUsage }
+/** Parallel batch usage fetch across multiple configured accounts. */
+export const usageFetchAccounts = (requests: AccountUsageReq[], manual = false) =>
+  invoke<AccountUsageResp[]>("usage_fetch_accounts", { requests, manual });
+export const accountSync = (agent: string, dir?: string | null) =>
+  invoke<number>("account_sync", { agent, dir: dir ?? null });
+export const accountSyncSystemDefault = (agent: "claude" | "codex", dir?: string | null) =>
+  invoke<string | null>("account_sync_system_default", { agent, dir: dir ?? null });
 export const memoryStats = (daemonPid: number | null) => invoke<MemoryStats>("memory_stats", { daemonPid });
 export const agentLatestSession = (kind: string, cwd: string, home?: string) =>
   invoke<{ id: string; path: string } | null>("agent_latest_session", { kind, cwd, home });
@@ -352,7 +363,7 @@ export const agentSessionExport = (a: { agent: string; id: string; cwd?: string;
 export const sessionUsage = (a: { kind: string; agentSessionId: string; transcriptPath?: string; cwd?: string; home?: string }) =>
   invoke<SessionUsage | null>("session_usage", a);
 /** Cost and tokens of every transcript, by local day/agent/project/model (`usage-scanned` follows a pass). */
-export const usageReport = (tzOffsetMin: number, homes?: { claude: string[]; codex: string[] }) =>
+export const usageReport = (tzOffsetMin: number, homes?: { claude: string[]; codex: string[]; omp?: string[] }) =>
   invoke<UsageTotals>("usage_report", { tzOffsetMin, homes });
 
 export function onEvent<T>(name: string, cb: (payload: T) => void): Promise<UnlistenFn> {

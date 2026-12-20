@@ -2,28 +2,43 @@
 // when it does not, and that nothing is handed to the operating system to launch.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { notify, openFile, readFile, quickOpen, pathResolve, openEntry, openUrl, openPath, revealItemInDir } = vi.hoisted(() => ({
+const { notify, openFile, readFile, quickOpen, pathResolve, openEntry, revealEntry, openUrl, openPath, revealItemInDir, ipcExtras } = vi.hoisted(() => ({
   notify: vi.fn(),
   openFile: vi.fn(),
   readFile: vi.fn(),
   quickOpen: vi.fn(),
   pathResolve: vi.fn(),
   openEntry: vi.fn(async () => {}),
+  revealEntry: vi.fn(async () => {}),
   openUrl: vi.fn(async () => {}),
   openPath: vi.fn(),
   revealItemInDir: vi.fn(),
+  ipcExtras: {} as { statLocal?: ReturnType<typeof vi.fn>; platformInfo?: ReturnType<typeof vi.fn> },
 }));
-vi.mock("../lib/store", () => ({ store: { notify, openFile } }));
+vi.mock("../lib/store", () => ({ store: { notify, openFile, activeProject: () => project } }));
 const { openContextMenu } = vi.hoisted(() => ({ openContextMenu: vi.fn() }));
 const { revealInTree } = vi.hoisted(() => ({ revealInTree: vi.fn() }));
 vi.mock("../lib/tree-reveal", () => ({ revealInTree }));
-vi.mock("../lib/ipc", () => ({ readFile, quickOpen, pathResolve, openEntry }));
+vi.mock("../lib/ipc", () => ({
+  readFile,
+  quickOpen,
+  pathResolve,
+  openEntry,
+  revealEntry,
+  get statLocal() {
+    return ipcExtras.statLocal;
+  },
+  get platformInfo() {
+    return ipcExtras.platformInfo;
+  },
+}));
 vi.mock("./context-menu", () => ({ openContextMenu }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl, openPath, revealItemInDir }));
 // The project is on a Windows drive: paths read as Windows reads them, whatever runs the tests.
 vi.mock("../lib/platform", async (actual) => ({ ...(await actual<typeof import("../lib/platform")>()), isWindows: true }));
 
-import { openChatFile, openChatLink, resolveChatFile } from "./chat-open-file";
+import { openChatFile, openChatLink, openStandaloneLocalFile, resolveChatFile } from "./chat-open-file";
+import { setLocalHome } from "../lib/outside-file";
 
 const project = { id: "p1", name: "proj", path: "D:\\proj", color: "#fff" } as any;
 const hit = (path: string) => ({ path, score: 1, indices: [], is_dir: false });
@@ -35,6 +50,9 @@ const settled = async () => {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  setLocalHome("");
+  delete ipcExtras.statLocal;
+  delete ipcExtras.platformInfo;
   readFile.mockResolvedValue({ size: 1 });
   quickOpen.mockResolvedValue([]);
   // Nothing exists unless a test says so: the fallback tests exercise the name search.
@@ -342,5 +360,33 @@ describe("resolveChatFile from a terminal's folder", () => {
   it("uses the resolver's answer for an absolute path inside the project, whatever the folder", async () => {
     resolved("x.py");
     expect(await resolveChatFile(project, { path: "D:\\proj\\x.py" }, "D:\\proj\\sub")).toEqual({ rel: "x.py", isDir: false });
+  });
+
+  it("expands ~/Downloads and %USERPROFILE% paths outside the project for files and folders", async () => {
+    setLocalHome("C:\\Users\\u");
+    await openChatFile(project, { path: "~/Downloads/merged_6304206830640194151.mp4" }, undefined, "D:\\proj");
+    expect(readFile).toHaveBeenCalledWith("C:/Users/u/Downloads", "merged_6304206830640194151.mp4", 1);
+    expect(openFile).toHaveBeenCalledWith("p1", "C:/Users/u/Downloads/merged_6304206830640194151.mp4", { line: undefined });
+    expect(quickOpen).not.toHaveBeenCalled();
+
+    // Native statLocal also handles ~/ folders before localHome is cached, revealing them in Explorer rather than opening FileViewer.
+    setLocalHome("");
+    openFile.mockClear();
+    ipcExtras.statLocal = vi.fn(async (p: string) =>
+      p === "~/Downloads" ? { abs: "C:/Users/u/Downloads", is_dir: true } : null,
+    );
+    await openChatFile(project, { path: "~/Downloads" }, undefined, "D:\\proj");
+    expect(revealEntry).toHaveBeenCalledWith("C:/Users/u", "Downloads");
+    expect(openFile).not.toHaveBeenCalled();
+  });
+
+  it("opens ~/Downloads and cwd-relative paths from a standalone local terminal", async () => {
+    setLocalHome("C:\\Users\\u");
+    await openStandaloneLocalFile({ path: "~/Downloads/merged_6304206830640194151.mp4" });
+    expect(openFile).toHaveBeenCalledWith("p1", "C:/Users/u/Downloads/merged_6304206830640194151.mp4", { line: undefined });
+
+    openFile.mockClear();
+    await openStandaloneLocalFile({ path: "Downloads/clip.mp4" }, undefined, { cwd: "C:\\Users\\u" });
+    expect(openFile).toHaveBeenCalledWith("p1", "C:/Users/u/Downloads/clip.mp4", { line: undefined });
   });
 });

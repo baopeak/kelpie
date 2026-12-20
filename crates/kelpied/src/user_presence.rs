@@ -409,7 +409,18 @@ mod os {
         // The one place that decides the parent of both dialogs. Should a parented dialog turn out to disable Kelpie's window, pass
         // `HWND::default()` here: `AllowSetForegroundWindow` in the app still lets the dialog come to the front.
         let hwnd = valid_window(window);
-        let available = UserConsentVerifier::CheckAvailabilityAsync().and_then(|op| op.join()).map(|a| a == UserConsentVerifierAvailability::Available).unwrap_or(false);
+        let availability = UserConsentVerifier::CheckAvailabilityAsync().and_then(|op| op.join());
+        let available = match availability {
+            Ok(UserConsentVerifierAvailability::Available) => true,
+            Ok(other) => {
+                tracing::debug!("Windows Hello unavailable (state {})", other.0);
+                false
+            }
+            Err(e) => {
+                tracing::debug!("Windows Hello availability check failed: {}", e.message());
+                false
+            }
+        };
         if available {
             // A desktop program asks for a window, so the prompt comes up in front of it.
             let asked = windows::core::factory::<UserConsentVerifier, IUserConsentVerifierInterop>().and_then(|interop| {
@@ -595,16 +606,18 @@ mod windows_os {
 
     const WRONG_PASSWORD: &str = "That is not the password of the account signed in to this computer.";
     const NOT_THIS_ACCOUNT: &str = "That is not the account signed in to this computer.";
+    const ACCOUNT_LOCKED_OUT: &str = "Windows has temporarily locked this account after too many failed sign-in attempts. Wait a few minutes or unlock the account in Windows, or set up Windows Hello, then try again.";
     const ACCOUNT_REFUSED: &str = "Windows would not sign that account in here, so it could not confirm you. Set up Windows Hello or check the account.";
     const COULD_NOT_CHECK: &str = "Windows could not check what was entered: please try again.";
 
     /// What a person is told about a logon Windows refused, from its error code. Only a wrong name or password is called that;
-    /// an account with a blank password, or one that may not sign in this way, has no wrong password to correct.
+    /// an account that is locked out, has a blank password, or may not sign in this way, has no wrong password to correct.
     #[cfg_attr(test, allow(dead_code))]
     pub fn logon_refusal(code: u32) -> &'static str {
         match code {
-            1326 => WRONG_PASSWORD,                                    // ERROR_LOGON_FAILURE
-            1327 | 1330 | 1331 | 1385 | 1793 | 1909 => ACCOUNT_REFUSED, // restriction (a blank password), expired, disabled, logon type not granted, account expired, locked out
+            1326 => WRONG_PASSWORD,                               // ERROR_LOGON_FAILURE
+            1909 => ACCOUNT_LOCKED_OUT,                           // ERROR_ACCOUNT_LOCKED_OUT
+            1327 | 1330 | 1331 | 1385 | 1793 => ACCOUNT_REFUSED,  // restriction (a blank password), expired, disabled, logon type not granted, account expired
             _ => COULD_NOT_CHECK,
         }
     }
@@ -1049,7 +1062,9 @@ mod tests {
     #[test]
     fn a_refused_logon_says_what_is_wrong() {
         assert!(windows_os::logon_refusal(1326).contains("password"));
-        for restricted in [1327, 1330, 1331, 1385, 1793, 1909] {
+        assert!(windows_os::logon_refusal(1909).contains("locked"));
+        assert!(!windows_os::logon_refusal(1909).contains("password"));
+        for restricted in [1327, 1330, 1331, 1385, 1793] {
             assert!(!windows_os::logon_refusal(restricted).contains("password"), "{restricted}");
         }
         assert!(!windows_os::logon_refusal(5).contains("password"));

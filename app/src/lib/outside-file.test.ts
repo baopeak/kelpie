@@ -1,6 +1,6 @@
 // Which paths outside a project Kelpie reads, and how: a local file only, never a network share, by its name in its folder.
 import { describe, expect, it } from "vitest";
-import { drivePath, isOutsideFile, outsideParts } from "./outside-file";
+import { drivePath, expandLocalPath, hasHomePrefix, isOutsideFile, outsideParts, setLocalHome } from "./outside-file";
 
 describe("isOutsideFile", () => {
   it("takes a drive's path, and on macOS and Linux a path from the root", () => {
@@ -40,5 +40,27 @@ describe("outsideParts", () => {
   it("gives no name for a drive's root", () => {
     expect(outsideParts("C:/").name).toBe("");
     expect(outsideParts("C:/a/../..").name).toBe("");
+  });
+});
+
+describe("expandLocalPath", () => {
+  it("expands tilde and user-home environment prefixes against the local home folder", () => {
+    expect(hasHomePrefix("~/Downloads/merged.mp4")).toBe(true);
+    expect(hasHomePrefix("~\\Downloads\\merged.mp4")).toBe(true);
+    expect(hasHomePrefix("%USERPROFILE%\\Downloads\\merged.mp4")).toBe(true);
+    expect(hasHomePrefix("$HOME/Downloads/merged.mp4")).toBe(true);
+    expect(hasHomePrefix("~otheruser/Downloads/merged.mp4")).toBe(false);
+    expect(hasHomePrefix("src/~/a.ts")).toBe(false);
+
+    setLocalHome("C:\\Users\\u\\");
+    expect(expandLocalPath("~/Downloads/merged_6304206830640194151.mp4", undefined, true)).toBe("C:/Users/u/Downloads/merged_6304206830640194151.mp4");
+    expect(expandLocalPath("~\\Downloads\\merged.mp4", undefined, true)).toBe("C:/Users/u/Downloads/merged.mp4");
+    expect(expandLocalPath("~", undefined, true)).toBe("C:/Users/u");
+    expect(expandLocalPath("$HOME/Downloads/a.mp4", undefined, true)).toBe("C:/Users/u/Downloads/a.mp4");
+    expect(expandLocalPath("${HOME}/Downloads/a.mp4", undefined, true)).toBe("C:/Users/u/Downloads/a.mp4");
+    expect(expandLocalPath("%USERPROFILE%\\Downloads\\a.mp4", undefined, true)).toBe("C:/Users/u/Downloads/a.mp4");
+    expect(expandLocalPath("$env:USERPROFILE\\Downloads\\a.mp4", undefined, true)).toBe("C:/Users/u/Downloads/a.mp4");
+    expect(expandLocalPath("~otheruser/Downloads/a.mp4", undefined, true)).toBe("~otheruser/Downloads/a.mp4");
+    setLocalHome("");
   });
 });

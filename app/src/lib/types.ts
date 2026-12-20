@@ -355,6 +355,10 @@ export interface Settings {
   activeAccounts: Partial<Record<"claude" | "codex" | "omp" | "agy" | "devin", string>>;
   /** When enabled for an agent, new sessions automatically pick the account with the highest remaining cached quota. */
   autoPickAccount?: Partial<Record<"claude" | "codex" | "agy" | "devin", boolean>>;
+  /** Export active Claude / Codex / OMP accounts into local Kelpie shell panes and floating terminals (default: true). */
+  shellSyncAccounts?: boolean;
+  /** Automatically switch an idle session to the highest-quota alternative account when it hits a usage limit. */
+  autoSwitchOnLimit?: boolean;
   /** Reusable parameterized prompt & workflow templates (Prompt Library). */
   promptTemplates?: PromptTemplate[];
   /** Per-project persistent Markdown scratchpad / context notes (referenced via `@notepad`). */

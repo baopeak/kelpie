@@ -34,7 +34,7 @@ export function claudeArgs(resumeId: string | null, extra: string[] = []): strin
     "--include-partial-messages",
     "--replay-user-messages",
     "--permission-prompt-tool", "stdio",
-    ...(resumeId ? ["--resume", resumeId] : []),
+    ...(resumeId ? ["--resume", resumeId, "--allow-account-switch"] : []),
     ...extra,
   ];
 }

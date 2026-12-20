@@ -53,15 +53,58 @@ pub fn usage_agent(kind: &str) -> Option<UsageAgent> {
         "claude" => Some(UsageAgent::Claude),
         "codex" => Some(UsageAgent::Codex),
         "agy" => Some(UsageAgent::Agy),
+        "omp" => Some(UsageAgent::Omp),
         _ => None,
     }
+}
+
+/// Logical identity of a transcript across account switches (`transcript_move` copies `<id>.jsonl`
+/// from one account home to another while keeping the source backup). Keying by logical transcript
+/// identity ensures byte offsets carry over seamlessly and switched conversations are never counted twice.
+pub fn logical_file_key(agent: UsageAgent, file: &Path) -> String {
+    let stem = file.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
+    if !stem.is_empty() {
+        match agent {
+            UsageAgent::Claude => {
+                if file.parent().and_then(|p| p.file_name()).and_then(|n| n.to_str()) == Some("subagents") {
+                    if let Some(conv) = file.parent().and_then(|p| p.parent()).and_then(|p| p.file_name()).and_then(|n| n.to_str()) {
+                        return format!("claude:{conv}/subagents/{stem}");
+                    }
+                }
+                return format!("claude:{stem}");
+            }
+            UsageAgent::Codex => {
+                // Rollout filenames end with `-<36-char-uuid>`.
+                let id = if stem.len() > 37 && stem.as_bytes()[stem.len() - 37] == b'-' {
+                    let tail = &stem[stem.len() - 36..];
+                    if tail.chars().all(|c| c.is_ascii_hexdigit() || c == '-') { tail } else { stem }
+                } else {
+                    stem
+                };
+                return format!("codex:{id}");
+            }
+            UsageAgent::Agy => {
+                // `.../brain/<conv_id>/.system_generated/logs/transcript.jsonl`
+                if let Some(conv) = file.parent().and_then(|p| p.parent()).and_then(|p| p.parent()).and_then(|p| p.file_name()).and_then(|n| n.to_str()) {
+                    if !conv.is_empty() && conv != "brain" {
+                        return format!("agy:{conv}");
+                    }
+                }
+            }
+            UsageAgent::Omp => return format!("omp:{stem}"),
+        }
+    }
+    std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf()).to_string_lossy().into_owned()
 }
 
 /// Where the transcript of conversation `id` of `agent` is, under its config home `root` (`CLAUDE_CONFIG_DIR` /
 /// `CODEX_HOME`, else the default): Claude's in the folder of `cwd` (a hook's `transcript_path` is taken first when it is
 /// there), Codex's in its dated folders. `None` while there is none.
 pub fn find_transcript(agent: UsageAgent, root: &Path, id: &str, cwd: &str, hook_path: Option<&str>) -> Option<PathBuf> {
-    if id.is_empty() || id.len() > 200 || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+    if (id.is_empty() && agent != UsageAgent::Omp)
+        || id.len() > 200
+        || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
         return None;
     }
     match agent {
@@ -88,7 +131,70 @@ pub fn find_transcript(agent: UsageAgent, root: &Path, id: &str, cwd: &str, hook
                 .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n == "transcript.jsonl" || n == "transcript_full.jsonl") && p.starts_with(root.join("brain")) && p.is_file());
             hooked.or_else(|| Some(root.join("brain").join(id).join(".system_generated").join("logs").join("transcript.jsonl")).filter(|p| p.is_file()))
         }
-        UsageAgent::Omp => None,
+        UsageAgent::Omp => {
+            // OMP stores `<root>/<bucket>/<file>.jsonl` where line 1 is `{"type":"session","id":"<id>","cwd":"<cwd>",...}`
+            // or filename carries `_{id}.jsonl`. Terminal OMP has no hook, so an empty `id` picks the newest transcript for `cwd`.
+            let hooked = hook_path
+                .filter(|p| !p.split(['/', '\\']).any(|part| part == ".."))
+                .map(PathBuf::from)
+                .filter(|p| p.starts_with(root) && p.is_file());
+            let norm_cwd = |s: &str| {
+                let flat = s.replace('\\', "/");
+                let flat = flat.trim_end_matches('/');
+                if cfg!(windows) { flat.to_lowercase() } else { flat.to_string() }
+            };
+            let want_cwd = norm_cwd(cwd);
+            hooked.or_else(|| {
+                let mut newest_for_cwd: Option<(std::time::SystemTime, PathBuf)> = None;
+                for sub in std::fs::read_dir(root).ok()?.flatten() {
+                    let dir = sub.path();
+                    if !dir.is_dir() {
+                        continue;
+                    }
+                    for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+                        let p = entry.path();
+                        if p.extension().and_then(|e| e.to_str()) != Some("jsonl") {
+                            continue;
+                        }
+                        if !id.is_empty()
+                            && p.file_stem()
+                                .and_then(|s| s.to_str())
+                                .is_some_and(|s| s == id || s.ends_with(&format!("_{id}")))
+                        {
+                            return Some(p);
+                        }
+                        if let Ok(mut f) = std::fs::File::open(&p) {
+                            let mut head = [0u8; 512];
+                            let n = f.read(&mut head).unwrap_or(0);
+                            if let Ok(s) = std::str::from_utf8(&head[..n]) {
+                                if let Some(first) = s.lines().next() {
+                                    if let Ok(v) = serde_json::from_str::<Value>(first) {
+                                        if v["type"] == "session" {
+                                            if !id.is_empty() && v["id"].as_str() == Some(id) {
+                                                return Some(p);
+                                            }
+                                            if id.is_empty()
+                                                && !want_cwd.is_empty()
+                                                && v["cwd"].as_str().is_some_and(|c| norm_cwd(c) == want_cwd)
+                                            {
+                                                let mtime = entry
+                                                    .metadata()
+                                                    .and_then(|m| m.modified())
+                                                    .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+                                                if newest_for_cwd.as_ref().is_none_or(|(best, _)| mtime >= *best) {
+                                                    newest_for_cwd = Some((mtime, p));
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                newest_for_cwd.map(|(_, p)| p)
+            })
+        }
     }
 }
 
@@ -107,6 +213,8 @@ struct Tracked {
     agent: String,
     session: String,
     project: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    account: Option<String>,
     usage: FileUsage,
 }
 
@@ -204,20 +312,27 @@ impl UsageLedger {
 
     /// Reads what is new in the transcript `main` of session `session` (and its sub-agents' files), counted for `project`.
     /// Blocking: the caller is off the event loop. Returns whether anything was counted.
+    #[cfg(test)]
     pub fn read(&self, agent: UsageAgent, main: &Path, session: &str, project: &str) -> bool {
+        self.read_for_account(agent, main, session, project, None)
+    }
+
+    /// Reads new transcript bytes for `session` and tags the measured spend with `account` (when known).
+    pub fn read_for_account(&self, agent: UsageAgent, main: &Path, session: &str, project: &str, account: Option<&str>) -> bool {
         let mut files = vec![main.to_path_buf()];
         if agent == UsageAgent::Claude {
             files.extend(subagent_files(main));
         }
         let mut changed = false;
         for file in files {
-            changed |= self.read_file(agent, &file, session, project);
+            changed |= self.read_file(agent, &file, session, project, account);
         }
         changed
     }
 
-    fn read_file(&self, agent: UsageAgent, file: &Path, session: &str, project: &str) -> bool {
-        let key = file.to_string_lossy().into_owned();
+    fn read_file(&self, agent: UsageAgent, file: &Path, session: &str, project: &str, account: Option<&str>) -> bool {
+        let key = logical_file_key(agent, file);
+        let legacy_key = file.to_string_lossy().into_owned();
         {
             let mut busy = self.busy.lock();
             if let Some(again) = busy.get_mut(&key) {
@@ -235,12 +350,27 @@ impl UsageLedger {
         };
         let mut changed = false;
         loop {
-            let prev = self.state.lock().files.get(&key).cloned();
+            let prev = {
+                let mut s = self.state.lock();
+                if let Some(existing) = s.files.get(&key).cloned() {
+                    Some(existing)
+                } else if key != legacy_key {
+                    let migrated = s.files.remove(&legacy_key);
+                    if let Some(ref m) = migrated {
+                        s.files.insert(key.clone(), m.clone());
+                        s.dirty = true;
+                    }
+                    migrated
+                } else {
+                    None
+                }
+            };
             if let Some(usage) = advance(agent, file, prev.as_ref().map(|t| &t.usage)) {
-                if prev.as_ref().is_none_or(|p| p.usage.offset != usage.offset) {
-                    changed = true;
+                let acct = account.map(str::to_string).or_else(|| prev.as_ref().and_then(|p| p.account.clone()));
+                if prev.as_ref().is_none_or(|p| p.usage.offset != usage.offset || p.account != acct) {
+                    changed = prev.as_ref().is_none_or(|p| p.usage.offset != usage.offset);
                     let mut s = self.state.lock();
-                    s.files.insert(key.clone(), Tracked { agent: name.into(), session: session.into(), project: project.into(), usage });
+                    s.files.insert(key.clone(), Tracked { agent: name.into(), session: session.into(), project: project.into(), account: acct, usage });
                     s.dirty = true;
                 }
             }
@@ -318,6 +448,35 @@ impl UsageLedger {
                 (a, v)
             })
             .collect();
+        Value::Object(map)
+    }
+
+    /// Per `(agent, account)`, what it spent today and over the last seven days, for `usage.get`.
+    pub fn accounts_json(&self, now: u64, day_start: u64) -> Value {
+        let week_start = now.saturating_sub(7 * 24 * HOUR_MS);
+        let one = |t: Totals| json!({"tokens": tokens(&t), "usd": t.cost, "unpriced": t.unpriced});
+        let pairs: Vec<(String, String)> = {
+            let s = self.state.lock();
+            let mut list: Vec<(String, String)> = s
+                .files
+                .values()
+                .map(|t| (t.agent.clone(), t.account.clone().unwrap_or_else(|| "default".into())))
+                .collect();
+            list.sort();
+            list.dedup();
+            list
+        };
+        let mut map = serde_json::Map::new();
+        for (agent, acct) in pairs {
+            let sum_since = |since: u64| {
+                let mut sum = Totals::default();
+                for t in self.hours(|t| t.agent == agent && t.account.as_deref().unwrap_or("default") == acct).range(since / HOUR_MS..).map(|(_, t)| t) {
+                    sum.add(t);
+                }
+                sum
+            };
+            map.insert(format!("{agent}:{acct}"), json!({"today": one(sum_since(day_start)), "week": one(sum_since(week_start))}));
+        }
         Value::Object(map)
     }
 
@@ -581,6 +740,39 @@ mod tests {
         std::fs::create_dir_all(codex.parent().unwrap()).unwrap();
         std::fs::write(&codex, "").unwrap();
         assert_eq!(find_transcript(UsageAgent::Codex, &dir, "0193f1c2-aaaa-7bbb-8ccc-000000000001", "", None).as_deref(), Some(codex.as_path()));
+        let omp_dir = dir.join("omp-sessions").join("bucket1");
+        std::fs::create_dir_all(&omp_dir).unwrap();
+        let omp_file = omp_dir.join("sess-1.jsonl");
+        std::fs::write(&omp_file, "{\"type\":\"session\",\"id\":\"omp-conv-1\"}\n").unwrap();
+        assert_eq!(find_transcript(UsageAgent::Omp, &dir.join("omp-sessions"), "omp-conv-1", "", None).as_deref(), Some(omp_file.as_path()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn switching_a_conversation_between_account_homes_never_double_counts_tokens() {
+        let dir = std::env::temp_dir().join(format!("kelpie-usage-switch-{}", uuid::Uuid::new_v4()));
+        let acc_a = kelpie_proto::usage::claude_project_dir(&dir.join("acc-a"), "D:\\Work\\app").join("conv-123.jsonl");
+        let acc_b = kelpie_proto::usage::claude_project_dir(&dir.join("acc-b"), "D:\\Work\\app").join("conv-123.jsonl");
+        std::fs::create_dir_all(acc_a.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(acc_b.parent().unwrap()).unwrap();
+        let line = |id: &str, out: u64| {
+            format!(
+                r#"{{"type":"assistant","timestamp":"2026-11-28T10:00:00Z","message":{{"id":"{id}","model":"claude-opus-4-6","usage":{{"input_tokens":100,"output_tokens":{out}}}}}}}"#
+            )
+        };
+        let turn1 = format!("{}\n", line("m1", 20));
+        std::fs::write(&acc_a, &turn1).unwrap();
+        let ledger = UsageLedger::open(None);
+        assert!(ledger.read_for_account(UsageAgent::Claude, &acc_a, "s1", "proj", Some("acc-a")));
+        assert_eq!(ledger.session_totals("s1").tokens_out, 20);
+
+        // `transcript_move` copies `acc_a` to `acc_b`, then turn 2 appends to `acc_b`.
+        let turn1_and_2 = format!("{}{}\n", turn1, line("m2", 30));
+        std::fs::write(&acc_b, &turn1_and_2).unwrap();
+        assert!(ledger.read_for_account(UsageAgent::Claude, &acc_b, "s1", "proj", Some("acc-b")));
+        // Must equal 20 + 30 = 50 (NOT 20 + 20 + 30 = 70!).
+        assert_eq!(ledger.session_totals("s1").tokens_out, 50);
+        assert_eq!(ledger.project_since("proj", 0).tokens_out, 50);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

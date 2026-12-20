@@ -11,6 +11,7 @@ import { STATUS_LABEL, broughtText, cancelRun, createRun, deleteRun, finishedTas
 import { priorities } from "../lib/priorities";
 import { Icon, KindGlyph } from "./icons";
 import { confirmDialog } from "../lib/confirm-dialog";
+import { resolveAccountForLaunch } from "../lib/accounts";
 import { shownSshTarget } from "../lib/identity-mask";
 
 // Loaded when a run's candidates are compared.
@@ -191,7 +192,7 @@ function RunEditor(props: { onDone: (id?: string) => void }) {
         name: name().trim(), objective: objective().trim(), cwd: project()!.path, project_id: project()!.id, idle_done_secs: idle(),
         // Each task runs with its agent profile's flags and the active account.
         tasks: tasks().map((t) => {
-          const launch = store.profileLaunch(t.kind);
+          const launch = store.profileLaunch(t.kind, { account: resolveAccountForLaunch(t.kind) });
           // A seat's model comes after the profile's flags.
           return { ...t, ...launch, args: [...launch.args, ...(t.args ?? [])] };
         }),

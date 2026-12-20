@@ -576,6 +576,27 @@ impl Daemon {
         Ok(None)
     }
 
+    /// Account environment inherited by a sub-session or session-spawned run task:
+    /// same-kind children inherit their parent session's exact account; cross-kind children pick
+    /// the user's configured active / auto-picked account from the launch catalogue.
+    fn child_account_env(&self, child_kind: &str, caller: &SessionSpec) -> std::collections::BTreeMap<String, String> {
+        let mut out = std::collections::BTreeMap::new();
+        if child_kind == caller.kind {
+            for key in crate::agent_limits::ACCOUNT_ENV_KEYS {
+                if let Some(v) = caller.env.get(*key).filter(|s| !s.is_empty()) {
+                    out.insert((*key).to_string(), v.clone());
+                }
+            }
+        } else if let Some((_, cat_env)) = self.mobile.catalogue_agent(child_kind) {
+            for key in crate::agent_limits::ACCOUNT_ENV_KEYS {
+                if let Some(v) = cat_env.get(*key).filter(|s| !s.is_empty()) {
+                    out.insert((*key).to_string(), v.clone());
+                }
+            }
+        }
+        out
+    }
+
     /// Opens the child: checks the caps again (the world moved while the user decided), makes the worktree when asked,
     /// and starts the agent. The child never has more permission than the caller (`child_params`).
     fn spawn_child(&self, caller_id: &str, plan: SpawnPlan) -> Result<Value> {
@@ -608,6 +629,10 @@ impl Daemon {
         let cwd = worktree.as_ref().map_or_else(|| plan.cwd.clone(), |w| w.path.clone());
         let heartbeat = self.subs.policy.read().heartbeat_minutes;
         let (mut params, depth) = child_params(&plan, &caller_spec, bypasses_permissions(&caller), &self.session_tag(&caller.info()), &cwd, name.as_deref(), heartbeat);
+        let acct_env = self.child_account_env(&plan.agent, &caller_spec);
+        if !acct_env.is_empty() {
+            params["env"] = serde_json::to_value(acct_env)?;
+        }
         params["dispatch_id"] = json!(crate::runs::new_dispatch_id());
         let info = match self.create_inner(params, Some((caller_id.to_string(), depth)), false) {
             Ok(info) => info,
@@ -1246,6 +1271,7 @@ impl Daemon {
             let kind = task.kind.clone().unwrap_or_else(|| "claude".into());
             subs::check_agent(&kind, known, installed).map_err(|e| anyhow!(e))?;
             task.args = subs::only_model(&kind, &task.args).map_err(|e| anyhow!(e))?;
+            task.env = self.child_account_env(&kind, spec);
             task.kind = Some(kind);
             // The user approves on the Runs page what they would have been asked about when the session opened it directly.
             task.approve |= ask;

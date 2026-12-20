@@ -242,6 +242,40 @@ export const commands: Command[] = [
   { id: "terminal.nextPrompt", label: msg("Terminal: Next Prompt"), win: "mod+shift+arrowdown", mac: "mod+arrowdown", when: hasProject, run: () => focusedView()?.jumpPrompt(1) },
   { id: "terminal.bottom", label: msg("Terminal: Scroll to Bottom"), win: "mod+shift+end", mac: "mod+end", when: hasProject, run: () => focusedView()?.scrollToBottom() },
   {
+    id: "agent.reload",
+    label: msg("Reload Coding CLI (Refresh Auth)"),
+    win: "mod+alt+r",
+    mac: "mod+alt+r",
+    when: () => {
+      const f = focusedPane();
+      const pane = f && findInTab(f.tab, f.paneId);
+      const s = pane?.sessionId ? store.sessions[pane.sessionId] : undefined;
+      return !!s && !s.side && s.kind !== "shell" && s.kind !== "custom";
+    },
+    run: () => {
+      const f = focusedPane();
+      const pane = f && findInTab(f.tab, f.paneId);
+      const s = pane?.sessionId ? store.sessions[pane.sessionId] : undefined;
+      if (s) void import("./agent-actions").then((m) => m.reloadAgentSession(s));
+    },
+  },
+  {
+    id: "agent.reloadAll",
+    label: msg("Reload All Running Sessions of Focused Coding CLI"),
+    when: () => {
+      const f = focusedPane();
+      const pane = f && findInTab(f.tab, f.paneId);
+      const s = pane?.sessionId ? store.sessions[pane.sessionId] : undefined;
+      return !!s && !s.side && s.kind !== "shell" && s.kind !== "custom";
+    },
+    run: () => {
+      const f = focusedPane();
+      const pane = f && findInTab(f.tab, f.paneId);
+      const s = pane?.sessionId ? store.sessions[pane.sessionId] : undefined;
+      if (s) void import("./agent-actions").then((m) => m.reloadAgentSessions(s.kind));
+    },
+  },
+  {
     id: "terminal.clear", label: msg("Clear Terminal Buffer"), when: hasProject,
     run: () => {
       const f = focusedPane();

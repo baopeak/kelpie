@@ -4,31 +4,77 @@
 
 type Point = { x: number; y: number; size: number; seen: number };
 
-/** Dark pixels (1), each against the mean of the window around it, so that a shadow across the code does not matter. */
+/** Dark pixels (1), using block-wise local midpoint thresholds (HybridBinarizer style) so a dark desktop UI around a bright QR card,
+ *  uneven lighting, LCD black levels and mild defocus all keep finder ratios intact without speckle in flat areas. */
 function binarize(rgba: Uint8ClampedArray, w: number, h: number): Uint8Array {
-  const sum = new Int32Array((w + 1) * (h + 1));
-  const gray = new Uint8Array(w * h);
-  for (let y = 0, i = 0; y < h; y++) {
-    let row = 0;
-    for (let x = 0; x < w; x++, i++) {
-      const v = (rgba[i * 4] * 77 + rgba[i * 4 + 1] * 150 + rgba[i * 4 + 2] * 29) >> 8;
-      gray[i] = v;
-      row += v;
-      sum[(y + 1) * (w + 1) + x + 1] = sum[y * (w + 1) + x + 1] + row;
+  const n = w * h;
+  const gray = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    const j = i << 2;
+    gray[i] = (rgba[j] * 77 + rgba[j + 1] * 150 + rgba[j + 2] * 29) >> 8;
+  }
+  const block = 8;
+  const bw = (w + block - 1) >> 3;
+  const bh = (h + block - 1) >> 3;
+  const blackPoints = new Uint8Array(bw * bh);
+  for (let by = 0; by < bh; by++) {
+    const y0 = by << 3;
+    const y1 = Math.min(h, y0 + block);
+    for (let bx = 0; bx < bw; bx++) {
+      const x0 = bx << 3;
+      const x1 = Math.min(w, x0 + block);
+      let min = 255;
+      let max = 0;
+      for (let y = y0; y < y1; y++) {
+        const row = y * w;
+        for (let x = x0; x < x1; x++) {
+          const v = gray[row + x];
+          if (v < min) min = v;
+          if (v > max) max = v;
+        }
+      }
+      let avg = (min + max) >> 1;
+      if (max - min <= 24) {
+        avg = min >> 1;
+        if (by > 0 && bx > 0) {
+          const neighbor = (blackPoints[(by - 1) * bw + bx] + 2 * blackPoints[by * bw + bx - 1] + blackPoints[(by - 1) * bw + bx - 1]) >> 2;
+          if (min < neighbor) avg = neighbor;
+        }
+      }
+      blackPoints[by * bw + bx] = avg;
     }
   }
-  const r = Math.max(8, Math.round(Math.max(w, h) / 16));
-  const out = new Uint8Array(w * h);
-  for (let y = 0, i = 0; y < h; y++) {
-    const y0 = Math.max(0, y - r);
-    const y1 = Math.min(h, y + r + 1);
-    for (let x = 0; x < w; x++, i++) {
-      const x0 = Math.max(0, x - r);
-      const x1 = Math.min(w, x + r + 1);
-      const area = (x1 - x0) * (y1 - y0);
-      const total = sum[y1 * (w + 1) + x1] - sum[y0 * (w + 1) + x1] - sum[y1 * (w + 1) + x0] + sum[y0 * (w + 1) + x0];
-      // Well under the mean, in proportion to it: speckle on white stays white, and a dim frame still has its dark modules.
-      out[i] = gray[i] * area * 100 < total * 85 - 200 * area ? 1 : 0;
+  const out = new Uint8Array(n);
+  const maxBx = Math.max(0, bw - 3);
+  const maxBy = Math.max(0, bh - 3);
+  for (let by = 0; by < bh; by++) {
+    const cy = Math.min(maxBy, Math.max(2, by));
+    const sy0 = Math.max(0, cy - 2);
+    const sy1 = Math.min(bh - 1, cy + 2);
+    const y0 = by << 3;
+    const y1 = Math.min(h, y0 + block);
+    for (let bx = 0; bx < bw; bx++) {
+      const cx = Math.min(maxBx, Math.max(2, bx));
+      const sx0 = Math.max(0, cx - 2);
+      const sx1 = Math.min(bw - 1, cx + 2);
+      let total = 0;
+      let count = 0;
+      for (let yy = sy0; yy <= sy1; yy++) {
+        const brow = yy * bw;
+        for (let xx = sx0; xx <= sx1; xx++) {
+          total += blackPoints[brow + xx];
+          count++;
+        }
+      }
+      const threshold = Math.floor(total / count);
+      const x0 = bx << 3;
+      const x1 = Math.min(w, x0 + block);
+      for (let y = y0; y < y1; y++) {
+        const row = y * w;
+        for (let x = x0; x < x1; x++) {
+          out[row + x] = gray[row + x] <= threshold ? 1 : 0;
+        }
+      }
     }
   }
   return out;
@@ -38,8 +84,20 @@ const finderRatio = (c: number[]) => {
   const total = c[0] + c[1] + c[2] + c[3] + c[4];
   if (total < 7 || c.some((n) => n === 0)) return false;
   const m = total / 7;
-  const ok = (n: number, want: number) => Math.abs(n - want * m) < want * m * 0.6;
-  return ok(c[0], 1) && ok(c[1], 1) && ok(c[2], 3) && ok(c[3], 1) && ok(c[4], 1);
+  const ok = (n: number, want: number, tol: number) => Math.abs(n - want * m) < want * m * tol;
+  if (ok(c[0], 1, 0.6) && ok(c[1], 1, 0.6) && ok(c[2], 3, 0.6) && ok(c[3], 1, 0.6) && ok(c[4], 1, 0.6)) return true;
+  // Bright screens bloom white into adjacent dark bars, shrinking dark runs and widening light runs by the same amount:
+  // adjacent dark+light pairs stay invariant (2m, 4m, 4m, 2m).
+  return (
+    ok(c[0] + c[1], 2, 0.35) &&
+    ok(c[1] + c[2], 4, 0.35) &&
+    ok(c[2] + c[3], 4, 0.35) &&
+    ok(c[3] + c[4], 2, 0.35) &&
+    c[2] > c[1] &&
+    c[2] > c[3] &&
+    c[0] < 2.2 * m &&
+    c[4] < 2.2 * m
+  );
 };
 
 /** The centre and module size of a finder pattern along one line through (x, y), walking in (dx, dy); null if none is there. */
@@ -113,11 +171,11 @@ function findFinders(img: Uint8Array, w: number, h: number): Point[] {
 
 const dist = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 
-/** The three finders most like the corners of a square, as top-left, top-right, bottom-left. */
-function corners(all: Point[]): [Point, Point, Point] | null {
-  const pts = [...all].sort((a, b) => b.seen - a.seen).slice(0, 10);
-  let best: [Point, Point, Point] | null = null;
-  let bestScore = Infinity;
+/** The best candidate finder triples, ranked by scanline hits and squareness, as top-left, top-right, bottom-left.
+ *  Ranking by both prevents accidental data-area spots on a dense tilted code from beating the three real finders. */
+function cornerCandidates(all: Point[]): [Point, Point, Point][] {
+  const pts = [...all].sort((a, b) => b.seen - a.seen || b.size - a.size).slice(0, 12);
+  const scored: { tri: [Point, Point, Point]; rank: number }[] = [];
   for (let i = 0; i < pts.length; i++) {
     for (let j = i + 1; j < pts.length; j++) {
       for (let k = j + 1; k < pts.length; k++) {
@@ -132,14 +190,18 @@ function corners(all: Point[]): [Point, Point, Point] | null {
         // At least the 14 modules of the smallest code, give or take how the module size was measured.
         if (Math.min(s1, s2) < 10 * Math.max(a.size, b.size, c.size)) continue;
         const score = Math.abs(s1 - s2) / Math.max(s1, s2) + Math.abs(hyp - Math.SQRT2 * (s1 + s2) / 2) / hyp;
-        if (score > 0.5 || score >= bestScore) continue;
-        bestScore = score;
+        if (score > 0.5) continue;
         const clockwise = (p.x - tl.x) * (q.y - tl.y) - (p.y - tl.y) * (q.x - tl.x) > 0;
-        best = clockwise ? [tl, p, q] : [tl, q, p];
+        const tri: [Point, Point, Point] = clockwise ? [tl, p, q] : [tl, q, p];
+        const minSeen = Math.min(a.seen, b.seen, c.seen);
+        const totalSeen = a.seen + b.seen + c.seen;
+        const rank = score - Math.min(minSeen, 10) * 0.08 - Math.min(totalSeen, 30) * 0.01;
+        scored.push({ tri, rank });
       }
     }
   }
-  return best;
+  scored.sort((a, b) => a.rank - b.rank);
+  return scored.slice(0, 4).map((s) => s.tri);
 }
 
 /** The map from four points to four points, as the eight unknowns of a homography. */
@@ -508,20 +570,22 @@ export function readGrid(grid: Uint8Array, size: number): string | null {
 /** The text of the QR code in an RGBA image, or null. */
 export function decodeQr(rgba: Uint8ClampedArray, w: number, h: number): string | null {
   const img = binarize(rgba, w, h);
-  const c = corners(findFinders(img, w, h));
-  if (!c) return null;
-  const [tl, tr, bl] = c;
-  const unit = (tl.size + tr.size + bl.size) / 3;
-  const across = ((dist(tl, tr) + dist(tl, bl)) / 2) / unit + 7;
-  const near = Math.round((across - 17) / 4) * 4 + 17;
-  // A module size measured from a few pixels can be off by a version on a big code.
-  for (const size of [near, near + 4, near - 4, near + 8, near - 8]) {
-    if (size < 21 || size > 177) continue;
-    const spots = size > 21 ? findAlignment(img, w, h, tl, tr, bl, size - 7) : [];
-    for (const spot of [...spots, null]) {
-      const grid = sample(img, w, h, tl, tr, bl, size, spot);
-      const text = grid && readGrid(grid, size);
-      if (text) return text;
+  const candidates = cornerCandidates(findFinders(img, w, h));
+  for (let idx = 0; idx < candidates.length; idx++) {
+    const [tl, tr, bl] = candidates[idx];
+    const unit = (tl.size + tr.size + bl.size) / 3;
+    const across = ((dist(tl, tr) + dist(tl, bl)) / 2) / unit + 7;
+    const near = Math.round((across - 17) / 4) * 4 + 17;
+    // A module size measured from a few pixels can be off by a version on a big code; try the widest range on the top candidate.
+    const sizes = idx === 0 ? [near, near + 4, near - 4, near + 8, near - 8] : [near, near + 4, near - 4];
+    for (const size of sizes) {
+      if (size < 21 || size > 177) continue;
+      const spots = size > 21 ? findAlignment(img, w, h, tl, tr, bl, size - 7) : [];
+      for (const spot of [...spots, null]) {
+        const grid = sample(img, w, h, tl, tr, bl, size, spot);
+        const text = grid && readGrid(grid, size);
+        if (text) return text;
+      }
     }
   }
   return null;

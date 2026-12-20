@@ -3,7 +3,7 @@
 // permission, leaves the person with pasting the link, which is always offered.
 
 /** How often a frame is looked at. */
-const SCAN_GAP_MS = 200;
+const SCAN_GAP_MS = 100;
 /** Frames are read at this width at most: enough for a code on a screen, and little work for the phone. */
 const FRAME_WIDTH = 960;
 /** The picture shown is drawn at this width at most. */
@@ -35,15 +35,20 @@ export interface ScanEnv {
 export type Detect = (source: FrameSource) => Promise<string | null>;
 
 function pixelsOf(canvas: HTMLCanvasElement) {
+  let ctx: CanvasRenderingContext2D | null = null;
   return (source: FrameSource) => {
     if (!source.videoWidth || !source.videoHeight) return null;
     const scale = Math.min(1, FRAME_WIDTH / source.videoWidth);
-    canvas.width = Math.round(source.videoWidth * scale);
-    canvas.height = Math.round(source.videoHeight * scale);
-    const c = canvas.getContext("2d", { willReadFrequently: true });
-    if (!c) return null;
-    c.drawImage(source as unknown as HTMLVideoElement, 0, 0, canvas.width, canvas.height);
-    return c.getImageData(0, 0, canvas.width, canvas.height);
+    const cw = Math.round(source.videoWidth * scale);
+    const ch = Math.round(source.videoHeight * scale);
+    if (canvas.width !== cw || canvas.height !== ch) {
+      canvas.width = cw;
+      canvas.height = ch;
+    }
+    ctx ??= canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return null;
+    ctx.drawImage(source as unknown as HTMLVideoElement, 0, 0, cw, ch);
+    return ctx.getImageData(0, 0, cw, ch);
   };
 }
 
@@ -154,6 +159,7 @@ export function paintPreview(
 ): () => void {
   let id = 0;
   let stopped = false;
+  let ctx: Pick<CanvasRenderingContext2D, "drawImage"> | null = null;
   const paint = () => {
     if (stopped) return;
     const w = video.videoWidth;
@@ -166,7 +172,8 @@ export function paintPreview(
         canvas.width = cw;
         canvas.height = ch;
       }
-      canvas.getContext("2d")?.drawImage(video as unknown as CanvasImageSource, 0, 0, cw, ch);
+      ctx ??= canvas.getContext("2d");
+      ctx?.drawImage(video as unknown as CanvasImageSource, 0, 0, cw, ch);
     }
     id = frame(paint);
   };
@@ -234,7 +241,13 @@ export async function startScan(
   };
   const watch = () => {
     const tr = track();
-    if (tr) tr.onmute = tr.onunmute = tr.onended = () => !stopped && tell();
+    if (tr) {
+      tr.onmute = tr.onunmute = tr.onended = () => !stopped && tell();
+      // Hint continuous autofocus when the browser supports it (e.g. Android Chrome) so close-up screen codes lock faster.
+      if (typeof tr.applyConstraints === "function") {
+        void Promise.resolve(tr.applyConstraints({ advanced: [{ focusMode: "continuous" } as MediaTrackConstraintSet] })).catch(() => {});
+      }
+    }
   };
   const letGo = () => {
     for (const t of stream.getTracks()) t.stop();

@@ -19,7 +19,8 @@ vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
 vi.mock("./context-menu", () => ({ openContextMenu: vi.fn() }));
 
-import { absolutePath, fileRefMenuItems, pathMenuItems, sessionFiles } from "./path-menu";
+import { absolutePath, fileRefMenuItems, pathMenuItems, sessionFiles, standaloneFileRefMenuItems } from "./path-menu";
+import { setLocalHome } from "../lib/outside-file";
 import { isMac } from "../lib/platform";
 
 const REVEAL = isMac ? "Reveal in Finder" : "Reveal in Explorer";
@@ -34,6 +35,7 @@ const run = (items: ReturnType<typeof pathMenuItems>, label: string) => items.fi
 
 beforeEach(() => {
   vi.clearAllMocks();
+  setLocalHome("");
   readFile.mockResolvedValue({ size: 1 });
   quickOpen.mockResolvedValue([]);
   pathResolve.mockResolvedValue([null]);
@@ -116,6 +118,23 @@ describe("fileRefMenuItems", () => {
     run(fileRefMenuItems(local, { path: "a.ts", line: 7 }, undefined, "D:\\proj\\sub"), "Open");
     await settled();
     expect(openFile).toHaveBeenCalledWith("p1", "sub/a.ts", { line: 7 });
+  });
+
+  it("reveals and copies ~/Downloads files outside the project, including from a standalone terminal", async () => {
+    setLocalHome("C:\\Users\\u");
+    const items = fileRefMenuItems(local, { path: "~/Downloads/merged_6304206830640194151.mp4" }, undefined, "D:\\proj");
+    run(items, "Copy Path");
+    run(items, REVEAL);
+    await settled();
+    expect(writeText).toHaveBeenCalledWith("C:\\Users\\u\\Downloads\\merged_6304206830640194151.mp4");
+    expect(revealEntry).toHaveBeenCalledWith("C:/Users/u/Downloads", "merged_6304206830640194151.mp4");
+    expect(notify).not.toHaveBeenCalledWith("File not found: ~/Downloads/merged_6304206830640194151.mp4");
+
+    revealEntry.mockClear();
+    const standalone = standaloneFileRefMenuItems({ path: "~/Downloads/merged_6304206830640194151.mp4" }, "C:\\Users\\u");
+    run(standalone, REVEAL);
+    await settled();
+    expect(revealEntry).toHaveBeenCalledWith("C:/Users/u/Downloads", "merged_6304206830640194151.mp4");
   });
 });
 

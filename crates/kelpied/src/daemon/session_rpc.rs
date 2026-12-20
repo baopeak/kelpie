@@ -60,20 +60,25 @@ impl Daemon {
     /// A chat whose turn ended on the usage limit (read from its lines; a terminal's comes from its hook).
     pub(super) fn chat_limit(&self, chat: &ChatSession) {
         if let Some(limit) = chat.take_limit() {
-            let (sid, kind, remote) = {
+            let (sid, kind, acct, remote) = {
                 let spec = chat.spec.lock();
-                (spec.id.clone(), spec.kind.clone(), spec.remote.is_some())
+                (spec.id.clone(), spec.kind.clone(), crate::agent_limits::account_key(&spec.kind, &spec.env), spec.remote.is_some())
             };
             if !remote {
-                self.agent_limits.lock().set(&kind, limit.reset_at, now_millis());
+                self.agent_limits.lock().set_account(&kind, &acct, limit.reset_at, now_millis());
             }
             self.auto_continue(&sid, limit.run, limit.conversation, limit.turn, limit.reset_at);
         }
     }
 
-    /// Until when `agent` is usage-limited (a session of it reported the limit), for the roster's pick.
+    /// Until when `agent`'s currently configured launch account is usage-limited, for the roster's pick.
     pub(crate) fn agent_limited_until(&self, agent: &str) -> Option<u64> {
-        self.agent_limits.lock().limited_until(agent, now_millis())
+        let acct = self
+            .mobile
+            .catalogue_agent(agent)
+            .map(|(_, env)| crate::agent_limits::account_key(agent, &env))
+            .unwrap_or_else(|| "default".into());
+        self.agent_limits.lock().limited_account_until(agent, &acct, now_millis())
     }
 
     /// The session's timer goes (it was closed or is starting again): the app is told why.
@@ -83,39 +88,116 @@ impl Daemon {
         }
     }
 
-    /// `session.set_env_restart`: gives a stopped Claude Code / Codex session another account's
-    /// config home and starts it again on the same conversation.
+    /// `session.set_env_restart`: gives a stopped coding-CLI terminal session another account's
+    /// config home (`claude`/`codex`/`omp`) or swap-account tag (`agy`/`devin`) and starts it again.
     pub(super) fn set_env_restart(&self, handle: u32, env: &Value) -> Result<SessionInfo> {
         let Entry::Term(session) = self.entry(handle)? else { bail!("only terminal sessions can change account") };
         anyhow::ensure!(!session.is_alive(), "stop the session first");
-        let (var, remote) = {
+        let (kind, var, remote) = {
             let spec = session.spec.lock();
-            (match spec.kind.as_str() {
+            let var = match spec.kind.as_str() {
                 "claude" => "CLAUDE_CONFIG_DIR",
                 "codex" => "CODEX_HOME",
+                "omp" => "OMP_PROFILE",
+                "agy" | "devin" => "KELPIE_ACCOUNT",
                 other => bail!("{other} sessions have no account to switch"),
-            }, spec.remote.is_some())
+            };
+            (spec.kind.clone(), var, spec.remote.is_some())
         };
         anyhow::ensure!(!remote, "a session on another machine keeps its account");
         let map = env.as_object().ok_or_else(|| anyhow!("env must be an object"))?;
-        anyhow::ensure!(map.keys().all(|k| k == var), "only {var} can change");
+        anyhow::ensure!(
+            map.keys().all(|k| k == var || (matches!(kind.as_str(), "claude" | "codex" | "omp") && k == "KELPIE_ACCOUNT")),
+            "only {var} can change"
+        );
+        let valid_tag = |s: &str| !s.is_empty() && s.len() <= 64 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        let valid_omp = |s: &str| {
+            let ok = !s.is_empty()
+                && s.len() <= 64
+                && s.chars().next().is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+                && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-'));
+            let stem = s.split('.').next().unwrap_or_default().to_uppercase();
+            let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+                || ((stem.starts_with("COM") || stem.starts_with("LPT")) && !stem[3..].is_empty() && stem[3..].chars().all(|c| c.is_ascii_digit()));
+            ok && !reserved
+        };
         let value = match map.get(var) {
             None | Some(Value::Null) => None,
-            Some(Value::String(dir)) if std::path::Path::new(dir).is_absolute() && std::path::Path::new(dir).is_dir() => Some(dir.clone()),
-            Some(_) => bail!("{var} must be an existing folder"),
-        };
-        let set = |dir: Option<String>| {
-            let mut spec = session.spec.lock();
-            match dir {
-                Some(dir) => spec.env.insert(var.into(), dir),
-                None => spec.env.remove(var),
+            Some(Value::String(v)) if matches!(kind.as_str(), "claude" | "codex") => {
+                anyhow::ensure!(std::path::Path::new(v).is_absolute() && std::path::Path::new(v).is_dir(), "{var} must be an existing folder");
+                Some(v.clone())
             }
+            Some(Value::String(v)) if kind == "omp" => {
+                if v.is_empty() {
+                    None
+                } else {
+                    anyhow::ensure!(valid_omp(v), "invalid OMP_PROFILE");
+                    Some(v.clone())
+                }
+            }
+            Some(Value::String(v)) => {
+                if v.is_empty() {
+                    None
+                } else {
+                    anyhow::ensure!(valid_tag(v), "invalid KELPIE_ACCOUNT");
+                    Some(v.clone())
+                }
+            }
+            Some(_) => bail!("invalid {var}"),
         };
-        let old = set(value);
+        let tag_update: Option<Option<String>> = if var != "KELPIE_ACCOUNT" && map.contains_key("KELPIE_ACCOUNT") {
+            match map.get("KELPIE_ACCOUNT") {
+                None | Some(Value::Null) => Some(None),
+                Some(Value::String(t)) if t.is_empty() => Some(None),
+                Some(Value::String(t)) => {
+                    anyhow::ensure!(valid_tag(t), "invalid KELPIE_ACCOUNT");
+                    Some(Some(t.clone()))
+                }
+                Some(_) => bail!("invalid KELPIE_ACCOUNT"),
+            }
+        } else {
+            None
+        };
+        let (prev_env, prev_conv) = {
+            let spec = session.spec.lock();
+            (spec.env.clone(), spec.agent_session_id.clone())
+        };
+        {
+            let mut spec = session.spec.lock();
+            match value {
+                Some(v) => {
+                    spec.env.insert(var.into(), v);
+                }
+                None => {
+                    spec.env.remove(var);
+                }
+            }
+            if let Some(tag) = tag_update {
+                match tag {
+                    Some(t) => {
+                        spec.env.insert("KELPIE_ACCOUNT".into(), t);
+                    }
+                    None => {
+                        spec.env.remove("KELPIE_ACCOUNT");
+                    }
+                }
+            }
+            // Switching CODEX_HOME to an account folder that does not hold this thread's rollout
+            // cannot run `codex resume <id>` there; start fresh instead of exiting with an error.
+            if kind == "codex" {
+                if let Some(id) = spec.agent_session_id.as_deref() {
+                    if !agents::codex_thread_saved_in_env(id, &spec.env) {
+                        spec.agent_session_id = None;
+                    }
+                }
+            }
+        }
         self.meta_dirty.store(true, Ordering::Relaxed);
         // A restart that fails leaves the session as it was.
         self.restart(handle).inspect_err(|_| {
-            set(old);
+            let mut spec = session.spec.lock();
+            spec.env = prev_env;
+            spec.agent_session_id = prev_conv;
         })
     }
 }
@@ -474,6 +556,17 @@ impl Daemon {
             if let Some(model) = params.get("model") {
                 spec.model = model.as_str().map(str::to_string);
             }
+            if let Some(acct) = params.get("kelpie_account") {
+                match acct.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                    Some(tag) if tag.len() <= 64 && tag.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') => {
+                        spec.env.insert("KELPIE_ACCOUNT".into(), tag.to_string());
+                    }
+                    None => {
+                        spec.env.remove("KELPIE_ACCOUNT");
+                    }
+                    Some(_) => {}
+                }
+            }
         }
         self.meta_dirty.store(true, Ordering::Relaxed);
         // Spec changes are user-visible: broadcast now (via tick, so the 250 ms ticker does not
@@ -545,14 +638,14 @@ impl Daemon {
                 session.set_limited();
                 if session.info().limited {
                     let text: Vec<&str> = ["last_assistant_message", "error_details"].iter().filter_map(|k| payload.get(*k).and_then(Value::as_str)).collect();
-                    let (conversation, remote) = {
+                    let (conversation, acct, remote) = {
                         let spec = session.spec.lock();
-                        (spec.agent_session_id.clone(), spec.remote.is_some())
+                        (spec.agent_session_id.clone(), crate::agent_limits::account_key(agent, &spec.env), spec.remote.is_some())
                     };
                     // Another computer's agent prints that computer's clock, which this one cannot read.
                     let reset_at = if remote { None } else { crate::limit_reset::reset_at_ms(&text.join("\n")) };
                     if !remote {
-                        self.agent_limits.lock().set(agent, reset_at, now_millis());
+                        self.agent_limits.lock().set_account(agent, &acct, reset_at, now_millis());
                     }
                     self.auto_continue(session_id, session.generation(), conversation, session.turn_seq(), reset_at);
                 }

@@ -911,7 +911,11 @@ impl ChatSession {
         let mut g = self.inner.lock();
         if g.dialect == Dialect::Claude {
             if let Some(id) = init_session(&line) {
-                g.claude_session = Some(id);
+                g.claude_session = Some(id.clone());
+                let mut spec = self.spec.lock();
+                if spec.agent_session_id.as_deref().is_none_or(|cur| cur.is_empty() || cur == "latest") {
+                    spec.agent_session_id = Some(id);
+                }
             }
             match limit_line(&line) {
                 Some(LimitLine::Stopped { session, reset_at }) => {
@@ -1174,6 +1178,17 @@ impl ChatSession {
         let Ok(v) = serde_json::from_str::<Value>(line) else { return };
         if conversation {
             g.conv.learn_agent_line(dialect, &v);
+            let learned = match dialect {
+                Dialect::Codex => g.conv.thread.clone(),
+                Dialect::Acp => g.conv.session.clone(),
+                Dialect::Claude => None,
+            };
+            if let Some(id) = learned.filter(|s| !s.is_empty()) {
+                let mut spec = self.spec.lock();
+                if spec.agent_session_id.as_deref().is_none_or(|cur| cur.is_empty() || cur == "latest") {
+                    spec.agent_session_id = Some(id);
+                }
+            }
         }
         if may_end && v.get("method").is_none() && v.get("error").is_some() {
             let id = v.get("id").and_then(id_key);

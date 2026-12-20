@@ -12,6 +12,7 @@ import { LoadBar } from "./load-bar";
 import type { GitFile, Project } from "../lib/types";
 import { t } from "../lib/i18n";
 import { confirmDialog } from "../lib/confirm-dialog";
+import { resolveAccountForLaunch } from "../lib/accounts";
 import { overlapsOf } from "../lib/review-queue";
 import { openWorktreeDialog } from "./worktree-dialog";
 
@@ -107,7 +108,8 @@ export function GitPanel(props: { project: Project }) {
     run("generate", async () => {
       const diff = await gitContext(root(), "staged");
       if (!diff.trim()) throw new Error(t("No changes to describe"));
-      setMessage(unwrap(await agentRun(store.state.settings.aiAgent ?? "claude", COMMIT_PROMPT + diff, root(), store.profileLaunch(store.state.settings.aiAgent ?? "claude").env)));
+      const ai = store.state.settings.aiAgent ?? "claude";
+      setMessage(unwrap(await agentRun(ai, COMMIT_PROMPT + diff, root(), store.profileLaunch(ai, { account: resolveAccountForLaunch(ai) }).env)));
     });
 
   const remote = (action: RemoteAction) =>
@@ -282,7 +284,8 @@ function PullRequestRow(props: { project: Project; pr: import("../lib/ipc").Pull
     setBusy("generate");
     try {
       const ctx = await gitContext(root(), "branch", base() || "main");
-      const text = unwrap(await agentRun(store.state.settings.aiAgent ?? "claude", PR_PROMPT + ctx, root(), store.profileLaunch(store.state.settings.aiAgent ?? "claude").env));
+      const ai = store.state.settings.aiAgent ?? "claude";
+      const text = unwrap(await agentRun(ai, PR_PROMPT + ctx, root(), store.profileLaunch(ai, { account: resolveAccountForLaunch(ai) }).env));
       const m = text.match(/TITLE:\s*(.+)\n+BODY:\s*\n?([\s\S]*)/i);
       setTitle((m?.[1] ?? text.split("\n")[0]).trim());
       setBody((m?.[2] ?? text.split("\n").slice(1).join("\n")).trim());

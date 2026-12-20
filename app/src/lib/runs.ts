@@ -198,7 +198,7 @@ export function specTaskRuns(projectId: string): Map<string, { run: Run; task: R
 /** One spec task as a run of its own: the agent starts in the project's folder, in a worktree of its own (with what
  *  `.kelpie.yaml` is approved to bring), or on `host` (an SSH host, in the folder `host.path` there; no worktree). */
 export async function createSpecRun(project: Project, task: { id: string; title: string; prompt: string }, kind: SessionKind, worktree: boolean, materialize?: { copy: string[]; link: string[] }, host?: SessionTarget) {
-  const launch = store.profileLaunch(kind);
+  const launch = store.profileLaunch(kind, host ? { account: "default" } : undefined);
   if (host) {
     if (store.daemonApi() < RUN_HOST_API) throw new Error(t("This daemon is too old to start a task on a host; restart it to update it"));
     if (worktree) throw new Error(t("A worktree is made on this computer: a task on a host cannot have one"));

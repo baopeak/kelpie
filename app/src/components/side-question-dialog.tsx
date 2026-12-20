@@ -9,7 +9,7 @@ import { redact, sideQuestion } from "../lib/ipc";
 import { sessionTranscript } from "../lib/agent-actions";
 import { typeInto } from "../lib/quick-commands";
 import { mentionContext } from "./composer";
-import { accountEnv } from "../lib/accounts";
+import { accountEnv, resolveAccountForLaunch, sessionAccount } from "../lib/accounts";
 import { KeyHints } from "./key-hints";
 import { kindInfo } from "../lib/agents";
 import { Modal } from "./modal";
@@ -76,7 +76,13 @@ ${r.selection!.text.trimEnd()}
         if (!kind) throw new Error(t("No installed agent has a read-only mode Kelpie trusts."));
         const context = await outputContext();
         const prompt = await redact(sidePromptText(text, context));
-        await sideQuestion({ parent_id: s.id, kind, model: sideModelFor(kind), prompt, env: accountEnv(kind) });
+        await sideQuestion({
+          parent_id: s.id,
+          kind,
+          model: sideModelFor(kind),
+          prompt,
+          env: kind === s.kind ? accountEnv(kind, sessionAccount(s)?.id ?? "default") : accountEnv(kind, resolveAccountForLaunch(kind)),
+        });
       }
       close();
       store.showRightPanel("side");

@@ -202,6 +202,7 @@
   "Verification was cancelled.": "Đã hủy xác minh.",
   "That is not the password of the account signed in to this computer.": "Đó không phải mật khẩu của tài khoản đang đăng nhập trên máy tính này.",
   "That is not the account signed in to this computer.": "Đó không phải tài khoản đang đăng nhập trên máy tính này.",
+  "Windows has temporarily locked this account after too many failed sign-in attempts. Wait a few minutes or unlock the account in Windows, or set up Windows Hello, then try again.": "Windows đang tạm khóa tài khoản này vì đăng nhập sai quá nhiều lần. Bạn hãy đợi vài phút hoặc mở khóa tài khoản trong Windows, hoặc thiết lập Windows Hello rồi thử lại.",
   "Windows would not sign that account in here, so it could not confirm you. Set up Windows Hello or check the account.": "Windows không cho tài khoản đó đăng nhập tại đây nên không thể xác nhận bạn. Hãy thiết lập Windows Hello hoặc kiểm tra tài khoản.",
   "Windows could not check what was entered: please try again.": "Windows không kiểm tra được thông tin vừa nhập: hãy thử lại.",
   "Kelpie cannot verify you here because polkit is not installed. Install polkit and an authentication agent for your desktop, then try again.": "Kelpie không thể xác minh bạn tại đây vì chưa cài polkit. Hãy cài polkit và một tác nhân xác thực cho môi trường máy tính của bạn, rồi thử lại.",

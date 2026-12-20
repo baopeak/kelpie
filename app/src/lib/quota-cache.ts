@@ -11,6 +11,9 @@ export interface CachedQuota {
   windows: UsageWindow[];
   at: number;
   plan?: string | null;
+  /** Set when the last quota check confirmed this account is signed out or its token expired. */
+  expired?: boolean;
+  error?: string | null;
 }
 
 export type QuotaCacheMap = Partial<Record<string, CachedQuota>>;
@@ -47,15 +50,33 @@ export function getCachedQuota(agent: string, accountId?: string | null): Cached
 }
 
 export function setCachedQuota(agent: string, accountId: string | null | undefined, entry: CachedQuota) {
-  cache[quotaCacheKey(agent, accountId)] = entry;
+  cache[quotaCacheKey(agent, accountId)] = { ...entry, expired: false, error: null };
+  saveRaw(cache);
+  setVersion((n) => n + 1);
+}
+
+/** Marks an account's cached quota as signed-out / expired so `Auto-pick best` and `LimitBanner`
+ *  never route work to a dead sign-in based on stale hours-old numbers. */
+export function markQuotaExpired(agent: string, accountId: string | null | undefined, error: string) {
+  const key = quotaCacheKey(agent, accountId);
+  const prev = cache[key];
+  cache[key] = { windows: [], at: Date.now(), plan: prev?.plan ?? null, expired: true, error };
+  saveRaw(cache);
+  setVersion((n) => n + 1);
+}
+
+export function clearCachedQuota(agent: string, accountId?: string | null) {
+  const key = quotaCacheKey(agent, accountId);
+  if (!(key in cache)) return;
+  delete cache[key];
   saveRaw(cache);
   setVersion((n) => n + 1);
 }
 
 /** Remaining percentage (0–100) of an account's tightest window, accounting for resets already past.
- *  Returns null if there is no fresh cached snapshot. */
+ *  Returns null if there is no fresh cached snapshot or the account is marked expired. */
 export function cachedRemaining(entry: CachedQuota | null | undefined, now = Date.now()): { remaining: number; resetsAt: number | null; at: number } | null {
-  if (!entry?.windows?.length) return null;
+  if (!entry || entry.expired || !entry.windows?.length) return null;
   if (now - entry.at >= QUOTA_CACHE_MAX_AGE) return null;
   const w = chipWindow(entry.windows);
   if (!w || !Number.isFinite(w.used_percent)) return null;
@@ -69,26 +90,30 @@ export interface RankedAccount<T> {
   remaining: number | null;
   resetsAt: number | null;
   at: number | null;
+  expired?: boolean;
 }
 
-/** Sorts candidate accounts by highest remaining cached quota first (known quota before unknown;
- *  ties preserve the caller's original order). Pure so it can be unit tested cleanly. */
+/** Sorts candidate accounts by highest remaining cached quota first (known active quota before
+ *  unknown, and expired/signed-out accounts always last; ties preserve the caller's original order). */
 export function rankAccountsByQuota<T>(
   candidates: { item: T; cached: CachedQuota | null | undefined }[],
   now = Date.now(),
 ): RankedAccount<T>[] {
   return candidates
     .map((c, index) => {
-      const info = cachedRemaining(c.cached, now);
+      const expired = !!c.cached?.expired;
+      const info = expired ? null : cachedRemaining(c.cached, now);
       return {
         item: c.item,
         remaining: info?.remaining ?? null,
         resetsAt: info?.resetsAt ?? null,
         at: info?.at ?? null,
+        expired,
         index,
       };
     })
     .sort((a, b) => {
+      if (a.expired !== b.expired) return a.expired ? 1 : -1;
       if (a.remaining !== null && b.remaining !== null) {
         if (b.remaining !== a.remaining) return b.remaining - a.remaining;
         return a.index - b.index;
@@ -97,5 +122,5 @@ export function rankAccountsByQuota<T>(
       if (b.remaining !== null) return 1;
       return a.index - b.index;
     })
-    .map(({ item, remaining, resetsAt, at }) => ({ item, remaining, resetsAt, at }));
+    .map(({ item, remaining, resetsAt, at, expired }) => ({ item, remaining, resetsAt, at, ...(expired ? { expired: true } : {}) }));
 }

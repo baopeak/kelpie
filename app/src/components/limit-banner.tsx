@@ -7,11 +7,11 @@
 // nothing sets it again for this stop.
 import { Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { store, sessionLabel } from "../lib/store";
-import { accountsOf, isAccountAgent, isQuotaAccountAgent, refreshAccountQuotas, switchSessionAccount, sessionAccount } from "../lib/accounts";
+import { accountsOf, autoSwitchLimitedSession, isAccountAgent, isQuotaAccountAgent, refreshAccountQuotas, switchSessionAccount, sessionAccount } from "../lib/accounts";
 import { getCachedQuota, rankAccountsByQuota } from "../lib/quota-cache";
 import { cancelContinue, continueTime, scheduleContinue, scheduled, usageFor } from "../lib/limits";
 import { nextClockTime, resetTime } from "../lib/limit-time";
-import { handOffSession } from "../lib/agent-actions";
+import { canReloadAgent, handOffSession, isReloadingSession, reloadAgentSession } from "../lib/agent-actions";
 import { isAgentKind, kindInfo, launchableAgents } from "../lib/agents";
 import { openContextMenu, type MenuItem } from "./context-menu";
 import { Icon } from "./icons";
@@ -42,7 +42,9 @@ export default function LimitBanner(props: { s: SessionInfo }) {
   onMount(() => {
     void check();
     if (isQuotaAccountAgent(props.s.kind)) {
-      void refreshAccountQuotas(props.s.kind);
+      void refreshAccountQuotas(props.s.kind).then(() => {
+        void autoSwitchLimitedSession(props.s);
+      });
     }
     // The meter moves on: a limit reached later in the day gets its time when it is next asked.
     const every = window.setInterval(() => reset() == null && void check(), 60_000);
@@ -61,14 +63,18 @@ export default function LimitBanner(props: { s: SessionInfo }) {
     return rankAccountsByQuota(candidates);
   });
 
-  const bestAlternative = () => rankedAlternatives()[0] ?? null;
+  const bestAlternative = () => rankedAlternatives().find((r) => !r.expired) ?? null;
 
   const switchMenu = (e: MouseEvent) => {
     const s = props.s;
     const items: MenuItem[] = rankedAlternatives().map((r) => {
       const label = r.item ? shownName(r.item.label) : t("Default");
-      const suffix = r.remaining != null ? ` · ${t("{pct}% left", { pct: r.remaining })}` : "";
-      return { label: label + suffix, run: () => void switchSessionAccount(s, r.item) };
+      const suffix = r.expired
+        ? ` · ${t("Sign-in expired")}`
+        : r.remaining != null
+          ? ` · ${t("{pct}% left", { pct: r.remaining })}`
+          : "";
+      return { label: label + suffix, disabled: !!r.expired, run: () => void switchSessionAccount(s, r.item) };
     });
     if (!items.length) items.push({ label: t("No other account: add one in Accounts"), run: () => store.setOverlay("accounts") });
     openContextMenu(e, items);
@@ -133,6 +139,17 @@ export default function LimitBanner(props: { s: SessionInfo }) {
           <Show when={rankedAlternatives().length !== 1}>
             <button class="btn mini" onClick={switchMenu}>{t("Switch account…")}</button>
           </Show>
+        </Show>
+        <Show when={canReloadAgent(props.s)}>
+          <button
+            class="btn mini"
+            data-reload-cli
+            disabled={isReloadingSession(props.s.id)}
+            title={t("Restart the CLI process to pick up a fresh login while keeping this conversation")}
+            onClick={() => void reloadAgentSession(props.s)}
+          >
+            <Icon name="restart" size={11} /> {t("Reload CLI")}
+          </button>
         </Show>
         <Show when={props.s.project_id && isAgentKind(props.s.kind)}>
           <button class="btn mini" onClick={handOffMenu}>{t("Hand off to…")}</button>

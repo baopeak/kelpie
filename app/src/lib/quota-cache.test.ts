@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { QUOTA_CACHE_MAX_AGE, cachedRemaining, quotaCacheKey, rankAccountsByQuota, type CachedQuota } from "./quota-cache";
+import {
+  QUOTA_CACHE_MAX_AGE,
+  cachedRemaining,
+  clearCachedQuota,
+  getCachedQuota,
+  markQuotaExpired,
+  quotaCacheKey,
+  rankAccountsByQuota,
+  setCachedQuota,
+  type CachedQuota,
+} from "./quota-cache";
 
 const NOW = 1_700_000_000_000;
 
@@ -65,5 +75,29 @@ describe("rankAccountsByQuota", () => {
       ["unknown-1", null],
       ["unknown-2", null],
     ]);
+  });
+
+  it("places expired / signed-out accounts last behind both known and unknown accounts", () => {
+    clearCachedQuota("claude", "dead");
+    setCachedQuota("claude", "dead", snap(5));
+    markQuotaExpired("claude", "dead", "sign-in expired");
+    const expiredSnap = getCachedQuota("claude", "dead");
+    expect(expiredSnap?.expired).toBe(true);
+    expect(cachedRemaining(expiredSnap, NOW)).toBeNull();
+
+    const ranked = rankAccountsByQuota(
+      [
+        { item: "dead", cached: expiredSnap },
+        { item: "unknown", cached: null },
+        { item: "active-low", cached: snap(95) },
+      ],
+      NOW,
+    );
+    expect(ranked.map((r) => [r.item, r.remaining, !!r.expired])).toEqual([
+      ["active-low", 5, false],
+      ["unknown", null, false],
+      ["dead", null, true],
+    ]);
+    clearCachedQuota("claude", "dead");
   });
 });

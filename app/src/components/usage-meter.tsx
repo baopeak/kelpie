@@ -20,12 +20,14 @@ import {
   quickAddAccount,
   quotaRefreshing,
   refreshAccountQuotas,
+  refreshAllAccountQuotas,
   setActiveAccount,
+  syncAccountToSystemDefault,
   type AccountAgent,
   type AccountStatus,
   type QuotaAccountAgent,
 } from "../lib/accounts";
-import { cachedRemaining, getCachedQuota, QUOTA_CACHE_MAX_AGE, setCachedQuota, type CachedQuota } from "../lib/quota-cache";
+import { cachedRemaining, getCachedQuota, markQuotaExpired, QUOTA_CACHE_MAX_AGE, setCachedQuota, type CachedQuota } from "../lib/quota-cache";
 import { agentPresets, kindInfo } from "../lib/agents";
 import { setCovering } from "../lib/overlays";
 import { USAGE_API, refreshUsage, usage, type AgentSpend } from "../lib/usage-ledger";
@@ -240,6 +242,11 @@ function Chip(props: { entry: Entry; onOpen: (kind: string, pin: boolean) => voi
       onContextMenu={(ev) => isAccountAgent(e().kind) && accountMenu(ev, e().kind as AccountAgent)}
     >
       <KindGlyph kind={e().kind} size={22} chip />
+      <Show when={isAccountAgent(e().kind) && accountsOf(e().kind as AccountAgent).length > 0}>
+        <span class="quota-pool-badge" title={t("{n} extra account(s) configured", { n: accountsOf(e().kind as AccountAgent).length })}>
+          +{accountsOf(e().kind as AccountAgent).length}
+        </span>
+      </Show>
       <Show
         when={rows().length}
         fallback={
@@ -340,8 +347,8 @@ function CardAccounts(props: { agent: AccountAgent; onClose: () => void }) {
   const swap = () => isSwapAgent(props.agent);
   const currentId = () => activeAccount(props.agent)?.id ?? null;
   const rows = createMemo(() => [
-    { id: null as string | null, dir: null as string | null, label: t("Default") },
-    ...accountsOf(props.agent).map((a) => ({ id: a.id, dir: a.dir, label: shownName(a.label) })),
+    { id: null as string | null, dir: null as string | null, acct: null as import("../lib/types").AgentAccount | null, label: t("Default") },
+    ...accountsOf(props.agent).map((a) => ({ id: a.id, dir: a.dir, acct: a, label: shownName(a.label) })),
   ]);
 
   onMount(() => {
@@ -366,37 +373,80 @@ function CardAccounts(props: { agent: AccountAgent; onClose: () => void }) {
             const active = () => currentId() === r.id;
             const st = () => statuses()[r.id ?? "default"];
             const email = () => (st()?.email ? shownEmail(st()!.email!) : "");
-            const quota = createMemo(() => cachedRemaining(getCachedQuota(props.agent, r.id)));
+            const cached = createMemo(() => getCachedQuota(props.agent, r.id));
+            const quota = createMemo(() => cachedRemaining(cached()));
+            const winRows = createMemo(() => {
+              const c = cached();
+              return c && !c.expired && c.windows?.length ? chipRows(c.windows, props.agent) : [];
+            });
             return (
-              <button
-                type="button"
-                role="radio"
-                aria-checked={active()}
-                class={`quota-account-row${active() ? " active" : ""}`}
-                onClick={() => void setActiveAccount(props.agent, r.id)}
-              >
-                <span class="quota-radio-dot" aria-hidden="true" />
-                <span class="quota-account-info">
-                  <span class="quota-account-label">
-                    {r.label}
-                    <Show when={swap() && st()?.live}><span class="badge account-active">{t("Signed in now")}</span></Show>
+              <div class={`quota-account-row${active() ? " active" : ""}`}>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={active()}
+                  class="quota-account-select"
+                  onClick={() => void setActiveAccount(props.agent, r.id)}
+                >
+                  <span class="quota-radio-dot" aria-hidden="true" />
+                  <span class="quota-account-info">
+                    <span class="quota-account-label">
+                      {r.label}
+                      <Show when={swap() && st()?.live}><span class="badge account-active">{t("Signed in now")}</span></Show>
+                    </span>
+                    <Show when={email() || st()?.plan}>
+                      <span class="quota-account-meta">
+                        {email()}
+                        {email() && st()?.plan ? " · " : ""}
+                        {st()?.plan ?? ""}
+                      </span>
+                    </Show>
                   </span>
-                  <Show when={email() || st()?.plan}>
-                    <span class="quota-account-meta">
-                      {email()}
-                      {email() && st()?.plan ? " · " : ""}
-                      {st()?.plan ?? ""}
-                    </span>
+                  <Show
+                    when={!cached()?.expired}
+                    fallback={<span class="quota-account-pct critical">{t("Sign-in expired")}</span>}
+                  >
+                    <Show
+                      when={winRows().length > 0}
+                      fallback={
+                        <Show when={quota()}>
+                          {(q) => (
+                            <span class={`quota-account-pct${q().remaining <= 5 ? " critical" : q().remaining <= 20 ? " warn" : ""}`}>
+                              {q().resetsAt ? `${q().remaining}% · ${remainText(q().resetsAt) || formatTime(q().resetsAt!)}` : `${q().remaining}%`}
+                            </span>
+                          )}
+                        </Show>
+                      }
+                    >
+                      <span class="quota-account-windows">
+                        <For each={winRows()}>
+                          {(w) => {
+                            const left = () => (w.resets_at != null && w.resets_at <= now() ? 100 : Math.max(0, Math.min(100, Math.round(100 - w.used_percent))));
+                            return (
+                              <span class={`quota-line ${quotaLevel(w.used_percent)}`} title={`${windowName(w)}: ${left()}%`}>
+                                <span class="quota-line-label">{rowLabel(w.label)}</span>
+                                <PaceBar window={w} class="quota-mini" />
+                                <span class="quota-pct">{left()}%</span>
+                                <span class="quota-reset">{remainText(w.resets_at)}</span>
+                              </span>
+                            );
+                          }}
+                        </For>
+                      </span>
+                    </Show>
                   </Show>
-                </span>
-                <Show when={quota()}>
-                  {(q) => (
-                    <span class={`quota-account-pct${q().remaining <= 5 ? " critical" : q().remaining <= 20 ? " warn" : ""}`}>
-                      {q().resetsAt ? `${q().remaining}% · ${remainText(q().resetsAt) || formatTime(q().resetsAt!)}` : `${q().remaining}%`}
-                    </span>
-                  )}
+                </button>
+                <Show when={(props.agent === "claude" || props.agent === "codex") && r.acct && st()?.signed_in}>
+                  <button
+                    type="button"
+                    class="icon-btn mini"
+                    title={t("Sync this account to ~/.{agent} for external terminals and IDEs", { agent: props.agent })}
+                    onClick={() => void syncAccountToSystemDefault(props.agent as "claude" | "codex", r.acct)}
+                  >
+                    <Icon name="terminal" size={11} />
+                  </button>
                 </Show>
-              </button>
+              </div>
             );
           }}
         </For>
@@ -552,17 +602,25 @@ export function UsageMeters(props: { compact?: boolean } = {}) {
   const fetchUsage = (manual = false) => {
     setBusy(true);
     if (store.daemonApi() >= USAGE_API) void refreshUsage();
+    if ((store.state.settings.accounts ?? []).length > 0) {
+      void refreshAllAccountQuotas(manual);
+    }
     void usageFetch(activeAccount("claude")?.dir, activeAccount("codex")?.dir, manual, activeAccount("agy")?.id ?? null, activeAccount("devin")?.id ?? null)
       .then((r) => {
         for (const [p, u] of Object.entries(r)) {
-          if (u?.windows.length) setCachedQuota(p, accountKey(p), { windows: u.windows, at: u.updated_at ?? Date.now(), plan: u.plan });
+          if (u?.windows.length) {
+            setCachedQuota(p, accountKey(p), { windows: u.windows, at: u.updated_at ?? Date.now(), plan: u.plan });
+          } else if (u?.error && (u.error.startsWith("not signed in") || u.error.startsWith("sign-in expired"))) {
+            markQuotaExpired(p, accountKey(p), u.error);
+          }
         }
         setReport(r);
         setFetchedAt(Date.now());
         for (const [p, u] of Object.entries(r)) {
           const name = kindInfo(p).label;
+          const acct = accountKey(p);
           for (const w of u?.windows ?? []) {
-            const key = `${p}:${w.label}:${w.model ?? ""}:${w.resets_at ?? ""}`;
+            const key = `${p}:${acct}:${w.label}:${w.model ?? ""}:${w.resets_at ?? ""}`;
             if (w.used_percent >= 100 && !warned.has(key)) {
               warned.add(key);
               store.notify(t("{name} {window} limit reached — {reset}", { name, window: w.model ? `${windowLabel(w.label)} · ${w.model}` : windowLabel(w.label), reset: resetText(w.resets_at) }), undefined, 8000);

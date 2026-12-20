@@ -20,7 +20,7 @@ import { ConflictDialog } from "./files/conflict-dialog";
 import { ImageLightbox } from "./image-lightbox";
 import { bookmarks } from "../lib/chat-bookmarks";
 import { LayoutMenuHost } from "./layout-menu";
-import { checkOutOfBandSignIns } from "../lib/accounts";
+import { checkOutOfBandSignIns, resolveAccountForLaunch } from "../lib/accounts";
 import { RootUserDialogHost } from "./root-user-dialog";
 import { CloseDialogHost } from "./close-dialog";
 import { ThemeEditorHost } from "./theme-editor";
@@ -30,8 +30,9 @@ import { initSshHosts, vault } from "../lib/ssh-hosts";
 import { MobileApprovals } from "./settings/mobile-settings";
 import { ChatWaitNotice } from "./chat-wait-notice";
 import { SubRequestCards } from "./sub-request-card";
-import { daemon as daemonCall } from "../lib/ipc";
-import { loadSshConfigPath, remoteConfigure } from "../lib/remote";
+import { daemon as daemonCall, statLocal } from "../lib/ipc";
+import { expandLocalPath, hasHomePrefix, isOutsideFile } from "../lib/outside-file";
+import { isRemote, loadSshConfigPath, remoteConfigure } from "../lib/remote";
 import { initRuns } from "../lib/runs";
 import { initSessionUsage } from "../lib/session-usage";
 import { initReviewWatch } from "../lib/review-queue";
@@ -120,7 +121,9 @@ export function App() {
     // A push still pending when the connection drops is dropped with it: sent on a closed connection it would fail, and be told as a refusal.
     clearTimeout(launchTimer);
     if (!store.connected() || store.daemonApi() < NEW_SESSION_API) return;
-    const catalogue = buildLaunchCatalogue(store.state, agentPresets(), (kind) => store.profileLaunch(kind));
+    const catalogue = buildLaunchCatalogue(store.state, agentPresets(), (kind) =>
+      store.profileLaunch(kind, { account: resolveAccountForLaunch(kind) }),
+    );
     launchTimer = setTimeout(
       () =>
         void daemonCall("mobile.set_launch", catalogue).then(
@@ -218,14 +221,26 @@ export function App() {
     // or in Quick Peek / active project when clicked from a floating terminal without a project.
     setFileLinkOpener((sessionId, ref, e) => {
       const files = sessionFiles(sessionId);
+      const s = store.sessions[sessionId];
       if (files) void openChatFile(files.project, ref, undefined, files.cwd, e);
-      else void openStandaloneLocalFile(ref, e);
+      else if (!s?.remote) void openStandaloneLocalFile(ref, e, { cwd: s?.cwd });
     });
-    // Folder candidates in terminal text become links only when they exist in the project.
-    setFileLinkProber((sessionId, candidates) => {
+    // Folder candidates in terminal text become links only when they exist in the project (or on this computer for `~/…` / absolute paths).
+    setFileLinkProber(async (sessionId, candidates) => {
       const files = sessionFiles(sessionId);
-      if (!files) return Promise.resolve(candidates.map(() => null));
-      return resolvePaths(files.project.path, files.cwd, candidates);
+      const s = store.sessions[sessionId];
+      const base = files ? await resolvePaths(files.project.path, files.cwd, candidates) : candidates.map(() => null);
+      if (files ? isRemote(files.project) : s?.remote) return base;
+      return Promise.all(
+        candidates.map(async (c, i) => {
+          if (base[i]) return base[i];
+          if (hasHomePrefix(c) || isOutsideFile(expandLocalPath(c))) {
+            const hit = await statLocal(c).catch(() => null);
+            if (hit) return { rel: hit.abs, is_dir: hit.is_dir };
+          }
+          return null;
+        }),
+      );
     });
     // Files dropped from Explorer/Finder onto a terminal paste their (quoted) paths.
     void getCurrentWebview().onDragDropEvent((event) => {

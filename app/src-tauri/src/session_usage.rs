@@ -358,7 +358,11 @@ pub async fn session_usage(
         let root = match agent {
             Agent::Claude => home_or(home.as_deref(), claude_dir),
             Agent::Codex => home_or(home.as_deref(), codex_dir),
-            Agent::Omp => crate::agent_history::omp_sessions_dir(),
+            Agent::Omp => home
+                .as_deref()
+                .filter(|d| !d.is_empty())
+                .map(|p| crate::agent_history::omp_sessions_in_profile(PathBuf::from(p)))
+                .unwrap_or_else(crate::agent_history::omp_sessions_dir),
         };
         let Some(path) = resolve_in(agent, &root, &id, transcript_path.as_deref(), cwd.as_deref()) else { return Ok(None) };
         Ok(usage_of(agent, &path))

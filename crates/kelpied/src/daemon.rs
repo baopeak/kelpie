@@ -355,26 +355,36 @@ fn place_among_subs(lineage: Option<(String, u8)>, replaced: Option<&SessionSpec
     }
 }
 
-/// Environment a side question may inherit: only an account's config home, never the rest of a
-/// caller-supplied environment. A side agent of the parent's own kind stays on the parent's account.
+/// Environment a side question may inherit: only an account's config home or slot tag, never the rest
+/// of a caller-supplied environment. A side agent of the parent's own kind stays strictly on the
+/// parent's account (removing any caller-passed variable when the parent runs on Default).
 fn side_question_env(params: &Value, parent_spec: &SessionSpec, kind: &str) -> BTreeMap<String, String> {
     let mut env = BTreeMap::new();
     if let Some(passed) = params.get("env").and_then(Value::as_object) {
-        for key in ["CLAUDE_CONFIG_DIR", "CODEX_HOME"] {
-            if let Some(Value::String(value)) = passed.get(key) {
-                env.insert(key.to_string(), value.clone());
+        for key in crate::agent_limits::ACCOUNT_ENV_KEYS {
+            if let Some(Value::String(value)) = passed.get(*key) {
+                if !value.is_empty() {
+                    env.insert((*key).to_string(), value.clone());
+                }
             }
         }
     }
     if kind == parent_spec.kind {
-        let home = match kind {
-            "claude" => Some("CLAUDE_CONFIG_DIR"),
-            "codex" => Some("CODEX_HOME"),
-            _ => None,
+        let own_keys: &[&str] = match kind {
+            "claude" => &["CLAUDE_CONFIG_DIR", "KELPIE_ACCOUNT"],
+            "codex" => &["CODEX_HOME", "KELPIE_ACCOUNT"],
+            "omp" => &["OMP_PROFILE", "KELPIE_ACCOUNT"],
+            "agy" | "devin" => &["KELPIE_ACCOUNT"],
+            _ => &[],
         };
-        if let Some(key) = home {
-            if let Some(value) = parent_spec.env.get(key) {
-                env.insert(key.to_string(), value.clone());
+        for key in own_keys {
+            match parent_spec.env.get(*key) {
+                Some(value) => {
+                    env.insert((*key).to_string(), value.clone());
+                }
+                None => {
+                    env.remove(*key);
+                }
             }
         }
     }

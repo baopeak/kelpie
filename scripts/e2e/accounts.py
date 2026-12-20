@@ -87,7 +87,7 @@ try:
     run.check("codex status from its id token", st["signed_in"] and st["email"] == "me@example.test" and st["plan"] == "plus", str(st))
 
     d.js(f"{S}.openSettings('accounts')")
-    d.wait("return document.querySelectorAll('.account-row').length === 4", 10)
+    d.wait(f"return document.querySelectorAll('.account-row').length === {A}.ACCOUNT_AGENTS.length + 2", 10)
     d.wait("return [...document.querySelectorAll('.account-in')].some(e => e.textContent.includes('work@example.test'))", 10)
     run.check("settings list default + added accounts with status", True)
     run.shot("01-accounts")
@@ -144,12 +144,55 @@ try:
     shown = wait(lambda: d.js("return [...document.querySelectorAll('.history-row')].some(r => r.textContent.includes('Account history probe') && r.textContent.includes('Work'))"), 20)
     run.check("history row shows the account", bool(shown))
     run.shot("04-history-account")
-    # Resume from history: the new session runs on that account.
+    # Resume from history: the new session runs on that account, and its pane header renders the Account Pill.
     d.js("[...document.querySelectorAll('.history-row')].find(r => r.textContent.includes('Account history probe')).querySelector('.row-actions .icon-btn').click()")
     resumed = wait(lambda: next((s for s in daemon(d, "session.list") if s.get("agent_session_id") == conv), None), 15)
     run.check("resuming from history uses the conversation's account", resumed and resumed["env"].get("CLAUDE_CONFIG_DIR") == work["dir"], str(resumed and resumed["env"]))
+    pill_ok = wait(lambda: d.js("const p = document.querySelector('.pane-account-pill'); return p && p.dataset.paneAccount === arguments[0] && p.textContent.includes('Work');", work["id"]), 10)
+    run.check("pane header renders clickable Account Pill for the session's account", bool(pill_ok))
+    if pill_ok:
+        d.js("document.querySelector('.pane-account-pill').click()")
+        pill_menu = wait(lambda: d.js("const items = [...document.querySelectorAll('.ctx-item')].map(e => e.textContent); return items.some(t => t.includes('Default')) && items.some(t => t.includes('system default'));"), 5)
+        run.check("Account Pill menu offers 1-click account switch and Set as system default", bool(pill_menu))
+        run.shot("06-pane-account-pill")
+        d.keys("escape")
     if resumed:
         daemon(d, "session.close", {"handle": resumed["handle"]})
+
+    # ---------- shell active-account sync & parallel batch quota IPC ----------
+    d.js(f"{A}.setActiveAccount('claude', arguments[0]); {A}.setActiveAccount('codex', arguments[1]);", work["id"], personal["id"])
+    sh_on = js_await(f"{S}.newSession(arguments[0], 'shell')", pid)
+    sh_on_s = sess(sh_on["id"])
+    run.check(
+        "shell pane inherits active CLAUDE_CONFIG_DIR and CODEX_HOME when shellSyncAccounts is on",
+        sh_on_s["env"].get("CLAUDE_CONFIG_DIR") == work["dir"] and sh_on_s["env"].get("CODEX_HOME") == personal["dir"],
+        str(sh_on_s["env"]),
+    )
+    daemon(d, "session.close", {"handle": sh_on_s["handle"]})
+    d.js(f"{S}.setSettings({{ shellSyncAccounts: false }})")
+    sh_off = js_await(f"{S}.newSession(arguments[0], 'shell')", pid)
+    sh_off_s = sess(sh_off["id"])
+    run.check(
+        "turning shellSyncAccounts off keeps shell panes free of account variables",
+        "CLAUDE_CONFIG_DIR" not in sh_off_s["env"] and "CODEX_HOME" not in sh_off_s["env"],
+        str(sh_off_s["env"]),
+    )
+    daemon(d, "session.close", {"handle": sh_off_s["handle"]})
+    d.js(f"{S}.setSettings({{ shellSyncAccounts: true }}); {A}.setActiveAccount('codex', null);")
+
+    batch = js_await(
+        "window.__TAURI_INTERNALS__.invoke('usage_fetch_accounts', { requests: ["
+        "{ key: 'w', agent: 'claude', dir: arguments[0], id: null },"
+        "{ key: 'p', agent: 'codex', dir: arguments[1], id: null }"
+        "], force: false })",
+        work["dir"],
+        personal["dir"],
+    )
+    run.check(
+        "parallel usage_fetch_accounts IPC returns results for every requested account",
+        isinstance(batch, list) and {r["key"] for r in batch} == {"w", "p"},
+        str(batch)[:200],
+    )
 
     # ---------- automations on an account ----------
     d.js(f"{A}.setActiveAccount('claude', arguments[0])", work["id"])

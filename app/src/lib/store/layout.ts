@@ -11,7 +11,7 @@ import { agentFolder, agentsAt, hostOf, isHostKeyError, layoutTarget, layoutTarg
 import { confirmRootStart } from "../root-user";
 import { LayoutNode, LayoutTemplate, Pane, SessionInfo, SessionKind, SessionTarget, Tab } from "../types";
 import { pulseSession } from "../reveal-pulse";
-import { activateForSession, activeAccount, isSwapAgent, resolveAccountForLaunch } from "../accounts";
+import { activateForSession, activeAccount, isSwapAgent, resolveAccountForLaunch, shellAccountEnv } from "../accounts";
 
 export function createLayout(ctx: StoreCtx) {
   const { state, sessions, setSessions, overlay, zoomed } = ctx;
@@ -133,7 +133,15 @@ export function createLayout(ctx: StoreCtx) {
     }
     // Saved passwords / passphrases are looked up by the session's own host, not the project's.
     const remoteEnv = target ? await targetEnv(target.dest) : {};
-    const env = opts.env || Object.keys(remoteEnv).length ? { ...(launch.env ?? {}), ...remoteEnv, ...(opts.env ?? {}) } : launch.env;
+    const shellEnv = !target && kind === "shell" ? shellAccountEnv() : undefined;
+    if (!target && (kind === "claude" || kind === "codex")) {
+      const acctDir = launch.env?.CLAUDE_CONFIG_DIR ?? launch.env?.CODEX_HOME;
+      if (acctDir) await ipc.accountSync(kind, acctDir).catch(() => {});
+    }
+    const env =
+      opts.env || shellEnv || Object.keys(remoteEnv).length
+        ? { ...(launch.env ?? {}), ...(shellEnv ?? {}), ...remoteEnv, ...(opts.env ?? {}) }
+        : launch.env;
     const remote = target ? targetRemote(target) : undefined;
     const args = opts.args ?? (kind === "shell" ? state.settings.shellArgs : launch.args);
     if (!(await confirmRootStart(kind, args, target, projectId))) return;

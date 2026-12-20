@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::fs_ops::{err, CmdResult};
+use crate::fs_ops::CmdResult;
 use formats::{json_array_member, json_at, json_check, json_is_strict, json_read, json_read_keys, json_remove, json_set, toml_check, toml_remove_server, toml_servers, toml_set_server, toml_set_server_key};
 use guides::{GeminiMode, Instructions, SkillItem};
 use mcp::{decode, encode, for_destination, warn, Kind, McpServer, Transport, Warn};
@@ -1171,24 +1171,7 @@ pub async fn agent_setup_reveal(project: Option<String>, path: String) -> CmdRes
         }
         let p = PathBuf::from(&path);
         let shown = if p.exists() { p } else { p.parent().map(Path::to_path_buf).unwrap_or(p) };
-        if crate::fs_ops::reveal_in_e2e(&shown) {
-            return Ok(());
-        }
-        #[cfg(windows)]
-        let result = {
-            use std::os::windows::process::CommandExt;
-            let shown = shown.to_string_lossy().replace('/', "\\");
-            if shown.contains('"') {
-                return Err("that path cannot be shown".into());
-            }
-            // The path is quoted whole: a comma or a space in a folder name must not split it.
-            std::process::Command::new("explorer").raw_arg(format!("/select,\"{shown}\"")).spawn()
-        };
-        #[cfg(target_os = "macos")]
-        let result = std::process::Command::new("open").arg("-R").arg(&shown).spawn();
-        #[cfg(all(unix, not(target_os = "macos")))]
-        let result = crate::daemon_runtime::clean_env(&mut std::process::Command::new("xdg-open")).arg(if shown.is_dir() { shown.clone() } else { shown.parent().map(Path::to_path_buf).unwrap_or(shown.clone()) }).spawn();
-        result.map(|_| ()).map_err(err)
+        crate::fs_ops::reveal_existing(&shown)
     })
     .await
 }

@@ -272,14 +272,26 @@ pub fn claude_conversation_saved(id: &str, env: &std::collections::BTreeMap<Stri
 
 /// The command line of a Claude chat: `--resume` of a conversation never saved exits at once
 /// ("No conversation found"), so a chat taking over a terminal that had no turn yet starts that
-/// conversation under the same id.
+/// conversation under the same id (and drops `--allow-account-switch`, which only applies to `--resume`).
 pub fn claude_chat_argv(mut argv: Vec<String>, env: &std::collections::BTreeMap<String, String>) -> Vec<String> {
     if let Some(i) = argv.iter().position(|a| a == "--resume") {
         if argv.get(i + 1).is_some_and(|id| !claude_conversation_saved(id, env)) {
             argv[i] = "--session-id".into();
+            argv.retain(|a| a != "--allow-account-switch");
         }
     }
     argv
+}
+
+/// Whether Codex saved thread `id` under the session's effective `CODEX_HOME`.
+pub fn codex_thread_saved_in_env(id: &str, env: &std::collections::BTreeMap<String, String>) -> bool {
+    let home = env
+        .get("CODEX_HOME")
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("CODEX_HOME").filter(|s| !s.is_empty()).map(PathBuf::from))
+        .or_else(|| dirs::home_dir().map(|h| h.join(".codex")));
+    home.is_some_and(|h| codex_thread_saved(id, &h))
 }
 
 /// Whether Codex saved thread `id` (so `codex resume <id>` finds it). Codex also runs unsaved

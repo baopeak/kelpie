@@ -8,7 +8,7 @@ import { basename } from "../chat/tool-view";
 import { setQuickOpenPrefill } from "../lib/file-finder";
 import { t } from "../lib/i18n";
 import * as ipc from "../lib/ipc";
-import { drivePath, isOutsideFile, normalized, outsideParts } from "../lib/outside-file";
+import { expandLocalPath, hasHomePrefix, isOutsideFile, localHome, normalized, outsideParts, setLocalHome } from "../lib/outside-file";
 import { openQuickPeek } from "../lib/quick-peek-state";
 import { isRemote } from "../lib/remote";
 import { store } from "../lib/store";
@@ -20,17 +20,35 @@ const isRooted = (path: string) => /^([a-zA-Z]:|[\\/])/.test(path);
 /** `rel` joined to the folder `cwd`, with `.` and `..` worked out (by name only; the result is then placed in or out of the project). */
 const underFolder = (cwd: string, rel: string) => normalized(`${cwd}/${rel}`);
 
+function optIpc<K extends keyof typeof ipc>(key: K): (typeof ipc)[K] | undefined {
+  try {
+    const fn = ipc[key];
+    return typeof fn === "function" ? fn : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function ensureLocalHome() {
+  const platformInfo = optIpc("platformInfo");
+  if (localHome() || !platformInfo) return;
+  const info = await platformInfo().catch(() => null);
+  if (info?.home) setLocalHome(info.home);
+}
+
 /** Where `ref` is in the project, relative to its folder (with `isDir` when it is a folder); or, for a local file outside a local
  *  project, its absolute path (shown read-only); or why it cannot be named. The native resolver stats the absolute path, then the
  *  path under `cwd` (the folder the text was written in), then under the project root — all of which reach git-ignored and
  *  not-yet-indexed paths — and last tries the index by suffix (including non-noise git-ignored files when tracked has no hits). */
-export async function resolveChatFile(project: Project, ref: FileRef, cwd?: string): Promise<{ rel: string; isDir?: boolean } | { abs: string } | { choices: string[] } | { error: string }> {
-  // A Git Bash path (`/d/w/a.ts`, as agents running in it print) names a drive on this computer.
-  const path = isRemote(project) ? ref.path : drivePath(ref.path);
+export async function resolveChatFile(project: Project, ref: FileRef, cwd?: string): Promise<{ rel: string; isDir?: boolean } | { abs: string; isDir?: boolean } | { choices: string[] } | { error: string }> {
+  if (!isRemote(project) && hasHomePrefix(ref.path)) await ensureLocalHome();
+  // A Git Bash path (`/d/w/a.ts`) or a `~/…` / `%USERPROFILE%\…` path names a location on this computer.
+  const path = isRemote(project) ? ref.path : expandLocalPath(ref.path);
   const hit = await ipc.pathResolve(project.path, cwd, [ref.path]).then((r) => r[0], () => null);
   if (hit) return { rel: hit.rel, isDir: hit.is_dir };
-  const fromCwd = cwd && !isRooted(path) ? projectRelative(project, underFolder(cwd, path)) : null;
-  const rel = projectRelative(project, path);
+  const rootedOrHome = isRooted(path) || (!isRemote(project) && hasHomePrefix(path));
+  const fromCwd = cwd && !rootedOrHome ? projectRelative(project, underFolder(cwd, path)) : null;
+  const rel = rootedOrHome && hasHomePrefix(path) ? null : projectRelative(project, path);
   const tries = [...new Set([fromCwd, rel].filter((p): p is string => p !== null))];
   if (!tries.length) return outside(project, path, ref.path, cwd);
   const name = basename(tries[0].replace(/[\\/]+$/, ""));
@@ -68,14 +86,29 @@ export async function resolveChatFile(project: Project, ref: FileRef, cwd?: stri
   return { choices: choices.slice(0, 10) };
 }
 
-/** `path` outside the project: its absolute path when it is a local file that exists, read by its folder and name. A network share, a
+/** `path` outside the project: its absolute path when it is a local file or folder that exists. A network share, a
  *  drive-relative path (`D:a.ts`) and anything of a project on a host stay refused (`isOutsideFile`). `shown`: the path as it was named. */
-async function outside(project: Project, path: string, shown: string, cwd?: string): Promise<{ abs: string } | { error: string }> {
+async function outside(project: Project, path: string, shown: string, cwd?: string): Promise<{ abs: string; isDir?: boolean } | { error: string }> {
   const refused = { error: t("{path} is outside this project", { path: shown }) };
-  if (isRemote(project) || (isRooted(path) && !isOutsideFile(path))) return refused;
+  if (isRemote(project)) return refused;
+  const statLocal = optIpc("statLocal");
+  if (statLocal && (isRooted(path) || hasHomePrefix(path))) {
+    if (isRooted(path) && !isOutsideFile(path)) return refused;
+    const hit = await statLocal(path).catch(() => "refused" as const);
+    if (hit === "refused") return refused;
+    if (!hit) return { error: t("File not found: {path}", { path: shown }) };
+    return hit.is_dir ? { abs: hit.abs, isDir: true } : { abs: hit.abs };
+  }
+  if ((isRooted(path) && !isOutsideFile(path)) || hasHomePrefix(path)) return refused;
   const abs = isRooted(path) ? normalized(path) : underFolder(cwd ?? project.path, path);
   const { root, name } = outsideParts(abs);
   if (!isOutsideFile(abs) || !name) return refused;
+  if (statLocal) {
+    const hit = await statLocal(abs).catch(() => "refused" as const);
+    if (hit === "refused") return refused;
+    if (!hit) return { error: t("File not found: {path}", { path: shown }) };
+    return hit.is_dir ? { abs: hit.abs, isDir: true } : { abs: hit.abs };
+  }
   const exists = await ipc.readFile(root, name, 1).then(() => true, () => false);
   return exists ? { abs } : { error: t("File not found: {path}", { path: shown }) };
 }
@@ -89,6 +122,13 @@ export async function openChatFile(project: Project, ref: FileRef, onOpen?: () =
     onOpen?.();
     if (e?.shiftKey && !isRemote(project)) return void ipc.openEntry(project.path, found.rel).catch((err) => store.notify(String(err)));
     return void revealInTree(project.id, found.rel);
+  }
+  if ("abs" in found && found.isDir) {
+    onOpen?.();
+    const { root, name } = outsideParts(found.abs);
+    const fn = e?.shiftKey || !name ? optIpc("openEntry") : optIpc("revealEntry");
+    if (fn) return void fn(root, name).catch((err) => store.notify(String(err)));
+    return;
   }
   if ("choices" in found) {
     if (!e) {
@@ -117,27 +157,54 @@ export async function openChatFile(project: Project, ref: FileRef, onOpen?: () =
   return store.openFile(project.id, targetPath, opts?.pin !== undefined ? { line: ref.line, pin: opts.pin } : { line: ref.line });
 }
 
-/** Opens an absolute local path when the session has no owning project (e.g. Floating Terminal). */
-export async function openStandaloneLocalFile(ref: FileRef, e?: MouseEvent) {
-  const path = drivePath(ref.path);
-  if (!isRooted(path) || !isOutsideFile(path)) {
-    store.notify(t("File not found: {path}", { path: ref.path }));
-    return;
+/** Resolves a local path when the session has no owning project (e.g. Floating Terminal). */
+export async function resolveStandaloneLocalFile(ref: FileRef, cwd?: string): Promise<{ abs: string; isDir?: boolean } | { error: string }> {
+  const notFound = { error: t("File not found: {path}", { path: ref.path }) };
+  if (hasHomePrefix(ref.path)) await ensureLocalHome();
+  const path = expandLocalPath(ref.path);
+  let candidate: string;
+  if (isRooted(path) || hasHomePrefix(path)) {
+    candidate = path;
+  } else if (cwd && isOutsideFile(expandLocalPath(cwd))) {
+    candidate = underFolder(expandLocalPath(cwd), path);
+  } else {
+    return notFound;
   }
-  const abs = normalized(path);
+  const statLocal = optIpc("statLocal");
+  if (statLocal) {
+    if (isRooted(candidate) && !isOutsideFile(candidate)) return notFound;
+    const hit = await statLocal(candidate).catch(() => null);
+    if (!hit) return notFound;
+    return hit.is_dir ? { abs: hit.abs, isDir: true } : { abs: hit.abs };
+  }
+  if (!isRooted(candidate) || !isOutsideFile(candidate)) return notFound;
+  const abs = normalized(candidate);
   const { root, name } = outsideParts(abs);
-  if (!name) return;
+  if (!name) return notFound;
   const exists = await ipc.readFile(root, name, 1).then(() => true, () => false);
-  if (!exists) {
-    store.notify(t("File not found: {path}", { path: ref.path }));
+  return exists ? { abs } : notFound;
+}
+
+/** Opens a local path when the session has no owning project (e.g. Floating Terminal). */
+export async function openStandaloneLocalFile(ref: FileRef, e?: MouseEvent, opts?: { cwd?: string; peek?: boolean }) {
+  const found = await resolveStandaloneLocalFile(ref, opts?.cwd);
+  if ("error" in found) {
+    store.notify(found.error);
     return;
   }
+  const { root, name } = outsideParts(found.abs);
+  if (found.isDir) {
+    const fn = e?.shiftKey || !name ? optIpc("openEntry") : optIpc("revealEntry");
+    if (fn) void fn(root, name).catch((err) => store.notify(String(err)));
+    return;
+  }
+  if (!name) return;
   const active = store.activeProject?.();
-  if (active && !isRemote(active) && !e?.altKey) {
-    return store.openFile(active.id, abs, { line: ref.line });
+  if (active && !isRemote(active) && !e?.altKey && !opts?.peek) {
+    return store.openFile(active.id, found.abs, { line: ref.line });
   }
   const synthetic: Project = { id: "__local__", name: basename(root) || root, path: root, color: "var(--accent)" };
-  openQuickPeek(synthetic, abs, ref.line);
+  openQuickPeek(synthetic, found.abs, ref.line);
 }
 
 /** Follows a link from the transcript. Without a project, file links do nothing. */

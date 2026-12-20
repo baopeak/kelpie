@@ -64,7 +64,7 @@ export function TerminalSettings() {
         <Toggle on={s().pinnedTerminalPrompt !== false} onChange={(on) => store.setSettings({ pinnedTerminalPrompt: on })} />
       </SettingRow>
       <SettingRow id="compact-quota-in-cli">
-        <Toggle on={s().compactQuotaInCli !== false} onChange={(on) => store.setSettings({ compactQuotaInCli: on })} />
+        <Toggle on={!!s().compactQuotaInCli} onChange={(on) => store.setSettings({ compactQuotaInCli: on })} />
       </SettingRow>
     </>
   );

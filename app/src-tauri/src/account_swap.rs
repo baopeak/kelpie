@@ -95,10 +95,33 @@ fn agy_entry(account: &str) -> Result<keyring::Entry, keyring::Error> {
 
 const AGY_UNIFIED_KEY: &str = "antigravity-unified";
 const AGY_LEGACY_KEY: &str = "antigravity";
+const GO_KEYRING_B64_PREFIX: &str = "go-keyring-base64:";
 
-fn agy_mirror_file() -> Option<PathBuf> {
-    let p = crate::fs_ops::home().join(".gemini").join("antigravity-cli").join("antigravity-oauth-token");
-    p.is_file().then_some(p)
+/// Unwraps `go-keyring-base64:<b64>` payloads written by `go-keyring` on macOS so JSON readers
+/// (`parse_token`, `live_identity_ex`) always see raw JSON bytes, while preserving non-prefixed bytes as-is.
+pub(crate) fn unwrap_go_keyring_bytes(raw: &[u8]) -> Vec<u8> {
+    if let Ok(text) = std::str::from_utf8(raw) {
+        let trimmed = text.trim();
+        if let Some(b64) = trimmed.strip_prefix(GO_KEYRING_B64_PREFIX) {
+            if let Ok(decoded) = base64::engine::general_purpose::STANDARD.decode(b64.trim()) {
+                if !decoded.is_empty() {
+                    return decoded;
+                }
+            }
+        }
+    }
+    raw.to_vec()
+}
+
+/// Both file-fallback / split-token mirrors used by `agy` (>= 1.5.x / 1.6.x):
+/// 1) `~/.gemini/antigravity-cli/antigravity-oauth-token`
+/// 2) `~/.gemini/jetski-standalone-oauth-token` (Windows CredMan 2560-byte split-token heal file)
+fn agy_mirror_files() -> [PathBuf; 2] {
+    let gemini = crate::fs_ops::home().join(".gemini");
+    [
+        gemini.join("antigravity-cli").join("antigravity-oauth-token"),
+        gemini.join("jetski-standalone-oauth-token"),
+    ]
 }
 
 impl LiveStore for AgyLiveStore {
@@ -106,16 +129,18 @@ impl LiveStore for AgyLiveStore {
         for key in [AGY_UNIFIED_KEY, AGY_LEGACY_KEY] {
             let entry = agy_entry(key).map_err(|e| format!("the OS credential store is not reachable: {e}"))?;
             match entry.get_secret() {
-                Ok(b) if !b.is_empty() => return Ok(Some(b)),
+                Ok(b) if !b.is_empty() => return Ok(Some(unwrap_go_keyring_bytes(&b))),
                 Ok(_) | Err(keyring::Error::NoEntry) => continue,
                 Err(e) => return Err(format!("could not read the Antigravity sign-in: {e}")),
             }
         }
-        // Headless / fallback file mirror used by agy when keyring is empty.
-        if let Some(mirror) = agy_mirror_file() {
-            if let Ok(b) = std::fs::read(&mirror) {
-                if !b.is_empty() {
-                    return Ok(Some(b));
+        // Headless / fallback file mirrors used by agy when keyring is empty or split.
+        for mirror in agy_mirror_files() {
+            if mirror.is_file() {
+                if let Ok(b) = std::fs::read(&mirror) {
+                    if !b.is_empty() {
+                        return Ok(Some(unwrap_go_keyring_bytes(&b)));
+                    }
                 }
             }
         }
@@ -123,16 +148,29 @@ impl LiveStore for AgyLiveStore {
     }
 
     fn write(&self, data: &[u8]) -> CmdResult<()> {
+        let clean = unwrap_go_keyring_bytes(data);
         let unified = agy_entry(AGY_UNIFIED_KEY).map_err(|e| format!("the OS credential store is not reachable: {e}"))?;
-        unified.set_secret(data).map_err(|e| format!("could not write the Antigravity sign-in: {e}"))?;
+        // On macOS, `go-keyring` expects `go-keyring-base64:` when existing secrets use it or when payload contains newlines/non-ASCII.
+        #[cfg(target_os = "macos")]
+        let keyring_payload: Vec<u8> = {
+            let wrapped = format!("{GO_KEYRING_B64_PREFIX}{}", base64::engine::general_purpose::STANDARD.encode(&clean));
+            wrapped.into_bytes()
+        };
+        #[cfg(not(target_os = "macos"))]
+        let keyring_payload: Vec<u8> = clean.clone();
+
+        unified.set_secret(&keyring_payload).map_err(|e| format!("could not write the Antigravity sign-in: {e}"))?;
         // Keep legacy entry in sync only if it already exists on this machine.
         if let Ok(legacy) = agy_entry(AGY_LEGACY_KEY) {
             if matches!(legacy.get_secret(), Ok(b) if !b.is_empty()) {
-                let _ = legacy.set_secret(data);
+                let _ = legacy.set_secret(&keyring_payload);
             }
         }
-        if let Some(mirror) = agy_mirror_file() {
-            let _ = kelpie_proto::durable::write(&mirror, data);
+        // Update any existing mirror/split-token files so `agy`'s `healSplitKeyringToken` never resurrects a stale account!
+        for mirror in agy_mirror_files() {
+            if mirror.is_file() {
+                let _ = kelpie_proto::durable::write(&mirror, &clean);
+            }
         }
         Ok(())
     }
@@ -145,8 +183,10 @@ impl LiveStore for AgyLiveStore {
                 Err(e) => return Err(format!("could not clear the Antigravity sign-in: {e}")),
             }
         }
-        if let Some(mirror) = agy_mirror_file() {
-            let _ = std::fs::remove_file(mirror);
+        for mirror in agy_mirror_files() {
+            if mirror.is_file() {
+                let _ = std::fs::remove_file(mirror);
+            }
         }
         Ok(())
     }
@@ -410,6 +450,8 @@ pub(crate) fn known_email_of(meta: &Value) -> Option<String> {
 /// Set `allow_live_cli` only when `bytes` came from the machine-wide live store (never for an
 /// inactive slot, because the CLI status command inspects the live sign-in).
 pub(crate) fn live_identity_ex(agent: &str, bytes: &[u8], allow_live_cli: bool) -> (Option<String>, Option<String>) {
+    let clean = if agent == "agy" { unwrap_go_keyring_bytes(bytes) } else { bytes.to_vec() };
+    let bytes = clean.as_slice();
     if let Ok(v) = serde_json::from_slice::<Value>(bytes) {
         let email = v["id_token_email"]
             .as_str()
@@ -547,7 +589,7 @@ pub(crate) fn activate_with(root: &Path, agent: &str, target: Option<&str>, devi
         if let Some(config) = devin_config {
             devin_apply_org_id(root, agent, &target_owner, config)?;
         }
-        if sha256(&live.read()?) != sha256(&incoming) {
+        if sha256(&live.read()?) != sha256(&incoming.as_ref().map(|b| if agent == "agy" { unwrap_go_keyring_bytes(b) } else { b.clone() })) {
             return Err("the sign-in did not change over cleanly, so it was left as it was".into());
         }
         write_owner(root, agent, &target_owner)
@@ -575,7 +617,39 @@ pub(crate) fn activate_with(root: &Path, agent: &str, target: Option<&str>, devi
         }
         return Err(e);
     }
+    // When `agy 1.6+` switches global accounts and no interactive `agy` session is currently open,
+    // ask any idle background `agy server` daemon to restart in the background so the next `agy`
+    // launch does not attach to a server still holding the previous account's token in RAM.
+    if agent == "agy" && running_processes == 0 && !cfg!(test) && live_hook_dir().is_none() {
+        std::thread::spawn(restart_idle_agy_server);
+    }
     Ok(ActivateReport { switched: true, running_processes })
+}
+
+fn restart_idle_agy_server() {
+    let mut cmd = std::process::Command::new("agy");
+    cmd.env("AGY_CLI_DISABLE_AUTO_UPDATE", "true")
+        .args(["server", "restart"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt as _;
+        use kelpie_proto::command::CREATE_NO_WINDOW;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    if let Ok(mut child) = cmd.spawn() {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
+        while std::time::Instant::now() < deadline {
+            if let Ok(Some(_)) = child.try_wait() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+    }
 }
 
 /// Snapshots the current live sign-in safely into its owner's slot (preserving its refresh token:
@@ -685,9 +759,10 @@ pub(crate) fn read_account_bytes(
     Ok((slots.get(agent, &target.slot_id())?, false))
 }
 
-/// Temporarily places `target`'s credential in the live store while running `f` (e.g. `agy usage`
-/// to refresh an expired access token for an inactive account), captures any refreshed bytes back
-/// into `target`'s slot, and unconditionally restores the previous live store via an RAII guard.
+/// Temporarily places `target`'s credential in the live store while running `f`, captures any
+/// refreshed bytes back into `target`'s slot ONLY when the identity still matches `target`, and
+/// unconditionally restores the previous live store via an RAII guard.
+#[allow(dead_code)]
 pub(crate) fn with_borrowed_live<T, F>(
     root: &Path,
     agent: &str,
@@ -748,13 +823,20 @@ where
     live.write(&target_bytes)?;
     let out = f();
     // Save any freshly refreshed token from the live store back into the inactive account's slot
-    // BEFORE restoring the previous live account!
+    // BEFORE restoring the previous live account — ONLY when identity does not conflict!
     if let Ok(Some(fresh)) = live.read() {
-        if fresh != target_bytes {
-            let _ = slots.set(agent, &target.slot_id(), &fresh);
+        let (e, p) = live_identity_ex(agent, &fresh, false);
+        let expected = known_email_of(&read_meta(root, agent, &target)).or_else(|| live_identity_ex(agent, &target_bytes, false).0);
+        let conflict = match (expected.as_deref(), e.as_deref()) {
+            (Some(exp), Some(got)) => !same_email(exp, got),
+            _ => false,
+        };
+        if !conflict {
+            if fresh != target_bytes {
+                let _ = slots.set(agent, &target.slot_id(), &fresh);
+            }
+            let _ = record_identity(root, agent, &target, e.as_deref(), p.as_deref(), None);
         }
-        let (e, p) = live_identity(agent, &fresh);
-        let _ = record_identity(root, agent, &target, e.as_deref(), p.as_deref(), None);
     }
     guard.restore_now();
     Ok(out)

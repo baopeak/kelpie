@@ -34,7 +34,7 @@ export function MobilePairing(props: { ctx: MobilePairingCtx }) {
         <Show when={guideStep() && guidePage()}>
           <Modal onClose={closeGuide} backdropCloses={false} escapeCloses={false}
             overlay={{ "data-pair-guide": guideStep(), "data-guide-via": guide()!.via, "data-tailscale-guide": guide()!.via === "tailscale" ? guideStep() : undefined, "data-hosted-guide": guide()!.via === "hosted" ? guideStep() : undefined }}
-            box={{ style: { width: "min(560px, 94vw)" } }}>
+            box={{ style: { width: "min(600px, 94vw)" } }}>
               <Show when={guideStep() === 1} fallback={
                 <>
                   <h2>{t("Step 2: Pair")}</h2>

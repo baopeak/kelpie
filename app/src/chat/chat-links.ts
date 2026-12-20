@@ -105,7 +105,7 @@ function dirCandidate(raw: string): boolean {
   if (!endsWithSep && seps < 2) return false;
   const parts = body.split(/[\\/]/).filter((p) => p !== "." && p !== "..");
   if (!parts.length) return false;
-  if (parts.some((p) => /^[.,;:!?*_~+@%-]+$/.test(p))) return false;
+  if (parts.some((p, i) => !(i === 0 && p === "~") && /^[.,;:!?*_~+@%-]+$/.test(p))) return false;
   if (parts.every((p) => /^\d+$/.test(p))) return false;
   const last = parts[parts.length - 1];
   const ext = /\.([A-Za-z][A-Za-z0-9]{0,7})$/.exec(last)?.[1]?.toLowerCase();

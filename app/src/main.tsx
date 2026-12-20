@@ -9,6 +9,7 @@ import { startNavHistory } from "./lib/nav-history";
 import { store } from "./lib/store";
 import { bookmarks } from "./lib/chat-bookmarks";
 import { autostartGet, autostartSet, platformInfo } from "./lib/ipc";
+import { setLocalHome } from "./lib/outside-file";
 import { sleep } from "./lib/platform";
 
 // Paint the last used theme before the state file is read (no dark flash in light mode).
@@ -19,9 +20,13 @@ try {
 }
 installKeymap();
 startNavHistory();
+const bootPlatform = platformInfo().then((i) => {
+  setLocalHome(i.home);
+  return i;
+}, () => null);
 // Dev builds, and release builds started by the test runner (KELPIE_E2E), expose internals to
 // the WebDriver end-to-end tests (scripts/e2e).
-void (import.meta.env.DEV ? Promise.resolve(true) : platformInfo().then((i) => i.e2e, () => false)).then((expose) => {
+void (import.meta.env.DEV ? Promise.resolve(true) : bootPlatform.then((i) => Boolean(i?.e2e))).then((expose) => {
   if (!expose) return;
   void Promise.all([import("./lib/terminal-host"), import("./lib/commands"), import("./chat/mode-switch"), import("./lib/layout"), import("./lib/accounts"), import("./lib/runs"), import("./lib/integrations"), import("./lib/pull-requests"), import("./lib/browser"), import("./lib/plugins"), import("./lib/voice"), import("./lib/agents"), import("./lib/worktrees"), import("./lib/ipc"), import("./components/diff-view"), import("./lib/review-queue"), import("./lib/spec-index"), import("./lib/ssh-hosts"), import("./lib/spec-parse-client"), import("./lib/automation-events"), import("./components/settings/config-transfer"), import("./lib/session-export"), import("./lib/takeover")]).then(([th, cmds, chat, layout, accounts, runs, integrations, prs, browser, plugins, voice, agents, worktrees, ipc, diffView, review, specIndex, sshHosts, specParse, automations, configTransfer, sessionExport, takeover]) => {
     (window as any).__kelpie = { store, views: th.allViews, peekView: th.peekView, commands: cmds.commands, chat, layout, accounts, runs, integrations, prs, browser, plugins, voice, agents, worktrees, ipc, diffView, review, specIndex, sshHosts, specParse, automations: automations.automationEvents, configTransfer, sessionExport, takeover, perf: perfProbes(th.peekView) };

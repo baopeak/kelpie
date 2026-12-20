@@ -7,7 +7,8 @@ import { store, sessionLabel } from "../lib/store";
 import { visibleSessions } from "../lib/session-visibility";
 import { chordOf, commands } from "../lib/commands";
 import { basename, chordLabel, isMac, relTime } from "../lib/platform";
-import { fileOpenDefault, quickOpen, revealEntry, type QuickOpenHit, type ResolvedPath } from "../lib/ipc";
+import { fileOpenDefault, quickOpen, revealEntry, statLocal, type QuickOpenHit, type ResolvedPath } from "../lib/ipc";
+import { expandLocalPath, hasHomePrefix, isOutsideFile, outsideParts } from "../lib/outside-file";
 import { entryAvailable, settingsCatalog } from "../lib/settings-catalog";
 import { focusedSession, quickCommandsFor, runQuickCommand } from "../lib/quick-commands";
 import { resolvePath } from "../lib/path-resolve";
@@ -324,7 +325,28 @@ export function Palette(props: { scope: SearchScope }) {
     // A query written as a path: stat it in parallel so exact/absolute/ignored files appear first.
     if (/[\\/]/.test(q) && active) {
       void resolvePath(active.path, s?.project_id === active.id ? s.cwd : undefined, q)
-        .then((hit) => mine === seq && setExact(hit ? { project: active, hit } : null))
+        .then(async (hit) => {
+          if (mine !== seq) return;
+          if (hit) {
+            setExact({ project: active, hit });
+            return;
+          }
+          if (!isRemote(active) && typeof statLocal === "function" && (hasHomePrefix(q) || isOutsideFile(expandLocalPath(q)))) {
+            const local = await statLocal(q).catch(() => null);
+            if (mine !== seq) return;
+            if (local) {
+              const { root, name } = outsideParts(local.abs);
+              if (name) {
+                setExact({
+                  project: { id: `__outside__:${root}`, name: basename(root) || root, path: root, color: "var(--accent)" },
+                  hit: { rel: name, is_dir: local.is_dir },
+                });
+                return;
+              }
+            }
+          }
+          setExact(null);
+        })
         .catch(() => mine === seq && setExact(null));
     } else {
       setExact(null);

@@ -109,6 +109,81 @@ describe("a code in a frame", () => {
     expect(decodeQr(data, size, size)).toBe(f.text);
   });
 
+  it("dense pairing code on a dark desktop screen with mild blur, LCD bloom, and tilt", () => {
+    const f = fixtures.codes[3];
+    const n = f.rows.length;
+    const w = 960;
+    const h = 720;
+    const render = (opts: { scale: number; blur?: boolean; bloom?: number; tilt?: number; degrees?: number; darkLvl?: number; lightLvl?: number }) => {
+      const random = seeded(n * 31 + Math.round(opts.scale * 10));
+      const a = ((opts.degrees ?? 0) * Math.PI) / 180;
+      const [c, s] = [Math.cos(a), Math.sin(a)];
+      const gray = new Float32Array(w * h);
+      for (let py = 0; py < h; py++) {
+        for (let px = 0; px < w; px++) {
+          const dx = px + 0.5 - w / 2;
+          const dy = py + 0.5 - h / 2;
+          const pw = 1 - (opts.tilt ?? 0) * (dy / Math.min(w, h));
+          const rx = (dx * c + dy * s) / pw;
+          const ry = (-dx * s + dy * c) / pw;
+          const mxf = rx / opts.scale + n / 2;
+          const myf = ry / opts.scale + n / 2;
+          const mx = Math.floor(mxf);
+          const my = Math.floor(myf);
+          let v = 24;
+          if (mx >= -4 && my >= -4 && mx < n + 4 && my < n + 4) {
+            let dark = mx >= 0 && my >= 0 && mx < n && my < n && f.rows[my][mx] === "1";
+            if (dark && opts.bloom) {
+              const fx = mxf - mx;
+              const fy = myf - my;
+              const b = opts.bloom;
+              if (
+                (fx < b && (mx === 0 || f.rows[my][mx - 1] === "0")) ||
+                (fx > 1 - b && (mx === n - 1 || f.rows[my][mx + 1] === "0")) ||
+                (fy < b && (my === 0 || f.rows[my - 1][mx] === "0")) ||
+                (fy > 1 - b && (my === n - 1 || f.rows[my + 1][mx] === "0"))
+              ) {
+                dark = false;
+              }
+            }
+            v = dark ? (opts.darkLvl ?? 60) : (opts.lightLvl ?? 225);
+          }
+          gray[py * w + px] = v;
+        }
+      }
+      let src = gray;
+      if (opts.blur) {
+        const tmp = new Float32Array(w * h);
+        for (let y = 0; y < h; y++) {
+          for (let x = 0; x < w; x++) {
+            const x0 = Math.max(0, x - 1);
+            const x1 = Math.min(w - 1, x + 1);
+            tmp[y * w + x] = (gray[y * w + x0] + gray[y * w + x] + gray[y * w + x1]) / 3;
+          }
+        }
+        src = new Float32Array(w * h);
+        for (let y = 0; y < h; y++) {
+          for (let x = 0; x < w; x++) {
+            const y0 = Math.max(0, y - 1);
+            const y1 = Math.min(h - 1, y + 1);
+            src[y * w + x] = (tmp[y0 * w + x] + tmp[y * w + x] + tmp[y1 * w + x]) / 3;
+          }
+        }
+      }
+      const out = new Uint8ClampedArray(w * h * 4);
+      for (let i = 0; i < w * h; i++) {
+        const v = Math.max(0, Math.min(255, src[i] + (random() - 0.5) * 15));
+        out[i * 4] = out[i * 4 + 1] = out[i * 4 + 2] = v;
+        out[i * 4 + 3] = 255;
+      }
+      return out;
+    };
+    expect(decodeQr(render({ scale: 4.5, blur: true }), w, h)).toBe(f.text);
+    expect(decodeQr(render({ scale: 4.5, blur: true, tilt: 0.12, degrees: 8 }), w, h)).toBe(f.text);
+    expect(decodeQr(render({ scale: 4.5, bloom: 0.2, tilt: 0.1, degrees: -6 }), w, h)).toBe(f.text);
+    expect(decodeQr(render({ scale: 4.5, blur: true, darkLvl: 90, lightLvl: 200 }), w, h)).toBe(f.text);
+  });
+
   it("nothing in the frame is nothing", () => {
     const size = 320;
     const random = seeded(3);

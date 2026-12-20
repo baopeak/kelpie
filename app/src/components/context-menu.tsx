@@ -6,6 +6,10 @@ export type MenuItem = { label: string; run: () => void; danger?: boolean; hint?
 
 const [menu, setMenu] = createSignal<{ x: number; y: number; items: MenuItem[] } | null>(null);
 
+export function openContextMenuAt(x: number, y: number, items: MenuItem[]) {
+  setMenu({ x, y, items });
+}
+
 export function openContextMenu(e: MouseEvent, items: MenuItem[]) {
   e.preventDefault();
   e.stopPropagation();

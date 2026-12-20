@@ -9,14 +9,14 @@ import { chordLabel, isMac, relTimeShort } from "../lib/platform";
 import { editorOpen, editorsList, gitBranchDelete, revealEntry } from "../lib/ipc";
 import { pullRequests, prLabel } from "../lib/pull-requests";
 import { switchToChat, switchToTerminal, supportsChat } from "../chat/mode-switch";
-import { conversationCommands, restartKeepingConversation, runConversationCommand } from "../lib/agent-actions";
+import { canReloadAgent, conversationCommands, reloadAgentSession, runConversationCommand } from "../lib/agent-actions";
 import { daemon } from "../lib/ipc";
 import { Icon, KindGlyph } from "./icons";
 import { ContextRing } from "./context-ring";
 import { BrandMark, BrandWordmark } from "./brand";
 import { findPane } from "../lib/layout";
 import { orderByScreen, screenPlaces, shareTakeoverPlaces } from "../lib/session-order";
-import { accountsOf, sessionAccount, switchSessionAccount } from "../lib/accounts";
+import { accountsOf, isAccountAgent, sessionAccount, switchSessionAccount } from "../lib/accounts";
 import { getCachedQuota, rankAccountsByQuota } from "../lib/quota-cache";
 import { isAgentKind } from "../lib/agents";
 import { hostLabel } from "../lib/remote";
@@ -219,7 +219,7 @@ function sessionMenu(s: SessionInfo): MenuItem[] {
     items.push(s.chat ? { label: t("Continue in terminal (TUI)"), run: () => void inPane(s, switchToTerminal) } : { label: t("Continue in chat view"), run: () => void inPane(s, switchToChat) });
   }
   if (isAgentKind(s.kind)) items.push(null, ...forkMenuItems(s, true));
-  if ((s.kind === "claude" || s.kind === "codex") && !s.chat && !s.remote) {
+  if (isAccountAgent(s.kind) && !s.remote) {
     const current = sessionAccount(s)?.id ?? null;
     const candidates: { item: import("../lib/types").AgentAccount | null; cached: ReturnType<typeof getCachedQuota> }[] = [];
     if (current !== null) candidates.push({ item: null, cached: getCachedQuota(s.kind, null) });
@@ -231,7 +231,11 @@ function sessionMenu(s: SessionInfo): MenuItem[] {
       items.push(null);
       for (const r of ranked) {
         const who = r.item ? shownName(r.item.label) : t("Default");
-        const suffix = r.remaining != null ? ` (${t("{pct}% left", { pct: r.remaining })})` : "";
+        const suffix = r.expired
+          ? ` (${t("Sign-in expired")})`
+          : r.remaining != null
+            ? ` (${t("{pct}% left", { pct: r.remaining })})`
+            : "";
         items.push({ label: t("Switch account → {account}", { account: who + suffix }), run: () => void switchSessionAccount(s, r.item) });
       }
     }
@@ -239,10 +243,13 @@ function sessionMenu(s: SessionInfo): MenuItem[] {
   const finished = finishedOf(s);
   if (finished.length) items.push(null, { label: t("Close finished sub-sessions ({n})", { n: finished.length }), run: () => void closeFinishedSubSessions(s) });
   const conv = conversationCommands(s);
-  if (conv) {
-    items.push(null, { label: t("Compact conversation"), run: () => void runConversationCommand(s, "compact") });
-    if (conv.clear) items.push({ label: t("Clear conversation"), run: () => void runConversationCommand(s, "clear") });
-    if (store.resumable(s)) items.push({ label: t("Restart, keeping the conversation"), run: () => void restartKeepingConversation(s) });
+  if (conv || canReloadAgent(s)) {
+    items.push(null);
+    if (conv) {
+      items.push({ label: t("Compact conversation"), run: () => void runConversationCommand(s, "compact") });
+      if (conv.clear) items.push({ label: t("Clear conversation"), run: () => void runConversationCommand(s, "clear") });
+    }
+    if (canReloadAgent(s)) items.push({ label: t("Reload CLI (Refresh Auth)"), run: () => void reloadAgentSession(s) });
   }
   items.push(null, {
     label: s.alive ? t("Stop and close") : t("Close"), danger: true,

@@ -3,6 +3,7 @@ import * as ipc from "../ipc";
 import { t } from "../i18n";
 import { disposeView } from "../terminal-host";
 import { loadAgentPresets } from "../agents";
+import { shellAccountEnv } from "../accounts";
 import { SessionKind } from "../types";
 
 export function createFloating(ctx: StoreCtx) {
@@ -13,7 +14,8 @@ export function createFloating(ctx: StoreCtx) {
     const home = (await ipc.platformInfo().catch(() => null))?.home ?? ".";
     const launch = ctx.deps.profileLaunch(kind);
     try {
-      const env = opts.env ? { ...(launch.env ?? {}), ...opts.env } : launch.env;
+      const shellEnv = kind === "shell" ? shellAccountEnv() : undefined;
+      const env = opts.env || shellEnv ? { ...(launch.env ?? {}), ...(shellEnv ?? {}), ...(opts.env ?? {}) } : launch.env;
       const info = await ipc.createSession({ kind, cwd: home, name: opts.name, args: opts.args ?? (kind === "shell" ? state.settings.shellArgs : launch.args), env, cols: 120, rows: 24 });
       setSessions(info.id, info);
       ctx.deps.update((s) => {

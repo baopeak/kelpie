@@ -1163,21 +1163,22 @@ pub(super) fn load_status(load: &Load) -> String {
     msg.to_string()
 }
 
-/// A QR code as the desktop shows it.
+/// A QR code as the desktop shows it: pure black on white for maximum contrast under phone cameras.
 pub(super) fn qr_svg(qr: &qrcode::QrCode) -> String {
     qr.render::<qrcode::render::svg::Color>()
-        .min_dimensions(240, 240)
-        .dark_color(qrcode::render::svg::Color("#141823"))
+        .min_dimensions(280, 280)
+        .dark_color(qrcode::render::svg::Color("#000000"))
         .light_color(qrcode::render::svg::Color("#ffffff"))
         .build()
 }
 
-/// The pairing link and its QR code. A QR code holds about 2 KB, less than the payload may be: addresses that would not fit are left
-/// out, as a page knows the address it came from, so a computer with many of them can still pair. The secret stays in the fragment.
+/// The pairing link and its QR code. Screen-displayed pairing links use error correction level L (7%),
+/// keeping modules larger and easier for phone cameras to resolve than M on dense payloads. Addresses
+/// that would not fit are left out from the end, as a page knows the address it came from. The secret stays in the fragment.
 pub(super) fn pair_link(scheme: &str, host: &str, mut payload: kelpie_link::QrPayload) -> Result<(String, qrcode::QrCode)> {
     loop {
         let link = format!("{scheme}://{host}/#p={}", payload.encode());
-        match qrcode::QrCode::new(link.as_bytes()) {
+        match qrcode::QrCode::with_error_correction_level(link.as_bytes(), qrcode::EcLevel::L) {
             Ok(qr) => return Ok((link, qr)),
             Err(e) if payload.endpoints.is_empty() => return Err(e.into()),
             Err(_) => {

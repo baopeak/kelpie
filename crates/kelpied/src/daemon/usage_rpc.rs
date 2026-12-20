@@ -6,19 +6,41 @@
 use super::*;
 use crate::usage_ledger::{cache_ttl_ms, find_transcript, usage_agent, Standing};
 
-/// The config home of `agent` for a session with `env`: its own `CLAUDE_CONFIG_DIR` / `CODEX_HOME`, else the daemon's,
-/// else the default under the home folder.
+fn effective_user_home() -> Option<PathBuf> {
+    #[cfg(windows)]
+    let var = "USERPROFILE";
+    #[cfg(not(windows))]
+    let var = "HOME";
+    std::env::var_os(var)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .or_else(dirs::home_dir)
+}
+
+/// The config home of `agent` for a session with `env`: its own `CLAUDE_CONFIG_DIR` / `CODEX_HOME` /
+/// `OMP_PROFILE`, else the daemon's, else the default under the home folder.
 fn agent_home(agent: &str, env: &std::collections::BTreeMap<String, String>) -> Option<PathBuf> {
-    // Antigravity keeps no config of its own under GEMINI_CLI_HOME: the transcripts are always in the home folder's.
     if agent == "agy" {
-        return dirs::home_dir().map(|h| h.join(".gemini").join("antigravity-cli"));
+        return effective_user_home().map(|h| h.join(".gemini").join("antigravity-cli"));
+    }
+    if agent == "omp" {
+        let base = effective_user_home()?;
+        if let Some(profile) = env.get("OMP_PROFILE").cloned().or_else(|| std::env::var("OMP_PROFILE").ok()).filter(|v| !v.is_empty()) {
+            return Some(base.join(".omp").join("profiles").join(profile).join("agent").join("sessions"));
+        }
+        return Some(base.join(".omp").join("agent").join("sessions"));
     }
     let (var, folder) = match agent {
         "claude" => ("CLAUDE_CONFIG_DIR", ".claude"),
         "codex" => ("CODEX_HOME", ".codex"),
         _ => return None,
     };
-    env.get(var).cloned().or_else(|| std::env::var(var).ok()).filter(|v| !v.is_empty()).map(PathBuf::from).or_else(|| dirs::home_dir().map(|h| h.join(folder)))
+    env.get(var)
+        .cloned()
+        .or_else(|| std::env::var(var).ok())
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| effective_user_home().map(|h| h.join(folder)))
 }
 
 /// Local midnight at or before `now`, and the next one (ms).
@@ -46,31 +68,43 @@ impl Daemon {
     /// last — usually the whole — turn. The read is incremental (it starts where the last one stopped), so this is
     /// cheap for everything but the first read of a long transcript.
     pub(super) fn usage_read_now(&self, spec: &SessionSpec) {
-        let (Some(agent), Some(conv)) = (usage_agent(&spec.kind), spec.agent_session_id.clone()) else { return };
+        let Some(agent) = usage_agent(&spec.kind) else { return };
+        let conv = match spec.agent_session_id.clone() {
+            Some(c) => c,
+            None if agent == kelpie_proto::usage::UsageAgent::Omp => String::new(),
+            None => return,
+        };
         if spec.remote.is_some() {
             return;
         }
         let Some(home) = agent_home(&spec.kind, &spec.env) else { return };
         let hook_path = self.transcripts.lock().get(&spec.id).cloned();
         let project = Self::usage_project(spec);
+        let account = crate::agent_limits::account_key(&spec.kind, &spec.env);
         if let Some(file) = find_transcript(agent, &home, &conv, &spec.cwd, hook_path.as_deref()) {
-            let _ = self.usage.read(agent, &file, &spec.id, &project);
+            let _ = self.usage.read_for_account(agent, &file, &spec.id, &project, Some(&account));
         }
     }
 
     /// A turn of `info`'s session ended: what its transcript added is counted, off the event loop, and the windows told.
     pub(super) fn usage_turn_ended(self: &Arc<Self>, info: &SessionInfo) {
         let spec = &info.spec;
-        let (Some(agent), Some(conv)) = (usage_agent(&spec.kind), spec.agent_session_id.clone()) else { return };
+        let Some(agent) = usage_agent(&spec.kind) else { return };
+        let conv = match spec.agent_session_id.clone() {
+            Some(c) => c,
+            None if agent == kelpie_proto::usage::UsageAgent::Omp => String::new(),
+            None => return,
+        };
         if spec.remote.is_some() {
             return;
         }
         let Some(home) = agent_home(&spec.kind, &spec.env) else { return };
         let hook_path = self.transcripts.lock().get(&spec.id).cloned();
+        let account = crate::agent_limits::account_key(&spec.kind, &spec.env);
         let (me, id, cwd, project) = (self.clone(), spec.id.clone(), spec.cwd.clone(), Self::usage_project(spec));
         tokio::task::spawn_blocking(move || {
             let Some(file) = find_transcript(agent, &home, &conv, &cwd, hook_path.as_deref()) else { return };
-            if me.usage.read(agent, &file, &id, &project) {
+            if me.usage.read_for_account(agent, &file, &id, &project, Some(&account)) {
                 me.broadcast("usage.changed", json!({"session": id, "project": project}));
             }
         });
@@ -162,9 +196,10 @@ impl Daemon {
                 (i.spec.id.clone(), v)
             })
             .collect();
-        // Per agent, whichever project: what Kelpie measured today and this week (the status bar's quota card).
+        // Per agent (and per agent:account), whichever project: what Kelpie measured today and this week.
         let agents = self.usage.agents_json(now, day_start);
-        Ok(json!({"projects": projects, "sessions": sessions, "agents": agents, "day_start": day_start}))
+        let accounts = self.usage.accounts_json(now, day_start);
+        Ok(json!({"projects": projects, "sessions": sessions, "agents": agents, "accounts": accounts, "day_start": day_start}))
     }
 }
 

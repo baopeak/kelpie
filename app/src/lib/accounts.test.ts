@@ -1,54 +1,214 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const settings: {
   accounts: unknown[];
   activeAccounts: Record<string, string>;
   autoPickAccount?: Record<string, boolean>;
+  shellSyncAccounts?: boolean;
+  autoSwitchOnLimit?: boolean;
 } = { accounts: [], activeAccounts: {}, autoPickAccount: {} };
-vi.mock("./store", () => ({ store: { state: { settings }, setSettings: vi.fn(), notify: vi.fn() }, sessionLabel: () => "label" }));
+
+const sessions: Record<string, Record<string, unknown>> = {};
+const notifyMock = vi.fn();
+const resumeSessionMock = vi.fn().mockResolvedValue(undefined);
+const profileLaunchMock = vi.fn((kind: string, opts?: { account?: string }) => {
+  if (kind === "claude" && opts?.account && opts.account !== "default") {
+    const found = (settings.accounts as { id: string; dir: string }[]).find((a) => a.id === opts.account);
+    return { env: found ? { CLAUDE_CONFIG_DIR: found.dir } : undefined };
+  }
+  return { env: undefined };
+});
+
+vi.mock("./store", () => ({
+  store: {
+    state: { settings },
+    sessions,
+    setSettings: vi.fn((patch: Record<string, unknown>) => Object.assign(settings, patch)),
+    notify: notifyMock,
+    resumeSession: resumeSessionMock,
+    profileLaunch: profileLaunchMock,
+  },
+  sessionLabel: () => "label",
+}));
+
+const daemonMock = vi.fn();
+const sendInputMock = vi.fn().mockResolvedValue(undefined);
+const accountSyncMock = vi.fn().mockResolvedValue(0);
+const accountSyncSystemDefaultMock = vi.fn().mockResolvedValue("work@company.com");
 const usageFetchAccountMock = vi.fn();
-vi.mock("./ipc", () => ({ daemon: vi.fn(), usageFetchAccount: usageFetchAccountMock }));
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
-vi.mock("./platform", () => ({ uid: () => "id", isMac: false, isWindows: true }));
-vi.mock("./confirm-dialog", () => ({ confirmDialog: vi.fn() }));
+const usageFetchAccountsMock = vi.fn();
 
-const { switchRefusal } = await import("./accounts");
+vi.mock("./ipc", () => ({
+  daemon: daemonMock,
+  sendInput: sendInputMock,
+  accountSync: accountSyncMock,
+  accountSyncSystemDefault: accountSyncSystemDefaultMock,
+  usageFetchAccount: usageFetchAccountMock,
+  usageFetchAccounts: usageFetchAccountsMock,
+}));
+
+const invokeMock = vi.fn();
+vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
+vi.mock("./platform", () => ({ sleep: vi.fn().mockResolvedValue(undefined), uid: () => "id", isMac: false, isWindows: true }));
+
+const confirmDialogMock = vi.fn();
+vi.mock("./confirm-dialog", () => ({ confirmDialog: confirmDialogMock }));
+
+const isChatBusyMock = vi.fn(() => false);
+const chatConversationIdMock = vi.fn(() => "chat-conv-1");
+const reloadChatSessionMock = vi.fn().mockResolvedValue(true);
+vi.mock("../chat/mode-switch", () => ({
+  isChatBusy: isChatBusyMock,
+  chatConversationId: chatConversationIdMock,
+  reloadChatSession: reloadChatSessionMock,
+}));
+
+const {
+  switchRefusal,
+  switchSessionAccount,
+  shellAccountEnv,
+  autoSwitchLimitedSession,
+  homeEnv,
+  envHome,
+  accountEnv,
+  sessionAccount,
+  sessionHome,
+  accountArgs,
+  isSwapAgent,
+  autoAccountLabel,
+  bestAccountByQuota,
+  resolveAccountForLaunch,
+  refreshAccountQuotas,
+} = await import("./accounts");
+const { clearCachedQuota, getCachedQuota, setCachedQuota } = await import("./quota-cache");
+
 const work = { id: "work", agent: "claude", label: "Work", dir: "C:\\accounts\\claude\\work" } as const;
-settings.accounts = [work];
 
-const session = (extra = {}) => ({ kind: "claude", chat: false, remote: null, agent_session_id: "conv-1", env: {} as Record<string, string>, ...extra }) as Parameters<typeof switchRefusal>[0];
+const session = (extra = {}) =>
+  ({
+    id: "sess-1",
+    handle: "h-1",
+    kind: "claude",
+    cwd: "D:\\proj",
+    alive: true,
+    status: "idle",
+    chat: false,
+    remote: null,
+    agent_session_id: "conv-1",
+    env: {} as Record<string, string>,
+    ...extra,
+  }) as unknown as Parameters<typeof switchSessionAccount>[0];
+
+beforeEach(() => {
+  settings.accounts = [work];
+  settings.activeAccounts = {};
+  settings.autoPickAccount = {};
+  settings.shellSyncAccounts = undefined;
+  settings.autoSwitchOnLimit = undefined;
+  for (const k of Object.keys(sessions)) delete sessions[k];
+  notifyMock.mockReset();
+  resumeSessionMock.mockReset().mockResolvedValue(undefined);
+  daemonMock.mockReset();
+  sendInputMock.mockReset().mockResolvedValue(undefined);
+  accountSyncMock.mockReset().mockResolvedValue(0);
+  usageFetchAccountMock.mockReset();
+  usageFetchAccountsMock.mockReset().mockResolvedValue([]);
+  invokeMock.mockReset();
+  confirmDialogMock.mockReset();
+  isChatBusyMock.mockReset().mockReturnValue(false);
+  chatConversationIdMock.mockReset().mockReturnValue("chat-conv-1");
+  reloadChatSessionMock.mockReset().mockResolvedValue(true);
+  clearCachedQuota("claude", null);
+  clearCachedQuota("claude", "work");
+  clearCachedQuota("claude", "c2");
+  clearCachedQuota("agy", null);
+  clearCachedQuota("agy", "ag2");
+});
 
 describe("switchRefusal", () => {
-  it("allows a terminal Claude session with a conversation to move to another account", () => {
+  it("allows terminal and chat sessions across Claude, Codex, OMP, Antigravity and Devin", () => {
     expect(switchRefusal(session(), work)).toBeNull();
     expect(switchRefusal(session({ env: { CLAUDE_CONFIG_DIR: work.dir } }), null)).toBeNull();
-  });
+    expect(switchRefusal(session({ chat: true }), work)).toBeNull();
+    expect(switchRefusal(session({ agent_session_id: null }), work)).toBeNull();
 
-  it("allows Antigravity and Devin sessions to switch accounts even without a saved conversation id", () => {
+    const ompWork = { id: "omp-work", agent: "omp", label: "OMP Work", dir: "C:\\Users\\u\\.omp\\profiles\\work" } as const;
+    settings.accounts = [ompWork];
+    expect(switchRefusal(session({ kind: "omp", agent_session_id: null, env: {} }), ompWork)).toBeNull();
+
     const agyWork = { id: "ag-work", agent: "agy", label: "Work", dir: "C:\\accounts\\agy\\ag-work" } as const;
     settings.accounts = [agyWork];
     expect(switchRefusal(session({ kind: "agy", agent_session_id: null, env: {} }), agyWork)).toBeNull();
     expect(switchRefusal(session({ kind: "agy", agent_session_id: null, env: { KELPIE_ACCOUNT: "ag-work" } }), agyWork)).toContain("already");
-    settings.accounts = [work];
   });
 
-  it("refuses with the reason when the conversation cannot be carried over", () => {
-    expect(switchRefusal(session({ kind: "shell" }), work)).toContain("Only Claude Code, Codex, Antigravity and Devin");
-    expect(switchRefusal(session({ kind: "omp" }), work)).toContain("Only Claude Code, Codex, Antigravity and Devin");
-    expect(switchRefusal(session({ chat: true }), work)).toContain("chat view");
+  it("refuses non-account shells, remote sessions, and the account the session is already on", () => {
+    expect(switchRefusal(session({ kind: "shell" }), work)).toContain("Only Claude Code, Codex, OMP, Antigravity and Devin");
     expect(switchRefusal(session({ remote: { dest: "box", tmux: false } }), work)).toContain("another machine");
-    expect(switchRefusal(session({ agent_session_id: null }), work)).toContain("no conversation");
-  });
-
-  it("refuses the account the session is already on", () => {
     expect(switchRefusal(session({ env: { CLAUDE_CONFIG_DIR: work.dir } }), work)).toContain("already");
     expect(switchRefusal(session(), null)).toContain("already");
   });
 });
 
+describe("switchSessionAccount & shellAccountEnv", () => {
+  it("switches an idle terminal session in 1 click without confirmDialog, and recovers via resumeSession on restart error", async () => {
+    const s = session({ alive: false, status: "idle" });
+    sessions[s.id] = s as unknown as Record<string, unknown>;
+    invokeMock.mockResolvedValue({ refusal: null, files: 1, bytes: 120 });
+    daemonMock.mockResolvedValueOnce({});
 
-const { homeEnv, envHome, accountEnv, sessionAccount, sessionHome, accountArgs, isSwapAgent, autoAccountLabel, bestAccountByQuota, resolveAccountForLaunch, refreshAccountQuotas } = await import("./accounts");
-const { setCachedQuota } = await import("./quota-cache");
+    const ok = await switchSessionAccount(s, work);
+    expect(ok).toBe(true);
+    expect(confirmDialogMock).not.toHaveBeenCalled();
+    expect(accountSyncMock).toHaveBeenCalledWith("claude", work.dir);
+    expect(daemonMock).toHaveBeenCalledWith("session.set_env_restart", {
+      handle: "h-1",
+      env: { CLAUDE_CONFIG_DIR: work.dir },
+    });
+
+    // If set_env_restart throws after the session stopped, resumeSession recovers it so it is never stranded dead.
+    daemonMock.mockRejectedValueOnce(new Error("daemon restart failed"));
+    const okFail = await switchSessionAccount(s, work);
+    expect(okFail).toBe(false);
+    expect(resumeSessionMock).toHaveBeenCalledWith("sess-1");
+  });
+
+  it("prompts confirmDialog when a session is actively working and supports in-place Chat View switching", async () => {
+    const busy = session({ status: "working", alive: true });
+    confirmDialogMock.mockResolvedValueOnce(false);
+    expect(await switchSessionAccount(busy, work)).toBe(false);
+    expect(confirmDialogMock).toHaveBeenCalledTimes(1);
+
+    const chatSess = session({ chat: true, status: "idle", alive: true });
+    invokeMock.mockResolvedValue({ refusal: null, files: 1, bytes: 200 });
+    reloadChatSessionMock.mockImplementationOnce(async (_id: string, opts: { prepareAfterStop?: (conv: string | null) => Promise<void> }) => {
+      await opts.prepareAfterStop?.("chat-conv-1");
+      return true;
+    });
+    expect(await switchSessionAccount(chatSess, work)).toBe(true);
+    expect(reloadChatSessionMock).toHaveBeenCalledTimes(1);
+    expect(invokeMock).toHaveBeenCalledWith(
+      "account_transcript",
+      expect.objectContaining({ agent: "claude", to: work.dir, conversation: "chat-conv-1", apply: true }),
+    );
+  });
+
+  it("exports active per-session account env to local shell terminals unless shellSyncAccounts is false", () => {
+    const codexWork = { id: "cx-w", agent: "codex", label: "CX", dir: "C:\\accounts\\codex\\work" } as const;
+    const ompWork = { id: "om-w", agent: "omp", label: "OMP", dir: "C:\\Users\\u\\.omp\\profiles\\work" } as const;
+    settings.accounts = [work, codexWork, ompWork];
+    settings.activeAccounts = { claude: "work", codex: "cx-w", omp: "om-w" };
+
+    expect(shellAccountEnv()).toEqual({
+      CLAUDE_CONFIG_DIR: work.dir,
+      CODEX_HOME: codexWork.dir,
+      OMP_PROFILE: "work",
+    });
+
+    settings.shellSyncAccounts = false;
+    expect(shellAccountEnv()).toBeUndefined();
+  });
+});
 
 describe("homeEnv / envHome carry the home of claude, codex and omp sessions", () => {
   it("claude and codex get their config dir variable, omp the profile's base name", () => {
@@ -111,34 +271,47 @@ describe("autoAccountLabel", () => {
 });
 
 describe("multi-account quota refresh and smart auto-pick", () => {
-  it("refreshes every agy account by slot id and caches its windows", async () => {
+  it("batches parallel quota refresh via usageFetchAccounts and marks expired sign-ins", async () => {
     const agy2 = { id: "ag2", agent: "agy", label: "Work AGY", dir: "C:/data/accounts/agy/ag2" } as const;
     settings.accounts = [agy2];
-    usageFetchAccountMock.mockReset();
-    usageFetchAccountMock.mockImplementation(async (_agent: string, _dir: string | null, id: string | null) => ({
-      windows: [{ label: "5h", used_percent: id === "ag2" ? 15 : 80, resets_at: Date.now() + 3600_000 }],
-      error: null,
-      updated_at: Date.now(),
-    }));
+    setCachedQuota("agy", null, { windows: [{ label: "5h", used_percent: 5, resets_at: Date.now() + 3600_000 }], at: Date.now() });
+    usageFetchAccountsMock.mockResolvedValueOnce([
+      { key: "default", usage: { windows: [], error: "sign-in expired — run agy login", updated_at: Date.now() } },
+      { key: "ag2", usage: { windows: [{ label: "5h", used_percent: 15, resets_at: Date.now() + 3600_000 }], error: null, updated_at: Date.now() } },
+    ]);
     await refreshAccountQuotas("agy", true);
-    expect(usageFetchAccountMock).toHaveBeenCalledWith("agy", null, "default", true);
-    expect(usageFetchAccountMock).toHaveBeenCalledWith("agy", null, "ag2", true);
+    expect(usageFetchAccountsMock).toHaveBeenCalledWith(
+      [
+        { key: "default", agent: "agy", dir: null, id: "default" },
+        { key: "ag2", agent: "agy", dir: null, id: "ag2" },
+      ],
+      true,
+    );
+    expect(getCachedQuota("agy", null)?.expired).toBe(true);
     const best = bestAccountByQuota("agy");
     expect(best?.id).toBe("ag2");
     expect(best?.remaining).toBe(85);
   });
 
-  it("resolveAccountForLaunch routes to the highest-quota account when autoPickAccount is on", () => {
+  it("resolveAccountForLaunch and autoSwitchLimitedSession route to highest non-expired quota", async () => {
     const c2 = { id: "c2", agent: "claude", label: "Claude 2", dir: "C:/data/accounts/claude/c2" } as const;
-    settings.accounts = [c2];
+    settings.accounts = [work, c2];
     settings.autoPickAccount = { claude: true };
     const now = Date.now();
-    setCachedQuota("claude", null, { windows: [{ label: "5h", used_percent: 90, resets_at: now + 3600_000 }], at: now });
+    setCachedQuota("claude", null, { windows: [{ label: "5h", used_percent: 98, resets_at: now + 3600_000 }], at: now });
+    setCachedQuota("claude", "work", { windows: [], at: now, expired: true, error: "sign-in expired" });
     setCachedQuota("claude", "c2", { windows: [{ label: "5h", used_percent: 20, resets_at: now + 3600_000 }], at: now });
     expect(resolveAccountForLaunch("claude")).toBe("c2");
-    // Explicit account always wins over auto-pick.
     expect(resolveAccountForLaunch("claude", "default")).toBe("default");
-    settings.autoPickAccount = {};
-    expect(resolveAccountForLaunch("claude")).toBeUndefined();
+
+    settings.autoSwitchOnLimit = true;
+    const s = session({ id: "lim-1", alive: false, status: "idle" });
+    invokeMock.mockResolvedValue({ refusal: null, files: 1, bytes: 100 });
+    daemonMock.mockResolvedValueOnce({});
+    expect(await autoSwitchLimitedSession(s)).toBe(true);
+    expect(daemonMock).toHaveBeenCalledWith("session.set_env_restart", {
+      handle: "h-1",
+      env: { CLAUDE_CONFIG_DIR: c2.dir },
+    });
   });
 });

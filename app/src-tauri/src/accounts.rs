@@ -85,22 +85,160 @@ fn codex_file_store(config: &str) -> CmdResult<String> {
     crate::agent_config::toml_set_top_level(config, "cli_auth_credentials_store", "file").map_err(|e| format!("Codex config.toml: {e}"))
 }
 
-/// Fills an account home from the agent's default home `src`: settings, instructions and (Codex)
-/// config.toml with its MCP servers; never logins or history.
+/// Cross-process directory lock compatible with Claude Code's `proper-lockfile` (`.oauth_refresh.lock`,
+/// stale after 60 s). Prevents Kelpie and a running CLI from rotating a single-use refresh token or
+/// splicing credentials at the same instant.
+pub(crate) struct FileRefreshLock {
+    lock_dir: PathBuf,
+    owned: bool,
+}
+
+impl FileRefreshLock {
+    pub(crate) fn acquire(config_dir: &Path, wait: std::time::Duration) -> Self {
+        let _ = std::fs::create_dir_all(config_dir);
+        let lock_dir = config_dir.join(".oauth_refresh.lock");
+        let deadline = std::time::Instant::now() + wait;
+        loop {
+            match std::fs::create_dir(&lock_dir) {
+                Ok(()) => return Self { lock_dir, owned: true },
+                Err(_) => {
+                    // Break stale lock older than 60 s (matches Claude Code's 60_000 ms stale threshold).
+                    let stale = std::fs::metadata(&lock_dir)
+                        .and_then(|m| m.modified())
+                        .ok()
+                        .and_then(|t| t.elapsed().ok())
+                        .is_some_and(|age| age > std::time::Duration::from_secs(60));
+                    if stale {
+                        let _ = std::fs::remove_dir_all(&lock_dir);
+                        continue;
+                    }
+                    if std::time::Instant::now() >= deadline {
+                        return Self { lock_dir, owned: false };
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(40));
+                }
+            }
+        }
+    }
+}
+
+impl Drop for FileRefreshLock {
+    fn drop(&mut self) {
+        if self.owned {
+            let _ = std::fs::remove_dir(&self.lock_dir);
+        }
+    }
+}
+
+fn allow_shared_links() -> bool {
+    std::env::var_os("KELPIE_E2E").is_none() || std::env::var_os("KELPIE_AGENT_CONFIG_HOME").filter(|v| !v.is_empty()).is_some()
+}
+
+/// Links shared customization folders (skills, commands, agents, rules, plugins, memories, prompts)
+/// from `src` into `dst` via NTFS directory junctions (Windows, no admin needed) or symlinks (Unix).
+fn link_shared_folders(src: &Path, dst: &Path, names: &[&str]) {
+    if !allow_shared_links() || src == dst {
+        return;
+    }
+    for name in names {
+        let from = src.join(name);
+        let to = dst.join(name);
+        if from.is_dir() && std::fs::symlink_metadata(&to).is_err() {
+            let _ = kelpie_proto::materialize::link_dir(&from, &to);
+        }
+    }
+}
+
+/// Finds the `.claude.json` companion of a Claude config dir `src`: `<src>/.claude.json` when present,
+/// else `~/.claude.json` when `src` is the default `~/.claude` home.
+fn claude_companion_json(src: &Path) -> Option<PathBuf> {
+    let inside = src.join(".claude.json");
+    if inside.is_file() {
+        return Some(inside);
+    }
+    if src.file_name().and_then(|n| n.to_str()) == Some(".claude") {
+        if let Some(parent) = src.parent() {
+            let outer = parent.join(".claude.json");
+            if outer.is_file() {
+                return Some(outer);
+            }
+        }
+    }
+    None
+}
+
+/// Selectively merges shared non-secret Claude configuration (`mcpServers`, per-project MCP lists,
+/// `hasCompletedOnboarding`, `theme`) from `src_json` into `<dst>/.claude.json` without ever copying
+/// `oauthAccount`, `userID` or credentials. Returns true when `<dst>/.claude.json` was updated.
+fn sync_claude_companion_json(src: &Path, dst: &Path) -> CmdResult<bool> {
+    let Some(src_file) = claude_companion_json(src) else { return Ok(false) };
+    let Some(src_val) = read_json(&src_file) else { return Ok(false) };
+    let Some(src_obj) = src_val.as_object() else { return Ok(false) };
+    let dst_file = dst.join(".claude.json");
+    let mut dst_obj = read_json(&dst_file).and_then(|v| v.as_object().cloned()).unwrap_or_default();
+    let before = serde_json::to_vec(&dst_obj).unwrap_or_default();
+
+    for key in ["mcpServers", "hasCompletedOnboarding", "theme", "preferredNotifChannel", "editorMode"] {
+        if let Some(val) = src_obj.get(key) {
+            dst_obj.insert(key.to_string(), val.clone());
+        }
+    }
+    if let Some(src_projects) = src_obj.get("projects").and_then(Value::as_object) {
+        let dst_projects = dst_obj
+            .entry("projects")
+            .or_insert_with(|| Value::Object(serde_json::Map::new()));
+        if let Some(dst_map) = dst_projects.as_object_mut() {
+            for (proj_path, proj_cfg) in src_projects {
+                let Some(p_obj) = proj_cfg.as_object() else { continue };
+                let entry = dst_map
+                    .entry(proj_path.clone())
+                    .or_insert_with(|| Value::Object(serde_json::Map::new()));
+                if let Some(e_obj) = entry.as_object_mut() {
+                    for p_key in ["mcpServers", "enabledMcpjsonServers", "disabledMcpjsonServers", "hasTrustDialogAccepted"] {
+                        if let Some(v) = p_obj.get(p_key) {
+                            e_obj.insert(p_key.to_string(), v.clone());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // Never leak identity keys even if dst_obj was empty: only dst's own prior oauthAccount/userID stay.
+    let after = serde_json::to_vec(&dst_obj).unwrap_or_default();
+    if after == before {
+        return Ok(false);
+    }
+    let pretty = serde_json::to_vec_pretty(&Value::Object(dst_obj)).map_err(err)?;
+    kelpie_proto::durable::write(&dst_file, &pretty).map_err(err)?;
+    Ok(true)
+}
+
+/// Fills an account home from the agent's default home `src`: settings, instructions, MCP servers,
+/// and linked shared customization folders (skills, commands, agents, rules, plugins, memories);
+/// never logins or history.
 pub(crate) fn seed_account(agent: &str, dir: &Path, src: &Path) -> CmdResult<()> {
     match agent {
         "claude" => {
-            for name in ["settings.json", "CLAUDE.md"] {
+            for name in ["settings.json", "CLAUDE.md", "keybindings.json"] {
                 let (from, to) = (src.join(name), dir.join(name));
                 if from.is_file() && !to.exists() {
                     std::fs::copy(&from, &to).map_err(err)?;
                 }
             }
+            let _ = sync_claude_companion_json(src, dir);
+            link_shared_folders(src, dir, &["skills", "commands", "agents", "rules", "plugins"]);
         }
         _ => {
             let to = dir.join("config.toml");
             let base = std::fs::read_to_string(if to.exists() { to.clone() } else { src.join("config.toml") }).unwrap_or_default();
             kelpie_proto::durable::write(&to, codex_file_store(&base)?.as_bytes()).map_err(err)?;
+            for name in ["AGENTS.md", "hooks.json"] {
+                let (from, dst_file) = (src.join(name), dir.join(name));
+                if from.is_file() && !dst_file.exists() {
+                    let _ = std::fs::copy(&from, &dst_file);
+                }
+            }
+            link_shared_folders(src, dir, &["skills", "memories", "rules", "prompts"]);
         }
     }
     Ok(())
@@ -193,6 +331,9 @@ pub async fn account_remove(agent: String, id: String) -> CmdResult<()> {
         if !dir.exists() {
             return Ok(());
         }
+        // Unlink shared junctions / symlinks BEFORE trashing or deleting the account folder, so
+        // canonical `~/.claude/{skills,plugins,...}` and `~/.codex/{skills,...}` are never traversed!
+        let _ = crate::git::unlink_shared(&dir);
         trash::delete(&dir).or_else(|_| std::fs::remove_dir_all(&dir)).map_err(err)
     })
     .await
@@ -232,27 +373,64 @@ fn read_json(path: &Path) -> Option<Value> {
 
 /// macOS keeps Claude Code's login in the keychain instead of the credentials file: service
 /// `Claude Code-credentials`, or with a custom `CLAUDE_CONFIG_DIR` that name plus `-` and the
-/// first 8 hex digits of the SHA-256 of the directory path. Read only to say whether an account is signed in.
+/// first 8 hex digits of the SHA-256 of the directory path.
 #[cfg(target_os = "macos")]
-pub(crate) fn claude_keychain_json(dir: &Path) -> Option<Value> {
+fn claude_keychain_service_for(path_str: &str) -> String {
     use sha2::Digest as _;
-    let service = if dir == home().join(".claude") {
+    let default_str = home().join(".claude").to_string_lossy().into_owned();
+    if path_str == default_str {
         "Claude Code-credentials".to_string()
     } else {
-        let hash = sha2::Sha256::digest(dir.to_string_lossy().as_bytes());
+        let hash = sha2::Sha256::digest(path_str.as_bytes());
         let hex: String = hash.iter().take(4).map(|b| format!("{b:02x}")).collect();
         format!("Claude Code-credentials-{hex}")
-    };
-    let out = std::process::Command::new("security").args(["find-generic-password", "-s", &service, "-w"]).output().ok()?;
-    if !out.status.success() {
-        return None;
     }
-    serde_json::from_str(String::from_utf8_lossy(&out.stdout).trim()).ok()
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn claude_keychain_json(dir: &Path) -> Option<Value> {
+    let raw = dir.to_string_lossy().into_owned();
+    let canon = std::fs::canonicalize(dir).ok().map(|p| p.to_string_lossy().into_owned());
+    let mut candidates = vec![claude_keychain_service_for(&raw)];
+    if let Some(c) = canon.filter(|c| c != &raw) {
+        candidates.insert(0, claude_keychain_service_for(&c));
+    }
+    for service in candidates {
+        let Ok(out) = std::process::Command::new("security").args(["find-generic-password", "-s", &service, "-w"]).output() else {
+            continue;
+        };
+        if out.status.success() {
+            if let Ok(v) = serde_json::from_str(String::from_utf8_lossy(&out.stdout).trim()) {
+                return Some(v);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn write_claude_keychain_json(dir: &Path, payload: &Value) -> bool {
+    let path_str = std::fs::canonicalize(dir)
+        .unwrap_or_else(|_| dir.to_path_buf())
+        .to_string_lossy()
+        .into_owned();
+    let service = claude_keychain_service_for(&path_str);
+    let account = std::env::var("USER").unwrap_or_else(|_| "claude".into());
+    let Ok(secret) = serde_json::to_string(payload) else { return false };
+    std::process::Command::new("security")
+        .args(["add-generic-password", "-U", "-s", &service, "-a", &account, "-w", &secret])
+        .output()
+        .is_ok_and(|o| o.status.success())
 }
 
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn claude_keychain_json(_dir: &Path) -> Option<Value> {
     None
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn write_claude_keychain_json(_dir: &Path, _payload: &Value) -> bool {
+    false
 }
 
 fn claude_status(dir: &Path) -> AccountStatus {
@@ -507,8 +685,8 @@ pub async fn account_discover_omp_profiles() -> CmdResult<Vec<String>> {
     crate::fs_ops::blocking(|| Ok(discover_omp_profiles_in(&home().join(".omp").join("profiles")))).await
 }
 
-/// Copies MCP servers, settings and instructions from `src` (the Default home) into `dst`
-/// (a per-session account home), overwriting existing config files without ever touching
+/// Copies MCP servers, settings, instructions and shared folder links from `src` (the Default home)
+/// into `dst` (a per-session account home), overwriting existing config files without ever touching
 /// logins or conversation history.
 fn copy_config_from(agent: &str, src: &Path, dst: &Path) -> CmdResult<u32> {
     if !matches!(agent, "claude" | "codex") {
@@ -523,13 +701,17 @@ fn copy_config_from(agent: &str, src: &Path, dst: &Path) -> CmdResult<u32> {
     let mut copied = 0u32;
     match agent {
         "claude" => {
-            for name in ["settings.json", "CLAUDE.md"] {
+            for name in ["settings.json", "CLAUDE.md", "keybindings.json"] {
                 let from = src.join(name);
                 if from.is_file() {
                     kelpie_proto::durable::copy(&from, &dst.join(name)).map_err(err)?;
                     copied += 1;
                 }
             }
+            if sync_claude_companion_json(src, dst)? {
+                copied += 1;
+            }
+            link_shared_folders(src, dst, &["skills", "commands", "agents", "rules", "plugins"]);
         }
         "codex" => {
             let from = src.join("config.toml");
@@ -538,19 +720,149 @@ fn copy_config_from(agent: &str, src: &Path, dst: &Path) -> CmdResult<u32> {
                 kelpie_proto::durable::write(&dst.join("config.toml"), codex_file_store(&base)?.as_bytes()).map_err(err)?;
                 copied += 1;
             }
+            for name in ["AGENTS.md", "hooks.json"] {
+                let extra = src.join(name);
+                if extra.is_file() {
+                    kelpie_proto::durable::copy(&extra, &dst.join(name)).map_err(err)?;
+                    copied += 1;
+                }
+            }
+            link_shared_folders(src, dst, &["skills", "memories", "rules", "prompts"]);
         }
         _ => {}
     }
     Ok(copied)
 }
 
-/// Copies MCP/settings files from the Default home into a per-session account folder.
+/// Copies MCP/settings files and links shared customization folders from the Default home into a per-session account folder.
 #[tauri::command]
 pub async fn account_copy_config(agent: String, dir: String) -> CmdResult<u32> {
     crate::fs_ops::blocking(move || {
         valid_agent(&agent)?;
         let dst = PathBuf::from(&dir);
         copy_config_from(&agent, &default_home(&agent), &dst)
+    })
+    .await
+}
+
+/// Lightweight pre-launch sync of shared MCP servers, instructions and skill/plugin directory links
+/// from the Default home into a managed account home (`claude` / `codex`). Quiet no-op for Default or swap agents.
+#[tauri::command]
+pub async fn account_sync(agent: String, dir: Option<String>) -> CmdResult<u32> {
+    crate::fs_ops::blocking(move || {
+        valid_agent(&agent)?;
+        if !matches!(agent.as_str(), "claude" | "codex") {
+            return Ok(0);
+        }
+        let Some(d) = dir.filter(|s| !s.is_empty()).map(PathBuf::from) else { return Ok(0) };
+        let def = default_home(&agent);
+        if d == def || !d.is_dir() {
+            return Ok(0);
+        }
+        copy_config_from(&agent, &def, &d)
+    })
+    .await
+}
+
+/// Synchronizes a managed `claude` or `codex` account's sign-in into the system-wide default home
+/// (`~/.claude` + `~/.claude.json`, or `~/.codex/auth.json`) under `.oauth_refresh.lock`, so CLIs
+/// launched outside Kelpie (Windows Terminal, VS Code, Cursor) use the same account immediately.
+fn sync_system_default_blocking(agent: &str, src_dir: &Path, dst_default: &Path) -> CmdResult<Option<String>> {
+    if !matches!(agent, "claude" | "codex") {
+        return Err(format!("system default sync is only needed for Claude Code and Codex, not {agent}"));
+    }
+    if src_dir == dst_default {
+        let st = if agent == "claude" { claude_status(dst_default) } else { codex_status(dst_default) };
+        return Ok(st.email);
+    }
+    if !src_dir.is_dir() {
+        return Err("account folder does not exist".into());
+    }
+    std::fs::create_dir_all(dst_default).map_err(err)?;
+    let _src_lock = FileRefreshLock::acquire(src_dir, std::time::Duration::from_secs(3));
+    let _dst_lock = FileRefreshLock::acquire(dst_default, std::time::Duration::from_secs(3));
+
+    match agent {
+        "claude" => {
+            let st = claude_status(src_dir);
+            if !st.signed_in {
+                return Err("That account is not signed in yet.".into());
+            }
+            const ACCOUNT_CRED_KEYS: &[&str] = &[
+                "claudeAiOauth",
+                "organizationUuid",
+                "trustedDeviceToken",
+                "trustedDeviceEnrolledAfterRefusalAtMs",
+                "enterpriseGateway",
+                "designOauth",
+                "cloudSessionsOauth",
+            ];
+            if let Some(src_creds) = read_json(&src_dir.join(".credentials.json")).or_else(|| claude_keychain_json(src_dir)) {
+                if let Some(src_obj) = src_creds.as_object() {
+                    let dst_cred_path = dst_default.join(".credentials.json");
+                    let mut dst_obj = read_json(&dst_cred_path)
+                        .or_else(|| claude_keychain_json(dst_default))
+                        .and_then(|v| v.as_object().cloned())
+                        .unwrap_or_default();
+                    for k in ACCOUNT_CRED_KEYS {
+                        dst_obj.remove(*k);
+                        if let Some(v) = src_obj.get(*k) {
+                            dst_obj.insert((*k).to_string(), v.clone());
+                        }
+                    }
+                    let merged = Value::Object(dst_obj);
+                    if cfg!(target_os = "macos") && !dst_cred_path.is_file() {
+                        let _ = write_claude_keychain_json(dst_default, &merged);
+                    } else {
+                        let bytes = serde_json::to_vec_pretty(&merged).map_err(err)?;
+                        kelpie_proto::durable::write(&dst_cred_path, &bytes).map_err(err)?;
+                    }
+                }
+            }
+            // Splice `oauthAccount` into the default `.claude.json` companion (`~/.claude.json`).
+            if let Some(src_profile) = read_json(&src_dir.join(".claude.json")) {
+                if let Some(oauth_acct) = src_profile.get("oauthAccount") {
+                    let dst_profile_path = if dst_default.file_name().and_then(|n| n.to_str()) == Some(".claude") {
+                        dst_default.parent().map(|p| p.join(".claude.json")).unwrap_or_else(|| dst_default.join(".claude.json"))
+                    } else {
+                        dst_default.join(".claude.json")
+                    };
+                    let mut prof_obj = read_json(&dst_profile_path).and_then(|v| v.as_object().cloned()).unwrap_or_default();
+                    prof_obj.insert("oauthAccount".into(), oauth_acct.clone());
+                    prof_obj.insert("hasCompletedOnboarding".into(), Value::Bool(true));
+                    prof_obj.remove("profileFetchedAt");
+                    let bytes = serde_json::to_vec_pretty(&Value::Object(prof_obj)).map_err(err)?;
+                    kelpie_proto::durable::write(&dst_profile_path, &bytes).map_err(err)?;
+                }
+            }
+            Ok(st.email)
+        }
+        _ => {
+            let st = codex_status(src_dir);
+            if !st.signed_in {
+                return Err("That account is not signed in yet.".into());
+            }
+            let src_auth = src_dir.join("auth.json");
+            let bytes = std::fs::read(&src_auth).map_err(|_| "Codex auth.json is missing for this account".to_string())?;
+            // Independent regular file write (`nNumberOfLinks == 1`), never a hardlink!
+            kelpie_proto::durable::write(&dst_default.join("auth.json"), &bytes).map_err(err)?;
+            let cfg_path = dst_default.join("config.toml");
+            let base = std::fs::read_to_string(&cfg_path).unwrap_or_default();
+            if let Ok(updated) = codex_file_store(&base) {
+                let _ = kelpie_proto::durable::write(&cfg_path, updated.as_bytes());
+            }
+            Ok(st.email)
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn account_sync_system_default(agent: String, dir: Option<String>) -> CmdResult<Option<String>> {
+    crate::fs_ops::blocking(move || {
+        valid_agent(&agent)?;
+        let def = default_home(&agent);
+        let src = dir.filter(|s| !s.is_empty()).map(PathBuf::from).unwrap_or_else(|| def.clone());
+        sync_system_default_blocking(&agent, &src, &def)
     })
     .await
 }
@@ -571,9 +883,77 @@ fn refused(why: impl Into<String>) -> CmdResult<TranscriptMove> {
     Ok(TranscriptMove { refusal: Some(why.into()), ..Default::default() })
 }
 
-/// A home Kelpie may switch to or from: the agent's own, or one it created.
+/// A home Kelpie may switch to or from: the agent's own, one Kelpie created, or an existing
+/// attached folder that already holds the agent's credentials/config files.
 fn known_home(agent: &str, dir: &Path) -> bool {
-    dir == default_home(agent) || dir.join(MARKER).is_file()
+    if dir == default_home(agent) || dir.join(MARKER).is_file() || dir.join(".erka-account").is_file() {
+        return true;
+    }
+    match agent {
+        "claude" => dir.join(".credentials.json").is_file() || dir.join(".claude.json").is_file(),
+        "codex" => dir.join("auth.json").is_file() || dir.join("config.toml").is_file(),
+        _ => false,
+    }
+}
+
+/// True when `a` and `b` are JSONL transcripts whose first complete line carries the same non-empty
+/// conversation/session id (allows switching back even after mid-file compaction changed bytes).
+fn same_conversation_origin(a: &Path, b: &Path) -> bool {
+    use std::io::{BufRead, BufReader};
+    let first_id = |p: &Path| -> Option<String> {
+        let f = std::fs::File::open(p).ok()?;
+        let mut line = String::new();
+        BufReader::new(f).read_line(&mut line).ok()?;
+        let v: Value = serde_json::from_str(line.trim()).ok()?;
+        v["sessionId"]
+            .as_str()
+            .or_else(|| v["payload"]["id"].as_str())
+            .or_else(|| v["id"].as_str())
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    match (first_id(a), first_id(b)) {
+        (Some(ia), Some(ib)) => ia == ib,
+        _ => false,
+    }
+}
+
+/// Copies a matching Codex `session_index.jsonl` entry (if any) from `from` into `to` so the
+/// resumed conversation keeps its thread title after switching accounts.
+fn sync_codex_session_index(from: &Path, to: &Path, id: &str) {
+    let src_idx = from.join("session_index.jsonl");
+    let Ok(text) = std::fs::read_to_string(&src_idx) else { return };
+    let matching: Vec<&str> = text
+        .lines()
+        .filter(|line| {
+            serde_json::from_str::<Value>(line)
+                .ok()
+                .and_then(|v| v["id"].as_str().map(|s| s == id))
+                .unwrap_or(false)
+        })
+        .collect();
+    if matching.is_empty() {
+        return;
+    }
+    let dst_idx = to.join("session_index.jsonl");
+    let mut existing = std::fs::read_to_string(&dst_idx).unwrap_or_default();
+    let already = existing.lines().any(|line| {
+        serde_json::from_str::<Value>(line)
+            .ok()
+            .and_then(|v| v["id"].as_str().map(|s| s == id))
+            .unwrap_or(false)
+    });
+    if already {
+        return;
+    }
+    if !existing.is_empty() && !existing.ends_with('\n') {
+        existing.push('\n');
+    }
+    for line in matching {
+        existing.push_str(line);
+        existing.push('\n');
+    }
+    let _ = kelpie_proto::durable::write(&dst_idx, existing.as_bytes());
 }
 
 /// `a`'s bytes are the start of `b`'s (a conversation that went on after it was copied), or the same.
@@ -685,13 +1065,18 @@ fn transcript_move(agent: &str, from: &Path, to: &Path, cwd: &str, id: &str, app
             if same_content(&src, &dst) {
                 continue;
             }
-            // The conversation went on after an earlier switch: the target's copy is its start.
+            // The conversation went on after an earlier switch: the target's copy is its start (or shares the same JSONL conversation id and is older/shorter).
             if is_start_of(&dst, &src) {
                 moves.push((src, dst, len));
                 continue;
             }
             if is_start_of(&src, &dst) {
                 return refused("That account has a newer copy of this conversation, so nothing was copied.");
+            }
+            let dst_len = std::fs::metadata(&dst).map(|m| m.len()).unwrap_or(0);
+            if len >= dst_len && same_conversation_origin(&dst, &src) {
+                moves.push((src, dst, len));
+                continue;
             }
             return refused("That account already has a different conversation with the same id.");
         }
@@ -708,6 +1093,9 @@ fn transcript_move(agent: &str, from: &Path, to: &Path, cwd: &str, id: &str, app
             }
             // Through a temporary name, flushed to the disk: an interrupted copy never looks like a conversation.
             kelpie_proto::durable::copy(src, dst).map_err(err)?;
+        }
+        if agent == "codex" {
+            sync_codex_session_index(from, to, id);
         }
     }
     Ok(TranscriptMove { refusal: None, files: moves.len() as u32, bytes })
@@ -1051,6 +1439,72 @@ mod tests {
         assert!(out.contains("cli_auth_credentials_store = \"file\""), "{out}");
         assert!(out.contains("model = \"gpt-5\""), "{out}");
         assert!(!dst_codex.join("auth.json").exists(), "never copy auth.json");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn syncs_claude_companion_mcp_servers_without_leaking_oauth_identity() {
+        let root = std::env::temp_dir().join(format!("kelpie-claude-mcp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let src = root.join(".claude");
+        let dst = root.join("acct-b");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+        // Global `~/.claude.json` sits outside `~/.claude/`!
+        std::fs::write(
+            root.join(".claude.json"),
+            r#"{"oauthAccount":{"emailAddress":"default@a.test"},"userID":"u-def","hasCompletedOnboarding":true,"mcpServers":{"github":{"command":"gh-mcp"}},"projects":{"D:/p":{"mcpServers":{"db":{"command":"pg"}},"history":["secret"]}}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dst.join(".claude.json"),
+            r#"{"oauthAccount":{"emailAddress":"second@b.test"},"userID":"u-b"}"#,
+        )
+        .unwrap();
+
+        assert!(sync_claude_companion_json(&src, &dst).unwrap());
+        let merged = read_json(&dst.join(".claude.json")).unwrap();
+        assert_eq!(merged["oauthAccount"]["emailAddress"].as_str(), Some("second@b.test"), "must preserve target oauthAccount");
+        assert_eq!(merged["userID"].as_str(), Some("u-b"), "must preserve target userID");
+        assert_eq!(merged["mcpServers"]["github"]["command"].as_str(), Some("gh-mcp"));
+        assert_eq!(merged["projects"]["D:/p"]["mcpServers"]["db"]["command"].as_str(), Some("pg"));
+        assert!(merged["projects"]["D:/p"].get("history").is_none(), "never copy conversation history");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn sync_system_default_splices_oauth_fields_and_preserves_machine_keys() {
+        let root = std::env::temp_dir().join(format!("kelpie-sysdef-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let def_claude = root.join(".claude");
+        let acct_claude = root.join("acct-work");
+        std::fs::create_dir_all(&def_claude).unwrap();
+        std::fs::create_dir_all(&acct_claude).unwrap();
+
+        std::fs::write(
+            def_claude.join(".credentials.json"),
+            r#"{"claudeAiOauth":{"accessToken":"old"},"coworkRemoteDevice":"machine-123"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            acct_claude.join(".credentials.json"),
+            r#"{"claudeAiOauth":{"accessToken":"work-tok","subscriptionType":"max"},"organizationUuid":"org-work"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            acct_claude.join(".claude.json"),
+            r#"{"oauthAccount":{"emailAddress":"work@corp.test"}}"#,
+        )
+        .unwrap();
+
+        let email = sync_system_default_blocking("claude", &acct_claude, &def_claude).unwrap();
+        assert_eq!(email.as_deref(), Some("work@corp.test"));
+        let creds = read_json(&def_claude.join(".credentials.json")).unwrap();
+        assert_eq!(creds["claudeAiOauth"]["accessToken"].as_str(), Some("work-tok"));
+        assert_eq!(creds["organizationUuid"].as_str(), Some("org-work"));
+        assert_eq!(creds["coworkRemoteDevice"].as_str(), Some("machine-123"), "machine keys stay intact");
+        let outer = read_json(&root.join(".claude.json")).unwrap();
+        assert_eq!(outer["oauthAccount"]["emailAddress"].as_str(), Some("work@corp.test"));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

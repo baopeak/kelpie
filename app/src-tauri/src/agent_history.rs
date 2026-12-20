@@ -267,35 +267,106 @@ pub struct AccountHomes {
     omp: Vec<String>,
 }
 
+/// Logical conversation key for deduplicating transcripts copied across account homes (`transcript_move`).
+fn logical_transcript_id(agent: Agent, path: &Path) -> Option<String> {
+    let stem = path.file_stem().and_then(|s| s.to_str())?.trim();
+    if stem.is_empty() {
+        return None;
+    }
+    match agent {
+        Agent::Claude | Agent::Omp => Some(stem.to_lowercase()),
+        Agent::Codex => {
+            // `rollout-YYYY-MM-DDTHH-MM-SS-<36-char-uuid>.jsonl` (or `.jsonl.zst`)
+            let clean = stem.strip_suffix(".jsonl").unwrap_or(stem);
+            if clean.len() > 37 && clean.as_bytes()[clean.len() - 37] == b'-' {
+                let tail = &clean[clean.len() - 36..];
+                if tail.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
+                    return Some(tail.to_lowercase());
+                }
+            }
+            Some(clean.to_lowercase())
+        }
+    }
+}
+
 /// Every transcript file of every agent, with the account home it belongs to (`None` = the
 /// default). Codex nests rollouts under `sessions/YYYY/MM/DD/`.
+///
+/// Deduplicates both physical root directories (if linked/aliased) and conversations copied across
+/// account homes by `transcript_move` (keeping the longest, most recently modified copy so neither
+/// the History panel nor the Cost report counts a switched conversation twice).
 pub(crate) fn transcript_files(homes: &AccountHomes) -> Vec<(Agent, PathBuf, Option<String>)> {
-    let mut out = Vec::new();
+    let mut raw = Vec::new();
+    let mut seen_dirs = std::collections::HashSet::new();
+    let mut claim_dir = |dir: &Path| -> bool {
+        let Ok(canon) = std::fs::canonicalize(dir) else { return false };
+        seen_dirs.insert(canon)
+    };
+
     let claude_roots = std::iter::once((claude_dir(), None)).chain(homes.claude.iter().map(|h| (PathBuf::from(h), Some(h.clone()))));
     for (root, home) in claude_roots {
-        for d in dirs_in(&root.join("projects")) {
-            out.extend(jsonl_in(&d).map(|p| (Agent::Claude, p, home.clone())));
+        let projects = root.join("projects");
+        if !claim_dir(&projects) {
+            continue;
+        }
+        for d in dirs_in(&projects) {
+            raw.extend(jsonl_in(&d).map(|p| (Agent::Claude, p, home.clone())));
         }
     }
     let codex_roots = std::iter::once((codex_dir(), None)).chain(homes.codex.iter().map(|h| (PathBuf::from(h), Some(h.clone()))));
     for (root, home) in codex_roots {
-        let mut stack = vec![root.join("sessions")];
+        let sessions = root.join("sessions");
+        if !claim_dir(&sessions) {
+            continue;
+        }
+        let mut stack = vec![sessions];
         while let Some(d) = stack.pop() {
             for e in std::fs::read_dir(&d).into_iter().flatten().filter_map(|e| e.ok()) {
                 let p = e.path();
                 if e.file_type().is_ok_and(|t| t.is_dir()) {
                     stack.push(p);
                 } else if p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with(".jsonl") || n.ends_with(".jsonl.zst")) {
-                    out.push((Agent::Codex, p, home.clone()));
+                    raw.push((Agent::Codex, p, home.clone()));
                 }
             }
         }
     }
     let omp_roots = std::iter::once((omp_sessions_dir(), None)).chain(homes.omp.iter().map(|h| (omp_sessions_in_profile(PathBuf::from(h)), Some(h.clone()))));
     for (root, home) in omp_roots {
-        omp_transcripts_in(&root, home, &mut out);
+        if !claim_dir(&root) {
+            continue;
+        }
+        omp_transcripts_in(&root, home, &mut raw);
     }
-    out
+
+    // Deduplicate copies left behind by `transcript_move`: the copy that continued growing (larger
+    // byte size, or newer mtime on equal size) holds the superset of turns and owns the conversation.
+    let mut best_idx: HashMap<(u8, String), (usize, u64, u64)> = HashMap::new();
+    let mut keep = vec![true; raw.len()];
+    for (idx, (agent, path, _)) in raw.iter().enumerate() {
+        let Some(id) = logical_transcript_id(*agent, path) else { continue };
+        let (len, mtime) = std::fs::metadata(path)
+            .ok()
+            .map(|m| (m.len(), m.modified().ok().map_or(0, millis)))
+            .unwrap_or((0, 0));
+        let tag = match agent {
+            Agent::Claude => 1,
+            Agent::Codex => 2,
+            Agent::Omp => 3,
+        };
+        let key = (tag, id);
+        if let Some(&(prev_idx, prev_len, prev_mtime)) = best_idx.get(&key) {
+            if (len, mtime) >= (prev_len, prev_mtime) {
+                keep[prev_idx] = false;
+                best_idx.insert(key, (idx, len, mtime));
+            } else {
+                keep[idx] = false;
+            }
+        } else {
+            best_idx.insert(key, (idx, len, mtime));
+        }
+    }
+    raw.into_iter().enumerate().filter_map(|(i, item)| keep[i].then_some(item)).collect()
 }
 
 /// A profile's sessions dir (`<profile>/agent/sessions`).

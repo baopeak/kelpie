@@ -18,6 +18,130 @@ pub(crate) fn home() -> PathBuf {
     std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from).unwrap_or_default()
 }
 
+/// True when `raw` begins with `~`, `$HOME`, `${HOME}`, `%USERPROFILE%` or `$env:USERPROFILE` as its root segment.
+pub(crate) fn has_home_prefix(raw: &str) -> bool {
+    let s = raw.trim();
+    if s == "~" || s.starts_with("~/") || s.starts_with("~\\") || s == "$HOME" || s.starts_with("$HOME/") || s.starts_with("$HOME\\") || s == "${HOME}" || s.starts_with("${HOME}/") || s.starts_with("${HOME}\\") {
+        return true;
+    }
+    let lower = s.to_ascii_lowercase();
+    lower == "%userprofile%"
+        || lower.starts_with("%userprofile%/")
+        || lower.starts_with("%userprofile%\\")
+        || lower == "$env:userprofile"
+        || lower.starts_with("$env:userprofile/")
+        || lower.starts_with("$env:userprofile\\")
+}
+
+/// Expands leading `~`, `$HOME`, `${HOME}`, `%USERPROFILE%` and `$env:USERPROFILE` against `home`,
+/// and on Windows turns Git Bash `/c/…` drive paths into `C:/…`.
+pub(crate) fn expand_local_path_with_home(raw: &str, home: &Path, windows: bool) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let home_str = home.to_string_lossy().replace('\\', "/");
+    let home_clean = home_str.trim_end_matches('/');
+    let join_home = |rest: &str| -> String {
+        let rest = rest.trim_start_matches(['/', '\\']);
+        if rest.is_empty() {
+            if home_clean.len() == 2 && home_clean.as_bytes()[1] == b':' {
+                format!("{home_clean}/")
+            } else if home_clean.is_empty() {
+                "/".into()
+            } else {
+                home_clean.to_string()
+            }
+        } else {
+            format!("{home_clean}/{}", rest.replace('\\', "/"))
+        }
+    };
+    if !home_clean.is_empty() && has_home_prefix(trimmed) {
+        if trimmed == "~" || trimmed == "~/" || trimmed == "~\\" || trimmed == "$HOME" || trimmed == "${HOME}" {
+            return join_home("");
+        }
+        if let Some(rest) = trimmed
+            .strip_prefix("~/")
+            .or_else(|| trimmed.strip_prefix("~\\"))
+            .or_else(|| trimmed.strip_prefix("$HOME/"))
+            .or_else(|| trimmed.strip_prefix("$HOME\\"))
+            .or_else(|| trimmed.strip_prefix("${HOME}/"))
+            .or_else(|| trimmed.strip_prefix("${HOME}\\"))
+        {
+            return join_home(rest);
+        }
+        let lower = trimmed.to_ascii_lowercase();
+        if lower == "%userprofile%" || lower == "$env:userprofile" {
+            return join_home("");
+        }
+        if lower.starts_with("%userprofile%/") || lower.starts_with("%userprofile%\\") {
+            return join_home(&trimmed["%userprofile%/".len()..]);
+        }
+        if lower.starts_with("$env:userprofile/") || lower.starts_with("$env:userprofile\\") {
+            return join_home(&trimmed["$env:userprofile/".len()..]);
+        }
+    }
+    let slash = trimmed.replace('\\', "/");
+    if windows {
+        let bytes = slash.as_bytes();
+        if bytes.len() >= 2 && bytes[0] == b'/' && bytes[1].is_ascii_alphabetic() && (bytes.len() == 2 || bytes[2] == b'/') {
+            let drive = (bytes[1] as char).to_ascii_uppercase();
+            let rest = if bytes.len() > 2 { &slash[2..] } else { "/" };
+            return format!("{drive}:{rest}");
+        }
+    }
+    trimmed.to_string()
+}
+
+#[derive(Serialize, Debug, PartialEq, Eq)]
+pub struct LocalStat {
+    pub abs: String,
+    pub is_dir: bool,
+}
+
+fn is_safe_local_abs(path: &str, windows: bool) -> bool {
+    if path.contains('?') || path.contains('*') {
+        return false;
+    }
+    let forward = path.replace('\\', "/");
+    if forward.starts_with("//") || forward.starts_with("/??/") {
+        return false;
+    }
+    if windows {
+        let b = forward.as_bytes();
+        b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'/'
+    } else {
+        forward.starts_with('/')
+    }
+}
+
+pub(crate) fn stat_local_with_home(raw: &str, home: &Path, windows: bool) -> CmdResult<Option<LocalStat>> {
+    let expanded = expand_local_path_with_home(raw, home, windows);
+    if !is_safe_local_abs(&expanded, windows) {
+        return Err("not a local path".into());
+    }
+    let norm = normalize(Path::new(&expanded));
+    let meta = match std::fs::metadata(&norm) {
+        Ok(m) => m,
+        Err(_) => return Ok(None),
+    };
+    if !meta.is_file() && !meta.is_dir() {
+        return Ok(None);
+    }
+    let mut abs = norm.to_string_lossy().replace('\\', "/");
+    if abs.len() > 1 && abs.ends_with('/') && !(abs.len() == 3 && abs.as_bytes()[1] == b':') {
+        abs.truncate(abs.trim_end_matches('/').len());
+    }
+    Ok(Some(LocalStat { abs, is_dir: meta.is_dir() }))
+}
+
+/// Stats an absolute or `~`-prefixed local path without opening a file handle (works for files,
+/// locked media and directories, while refusing UNC/network and device paths).
+#[tauri::command]
+pub async fn fs_stat_local(path: String) -> CmdResult<Option<LocalStat>> {
+    blocking(move || stat_local_with_home(&path, &home(), cfg!(windows))).await
+}
+
 /// Lexically normalises `path` and requires it to stay inside `root`.
 pub fn guard(root: &str, path: &str) -> CmdResult<PathBuf> {
     if crate::remote::is_remote(root) {
@@ -370,6 +494,41 @@ fn fs_delete_blocking(root: String, path: String) -> CmdResult<()> {
     trash::delete(&full).map_err(err)
 }
 
+#[cfg(any(windows, test))]
+fn explorer_clean_path(path: &Path) -> CmdResult<String> {
+    let s = path.to_string_lossy().replace('/', "\\");
+    let s = s.strip_prefix(r"\\?\").unwrap_or(&s).to_string();
+    if s.contains('"') {
+        return Err("that path cannot be shown".into());
+    }
+    Ok(s)
+}
+
+#[cfg(any(windows, test))]
+fn explorer_select_arg(shown: &Path) -> CmdResult<String> {
+    Ok(format!("/select,\"{}\"", explorer_clean_path(shown)?))
+}
+
+/// Shows an existing item in Explorer / Finder / the desktop file manager.
+pub(crate) fn reveal_existing(shown: &Path) -> CmdResult<()> {
+    if reveal_in_e2e(shown) {
+        return Ok(());
+    }
+    #[cfg(windows)]
+    let result = {
+        use std::os::windows::process::CommandExt;
+        // The path is quoted whole via raw_arg: spaces, commas or forward slashes must not break `/select,`.
+        std::process::Command::new("explorer").raw_arg(explorer_select_arg(shown)?).spawn()
+    };
+    #[cfg(target_os = "macos")]
+    let result = std::process::Command::new("open").arg("-R").arg(shown).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let result = crate::daemon_runtime::clean_env(&mut std::process::Command::new("xdg-open"))
+        .arg(if shown.is_dir() { shown } else { shown.parent().unwrap_or(shown) })
+        .spawn();
+    result.map(|_| ()).map_err(err)
+}
+
 /// Shows the item in Explorer / Finder.
 #[tauri::command]
 pub async fn fs_reveal(root: String, path: String) -> CmdResult<()> {
@@ -381,16 +540,10 @@ pub async fn fs_reveal(root: String, path: String) -> CmdResult<()> {
 
 fn fs_reveal_blocking(root: String, path: String) -> CmdResult<()> {
     let full = guard(&root, &path)?;
-    if reveal_in_e2e(&full) {
-        return Ok(());
+    if !full.exists() && std::fs::symlink_metadata(&full).is_err() {
+        return Err(format!("File not found: {}", full.display()));
     }
-    #[cfg(windows)]
-    let result = std::process::Command::new("explorer").arg(format!("/select,{}", full.display())).spawn();
-    #[cfg(target_os = "macos")]
-    let result = std::process::Command::new("open").arg("-R").arg(&full).spawn();
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let result = crate::daemon_runtime::clean_env(&mut std::process::Command::new("xdg-open")).arg(full.parent().unwrap_or(&full)).spawn();
-    result.map(|_| ()).map_err(err)
+    reveal_existing(&full)
 }
 
 /// Opens the item itself in the file manager (a folder opens; a file is revealed like
@@ -400,20 +553,28 @@ pub async fn fs_open(root: String, path: String) -> CmdResult<()> {
     if crate::remote::is_remote(&root) {
         return Err("files of a remote project are on the remote host".into());
     }
-    crate::fs_ops::blocking(move || {
-        let full = guard(&root, &path)?;
-        if reveal_in_e2e(&full) {
-            return Ok(());
-        }
-        #[cfg(windows)]
-        let result = std::process::Command::new("explorer").arg(&full).spawn();
-        #[cfg(target_os = "macos")]
-        let result = std::process::Command::new("open").arg(&full).spawn();
-        #[cfg(all(unix, not(target_os = "macos")))]
-        let result = crate::daemon_runtime::clean_env(&mut std::process::Command::new("xdg-open")).arg(&full).spawn();
-        result.map(|_| ()).map_err(err)
-    })
-    .await
+    crate::fs_ops::blocking(move || fs_open_blocking(root, path)).await
+}
+
+fn fs_open_blocking(root: String, path: String) -> CmdResult<()> {
+    let full = guard(&root, &path)?;
+    if !full.exists() && std::fs::symlink_metadata(&full).is_err() {
+        return Err(format!("File not found: {}", full.display()));
+    }
+    if reveal_in_e2e(&full) {
+        return Ok(());
+    }
+    #[cfg(windows)]
+    let result = {
+        use std::os::windows::process::CommandExt;
+        let clean = explorer_clean_path(&full)?;
+        std::process::Command::new("explorer").raw_arg(format!("\"{clean}\"")).spawn()
+    };
+    #[cfg(target_os = "macos")]
+    let result = std::process::Command::new("open").arg(&full).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let result = crate::daemon_runtime::clean_env(&mut std::process::Command::new("xdg-open")).arg(&full).spawn();
+    result.map(|_| ()).map_err(err)
 }
 
 /// Paths an end-to-end run asked to show in the file manager, oldest first (see `reveal_in_e2e`).
@@ -644,5 +805,58 @@ mod tests {
         assert!(guard(root, "../etc/passwd").is_err());
         assert!(guard(root, "src/../../x").is_err());
         assert!(guard(root, "").is_ok());
+    }
+
+    #[test]
+    fn expands_tilde_env_and_git_bash_drive_paths() {
+        let home = Path::new("C:\\Users\\u");
+        assert_eq!(expand_local_path_with_home("~/Downloads/merged.mp4", home, true), "C:/Users/u/Downloads/merged.mp4");
+        assert_eq!(expand_local_path_with_home("~\\Downloads\\merged.mp4", home, true), "C:/Users/u/Downloads/merged.mp4");
+        assert_eq!(expand_local_path_with_home("~", home, true), "C:/Users/u");
+        assert_eq!(expand_local_path_with_home("$HOME/Downloads/a.mp4", home, true), "C:/Users/u/Downloads/a.mp4");
+        assert_eq!(expand_local_path_with_home("${HOME}/Downloads/a.mp4", home, true), "C:/Users/u/Downloads/a.mp4");
+        assert_eq!(expand_local_path_with_home("%USERPROFILE%\\Downloads\\a.mp4", home, true), "C:/Users/u/Downloads/a.mp4");
+        assert_eq!(expand_local_path_with_home("$env:USERPROFILE\\Downloads\\a.mp4", home, true), "C:/Users/u/Downloads/a.mp4");
+        assert_eq!(expand_local_path_with_home("/d/Works/a.ts", home, true), "D:/Works/a.ts");
+        assert_eq!(expand_local_path_with_home("~otheruser/Downloads/a.mp4", home, true), "~otheruser/Downloads/a.mp4");
+    }
+
+    #[test]
+    fn stat_local_handles_files_and_folders_and_refuses_network_paths() {
+        let dir = folder_with_file("stat-local");
+        let windows = cfg!(windows);
+        let file = stat_local_with_home("~/a.txt", &dir, windows).unwrap().unwrap();
+        assert!(!file.is_dir);
+        assert!(file.abs.ends_with("/a.txt"), "{}", file.abs);
+        let folder = stat_local_with_home("~/sub", &dir, windows).unwrap().unwrap();
+        assert!(folder.is_dir);
+        assert!(folder.abs.ends_with("/sub"), "{}", folder.abs);
+        assert_eq!(stat_local_with_home("~/missing.mp4", &dir, windows).unwrap(), None);
+        for bad in [r"\\host\share\a.mp4", "//host/share/a.mp4", r"\??\UNC\host\share\a.mp4", "/??/UNC/host/share/a.mp4", "relative/a.mp4"] {
+            assert!(stat_local_with_home(bad, &dir, true).is_err(), "{bad}");
+            assert!(stat_local_with_home(bad, &dir, false).is_err(), "{bad}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn explorer_select_quotes_whole_path_with_backslashes() {
+        assert_eq!(
+            explorer_select_arg(Path::new("C:/Users/u/Downloads/merged, final (1).mp4")).unwrap(),
+            r#"/select,"C:\Users\u\Downloads\merged, final (1).mp4""#
+        );
+        assert_eq!(
+            explorer_select_arg(Path::new(r"\\?\C:\Users\u\Downloads\a.mp4")).unwrap(),
+            r#"/select,"C:\Users\u\Downloads\a.mp4""#
+        );
+        assert!(explorer_select_arg(Path::new("C:/bad\"quote.mp4")).is_err());
+    }
+
+    #[test]
+    fn reveal_reports_missing_files_instead_of_spawning_file_manager() {
+        let dir = folder_with_file("reveal-missing");
+        let err = fs_reveal_blocking(dir.to_string_lossy().into_owned(), "gone.mp4".into()).unwrap_err();
+        assert!(err.starts_with("File not found:"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

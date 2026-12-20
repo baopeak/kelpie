@@ -80,9 +80,9 @@ export function StatusBar() {
     return info?.is_repo ? info.branch ?? t("detached") : null;
   };
 
-  // Collapse duplicate quota bars in Kelpie's status bar when the focused terminal runs a CLI that draws its own status line (Claude Code / Devin).
+  // Collapse duplicate quota bars in Kelpie's status bar when opted in and the focused terminal runs a CLI that draws its own status line (Claude Code / Devin).
   const compactQuota = createMemo(() => {
-    if (store.state.settings.compactQuotaInCli === false) return false;
+    if (!store.state.settings.compactQuotaInCli) return false;
     const p = store.activeProject();
     if (!p) return false;
     const ws = store.workspace(p.id);

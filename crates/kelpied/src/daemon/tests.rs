@@ -414,6 +414,14 @@ fn a_side_question_of_another_agent_uses_the_passed_account_home() {
 }
 
 #[test]
+fn a_side_question_of_a_default_account_parent_never_leaks_the_active_ui_account() {
+    let parent = SessionSpec { kind: "claude".into(), ..Default::default() };
+    let env = side_question_env(&json!({"env": {"CLAUDE_CONFIG_DIR": "D:/accounts/acc2", "KELPIE_ACCOUNT": "acc2"}}), &parent, "claude");
+    assert!(!env.contains_key("CLAUDE_CONFIG_DIR"), "default parent must stay on default: {env:?}");
+    assert!(!env.contains_key("KELPIE_ACCOUNT"), "default parent must not inherit acc2 tag: {env:?}");
+}
+
+#[test]
 fn closing_a_parent_closes_its_side_question_first() {
     let (d, dir) = test_daemon("side-close");
     let (parent, _typed) = crate::session::fake::running(1, "parent", "claude");
@@ -693,6 +701,10 @@ fn an_account_switch_changes_only_the_accounts_variable_of_a_stopped_session() {
         Entry::Chat(_) => unreachable!(),
     };
     assert!(spec.env.is_empty(), "a refused switch changes nothing");
+    let agy = session("agy", false);
+    assert!(daemon.set_env_restart(agy, &json!({"KELPIE_ACCOUNT": "../bad"})).is_err());
+    let omp = session("omp", false);
+    assert!(daemon.set_env_restart(omp, &json!({"OMP_PROFILE": "Bad Name"})).is_err());
     assert!(daemon.set_env_restart(9999, &json!({})).is_err());
     let _ = std::fs::remove_dir_all(dir);
 }

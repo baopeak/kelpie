@@ -109,8 +109,8 @@ pub fn usage(agent: &ureq::Agent, data_dir: &Path, config_dir: &Path, now_ms: u6
 
     let mut token = creds.access_token.clone();
     let mut tried_refresh = false;
-    // Proactive refresh if the access token is already expired and we have a file-backed refresh token.
-    if (token.is_empty() || creds.expires_at_ms.is_some_and(|exp| exp <= now_ms + 60_000)) && creds.refresh_token.is_some() && creds.file_backed {
+    // Proactive refresh if the access token is already expired and we have a refresh token (file or macOS Keychain).
+    if (token.is_empty() || creds.expires_at_ms.is_some_and(|exp| exp <= now_ms + 60_000)) && creds.refresh_token.is_some() {
         tried_refresh = true;
         if let Ok(fresh) = refresh_claude_token(agent, config_dir, &key, now_ms) {
             token = fresh;
@@ -129,7 +129,7 @@ pub fn usage(agent: &ureq::Agent, data_dir: &Path, config_dir: &Path, now_ms: u6
             store_ok(&key, u.clone());
             u
         }
-        Err(FetchErr::Unauthorized) if !tried_refresh && creds.refresh_token.is_some() && creds.file_backed => {
+        Err(FetchErr::Unauthorized) if !tried_refresh && creds.refresh_token.is_some() => {
             match refresh_claude_token(agent, config_dir, &key, now_ms) {
                 Ok(fresh) => match fetch_oauth_usage(agent, &fresh) {
                     Ok(body) => {
@@ -235,10 +235,9 @@ struct ClaudeOauth {
     refresh_token: Option<String>,
     expires_at_ms: Option<u64>,
     plan: Option<String>,
-    file_backed: bool,
 }
 
-fn parse_oauth_json(v: &Value, file_backed: bool) -> Option<ClaudeOauth> {
+fn parse_oauth_json(v: &Value) -> Option<ClaudeOauth> {
     let oauth = v.get("claudeAiOauth")?;
     let access_token = oauth["accessToken"].as_str().unwrap_or_default().to_string();
     let refresh_token = oauth["refreshToken"].as_str().filter(|s| !s.is_empty()).map(str::to_string);
@@ -247,17 +246,17 @@ fn parse_oauth_json(v: &Value, file_backed: bool) -> Option<ClaudeOauth> {
     }
     let expires_at_ms = num(&oauth["expiresAt"]).map(|n| if n > 1e12 { n as u64 } else { (n * 1000.0) as u64 });
     let plan = oauth["subscriptionType"].as_str().filter(|s| !s.is_empty()).map(capitalized);
-    Some(ClaudeOauth { access_token, refresh_token, expires_at_ms, plan, file_backed })
+    Some(ClaudeOauth { access_token, refresh_token, expires_at_ms, plan })
 }
 
 fn read_oauth(config_dir: &Path) -> Option<ClaudeOauth> {
     if let Some(v) = read_json_file(&config_dir.join(".credentials.json")) {
-        if let Some(parsed) = parse_oauth_json(&v, true) {
+        if let Some(parsed) = parse_oauth_json(&v) {
             return Some(parsed);
         }
     }
     let v = crate::accounts::claude_keychain_json(config_dir)?;
-    parse_oauth_json(&v, false)
+    parse_oauth_json(&v)
 }
 
 /// Safely refreshes a file-backed Claude OAuth token under a per-directory mutex. Re-reads
@@ -265,9 +264,15 @@ fn read_oauth(config_dir: &Path) -> Option<ClaudeOauth> {
 /// instead of racing refresh-token rotation.
 fn refresh_claude_token(agent: &ureq::Agent, config_dir: &Path, key: &str, now_ms: u64) -> Result<String, String> {
     let _guard = dir_lock(key);
+    let _fs_lock = crate::accounts::FileRefreshLock::acquire(config_dir, Duration::from_secs(3));
     let path = config_dir.join(".credentials.json");
-    let raw = std::fs::read_to_string(&path).map_err(|_| "credentials unreadable".to_string())?;
-    let mut doc: Value = serde_json::from_str(&raw).map_err(|_| "credentials invalid".to_string())?;
+    let (mut doc, file_backed) = if let Some(v) = read_json_file(&path) {
+        (v, true)
+    } else if let Some(v) = crate::accounts::claude_keychain_json(config_dir) {
+        (v, false)
+    } else {
+        return Err("credentials unreadable".to_string());
+    };
     let oauth = doc.get("claudeAiOauth").ok_or_else(|| "no oauth section".to_string())?;
     // If another process already refreshed it while we waited for the lock, use the fresh token.
     if let Some(exp) = num(&oauth["expiresAt"]).map(|n| if n > 1e12 { n as u64 } else { (n * 1000.0) as u64 }) {
@@ -305,17 +310,26 @@ fn refresh_claude_token(agent: &ureq::Agent, config_dir: &Path, key: &str, now_m
     let expires_in = body["expires_in"].as_u64().unwrap_or(28800);
     let new_expires_at = now_ms + expires_in * 1000;
 
-    // Compare-before-write: only persist if the file has not been modified concurrently.
-    if std::fs::read_to_string(&path).ok().as_deref() == Some(raw.as_str()) {
-        if let Some(obj) = doc.get_mut("claudeAiOauth").and_then(Value::as_object_mut) {
-            obj.insert("accessToken".into(), Value::String(new_access.clone()));
-            obj.insert("expiresAt".into(), json!(new_expires_at));
-            if let Some(rt) = new_refresh {
-                obj.insert("refreshToken".into(), Value::String(rt));
-            }
+    // Re-read under `.oauth_refresh.lock` and merge atomically so rotated single-use refresh tokens are never dropped!
+    if file_backed {
+        if let Some(latest) = read_json_file(&path) {
+            doc = latest;
+        }
+    } else if let Some(latest) = crate::accounts::claude_keychain_json(config_dir) {
+        doc = latest;
+    }
+    if let Some(obj) = doc.get_mut("claudeAiOauth").and_then(Value::as_object_mut) {
+        obj.insert("accessToken".into(), Value::String(new_access.clone()));
+        obj.insert("expiresAt".into(), json!(new_expires_at));
+        if let Some(rt) = new_refresh {
+            obj.insert("refreshToken".into(), Value::String(rt));
+        }
+        if file_backed {
             if let Ok(bytes) = serde_json::to_vec_pretty(&doc) {
                 let _ = kelpie_proto::durable::write(&path, &bytes);
             }
+        } else {
+            let _ = crate::accounts::write_claude_keychain_json(config_dir, &doc);
         }
     }
     Ok(new_access)

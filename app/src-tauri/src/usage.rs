@@ -194,6 +194,7 @@ fn codex_token_expired(token: &str, now_ms: u64) -> bool {
 /// under the lock and compares before writing so a running `codex` CLI is never raced.
 fn refresh_codex_token(agent: &ureq::Agent, dir: &Path, now_ms: u64) -> Result<(String, Option<String>), String> {
     let _guard = codex_dir_lock(dir);
+    let _fs_lock = crate::accounts::FileRefreshLock::acquire(dir, Duration::from_secs(3));
     let path = dir.join("auth.json");
     let raw = std::fs::read_to_string(&path).map_err(|_| "auth.json unreadable".to_string())?;
     let mut doc: Value = serde_json::from_str(&raw).map_err(|_| "auth.json invalid".to_string())?;
@@ -231,18 +232,19 @@ fn refresh_codex_token(agent: &ureq::Agent, dir: &Path, now_ms: u64) -> Result<(
     let new_refresh = body["refresh_token"].as_str().filter(|t| !t.is_empty()).map(str::to_string);
     let new_id = body["id_token"].as_str().filter(|t| !t.is_empty()).map(str::to_string);
 
-    if std::fs::read_to_string(&path).ok().as_deref() == Some(raw.as_str()) {
-        if let Some(obj) = doc.get_mut("tokens").and_then(Value::as_object_mut) {
-            obj.insert("access_token".into(), Value::String(new_access.clone()));
-            if let Some(rt) = new_refresh {
-                obj.insert("refresh_token".into(), Value::String(rt));
-            }
-            if let Some(id_t) = new_id {
-                obj.insert("id_token".into(), Value::String(id_t));
-            }
-            if let Ok(bytes) = serde_json::to_vec_pretty(&doc) {
-                let _ = kelpie_proto::durable::write(&path, &bytes);
-            }
+    if let Some(latest) = read_json_file(&path) {
+        doc = latest;
+    }
+    if let Some(obj) = doc.get_mut("tokens").and_then(Value::as_object_mut) {
+        obj.insert("access_token".into(), Value::String(new_access.clone()));
+        if let Some(rt) = new_refresh {
+            obj.insert("refresh_token".into(), Value::String(rt));
+        }
+        if let Some(id_t) = new_id {
+            obj.insert("id_token".into(), Value::String(id_t));
+        }
+        if let Ok(bytes) = serde_json::to_vec_pretty(&doc) {
+            let _ = kelpie_proto::durable::write(&path, &bytes);
         }
     }
     Ok((new_access, account))
@@ -495,6 +497,72 @@ pub async fn usage_fetch_account(
     })
     .await
     .map_err(err)
+}
+
+#[derive(serde::Deserialize)]
+pub struct AccountUsageReq {
+    key: String,
+    agent: String,
+    dir: Option<String>,
+    id: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct AccountUsageResp {
+    key: String,
+    usage: ProviderUsage,
+}
+
+fn fetch_one_account(http: &ureq::Agent, data_dir: &Path, agent: &str, dir: Option<&str>, id: Option<&str>, now: u64, manual: bool) -> ProviderUsage {
+    let dir_path = dir.filter(|d| !d.is_empty()).map(PathBuf::from);
+    match agent {
+        "claude" => claude::usage(http, data_dir, &dir_path.unwrap_or_else(claude::default_dir), now, manual),
+        "codex" => codex_usage(http, &dir_path.unwrap_or_else(default_codex_dir), now),
+        "agy" => agy::usage(http, id, manual),
+        "devin" => devin::usage_for_account(http, id),
+        other => ProviderUsage::failed(format!("per-account usage fetch is not supported for {other}")),
+    }
+}
+
+/// Parallel batch usage fetch across multiple configured accounts (`claude`, `codex`, `agy`, `devin`).
+#[tauri::command]
+pub async fn usage_fetch_accounts(requests: Vec<AccountUsageReq>, manual: Option<bool>) -> CmdResult<Vec<AccountUsageResp>> {
+    if requests.is_empty() {
+        return Ok(Vec::new());
+    }
+    if requests.len() > 64 {
+        return Err("too many account quota requests in one batch".into());
+    }
+    let manual = manual.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || {
+        let http = self::agent();
+        let now = now_ms();
+        let data_dir = kelpie_proto::data_dir();
+        let workers = requests.len().min(8);
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let results: Vec<(usize, AccountUsageResp)> = std::thread::scope(|s| {
+            let handles: Vec<_> = (0..workers)
+                .map(|_| {
+                    s.spawn(|| {
+                        let mut out = Vec::new();
+                        loop {
+                            let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            let Some(req) = requests.get(idx) else { break };
+                            let usage = fetch_one_account(&http, &data_dir, &req.agent, req.dir.as_deref(), req.id.as_deref(), now, manual);
+                            out.push((idx, AccountUsageResp { key: req.key.clone(), usage }));
+                        }
+                        out
+                    })
+                })
+                .collect();
+            handles.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
+        });
+        let mut sorted = results;
+        sorted.sort_by_key(|(idx, _)| *idx);
+        Ok(sorted.into_iter().map(|(_, r)| r).collect())
+    })
+    .await
+    .map_err(err)?
 }
 
 #[cfg(test)]

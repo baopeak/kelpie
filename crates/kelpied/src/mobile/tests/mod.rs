@@ -4377,11 +4377,16 @@ fn the_tailscale_endpoint_is_the_last_to_be_left_out_of_a_qr_code() {
     let mut endpoints = vec![kelpie_link::Endpoint::tailscale(long)];
     endpoints.extend((0..100).map(|i| kelpie_link::Endpoint::lan(&format!("[fd7a:115c:a1e0:ab12:4843:cd96:6257:{i:x}]:4817"))));
     for name in ["desk.local".to_string(), "máy tính của tôi 😀".repeat(20)] {
-        let (link, _qr) = pair_link("https", long, kelpie_link::QrPayload { dpk: [1; 32], psk: [2; 32], endpoints: endpoints.clone(), name }).unwrap();
+        let (link, qr) = pair_link("https", long, kelpie_link::QrPayload { dpk: [1; 32], psk: [2; 32], endpoints: endpoints.clone(), name }).unwrap();
         let got = kelpie_link::QrPayload::decode(link.split("#p=").nth(1).unwrap()).unwrap();
         assert_eq!(got.endpoints[0], endpoints[0], "it stays");
         assert!(got.endpoints.len() < endpoints.len(), "the others went");
+        assert_eq!(qr.error_correction_level(), qrcode::EcLevel::L);
     }
+    // Typical pairing link is strictly fewer modules wide with level L than with default level M.
+    let (typical, qr_l) = pair_link("https", ORIGIN, kelpie_link::QrPayload { dpk: [1; 32], psk: [2; 32], endpoints: vec![kelpie_link::Endpoint::tailscale(ORIGIN), kelpie_link::Endpoint::lan("192.168.1.5:4817")], name: "desk.local".into() }).unwrap();
+    let qr_m = qrcode::QrCode::new(typical.as_bytes()).unwrap();
+    assert!(qr_l.width() < qr_m.width(), "L ({}) should be less dense than M ({})", qr_l.width(), qr_m.width());
 }
 
 /// The phone's QR decoder is tested on what the encoder this daemon uses really makes (`qr-decode.test.ts`). With

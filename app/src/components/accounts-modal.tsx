@@ -17,6 +17,8 @@ import {
 } from "../lib/accounts";
 import { cachedRemaining, getCachedQuota } from "../lib/quota-cache";
 import { kindInfo } from "../lib/agents";
+import { canReloadAgent, reloadAgentSession } from "../lib/agent-actions";
+import { confirmDialog } from "../lib/confirm-dialog";
 import { shownEmail, shownName } from "../lib/identity-mask";
 import { t } from "../lib/i18n";
 import { Icon, KindGlyph } from "./icons";
@@ -26,6 +28,20 @@ import { AccountsManager } from "./settings/account-settings";
 
 export function AccountsModal() {
   const refreshingAny = () => Object.values(quotaRefreshing()).some(Boolean);
+  const runningAgents = createMemo(() => Object.values(store.sessions).filter((s) => s.alive && canReloadAgent(s)));
+  const reloadAllRunning = async () => {
+    const list = runningAgents();
+    if (!list.length) return;
+    if (!(await confirmDialog(t("Reload {n} running coding CLI session(s) so they pick up updated logins?", { n: list.length })))) return;
+    store.setOverlay(null);
+    let ok = 0;
+    for (const s of list) {
+      if (await reloadAgentSession(s, { confirm: false, silent: true })) ok++;
+    }
+    if (ok > 0) {
+      store.notify(ok === 1 ? t("Reloaded 1 coding CLI session with fresh auth.") : t("Reloaded {n} coding CLI sessions with fresh auth.", { n: ok }));
+    }
+  };
   return (
     <Modal onClose={() => store.setOverlay(null)} boxClass="accounts-modal">
       <div class="accounts-modal-head">
@@ -37,6 +53,15 @@ export function AccountsModal() {
           </div>
         </div>
         <div class="accounts-modal-actions">
+          <Show when={runningAgents().length > 0}>
+            <button
+              class="btn mini"
+              title={t("Restart running coding CLIs in place to pick up fresh logins while keeping conversations")}
+              onClick={() => void reloadAllRunning()}
+            >
+              <Icon name="restart" size={12} /> {t("Reload CLIs ({n})", { n: runningAgents().length })}
+            </button>
+          </Show>
           <button
             class="btn mini"
             disabled={refreshingAny()}

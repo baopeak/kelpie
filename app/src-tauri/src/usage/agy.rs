@@ -5,14 +5,16 @@
 //! console-window flashes on Windows:
 //!
 //! 1. **Direct Cloud Code Assist API (fast path)**: reads the account's own stored OAuth token
-//!    (live store if it owns the live sign-in, else its keyring slot) and queries
-//!    `loadCodeAssist` + `retrieveUserQuotaSummary` (with `fetchAvailableModels` fallback).
-//!    Zero subprocesses, zero keyring mutations, instant parallel fetch across all accounts.
-//! 2. **Authoritative `agy usage --json` fallback**: when the slot's access token has expired (or
-//!    the direct API declines it), runs `agy usage --json` with `AGY_CLI_DISABLE_AUTO_UPDATE=true`
-//!    and `CREATE_NO_WINDOW`. For an inactive slot, uses `account_swap::with_borrowed_live` so
-//!    `agy` refreshes the token into that account's slot while an RAII guard unconditionally
-//!    restores the live keyring afterwards.
+//!    (live store if it owns the live sign-in, else its keyring slot; unwrapping macOS
+//!    `go-keyring-base64:`) and queries `loadCodeAssist` + `retrieveUserQuotaSummary` (with
+//!    `fetchAvailableModels` fallback). Zero subprocesses, zero keyring mutations.
+//! 2. **Isolated `agy --no-server usage --json` fallback (zero-touch)**: when the slot's access
+//!    token has expired (or the direct API declines it), runs `agy --no-server usage --json` in a
+//!    temporary isolated home directory with `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true` and
+//!    `AGY_CLI_DISABLE_AUTO_UPDATE=true`. Never borrows or mutates the machine-wide OS Keyring!
+//!    For the active live account, strips `refresh_token` (`AccessOnly`) so the probe never races
+//!    a running session's refresh token; for inactive slots, harvests any refreshed token back into
+//!    the slot after verifying email identity.
 //!
 //! Cached per account id (never a single global cache across accounts).
 
@@ -82,11 +84,12 @@ pub fn usage(agent: &ureq::Agent, account_id: Option<&str>, manual: bool) -> Pro
 
     let live = crate::account_swap::live_store("agy");
     let slots = crate::account_swap::slot_store();
-    let bytes = match crate::account_swap::read_account_bytes(&root, "agy", Some(&key), live.as_ref(), slots.as_ref()) {
-        Ok((Some(b), _)) => b,
+    let (raw_bytes, is_live_owner) = match crate::account_swap::read_account_bytes(&root, "agy", Some(&key), live.as_ref(), slots.as_ref()) {
+        Ok((Some(b), mine)) => (b, mine),
         Ok((None, _)) => return ProviderUsage::failed(NOT_SIGNED_IN),
         Err(e) => return ProviderUsage::failed(e),
     };
+    let bytes = crate::account_swap::unwrap_go_keyring_bytes(&raw_bytes);
 
     let now = now_ms();
     let mut plan: Option<String> = None;
@@ -117,15 +120,14 @@ pub fn usage(agent: &ureq::Agent, account_id: Option<&str>, manual: bool) -> Pro
         }
     }
 
-    // Tier 2: Fall back to `agy usage --json` (with auto-update disabled so Windows never flashes
-    // a console). For inactive accounts this temporarily borrows the live keyring under a mutex
-    // with an RAII restore guard, letting `agy` refresh the expired access token into the slot!
+    // Tier 2: Zero-touch isolated temp-home `agy --no-server usage --json` fallback.
+    // Never touches or mutates the machine-wide OS Keyring (`AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true`).
     let Some(exe) = find_agy() else {
         return ProviderUsage { plan, ..ProviderUsage::failed("no Antigravity CLI (agy) found") };
     };
-    let cli_out = crate::account_swap::with_borrowed_live(&root, "agy", Some(&key), live.as_ref(), slots.as_ref(), || run(&exe));
+    let cli_out = run_isolated_probe(&exe, &root, &key, &bytes, is_live_owner, slots.as_ref());
     let u = match cli_out {
-        Ok(Some(out)) => {
+        Some(out) => {
             let mut rep = report(&out);
             rep.updated_at = Some(now_ms());
             if rep.plan.is_none() {
@@ -133,8 +135,7 @@ pub fn usage(agent: &ureq::Agent, account_id: Option<&str>, manual: bool) -> Pro
             }
             rep
         }
-        Ok(None) => ProviderUsage { plan, ..ProviderUsage::failed("agy usage did not answer") },
-        Err(e) => ProviderUsage { plan, ..ProviderUsage::failed(e) },
+        None => ProviderUsage { plan, ..ProviderUsage::failed("agy usage did not answer") },
     };
     if !u.windows.is_empty() {
         store_cache(&key, u.clone());
@@ -152,10 +153,11 @@ struct ParsedToken {
     expiry_ms: Option<u64>,
 }
 
-/// Extracts `access_token` and `expiry` from `agy`'s keyring JSON (supports both the nested
-/// `{"token":{"access_token":...,"expiry":...}}` shape and a flat `{"access_token":...}` shape).
+/// Extracts `access_token` and `expiry` from `agy`'s keyring JSON (supports macOS
+/// `go-keyring-base64:` wrapping, nested `{"token":{"access_token":...}}` and flat shapes).
 fn parse_token(bytes: &[u8]) -> Option<ParsedToken> {
-    let v: Value = serde_json::from_slice(bytes).ok()?;
+    let unwrapped = crate::account_swap::unwrap_go_keyring_bytes(bytes);
+    let v: Value = serde_json::from_slice(&unwrapped).ok()?;
     let tok_obj = v.get("token").filter(|t| t.is_object()).unwrap_or(&v);
     let access_token = tok_obj["access_token"].as_str().filter(|s| !s.is_empty())?.to_string();
     let expiry_ms = tok_obj["expiry"]
@@ -164,6 +166,21 @@ fn parse_token(bytes: &[u8]) -> Option<ParsedToken> {
         .or_else(|| reset_ms(&tok_obj["expiry_date"]))
         .or_else(|| reset_ms(&tok_obj["expires_at"]));
     Some(ParsedToken { access_token, expiry_ms })
+}
+
+/// Strips `refresh_token` from a live account's JSON payload so an isolated probe subprocess can
+/// never rotate or consume the refresh token held in RAM by a running `agy` session.
+fn strip_refresh_token(bytes: &[u8]) -> Vec<u8> {
+    let Ok(mut v) = serde_json::from_slice::<Value>(bytes) else {
+        return bytes.to_vec();
+    };
+    if let Some(obj) = v.as_object_mut() {
+        obj.remove("refresh_token");
+        if let Some(tok) = obj.get_mut("token").and_then(Value::as_object_mut) {
+            tok.remove("refresh_token");
+        }
+    }
+    serde_json::to_vec(&v).unwrap_or_else(|_| bytes.to_vec())
 }
 
 fn fetch_direct(agent: &ureq::Agent, access_token: &str) -> Result<(Vec<UsageWindow>, Option<String>), String> {
@@ -306,16 +323,46 @@ fn find_agy() -> Option<PathBuf> {
     })
 }
 
-/// Runs `agy usage --json` with auto-update disabled (`AGY_CLI_DISABLE_AUTO_UPDATE=true`) and its
-/// log in a temporary file, removed afterwards; returns its JSON answer, or None.
-fn run(exe: &std::path::Path) -> Option<Value> {
-    let log = std::env::temp_dir().join(format!("kelpie-agy-usage-{}-{}.log", std::process::id(), now_ms()));
+/// Runs `agy --no-server usage --json` in an isolated temporary home directory with
+/// `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true`, never touching the machine-wide OS Keyring.
+fn run_isolated_probe(
+    exe: &std::path::Path,
+    accounts_root: &std::path::Path,
+    slot_id: &str,
+    token_bytes: &[u8],
+    is_live_owner: bool,
+    slots: &dyn crate::account_swap::SlotStore,
+) -> Option<Value> {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let probe_home = std::env::temp_dir().join(format!("kelpie-agy-probe-{}-{seq}", std::process::id()));
+
+    struct Cleanup(PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let _cleanup = Cleanup(probe_home.clone());
+
+    let agy_dir = probe_home.join(".gemini").join("antigravity-cli");
+    std::fs::create_dir_all(&agy_dir).ok()?;
+    let tok_file = agy_dir.join("antigravity-oauth-token");
+    let jetski_file = probe_home.join(".gemini").join("jetski-standalone-oauth-token");
+    let seeded = if is_live_owner { strip_refresh_token(token_bytes) } else { token_bytes.to_vec() };
+    std::fs::write(&tok_file, &seeded).ok()?;
+    let _ = std::fs::write(&jetski_file, &seeded);
+
+    let log = probe_home.join("agy-usage.log");
     let mut cmd = Command::new(exe);
     cmd.env("AGY_CLI_DISABLE_AUTO_UPDATE", "true")
-        .arg("--log-file")
+        .env("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "true")
+        .env("HOME", &probe_home)
+        .env("USERPROFILE", &probe_home)
+        .args(["--no-server", "--log-file"])
         .arg(&log)
         .args(["usage", "--json"])
-        .current_dir(std::env::temp_dir())
+        .current_dir(&probe_home)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
@@ -325,9 +372,43 @@ fn run(exe: &std::path::Path) -> Option<Value> {
         use kelpie_proto::command::CREATE_NO_WINDOW;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
-    let out = run_with_timeout(cmd, TIMEOUT);
-    let _ = std::fs::remove_file(&log);
-    serde_json::from_slice(&out?).ok()
+    let out = run_with_timeout(cmd, TIMEOUT)?;
+    let parsed: Value = serde_json::from_slice(&out).ok()?;
+
+    // Harvest any refreshed token back into an inactive slot ONLY if email identity matches (or slot had none yet).
+    if !is_live_owner {
+        if let Ok(fresh) = std::fs::read(&tok_file) {
+            if !fresh.is_empty() && fresh != seeded && serde_json::from_slice::<Value>(&fresh).is_ok() {
+                let owner = if slot_id == "default" {
+                    crate::account_swap::Owner::Default
+                } else {
+                    crate::account_swap::Owner::Account(slot_id.to_string())
+                };
+                let meta = crate::account_swap::read_meta(accounts_root, "agy", &owner);
+                let expected = crate::account_swap::known_email_of(&meta);
+                let (fresh_email, fresh_plan) = crate::account_swap::live_identity_ex("agy", &fresh, false);
+                let conflict = match (expected.as_deref(), fresh_email.as_deref()) {
+                    (Some(exp), Some(got)) => !exp.trim().eq_ignore_ascii_case(got.trim()),
+                    _ => false,
+                };
+                if !conflict {
+                    let _ = slots.set("agy", slot_id, &fresh);
+                    if fresh_email.is_some() || fresh_plan.is_some() {
+                        let _ = crate::account_swap::write_meta(accounts_root, "agy", &owner, |m| {
+                            if let Some(e) = fresh_email {
+                                m.insert("email".into(), Value::String(e.clone()));
+                                m.insert("last_known_email".into(), Value::String(e));
+                            }
+                            if let Some(p) = fresh_plan {
+                                m.insert("plan".into(), Value::String(p));
+                            }
+                        });
+                    }
+                }
+            }
+        }
+    }
+    Some(parsed)
 }
 
 fn run_with_timeout(mut cmd: Command, timeout: Duration) -> Option<Vec<u8>> {
@@ -454,6 +535,15 @@ mod tests {
         let t2 = parse_token(flat).unwrap();
         assert_eq!(t2.access_token, "ya29.flat");
         assert_eq!(t2.expiry_ms, Some(1_800_000_000_000));
+        // macOS `go-keyring-base64:` prefix + `strip_refresh_token` AccessOnly guard.
+        use base64::Engine as _;
+        let with_rt = br#"{"token":{"access_token":"ya29.mac","refresh_token":"1//secret","expiry_date":1800000000000}}"#;
+        let wrapped = format!("go-keyring-base64:{}", base64::engine::general_purpose::STANDARD.encode(with_rt));
+        let t3 = parse_token(wrapped.as_bytes()).unwrap();
+        assert_eq!(t3.access_token, "ya29.mac");
+        let stripped = String::from_utf8(strip_refresh_token(with_rt)).unwrap();
+        assert!(!stripped.contains("1//secret"), "refresh_token must be stripped in AccessOnly mode");
+        assert!(stripped.contains("ya29.mac"));
     }
 
     #[test]

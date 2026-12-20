@@ -31,6 +31,7 @@ import {
   setActiveAccount,
   setAutoPickAccount,
   signIn,
+  syncAccountToSystemDefault,
   type AccountAgent,
   type QuotaAccountAgent,
 } from "../../lib/accounts";
@@ -165,13 +166,24 @@ function AccountRow(props: { agent: AccountAgent; account: AgentAccount | null; 
           </button>
           <Show when={(props.agent === "claude" || props.agent === "codex") ? props.account : null}>
             {(a) => (
-              <button
-                class="icon-btn mini"
-                title={t("Copy MCP servers and settings from Default (never copies sign-ins or history)")}
-                onClick={() => void copyConfigFromDefault(a())}
-              >
-                <Icon name="copy" size={13} />
-              </button>
+              <>
+                <Show when={status()?.signed_in}>
+                  <button
+                    class="icon-btn mini"
+                    title={t("Sync this account to ~/.{agent} for external terminals and IDEs", { agent: props.agent })}
+                    onClick={() => void syncAccountToSystemDefault(props.agent as "claude" | "codex", a())}
+                  >
+                    <Icon name="terminal" size={13} />
+                  </button>
+                </Show>
+                <button
+                  class="icon-btn mini"
+                  title={t("Sync MCP servers, skills and settings from Default (never copies sign-ins or history)")}
+                  onClick={() => void copyConfigFromDefault(a())}
+                >
+                  <Icon name="copy" size={13} />
+                </button>
+              </>
             )}
           </Show>
           <Show when={props.account}>
@@ -351,6 +363,24 @@ export function AccountsManager(props: { showFilter?: boolean }) {
   });
   return (
     <div class="accounts">
+      <div class="accounts-global-toggles">
+        <label class="accounts-autopick" title={t("Export active Claude Code, Codex and OMP accounts to local shell panes and floating terminals")}>
+          <span>{t("Use active accounts in shell terminals")}</span>
+          <Toggle
+            on={store.state.settings.shellSyncAccounts !== false}
+            label={t("Use active accounts in shell terminals")}
+            onChange={(v) => store.setSettings({ shellSyncAccounts: v })}
+          />
+        </label>
+        <label class="accounts-autopick" title={t("Automatically switch an idle session to the highest-quota alternative account when it hits a usage limit")}>
+          <span>{t("Auto-switch on usage limit")}</span>
+          <Toggle
+            on={!!store.state.settings.autoSwitchOnLimit}
+            label={t("Auto-switch on usage limit")}
+            onChange={(v) => store.setSettings({ autoSwitchOnLimit: v })}
+          />
+        </label>
+      </div>
       <Show when={props.showFilter || totalAccounts() >= 3}>
         <div class="accounts-filter">
           <Icon name="search" size={14} />

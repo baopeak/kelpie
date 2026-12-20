@@ -25,10 +25,23 @@ import { isLimited } from "../lib/limits";
 import { commandHint } from "../lib/commands";
 import { composerRequest, isComposerDocked, toggleComposer } from "../lib/composer-state";
 import { canAskSideQuestion, openSideQuestion } from "../lib/side-questions";
+import { canReloadAgent, isReloadingSession, reloadAgentSession } from "../lib/agent-actions";
+import {
+  accountsOf,
+  isAccountAgent,
+  isQuotaAccountAgent,
+  quickAddAccount,
+  refreshAccountQuotas,
+  sessionAccount,
+  switchSessionAccount,
+  syncAccountToSystemDefault,
+} from "../lib/accounts";
+import { cachedRemaining, getCachedQuota, rankAccountsByQuota } from "../lib/quota-cache";
+import { shownName } from "../lib/identity-mask";
 import { SubSessionsBar } from "./sub-sessions-strip";
 import { ForkedFromLine } from "./forked-from";
 import { pulseClass } from "../lib/reveal-pulse";
-import { openContextMenu } from "./context-menu";
+import { openContextMenu, openContextMenuAt, type MenuItem } from "./context-menu";
 import { pathMenuItems } from "./path-menu";
 
 // Loaded when a diff or a turn's file is first opened.
@@ -58,11 +71,92 @@ export function PaneView(props: { pane: Pane; project: Project; tab: Tab }) {
     focus();
     store.splitPicker(props.project.id, where);
   };
+  const accountPillInfo = createMemo(() => {
+    const s = session();
+    if (!s || s.remote || !isAccountAgent(s.kind)) return null;
+    const extras = accountsOf(s.kind);
+    if (!extras.length) return null;
+    const acct = sessionAccount(s);
+    const label = acct ? shownName(acct.label) : t("Default");
+    const cached = getCachedQuota(s.kind, acct?.id ?? null);
+    const rem = cachedRemaining(cached);
+    return { s, kind: s.kind, acct, label, remaining: rem?.remaining ?? null, expired: !!cached?.expired };
+  });
+
+  const openAccountPillMenu = (ev: MouseEvent) => {
+    ev.stopPropagation();
+    const info = accountPillInfo();
+    if (!info) return;
+    if (isQuotaAccountAgent(info.kind)) void refreshAccountQuotas(info.kind);
+    const curId = info.acct?.id ?? null;
+    const candidates = [
+      { item: null as import("../lib/types").AgentAccount | null, cached: getCachedQuota(info.kind, null) },
+      ...accountsOf(info.kind).map((a) => ({ item: a, cached: getCachedQuota(info.kind, a.id) })),
+    ];
+    const ranked = rankAccountsByQuota(candidates);
+    const items: MenuItem[] = ranked.map((r) => {
+      const id = r.item?.id ?? null;
+      const active = id === curId;
+      const name = r.item ? shownName(r.item.label) : t("Default");
+      const suffix = r.expired
+        ? ` · ${t("Sign-in expired")}`
+        : r.remaining != null
+          ? ` · ${t("{pct}% left", { pct: r.remaining })}`
+          : "";
+      return {
+        label: `${active ? "● " : ""}${name}${suffix}`,
+        disabled: active,
+        run: () => void switchSessionAccount(info.s, r.item),
+      };
+    });
+    items.push(null);
+    if ((info.kind === "claude" || info.kind === "codex") && info.acct) {
+      const kind = info.kind;
+      const acct = info.acct;
+      items.push({ label: t("Set “{account}” as system default", { account: info.label }), run: () => void syncAccountToSystemDefault(kind, acct) });
+    }
+    items.push({ label: t("Add {agent} account…", { agent: kindInfo(info.kind).label }), run: () => void quickAddAccount(info.kind, { activate: false }) });
+    items.push({ label: t("Manage accounts…"), run: () => store.setOverlay("accounts") });
+    const rect = (ev.currentTarget as HTMLElement | null)?.getBoundingClientRect();
+    if (rect) {
+      ev.preventDefault();
+      openContextMenuAt(Math.round(rect.left), Math.round(rect.bottom + 4), items);
+    } else {
+      openContextMenu(ev, items);
+    }
+  };
+
   // A maximize left over after the other panes closed means nothing for a lone pane.
   // A maximized pane is alone on screen: like a lone pane, it wears no focus ring.
   const zoomedHere = () => multi() && store.zoomed()[props.tab.id] === props.pane.id;
   const tools = () => (
     <>
+      <Show when={(props.pane.kind === "terminal" || props.pane.kind === "chat") ? accountPillInfo() : null}>
+        {(info) => {
+          const cls = () => {
+            const rem = info().remaining;
+            return info().expired || (rem !== null && rem <= 5)
+              ? " critical"
+              : rem !== null && rem <= 20
+                ? " warn"
+                : "";
+          };
+          return (
+            <button
+              type="button"
+              class={`pane-account-pill${cls()}`}
+              data-pane-account={info().acct?.id ?? "default"}
+              title={t("Switch account for this session")}
+              onClick={openAccountPillMenu}
+            >
+              <span class="pane-account-name">{info().label}</span>
+              <Show when={info().remaining !== null}>
+                <span class="pane-account-pct">{info().remaining}%</span>
+              </Show>
+            </button>
+          );
+        }}
+      </Show>
       <Show when={chatable()}>
         <Show
           when={props.pane.kind === "chat"}
@@ -70,6 +164,17 @@ export function PaneView(props: { pane: Pane; project: Project; tab: Tab }) {
         >
           <button class="icon-btn" title={t("Back to terminal (TUI)")} onClick={() => void switchToTerminal(props.project, props.tab, props.pane)}><Icon name="terminal" size={16} /></button>
         </Show>
+      </Show>
+      <Show when={(props.pane.kind === "terminal" || props.pane.kind === "chat") && canReloadAgent(session())}>
+        <button
+          class="icon-btn"
+          data-reload-cli
+          disabled={isReloadingSession(session()?.id)}
+          title={t("Reload CLI (refresh auth & keep conversation)") + commandHint("agent.reload")}
+          onClick={() => session() && void reloadAgentSession(session()!)}
+        >
+          <Icon name="restart" size={15} />
+        </button>
       </Show>
       <Show when={(props.pane.kind === "terminal" || props.pane.kind === "chat") && session()?.alive}>
         <button class={`icon-btn${composing() ? " active" : ""}`} title={t("Compose") + commandHint("composer.open")} data-compose onClick={() => toggleComposer(session()!.id)}><Icon name="compose" size={16} /></button>

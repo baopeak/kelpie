@@ -3,6 +3,23 @@
 // and `\??\UNC\host\…` or `\\?\UNC\…`, which reach the same redirector).
 import { isWindows } from "./platform";
 
+let cachedHome = "";
+
+/** Remembers this computer's home folder (`platformInfo().home`) so `~/…` and `%USERPROFILE%\…` resolve synchronously too. */
+export function setLocalHome(home: string | null | undefined) {
+  cachedHome = (home ?? "").trim().replace(/\\/g, "/").replace(/\/+$/, "");
+}
+
+export function localHome(): string {
+  return cachedHome;
+}
+
+/** True when `path` begins with `~`, `$HOME`, `${HOME}`, `%USERPROFILE%` or `$env:USERPROFILE` as its root segment. */
+export function hasHomePrefix(path: string): boolean {
+  const s = path.trim();
+  return /^(?:~|\$HOME|\$\{HOME\}|%USERPROFILE%|\$env:USERPROFILE)(?:$|[\\/])/i.test(s) && !/^~[^\\/]/i.test(s);
+}
+
 /** `path` with `\` as `/` and `.` and `..` worked out, by name only. */
 export function normalized(path: string): string {
   const parts: string[] = [];
@@ -17,6 +34,22 @@ export function normalized(path: string): string {
 export function drivePath(path: string, windows = isWindows): string {
   const m = windows ? /^\/([a-zA-Z])(\/.*)?$/.exec(path.replace(/\\/g, "/")) : null;
   return m ? `${m[1].toUpperCase()}:${m[2] ?? "/"}` : path;
+}
+
+/** Expands leading `~`, `$HOME`, `${HOME}`, `%USERPROFILE%` or `$env:USERPROFILE` against `home`, then converts Git Bash `/d/…` drive paths. */
+export function expandLocalPath(path: string, home = cachedHome, windows = isWindows): string {
+  const s = path.trim();
+  if (!s) return path;
+  const cleanHome = drivePath(home.trim(), windows).replace(/\\/g, "/").replace(/\/+$/, "");
+  if (cleanHome && hasHomePrefix(s)) {
+    const m = /^(?:~|\$HOME|\$\{HOME\}|%USERPROFILE%|\$env:USERPROFILE)(?:[\\/](.*))?$/i.exec(s);
+    if (m) {
+      const rest = (m[1] ?? "").replace(/\\/g, "/").replace(/^\/+/, "");
+      if (!rest) return /^[a-zA-Z]:$/.test(cleanHome) ? `${cleanHome}/` : cleanHome;
+      return `${cleanHome}/${rest}`;
+    }
+  }
+  return drivePath(path, windows);
 }
 
 /** A local absolute path: what a file pane outside the project holds (a pane of a file in the project holds a path relative to it).

@@ -4,13 +4,13 @@ import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { revealEntry } from "../lib/ipc";
 import { t } from "../lib/i18n";
 import { isMac, joinPath } from "../lib/platform";
-import { isOutsideFile, outsideParts } from "../lib/outside-file";
+import { expandLocalPath, isOutsideFile, outsideParts } from "../lib/outside-file";
 import { projectTarget, sessionTarget } from "../lib/remote";
 import { store } from "../lib/store";
 import type { Project } from "../lib/types";
 import type { FileRef } from "../chat/chat-links";
 import { basename } from "../chat/tool-view";
-import { openChatFile, resolveChatFile } from "./chat-open-file";
+import { openChatFile, openStandaloneLocalFile, resolveChatFile, resolveStandaloneLocalFile } from "./chat-open-file";
 import type { MenuItem } from "./context-menu";
 
 const remoteRoot = /^ssh:\/\/[^/]+/;
@@ -48,12 +48,13 @@ function pathItems(project: Pick<Project, "path">, where: () => Promise<Place | 
 /** Copy relative path, copy path, copy name and reveal, for `rel` (relative to the project folder, `/` or `\`; or a file pane's absolute
  *  path, for a file outside the project). */
 export function pathMenuItems(project: Pick<Project, "path">, rel: string): MenuItem[] {
-  let place: Place = { root: project.path, rel };
-  if (isOutsideFile(rel) && !remoteRoot.test(project.path)) {
-    const { root, name } = outsideParts(rel);
+  const expanded = remoteRoot.test(project.path) ? rel : expandLocalPath(rel);
+  let place: Place = { root: project.path, rel: expanded };
+  if (isOutsideFile(expanded) && !remoteRoot.test(project.path)) {
+    const { root, name } = outsideParts(expanded);
     place = { root, rel: name, outside: true };
   }
-  return pathItems(project, async () => place, basename(rel));
+  return pathItems(project, async () => place, basename(expanded));
 }
 
 /** The menu of a file named in a reply or a terminal line: open it, copy its paths, reveal it. The menu opens at once; the file is looked
@@ -72,6 +73,24 @@ export function fileRefMenuItems(project: Project, ref: FileRef, onOpen?: () => 
     return null;
   };
   return [{ label: t("Open"), run: () => void openChatFile(project, ref, onOpen, cwd, e) }, null, ...pathItems(project, where, basename(ref.path))];
+}
+
+/** The menu of a file named in a local session with no owning project (e.g. Floating Terminal). */
+export function standaloneFileRefMenuItems(ref: FileRef, cwd?: string, e?: MouseEvent): MenuItem[] {
+  const where = async (): Promise<Place | null> => {
+    const found = await resolveStandaloneLocalFile(ref, cwd);
+    if ("error" in found) {
+      store.notify(found.error);
+      return null;
+    }
+    const { root, name } = outsideParts(found.abs);
+    return { root, rel: name, outside: true };
+  };
+  return [
+    { label: t("Open"), run: () => void openStandaloneLocalFile(ref, e, { cwd }) },
+    null,
+    ...pathItems({ path: cwd ?? "" }, where, basename(ref.path)),
+  ];
 }
 
 /** The project a terminal session's file links resolve in, with the folder its relative paths start from; none for a session with no

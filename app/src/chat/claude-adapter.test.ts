@@ -48,9 +48,9 @@ describe("claudeArgs", () => {
     expect(a).not.toContain("--resume");
   });
 
-  it("adds resume and extra flags in order", () => {
+  it("adds resume, allow-account-switch and extra flags in order", () => {
     const a = claudeArgs("abc", ["--model", "opus"]);
-    expect(a.slice(-4)).toEqual(["--resume", "abc", "--model", "opus"]);
+    expect(a.slice(-5)).toEqual(["--resume", "abc", "--allow-account-switch", "--model", "opus"]);
   });
 });
 

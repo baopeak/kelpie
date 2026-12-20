@@ -14,13 +14,13 @@ import { codexArgs, createCodexAdapter } from "./codex-adapter";
 import { createAcpAdapter } from "./acp-adapter";
 import { CORE_AGENTS, acpArgv } from "../lib/agents";
 import { type AgentSettings, claudeSettingsFrom, withSettings } from "./agent-settings";
-import { agentLatestSession, claudeTranscript, createSession, daemon, sendInput } from "../lib/ipc";
+import { accountSync, agentLatestSession, claudeTranscript, createSession, daemon, sendInput } from "../lib/ipc";
 import { daemonOwnsQueue } from "../lib/attention";
 import { SUB_SESSIONS_API } from "../lib/sub-sessions";
 import { store, type PaneTarget } from "../lib/store";
 import { disposeView } from "../lib/terminal-host";
 import { sleep, uid } from "../lib/platform";
-import { homeEnv, isAccountAgent, sessionHome } from "../lib/accounts";
+import { activateForSession, activeAccount, homeEnv, isAccountAgent, isSwapAgent, resolveAccountForLaunch, sessionAccount, sessionHome } from "../lib/accounts";
 import { t } from "../lib/i18n";
 import type { Pane, Project, SessionInfo, SessionKind, Tab } from "../lib/types";
 import { confirmDialog } from "../lib/confirm-dialog";
@@ -64,12 +64,22 @@ async function waitExit(sessionId: string, ms: number): Promise<boolean> {
   return false;
 }
 
-/** A session's own environment (profile variables and its account), when it has one. */
+/** A session's own environment (profile variables and its exact account — including Default when
+ *  `s.env` carries no home variable, so switching views or reloading never drifts onto a newly
+ *  selected active account). */
 export const ownEnv = (s: SessionInfo) => (Object.keys(s.env ?? {}).length ? s.env : undefined);
 
-/** Environment of a new chat: an explicit account, a history item's home, else the active account. */
+function preservedSessionEnv(s: SessionInfo, picks?: { yolo?: boolean }): Record<string, string> | undefined {
+  const acctId = isAccountAgent(s.kind) ? sessionAccount(s)?.id ?? "default" : undefined;
+  const base = store.profileLaunch(s.kind, { ...picks, account: acctId }).env ?? {};
+  const merged = { ...base, ...(s.env ?? {}) };
+  return Object.keys(merged).length ? merged : undefined;
+}
+
+/** Environment of a new chat: an explicit account, a history item's home, else `resolveAccountForLaunch` (auto-pick or active). */
 function chatEnv(kind: SessionKind, opts: { account?: string; home?: string | null }): Record<string, string> | undefined {
-  const env = store.profileLaunch(kind, { account: opts.home === null ? "default" : opts.account }).env ?? {};
+  const chosen = opts.home === null ? "default" : resolveAccountForLaunch(kind, opts.account);
+  const env = store.profileLaunch(kind, { account: chosen }).env ?? {};
   if (opts.home && isAccountAgent(kind)) Object.assign(env, homeEnv(kind, opts.home) ?? {});
   return Object.keys(env).length ? env : undefined;
 }
@@ -150,12 +160,22 @@ export async function newChat(projectId: string, kind: SessionKind, where: "tab"
   const project = store.state.projects.find((p) => p.id === projectId);
   if (!project) return;
   try {
+    const chosenAccount = opts.home === null ? "default" : resolveAccountForLaunch(kind, opts.account);
+    if (isSwapAgent(kind) && (store.state.settings.accounts ?? []).some((a) => a.agent === kind)) {
+      const id = chosenAccount === "default" ? null : chosenAccount ?? activeAccount(kind)?.id ?? null;
+      if (!(await activateForSession(kind, id))) return;
+    }
+    const env = chatEnv(kind, { ...opts, account: chosenAccount ?? undefined });
+    const acctDir = env?.CLAUDE_CONFIG_DIR ?? env?.CODEX_HOME;
+    if (acctDir && (kind === "claude" || kind === "codex")) {
+      await accountSync(kind, acctDir).catch(() => {});
+    }
     const resume = opts.resume ?? null;
     const info = await createSession({
       kind, cwd: opts.cwd ?? project.path, project_id: projectId, name: opts.name,
       agent_session_id: resume ?? undefined,
       chat_argv: chatArgv(kind, kind === "claude" ? resume : null),
-      env: chatEnv(kind, opts),
+      env,
     });
     store.setSessions(info.id, info);
     if (opts.prompt) getController(info).sendWhenAttached(opts.prompt);
@@ -283,13 +303,14 @@ async function doSwitchToTerminal(project: Project, pane: Pane, command?: string
     // The terminal front-end gets the profile's flags back (chat argv used its own form), with
     // what chat view's pickers are set to in place of the profile's own model / effort / mode.
     const picks = chatSettings(ctrl);
-    const launch = store.profileLaunch(c.kind, picks.mode ? { yolo: false } : {});
+    const acctId = isAccountAgent(c.kind) ? sessionAccount(c)?.id ?? "default" : undefined;
+    const launch = store.profileLaunch(c.kind, { ...(picks.mode ? { yolo: false } : {}), account: acctId });
     const args = withSettings(c.kind, launch.args, picks);
     // Only agents whose terminal UI is known to resume an ACP / chat conversation by its id get
     // it; for the others the id may mean nothing to the CLI, so their terminal starts fresh.
     const resumes = CORE_AGENTS.includes(c.kind);
     store.inheritPlace(c.id, id);
-    const info = await createSession({ id, kind: c.kind, cwd: c.cwd, project_id: c.project_id ?? project.id, name: c.name ?? undefined, agent_session_id: resumes ? conv ?? undefined : undefined, args, env: ownEnv(c) ?? launch.env, cols: 120, rows: 32, prompt: command, lineage_from: c.id });
+    const info = await createSession({ id, kind: c.kind, cwd: c.cwd, project_id: c.project_id ?? project.id, name: c.name ?? undefined, agent_session_id: resumes ? conv ?? undefined : undefined, args, env: preservedSessionEnv(c, picks.mode ? { yolo: false } : undefined), cols: 120, rows: 32, prompt: command, lineage_from: c.id });
     store.setSessions(info.id, info);
     // Where the session is now: the pane may show another sub-session since (a chip clicked while the agent stopped).
     const loc = store.paneLocation(c.id);
@@ -312,25 +333,26 @@ function newSessionId(): string {
 
 /** A chat session stopped by a daemon restart (or hibernation): a new chat front-end resuming
  *  its conversation takes its place in the same pane, on the same account and environment. */
-async function resumeChat(s: SessionInfo) {
+async function resumeChat(s: SessionInfo, overrideEnv?: Record<string, string> | null) {
   const conv = s.agent_session_id && s.agent_session_id !== "latest" ? s.agent_session_id : null;
   try {
-    await replaceChat(s, conv, s.kind === "claude" ? await claudeSettings(s, conv) : {});
+    await replaceChat(s, conv, s.kind === "claude" ? await claudeSettings(s, conv) : {}, overrideEnv);
   } catch (e) {
     store.notify(t("Could not resume the {agent} chat: {error}", { agent: s.kind, error: String(e) }));
   }
 }
 
 /** A new chat front-end for `s`'s conversation `conv` (a new conversation when there is none yet), in its pane, on the
- *  same account and environment. The old process must have stopped. */
-async function replaceChat(s: SessionInfo, conv: string | null, settings: AgentSettings) {
+ *  same account and environment (or `overrideEnv` when switching accounts in chat view). The old process must have stopped. */
+async function replaceChat(s: SessionInfo, conv: string | null, settings: AgentSettings, overrideEnv?: Record<string, string> | null) {
   const id = newSessionId();
   store.inheritPlace(s.id, id);
+  const env = overrideEnv === undefined ? preservedSessionEnv(s) : (overrideEnv && Object.keys(overrideEnv).length ? overrideEnv : undefined);
   const info = await createSession({
     id, kind: s.kind, cwd: s.cwd, project_id: s.project_id ?? undefined, name: s.name ?? undefined,
     agent_session_id: conv ?? (s.kind === "codex" ? "latest" : undefined),
     chat_argv: chatArgv(s.kind, s.kind === "claude" ? conv : null, settings),
-    env: ownEnv(s) ?? store.profileLaunch(s.kind).env,
+    env,
     lineage_from: s.id,
   }).catch((e) => {
     store.forgetPlace(id);
@@ -389,3 +411,55 @@ async function restartInBypass(sessionId: string) {
 }
 
 store.setChatResumer(resumeChat);
+
+export const isChatBusy = (sessionId: string): boolean => !!controllers.get(sessionId)?.state.busy;
+export const chatConversationId = (sessionId: string): string | null => {
+  const s = store.sessions[sessionId];
+  const conv = controllers.get(sessionId)?.state.conversationId ?? s?.agent_session_id ?? null;
+  return conv && conv !== "latest" ? conv : null;
+};
+
+/** Reloads a chat coding-CLI session in place so the freshly spawned process reads updated auth
+ *  credentials (or `nextEnv` when switching accounts) while continuing the same conversation in the same pane. */
+export async function reloadChatSession(
+  sessionId: string,
+  opts: { confirm?: boolean; nextEnv?: Record<string, string> | null; prepareAfterStop?: (conv: string | null) => Promise<void> } = {},
+): Promise<boolean> {
+  const s = store.sessions[sessionId];
+  if (!s || !s.chat || switching.has(sessionId)) return false;
+  const ctrl = controllers.get(sessionId);
+  const conv = ctrl?.state.conversationId ?? (s.agent_session_id && s.agent_session_id !== "latest" ? s.agent_session_id : null);
+  if (!s.alive) {
+    if (opts.prepareAfterStop) await opts.prepareAfterStop(conv);
+    await resumeChat(s, opts.nextEnv);
+    return true;
+  }
+  if (opts.confirm !== false && ctrl?.state.busy && !(await confirmDialog(t("{name} is working. Reload it to refresh auth anyway?", { name: s.name || s.kind })))) {
+    return false;
+  }
+  switching.add(sessionId);
+  try {
+    await markSwitching(s, true);
+    const stopped = await stopProcess(s, async () => {
+      await daemon("chat.queue_op", { handle: s.handle, op: "hold" }).catch(() => {});
+      ctrl?.interrupt();
+      await sleep(200);
+      await daemon("chat.close_stdin", { handle: s.handle }).catch(() => {});
+    });
+    if (!stopped) {
+      await daemon("chat.queue_op", { handle: s.handle, op: "hold", held: false }).catch(() => {});
+      await markSwitching(s, false);
+      store.notify(t("The chat process did not stop; not starting a second writer."));
+      return false;
+    }
+    if (opts.prepareAfterStop) await opts.prepareAfterStop(conv);
+    await replaceChat(s, conv, ctrl ? chatSettings(ctrl) : (s.kind === "claude" ? await claudeSettings(s, conv) : {}), opts.nextEnv);
+    return true;
+  } catch (e) {
+    await markSwitching(s, false);
+    store.notify(t("Could not reload {agent}: {error}", { agent: s.kind, error: String(e) }));
+    return false;
+  } finally {
+    switching.delete(sessionId);
+  }
+}

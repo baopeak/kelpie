@@ -317,13 +317,15 @@ fn resolve_local(index: &FileIndex, root: &str, cwd: Option<&str>, candidates: &
     let root_path = std::path::Path::new(root);
     let canon_root = root_path.canonicalize().unwrap_or_else(|_| root_path.to_path_buf());
     let cwd_rel = cwd.and_then(|c| abs_as_rel(root, c));
+    let home = crate::fs_ops::home();
     let mut idx: Option<Arc<Vec<String>>> = None;
     candidates
         .iter()
         .map(|raw| {
             let c = clean_candidate(raw)?;
-            let cleaned = git_bash_drive(&c);
-            if is_absolute(&cleaned) {
+            let home_prefixed = crate::fs_ops::has_home_prefix(&c);
+            let cleaned = crate::fs_ops::expand_local_path_with_home(&c, &home, cfg!(windows));
+            if is_absolute(&cleaned) || home_prefixed {
                 let rel = abs_as_rel(root, &cleaned)?;
                 return stat_rel(root_path, &canon_root, &rel);
             }

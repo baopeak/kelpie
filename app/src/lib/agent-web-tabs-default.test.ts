@@ -32,3 +32,14 @@ describe("tabs for an agent's web pages", () => {
     expect((await boot({ version: 3, settings: { agentWebTabs: true } })).state.settings.agentWebTabs).toBe(true);
   });
 });
+
+describe("compact quota in status bar for CLI agents", () => {
+  it("is off by default so agent quota chips stay visible across all CLIs", async () => {
+    expect((await boot(null)).state.settings.compactQuotaInCli).toBe(false);
+    expect((await boot({ version: 3, settings: {} })).state.settings.compactQuotaInCli).toBe(false);
+  });
+
+  it("stays on when explicitly enabled", async () => {
+    expect((await boot({ version: 3, settings: { compactQuotaInCli: true } })).state.settings.compactQuotaInCli).toBe(true);
+  });
+});

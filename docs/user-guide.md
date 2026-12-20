@@ -260,7 +260,7 @@ into a "+N" chip, coloured by the worst of what it hides.
 Where the numbers come from:
 
 - **Claude Code**: hybrid status line and Anthropic OAuth usage endpoint per config home. When a Kelpie Claude session recently reported limits through its status line, Kelpie uses those numbers without extra requests; otherwise (including for inactive accounts or freshly reset windows) it queries Anthropic's OAuth usage endpoint with that account's own token, refreshes an expired file-backed token under a per-directory lock, and backs off automatically on rate limits.
-- **Antigravity**: per-account quota via the Code Assist quota API using each account's stored OAuth token, falling back to `agy usage --json` (with auto-update disabled) when an access token needs refreshing. Every configured account is queried independently without closing running `agy` processes or changing the active sign-in.
+- **Antigravity**: per-account quota via the Code Assist quota API using each account's stored OAuth token, falling back to `agy usage --json --no-server` in a temporary home with file-backed token storage (`AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true`) when an access token needs refreshing. Every configured account is queried in parallel without borrowing the system credential store, closing running `agy` processes or changing the active sign-in.
 - **Codex, Gemini CLI, Devin, GitHub Copilot, Cursor and Kimi**: the agent's own sign-in (`~/.codex/auth.json`,
   `~/.gemini/oauth_creds.json`, the Devin CLI's `credentials.toml`, the Copilot CLI's credential, the Cursor CLI's
   `auth.json`, the Kimi CLI's `kimi-code.json`), sent only to that vendor's usage endpoint. Tokens stay in Kelpie's
@@ -856,11 +856,11 @@ sidebar row shows **continues 03:20** instead of an error. The strip above the p
 **Cancel**. When the message names no time, the usage meter's is used. To decide yourself, turn off
 Settings → Agents → **Continue after a usage limit**: the strip then offers **Continue at reset** (the
 time comes from the usage meter; when the meter cannot say, type the time and confirm it). Either way it
-also has **Switch account…** and **Hand off to…**. The daemon keeps the timer, so it works with
-the window closed. When the time comes it types `continue` only if the session is still stopped by
+also has **Switch account…**, **Reload CLI**, and **Hand off to…**. The daemon keeps the timer, so it works with
+the window closed. Whenever you sign in to another account after hitting a quota wall and a running coding CLI still holds its old in-memory credentials, use **Reload CLI** (`Ctrl+Alt+R` / `⌘⌥R`, the reload button on the pane toolbar, the limit banner, the terminal or sidebar context menu, or **Reload CLIs** in Accounts) to restart the CLI process in place so it reads the updated credentials from disk or keychain while continuing the same conversation (for both terminal and chat sessions). When the time comes it types `continue` only if the session is still stopped by
 that limit, in the same conversation and the same run, and nothing was typed since its last prompt was sent (a half-written message would otherwise be submitted); otherwise it
 cancels and leaves a note in the inbox saying why. In a chat, `continue` is sent as a message through the
-chat's queue, and only if nothing was sent or queued since the turn the limit stopped. Other agents do not report their limits, so they
+chat's queue, and only if nothing was sent or queued since the turn the limit stopped. When **Auto-switch on usage limit** is enabled in Settings → Accounts, an idle local session that reaches its usage limit moves by itself to the alternative account with the highest remaining quota (at least 15 % left, at most once every five minutes per session). Other agents do not report their limits, so they
 have no strip.
 
 ### Source control and review
@@ -1020,41 +1020,58 @@ carry their account **per session**: each account gets its own config folder
 (`<data>/accounts/<agent>/<id>`, used as `CLAUDE_CONFIG_DIR` / `CODEX_HOME`, or for OMP as the
 profile name in `OMP_PROFILE`) and you sign in once in a terminal Kelpie opens there. Two
 sessions of the same agent can sit side by side on different accounts, each keeping its own.
-Antigravity and Devin instead keep **one sign-in for the whole computer** — the CLI, the IDE
-and every other app share it — so Kelpie snapshots every account into secure slots in the OS
+Antigravity and Devin instead keep one sign-in for the whole computer, because the CLI, the IDE
+and every other app share it. Kelpie snapshots each Antigravity or Devin account into a slot in the OS
 credential store (Windows Credential Manager, macOS Keychain), never in Kelpie's own files.
 Switching saves the current live credential into its owner's slot and writes the target account's
-credential in place without requiring you to close running `agy` processes (already-running
+credential in place without closing running `agy` processes; already-running
 sessions keep their in-memory token until restarted, while new sessions pick up the switched
-account immediately). Adding a new Antigravity or Devin account snapshots the active account first
-and runs `agy login` / `devin auth login` without revoking the old sign-in; if you cancel or add
+account immediately. Adding a new Antigravity or Devin account snapshots the active account first
+and runs `agy login` / `devin auth login` without revoking the old sign-in, and if you cancel or add
 without activating immediately, Kelpie restores the previous active account automatically. Devin
 sessions run with `--process-model in-process` so the CLI does not outlive the session.
 
-The Accounts modal and status-bar quota cards fetch live quota for every configured Claude Code,
-Codex, Antigravity and Devin account (**Refresh quotas** updates all of them on demand). Enable
-**Auto-pick best** for an agent with multiple accounts so new sessions automatically route to the
-account with the highest remaining quota, or click **Pick best** / **Best quota** to switch at once.
+For Claude Code and Codex, each managed account folder shares your **skills, MCP servers and settings**
+with the default setup without sharing credentials or conversation history. Kelpie links shared customization
+folders (`skills`, `commands`, `agents`, `rules` and `plugins` for Claude Code; `skills`, `memories`, `rules`
+and `prompts` for Codex) back to `~/.claude` or `~/.codex`, and merges MCP servers and non-credential settings
+before each launch or when you press the sync button on an account row. Removing a managed account unlinks
+those shared folders before moving the account folder to the trash, so your default setup is untouched.
 
-The *active* account per agent is the one new sessions, chat view, automations and AI actions
-use; right-click a usage meter to switch, and each account has its own meter. The new-session
-dialog can pick an account, and the Sessions panel lists the conversations of every account and
-resumes each with its own. On a remote SSH target there is no switching: the agent runs with
-whatever the host is signed into.
+The Accounts modal and status-bar quota cards fetch live quota in parallel for every configured Claude Code,
+Codex, Antigravity and Devin account, and *Refresh quotas* updates all of them on demand. An account whose
+token was revoked or expired is marked *Sign-in expired* and excluded from automatic routing until you sign
+in again. When an agent has more than one account, **Auto-pick best** routes new sessions, sub-sessions, runs
+and one-shot AI actions to the account with the highest remaining quota, while *Pick best* switches the active
+pointer at once. Sub-sessions opened by an agent inherit the parent session's account when they run the same
+agent, or the active launch account when they run another vendor's CLI, and per-account rate limits block only
+the exhausted account in project rosters.
 
-Already have a sign-in somewhere — a `CLAUDE_CONFIG_DIR` folder, a Codex home, an OMP profile
-you keep by hand? *Use an existing folder…* / *Use an existing profile…* attaches it as an
-account instead of adding a fresh one. Removing such an account only forgets it; the folder
-stays exactly as it is.
+The *active* account per agent is the default choice for new sessions, chat view, automations and AI actions.
+When **Use active accounts in shell terminals** is on (the default in Settings → Accounts), local shell panes
+and the floating terminal also receive `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `OMP_PROFILE` for the active or
+auto-picked accounts, so typing `claude`, `codex` or `omp` in a Kelpie shell uses the same sign-ins. For
+terminals and IDE extensions outside Kelpie, *Set as system default* on a Claude Code or Codex account (in the
+pane account menu, the usage card or Settings → Accounts) writes that account's credentials into `~/.claude` or
+`~/.codex` after backing up the previous sign-in file. On a remote SSH target there is no switching, because the
+agent runs with whatever the host is signed into.
 
-A running Claude Code, Codex, Antigravity or Devin session can move to another account (*Switch
-account…* in the usage-limit strip): for Claude Code and Codex, Kelpie copies the conversation
-into that account's folder, stops the agent and starts it again there on the same conversation;
-for Antigravity and Devin, Kelpie activates the chosen slot and restarts the session on it.
-Claude Code and Codex switches refuse, with the reason and before stopping anything, when the
-target is not signed in, already holds a different or newer conversation with the same id (an
-older copy from an earlier switch is replaced, so you can switch back and forth), or the
-conversation is over 1 GB; sessions in chat view or on another machine do not switch.
+If you already keep a `CLAUDE_CONFIG_DIR` folder, a Codex home or an OMP profile by hand,
+**Use an existing folder…** / *Use an existing profile…* attaches it as an account instead of creating a new
+one. Removing an attached account only forgets it in Kelpie and leaves the folder as it is.
+
+Every local Claude Code, Codex, OMP, Antigravity and Devin pane, in both terminal and chat view, shows an
+**account pill** in its header once that agent has extra accounts, displaying the account's name and tightest
+remaining quota percentage (amber at 20 % or below, red at 5 % or when expired). Click the pill (or *Switch
+account…* in the usage-limit banner, the sidebar menu, or `Ctrl+Alt+A` / `⌘⌥A`) to move the session to another
+account in place. An idle or rate-limited session switches immediately, whereas a working session asks before
+interrupting its turn. For Claude Code and Codex, Kelpie copies the conversation transcript and its attached
+subagent and tool-result folders into the target account's folder, stops the process and resumes the same
+conversation in terminal or chat view without counting earlier tokens twice in the usage ledger. OMP switches
+its `OMP_PROFILE`, and Antigravity and Devin activate the chosen slot and restart the session on it. Claude Code
+and Codex switches refuse, with the reason and before stopping anything, when the target is not signed in,
+already holds a different or newer conversation with the same id (an older copy from an earlier switch is
+replaced, so you can switch back and forth), or the conversation is over 1 GB.
 
 ### Prompt Library and Project Scratchpad
 

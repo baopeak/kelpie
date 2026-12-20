@@ -6,19 +6,19 @@ import { looksLikePathSelection, sanitizePathQuery, setQuickOpenPrefill } from "
 import { openChatFile, openStandaloneLocalFile } from "./chat-open-file";
 import { Icon } from "./icons";
 import { openContextMenu, type MenuItem } from "./context-menu";
-import { fileRefMenuItems, linkMenuItems, sessionFiles } from "./path-menu";
+import { fileRefMenuItems, linkMenuItems, sessionFiles, standaloneFileRefMenuItems } from "./path-menu";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { isMac } from "../lib/platform";
 import { isAgentKind, kindInfo, launchableAgents } from "../lib/agents";
 import { formatTime } from "../lib/i18n";
 import { isComposerDocked, toggleDockedComposer } from "../lib/composer-state";
-import { accountsOf, sessionAccount, switchSessionAccount } from "../lib/accounts";
+import { accountsOf, isAccountAgent, sessionAccount, switchSessionAccount } from "../lib/accounts";
 import { getCachedQuota, rankAccountsByQuota } from "../lib/quota-cache";
 import { shownName } from "../lib/identity-mask";
 import { quickCommandsFor } from "../lib/quick-commands";
 import { t } from "../lib/i18n";
 import { commandHint as hint } from "../lib/commands";
-import { handOffSession, sessionTranscript } from "../lib/agent-actions";
+import { canReloadAgent, handOffSession, reloadAgentSession, sessionTranscript } from "../lib/agent-actions";
 import { hostOf } from "../lib/ssh-hosts";
 import { paneTheme } from "../lib/terminal-appearance";
 import { openPaneAppearance } from "./pane-appearance";
@@ -146,7 +146,7 @@ export function TerminalPane(props: { sessionId: string; focused: boolean }) {
                 if (!query) return;
                 const files = sessionFiles(props.sessionId);
                 if (files) void openChatFile(files.project, { path: query, line }, undefined, files.cwd, undefined, { peek: true });
-                else void openStandaloneLocalFile({ path: query, line });
+                else if (!s?.remote) void openStandaloneLocalFile({ path: query, line }, undefined, { cwd: s?.cwd, peek: true });
               },
             },
             {
@@ -185,7 +185,10 @@ export function TerminalPane(props: { sessionId: string; focused: boolean }) {
       items.push(null);
       for (const c of quick.slice(0, 8)) items.push({ label: t("Insert: {label}", { label: c.label }), run: () => { view.paste(c.text); view.focus(); } });
     }
-    if (s && (s.kind === "claude" || s.kind === "codex") && !s.chat && !s.remote) {
+    if (s && canReloadAgent(s)) {
+      items.push(null, { label: t("Reload CLI (Refresh Auth)"), run: () => void reloadAgentSession(s) });
+    }
+    if (s && isAccountAgent(s.kind) && !s.remote) {
       const current = sessionAccount(s)?.id ?? null;
       const candidates: { item: import("../lib/types").AgentAccount | null; cached: ReturnType<typeof getCachedQuota> }[] = [];
       if (current !== null) candidates.push({ item: null, cached: getCachedQuota(s.kind, null) });
@@ -197,7 +200,11 @@ export function TerminalPane(props: { sessionId: string; focused: boolean }) {
         items.push(null);
         for (const r of ranked) {
           const who = r.item ? shownName(r.item.label) : t("Default");
-          const suffix = r.remaining != null ? ` (${t("{pct}% left", { pct: r.remaining })})` : "";
+          const suffix = r.expired
+            ? ` (${t("Sign-in expired")})`
+            : r.remaining != null
+              ? ` (${t("{pct}% left", { pct: r.remaining })})`
+              : "";
           items.push({ label: t("Switch account → {account}", { account: who + suffix }), run: () => void switchSessionAccount(s, r.item) });
         }
       }
@@ -216,6 +223,14 @@ export function TerminalPane(props: { sessionId: string; focused: boolean }) {
       return openContextMenu(e, [
         { label: t("Quick Peek"), run: () => void openChatFile(files.project, file, undefined, files.cwd, e, { peek: true }) },
         ...fileRefMenuItems(files.project, file, undefined, files.cwd, e),
+        null,
+        ...items,
+      ]);
+    }
+    if (file && s && !s.remote) {
+      return openContextMenu(e, [
+        { label: t("Quick Peek"), run: () => void openStandaloneLocalFile(file, e, { cwd: s.cwd, peek: true }) },
+        ...standaloneFileRefMenuItems(file, s.cwd, e),
         null,
         ...items,
       ]);
