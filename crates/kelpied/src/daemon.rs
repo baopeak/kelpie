@@ -1116,12 +1116,22 @@ impl Daemon {
                 });
             }
             for entry in entries {
-                let changed = match &entry {
+                let mut changed = match &entry {
                     Entry::Term(s) => s.tick(now),
                     Entry::Chat(c) => c.tick(now),
                 };
-                if let Entry::Chat(c) = &entry {
-                    self.chat_limit(c);
+                match &entry {
+                    Entry::Term(s) => self.term_limit(s),
+                    Entry::Chat(c) => self.chat_limit(c),
+                }
+                // Keep Devin's exact `<slug>.lock` session id synced while running and right on crash exit
+                // so the very first exit `session.updated` event already carries `agent_session_id`.
+                if let Entry::Term(s) = &entry {
+                    let exited_now = changed.as_ref().is_some_and(|i| !i.alive && last_alive.get(&i.handle) == Some(&true));
+                    let periodic_check = changed.is_none() && s.is_alive() && now.duration_since(last_schedule) < Duration::from_millis(260);
+                    if (exited_now || periodic_check) && self.sync_devin_session_id(s, false) {
+                        changed = Some(s.info());
+                    }
                 }
                 if let Some(info) = changed {
                     // Started or stopped: `sessions.json` records which sessions were running,

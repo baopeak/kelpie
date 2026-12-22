@@ -187,6 +187,28 @@ fn limit_line(line: &str) -> Option<LimitLine> {
     }
 }
 
+/// Reads a Codex `app-server` or ACP (`agy acp`) JSON-RPC line for a subscription usage or model-quota stop.
+fn jsonrpc_limit_line(kind: &str, line: &str) -> Option<LimitLine> {
+    if !(line.contains("limit") || line.contains("Limit") || line.contains("quota") || line.contains("Quota") || line.contains("EXHAUSTED") || line.contains("exhausted")) {
+        return None;
+    }
+    let v: Value = serde_json::from_str(line).ok()?;
+    let candidates = [
+        v.pointer("/error/message").and_then(Value::as_str),
+        v.pointer("/error/data/details").and_then(Value::as_str),
+        v.pointer("/error/data/message").and_then(Value::as_str),
+        v.pointer("/params/turn/error/message").and_then(Value::as_str),
+        v.pointer("/params/error/message").and_then(Value::as_str),
+        v.pointer("/params/message").and_then(Value::as_str),
+    ];
+    for msg in candidates.into_iter().flatten() {
+        if crate::limit_reset::is_usage_limit_text(kind, msg) {
+            return Some(LimitLine::Stopped { session: None, reset_at: crate::limit_reset::reset_at_ms(msg) });
+        }
+    }
+    None
+}
+
 /// The conversation a Claude `system/init` line names.
 fn init_session(line: &str) -> Option<String> {
     if !line.contains("\"init\"") {
@@ -908,6 +930,8 @@ impl ChatSession {
         let ask = ask_of(&line);
         let echo = steers::echo_text(&line);
         let run_start = steers::starts_run(&line);
+        let chat_kind = self.spec.lock().kind.clone();
+        let remote = self.spec.lock().remote.is_some();
         let mut g = self.inner.lock();
         if g.dialect == Dialect::Claude {
             if let Some(id) = init_session(&line) {
@@ -923,12 +947,13 @@ impl ChatSession {
                         g.claude_session = session;
                     }
                     // Another computer's agent prints that computer's clock, which this one cannot read.
-                    let remote = self.spec.lock().remote.is_some();
                     g.limit_seen = Some(reset_at.filter(|_| !remote));
                 }
                 Some(LimitLine::Event(until)) => g.limit_rejected_until = until,
                 None => {}
             }
+        } else if let Some(LimitLine::Stopped { reset_at, .. }) = jsonrpc_limit_line(&chat_kind, &line) {
+            g.limit_seen = Some(reset_at.filter(|_| !remote));
         }
         let before = Self::shape(&g);
         // A run the person stopped ends in `error_during_execution`: that is the stop, not a failure.
@@ -986,6 +1011,14 @@ impl ChatSession {
         self.announce_if(&mut g, before, &dropped);
     }
 
+    fn conversation_id(g: &Inner) -> Option<String> {
+        match g.dialect {
+            Dialect::Claude => g.claude_session.clone(),
+            Dialect::Codex => g.conv.thread.clone(),
+            Dialect::Acp => g.conv.session.clone(),
+        }
+    }
+
     /// A turn ended: if it failed after the usage-limit message, the chat is stopped by the limit, and the daemon is told once.
     fn note_limit(g: &mut Inner, failed_turn: bool) {
         let Some(said) = g.limit_seen.take() else { return };
@@ -998,7 +1031,7 @@ impl ChatSession {
         let reset_at = g.limit_rejected_until.filter(|t| *t > now).or(said);
         g.activity.on_limit();
         if g.activity.limited {
-            g.limit_new = Some(ChatLimit { run: g.run, conversation: g.claude_session.clone(), turn: g.turn_count, reset_at });
+            g.limit_new = Some(ChatLimit { run: g.run, conversation: Self::conversation_id(g), turn: g.turn_count, reset_at });
         }
     }
 
@@ -1013,7 +1046,7 @@ impl ChatSession {
     pub fn limited_now(&self) -> Option<ChatLimit> {
         let g = self.inner.lock();
         let limited = g.alive && g.activity.failed && g.activity.limited;
-        limited.then(|| ChatLimit { run: g.run, conversation: g.claude_session.clone(), turn: g.turn_count, reset_at: None })
+        limited.then(|| ChatLimit { run: g.run, conversation: Self::conversation_id(&g), turn: g.turn_count, reset_at: None })
     }
 
     /// The turn that just ended on the usage limit, once (see [`ChatLimit`]).
@@ -1034,7 +1067,7 @@ impl ChatSession {
         if g.run != limit.run {
             return Err(R::Restarted);
         }
-        if g.claude_session != limit.conversation {
+        if Self::conversation_id(&g) != limit.conversation {
             return Err(R::Conversation);
         }
         if g.turn_count != limit.turn || !g.q.items.is_empty() || g.q.paused || g.q.held {
@@ -1165,7 +1198,7 @@ impl ChatSession {
         let dialect = g.dialect;
         let conversation = match dialect {
             Dialect::Claude => false,
-            Dialect::Codex => line.contains("kelpie-thread") || line.contains("turn/started") || line.contains("turn/completed"),
+            Dialect::Codex => line.contains("kelpie-thread") || line.contains("thread/started") || line.contains("turn/started") || line.contains("turn/completed"),
             Dialect::Acp => line.contains("kelpie-session"),
         };
         let may_end = g.q.flight.as_ref().is_some_and(|f| f.req.is_some()) && line.contains("\"error\"");
@@ -2345,6 +2378,15 @@ fn classify(line: &str) -> Option<Status> {
     if v.get("result").is_some() && v.get("id").and_then(Value::as_str).is_some_and(|id| id.starts_with("kelpie-session")) {
         return Some(Status::Idle);
     }
+    // Codex app-server / ACP: a JSON-RPC error answer to a turn request ends that turn immediately.
+    if v.get("method").is_none()
+        && v.get("error").is_some()
+        && v.get("id").and_then(Value::as_str).is_some_and(|id| {
+            id.starts_with("kelpie-turn-") || id.starts_with("kelpie-prompt-") || id.starts_with("kelpie-compact-") || id.starts_with("kelpie-review-")
+        })
+    {
+        return Some(Status::Idle);
+    }
     None
 }
 
@@ -2353,10 +2395,16 @@ fn stop_result(line: &str) -> bool {
     serde_json::from_str::<Value>(line).is_ok_and(|v| v.get("subtype").and_then(Value::as_str) == Some("error_during_execution"))
 }
 
-/// Whether a turn-ending line reports an error (Claude `result.is_error`, Codex failed turn).
+/// Whether a turn-ending line reports an error (Claude `result.is_error`, Codex failed turn, or JSON-RPC turn error).
 fn turn_failed(line: &str) -> bool {
     let Ok(v) = serde_json::from_str::<Value>(line) else { return false };
-    v.get("is_error").and_then(Value::as_bool) == Some(true) || v.pointer("/params/turn/status").and_then(Value::as_str) == Some("failed")
+    v.get("is_error").and_then(Value::as_bool) == Some(true)
+        || v.pointer("/params/turn/status").and_then(Value::as_str) == Some("failed")
+        || (v.get("method").is_none()
+            && v.get("error").is_some()
+            && v.get("id").and_then(Value::as_str).is_some_and(|id| {
+                id.starts_with("kelpie-turn-") || id.starts_with("kelpie-prompt-") || id.starts_with("kelpie-compact-") || id.starts_with("kelpie-review-")
+            }))
 }
 
 #[cfg(test)]

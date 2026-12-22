@@ -133,6 +133,39 @@ impl Activity {
         }
     }
 
+    /// Records an Enter that submitted a prompt (or an initial prompt delivered by the daemon).
+    /// For agents whose hooks do not announce turn starts (Codex, Antigravity, Devin…), this marks
+    /// the start of the turn so `turn_seq` advances and `limit_untouched` knows no draft sits after it.
+    pub fn on_submit(&mut self, now: Instant) {
+        self.last_enter = Some(now);
+        if !self.hooks_report_start {
+            self.turn_started = Some(now);
+            self.turn_seq += 1;
+            self.limit_dead = false;
+            self.failed = false;
+            self.limited = false;
+        }
+    }
+
+    /// Marks a usage-limit stop detected from the quiet terminal screen of an agent whose hooks do
+    /// not emit `StopFailure`. Returns true when the session is now marked limited.
+    pub fn on_screen_limit(&mut self, now: Instant) -> bool {
+        if self.limit_dead {
+            return false;
+        }
+        if self.turn_started.is_none() && self.last_typed.is_none() {
+            self.turn_started = Some(now);
+            self.turn_seq = self.turn_seq.max(1);
+        }
+        if self.turn_started.is_none() {
+            return false;
+        }
+        self.failed = true;
+        self.failed_at = Some(now);
+        self.limited = true;
+        true
+    }
+
     /// The failure just reported was the usage limit.
     pub fn on_limit(&mut self) {
         self.limited = self.failed && !self.limit_dead;
@@ -253,6 +286,18 @@ pub fn hook_event_failed(event: &str) -> bool {
 /// (`StopFailure` carries the error type; only Claude Code reports one).
 pub fn hook_event_limited(event: &str, payload: &serde_json::Value) -> bool {
     event == "StopFailure" && payload.get("error").and_then(|v| v.as_str()) == Some("rate_limit")
+}
+
+/// Whether a turn-ending hook payload carries a usage-limit message in its assistant/error text
+/// (e.g. Codex `agent-turn-complete` with `last-assistant-message` or other agents' `Stop` payloads).
+pub fn hook_payload_limited(agent: &str, event: &str, payload: &serde_json::Value) -> bool {
+    if !matches!(event, "StopFailure" | "Stop" | "agent-turn-complete") {
+        return false;
+    }
+    ["last_assistant_message", "last-assistant-message", "error_details"]
+        .iter()
+        .filter_map(|k| payload.get(*k).and_then(|v| v.as_str()))
+        .any(|text| crate::limit_reset::is_usage_limit_text(agent, text))
 }
 
 /// Whether a process exit code is a failure rather than a normal or Ctrl+C exit.

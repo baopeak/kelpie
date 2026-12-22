@@ -86,7 +86,7 @@ pub const PRESETS: &[Preset] = &[
     Preset { yolo: &["--auto-approve", "true"], ..preset("cline", "Cline", "cline") },
     Preset { launch: &["chat", "--tui"], yolo: &["--trust-all-tools"], ..preset("kiro", "Kiro", "kiro-cli") },
     Preset { yolo: &["--allow", "*"], ..preset("continue", "Continue", "cn") },
-    Preset { yolo: &["--permission-mode", "bypass"], prompt: PromptMode::Argv, ..preset("devin", "Devin", "devin") },
+    Preset { yolo: &["--permission-mode", "bypass"], resume_latest: &["--continue"], prompt: PromptMode::Argv, ..preset("devin", "Devin", "devin") },
     Preset { yolo: &["--dangerously-skip-permissions"], resume_latest: &["-c"], prompt: PromptMode::Flag("-i"), acp: &["acp"], ..preset("agy", "Antigravity", "agy") },
     preset("auggie", "Auggie", "auggie"),
     Preset { yolo: &["--dangerously-skip-permissions"], prompt: PromptMode::Argv, ..preset("codebuddy", "CodeBuddy", "codebuddy") },
@@ -566,12 +566,22 @@ fn build_launch_with(
         }
         other => {
             let p = preset_for(other).ok_or_else(|| anyhow::anyhow!("unknown session kind {other}"))?;
-            std::iter::once(p.bin).chain(p.launch.iter().copied()).map(str::to_string).collect()
+            let mut base: Vec<String> = std::iter::once(p.bin).chain(p.launch.iter().copied()).map(str::to_string).collect();
+            // Run Devin panes in `in-process` mode by default so a crash never takes down sibling
+            // Devin panes and each pane owns a 1-to-1 PID lock in `session_locks/<slug>.lock`.
+            if other == "devin" && !crate::devin::args_have_process_model(user_args) {
+                base.extend(["--process-model".to_string(), "in-process".to_string()]);
+            }
+            base
         }
     };
     let preset = preset_for(kind);
     argv.extend(resume_args(kind, &resume, preset));
-    argv.extend(user_args.iter().cloned());
+    if kind == "devin" && matches!(resume, Resume::Id(_) | Resume::Latest) {
+        argv.extend(crate::devin::strip_conversation_args(user_args));
+    } else {
+        argv.extend(user_args.iter().cloned());
+    }
     let mut typed_prompt = None;
     if let Some(text) = prompt.filter(|t| !t.trim().is_empty()) {
         // A long prompt (a hand-off transcript) is typed instead: Windows command lines stop at
@@ -976,6 +986,18 @@ mod tests {
         // An agent that cannot fork gets no arguments.
         let gemini = launch("gemini", Resume::Fork { from: "x", new: None });
         assert!(!gemini.argv.iter().any(|a| a == "fork" || a == "--fork-session"), "{:?}", gemini.argv);
+
+        // Devin: runs in-process by default (without duplicating user args), resumes exact slug or `--continue`.
+        let devin_fresh = build_launch_with("devin", &[], Resume::None, None, Path::new("kelpied"), &dir, false, plain).unwrap();
+        assert_eq!(devin_fresh.argv, ["devin", "--process-model", "in-process"]);
+        let user_in_proc = vec!["--process-model".to_string(), "in-process".to_string(), "--permission-mode".to_string(), "bypass".to_string()];
+        let devin_resume_id = build_launch_with("devin", &user_in_proc, Resume::Id("super-button"), None, Path::new("kelpied"), &dir, false, plain).unwrap();
+        assert_eq!(
+            devin_resume_id.argv,
+            ["devin", "--resume", "super-button", "--process-model", "in-process", "--permission-mode", "bypass"]
+        );
+        let devin_latest = build_launch_with("devin", &[], Resume::Latest, None, Path::new("kelpied"), &dir, false, plain).unwrap();
+        assert_eq!(devin_latest.argv, ["devin", "--process-model", "in-process", "--continue"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

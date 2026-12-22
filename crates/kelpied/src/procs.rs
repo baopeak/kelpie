@@ -374,6 +374,16 @@ pub fn start_time_of(pid: u32) -> Option<u64> {
     os::start_time_of(pid)
 }
 
+/// True when `pid` is currently alive and its executable stem matches `expected_stem` (or its executable path cannot
+/// be queried by the OS). Returns `false` when `pid` has exited or was reused by an unrelated program.
+pub fn is_live_exe_stem(pid: u32, expected_stem: &str) -> bool {
+    let Some(id) = os::identity(&Table::new(), pid) else { return false };
+    let Some(exe) = id.exe.as_deref() else { return true };
+    let name = exe.rsplit(['/', '\\']).next().unwrap_or(exe);
+    let stem = name.strip_suffix(".exe").or_else(|| name.strip_suffix(".EXE")).unwrap_or(name);
+    stem.eq_ignore_ascii_case(expected_stem)
+}
+
 /// Stops `victims` (each re-checked against the identity it was listed with, right before it is acted on):
 /// asks them to end, forces the ones still running after `grace`.
 fn terminate(victims: &[Proc], grace: Duration) -> KillReport {

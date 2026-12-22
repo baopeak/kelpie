@@ -57,17 +57,77 @@ impl Daemon {
         }
     }
 
-    /// A chat whose turn ended on the usage limit (read from its lines; a terminal's comes from its hook).
-    pub(super) fn chat_limit(&self, chat: &ChatSession) {
-        if let Some(limit) = chat.take_limit() {
-            let (sid, kind, acct, remote) = {
-                let spec = chat.spec.lock();
-                (spec.id.clone(), spec.kind.clone(), crate::agent_limits::account_key(&spec.kind, &spec.env), spec.remote.is_some())
+    /// Sets `auto_continue` directly when `reset_at` is known, or probes the local agent's rollout / usage CLI
+    /// off the async loop when the stop message named no clock time (e.g. Antigravity's quota stop, or Codex without a time).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn auto_continue_with_probe(
+        &self,
+        session: &str,
+        kind: &str,
+        acct: &str,
+        env: BTreeMap<String, String>,
+        model: Option<String>,
+        remote: bool,
+        generation: u64,
+        conversation: Option<String>,
+        turn: u64,
+        reset_at: Option<u64>,
+    ) {
+        if reset_at.is_some() || remote || !self.auto_continue.load(Ordering::Relaxed) || !matches!(kind, "codex" | "agy") {
+            self.auto_continue(session, generation, conversation, turn, reset_at);
+            return;
+        }
+        let (me, sid, kind, acct) = (self.me.clone(), session.to_string(), kind.to_string(), acct.to_string());
+        let _ = std::thread::Builder::new().name("kelpie-limit-probe".into()).spawn(move || {
+            let probed = crate::limit_reset::probe_external_reset_ms(&kind, &env, model.as_deref(), now_millis());
+            if let Some(d) = me.upgrade() {
+                if let Some(at) = probed {
+                    d.agent_limits.lock().set_account(&kind, &acct, Some(at), now_millis());
+                }
+                d.auto_continue(&sid, generation, conversation, turn, probed);
+            }
+        });
+    }
+
+    /// A terminal whose turn ended on a screen-detected usage limit (agents without `StopFailure` hooks: Codex, Antigravity…).
+    pub(super) fn term_limit(&self, session: &Session) {
+        if let Some(limit) = session.take_limit() {
+            let (sid, kind, acct, env, model, remote) = {
+                let spec = session.spec.lock();
+                (
+                    spec.id.clone(),
+                    spec.kind.clone(),
+                     crate::agent_limits::account_key(&spec.kind, &spec.env),
+                    spec.env.clone(),
+                    spec.model.clone(),
+                    spec.remote.is_some(),
+                )
             };
             if !remote {
                 self.agent_limits.lock().set_account(&kind, &acct, limit.reset_at, now_millis());
             }
-            self.auto_continue(&sid, limit.run, limit.conversation, limit.turn, limit.reset_at);
+            self.auto_continue_with_probe(&sid, &kind, &acct, env, model, remote, limit.run, limit.conversation, limit.turn, limit.reset_at);
+        }
+    }
+
+    /// A chat whose turn ended on the usage limit (read from its lines; a terminal's comes from its hook or screen).
+    pub(super) fn chat_limit(&self, chat: &ChatSession) {
+        if let Some(limit) = chat.take_limit() {
+            let (sid, kind, acct, env, model, remote) = {
+                let spec = chat.spec.lock();
+                (
+                    spec.id.clone(),
+                    spec.kind.clone(),
+                    crate::agent_limits::account_key(&spec.kind, &spec.env),
+                    spec.env.clone(),
+                    spec.model.clone(),
+                    spec.remote.is_some(),
+                )
+            };
+            if !remote {
+                self.agent_limits.lock().set_account(&kind, &acct, limit.reset_at, now_millis());
+            }
+            self.auto_continue_with_probe(&sid, &kind, &acct, env, model, remote, limit.run, limit.conversation, limit.turn, limit.reset_at);
         }
     }
 
@@ -429,10 +489,51 @@ impl Daemon {
         self.meta_dirty.store(true, Ordering::Relaxed);
     }
 
+    /// Resolves a local Devin session's exact `agent_session_id` from `<devin_cli_dir>/session_locks/<slug>.lock`
+    /// by PID (and optionally from `devin list --format json` on restart), skipping IDs owned by sibling panes.
+    pub(super) fn sync_devin_session_id(&self, session: &Arc<Session>, allow_cli_fallback: bool) -> bool {
+        let (kind, remote, current, cwd, env) = {
+            let spec = session.spec.lock();
+            (spec.kind.clone(), spec.remote.is_some(), spec.agent_session_id.clone(), spec.cwd.clone(), spec.env.clone())
+        };
+        if remote || kind != "devin" {
+            return false;
+        }
+        let pids = session.active_or_last_pids();
+        let cli_dir = crate::devin::cli_dir(&env);
+        if let Some(cur) = current.as_deref() {
+            // While alive, keep the known slug as long as its `.lock` still belongs to this process tree
+            // (re-scan only if the user ran `/new` or `/resume` inside Devin and moved the lock).
+            if !session.is_alive() || cli_dir.as_deref().is_none_or(|d| crate::devin::lock_matches_pids(d, cur, &pids)) {
+                return false;
+            }
+        }
+        let excluded: HashSet<String> = self
+            .sessions
+            .read()
+            .iter()
+            .filter(|(h, _)| **h != session.handle)
+            .filter_map(|(_, e)| e.spec().agent_session_id)
+            .collect();
+        let found = cli_dir
+            .as_deref()
+            .and_then(|d| crate::devin::session_id_for_pids(d, &pids, &excluded))
+            .or_else(|| if allow_cli_fallback && current.is_none() { crate::devin::discover_from_cli_list(&cwd, &excluded) } else { None });
+        let Some(slug) = found else { return false };
+        let mut spec = session.spec.lock();
+        if spec.agent_session_id.as_deref() == Some(slug.as_str()) {
+            return false;
+        }
+        spec.agent_session_id = Some(slug);
+        self.meta_dirty.store(true, Ordering::Relaxed);
+        true
+    }
+
     pub fn restart(&self, handle: u32) -> Result<SessionInfo> {
         let Entry::Term(session) = self.entry(handle)? else { bail!("chat sessions cannot be restarted") };
         anyhow::ensure!(!session.spec.lock().side, "a side question is temporary; ask it again");
         anyhow::ensure!(!session.is_alive(), "session is still running");
+        self.sync_devin_session_id(&session, true);
         // A local session from before ids were preset, whose conversation the app could not
         // find either, starts a new one with a known id. One over SSH keeps resuming the
         // folder's latest conversation, which is the one it had.
@@ -443,6 +544,11 @@ impl Daemon {
             }
             spec.clone()
         };
+        if spec.remote.is_none() && spec.kind == "devin" {
+            if let (Some(cli_dir), Some(id)) = (crate::devin::cli_dir(&spec.env), spec.agent_session_id.as_deref()) {
+                crate::devin::clean_stale_lock(&cli_dir, id);
+            }
+        }
         let launch = Self::launch_for(&spec, Self::resume_for(&spec), None, &self.exe, &self.data_dir, self.agent_tools_on())?;
         self.drop_timer(&spec.id, "restarted");
         // The program starts below the old output, which stays readable above it. A resumed agent
@@ -633,21 +739,31 @@ impl Daemon {
         let project = { let spec = session.spec.lock(); spec.project_id.clone().unwrap_or_else(|| spec.cwd.clone()) };
         self.resource_hook(session_id, agent, event, &payload, &project);
         if let Some(status) = hook_event_status(agent, event, &payload) {
-            session.set_hook_status(status, hook_event_failed(event));
-            if hook_event_limited(event, &payload) {
+            let payload_limited = crate::status::hook_payload_limited(agent, event, &payload);
+            session.set_hook_status(status, hook_event_failed(event) || payload_limited);
+            if hook_event_limited(event, &payload) || payload_limited {
                 session.set_limited();
                 if session.info().limited {
-                    let text: Vec<&str> = ["last_assistant_message", "error_details"].iter().filter_map(|k| payload.get(*k).and_then(Value::as_str)).collect();
-                    let (conversation, acct, remote) = {
+                    let text: Vec<&str> = ["last_assistant_message", "last-assistant-message", "error_details"]
+                        .iter()
+                        .filter_map(|k| payload.get(*k).and_then(Value::as_str))
+                        .collect();
+                    let (conversation, acct, env, model, remote) = {
                         let spec = session.spec.lock();
-                        (spec.agent_session_id.clone(), crate::agent_limits::account_key(agent, &spec.env), spec.remote.is_some())
+                        (
+                            spec.agent_session_id.clone(),
+                            crate::agent_limits::account_key(agent, &spec.env),
+                            spec.env.clone(),
+                            spec.model.clone(),
+                            spec.remote.is_some(),
+                        )
                     };
                     // Another computer's agent prints that computer's clock, which this one cannot read.
                     let reset_at = if remote { None } else { crate::limit_reset::reset_at_ms(&text.join("\n")) };
                     if !remote {
                         self.agent_limits.lock().set_account(agent, &acct, reset_at, now_millis());
                     }
-                    self.auto_continue(session_id, session.generation(), conversation, session.turn_seq(), reset_at);
+                    self.auto_continue_with_probe(session_id, agent, &acct, env, model, remote, session.generation(), conversation, session.turn_seq(), reset_at);
                 }
             }
             // The one signal that a sub-session's turn really ended.

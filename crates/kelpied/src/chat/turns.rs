@@ -47,13 +47,18 @@ impl Conversation {
         match dialect {
             Dialect::Claude => {}
             Dialect::Codex => {
-                if v.get("id").and_then(Value::as_str) == Some("kelpie-thread") {
+                if v.get("id").and_then(Value::as_str).is_some_and(|id| id.starts_with("kelpie-thread")) {
                     if let Some(id) = v.pointer("/result/thread/id").and_then(Value::as_str) {
                         self.thread = Some(id.to_string());
                         self.turn = None;
                     }
                 }
                 match v.get("method").and_then(Value::as_str) {
+                    Some("thread/started") => {
+                        if let Some(id) = v.pointer("/params/thread/id").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                            self.thread = Some(id.to_string());
+                        }
+                    }
                     Some("turn/started") => {
                         let id = v.pointer("/params/turn/id").or_else(|| v.pointer("/params/turnId")).and_then(Value::as_str);
                         self.turn = id.map(str::to_string);
@@ -81,6 +86,9 @@ impl Conversation {
                 self.thread = None;
                 self.turn = None;
             }
+            (Dialect::Codex, Some("turn/start")) if self.thread.is_none() => {
+                self.thread = v.pointer("/params/threadId").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
+            }
             (Dialect::Acp, Some("session/new")) => {
                 self.session = None;
                 self.loading = None;
@@ -88,6 +96,9 @@ impl Conversation {
             (Dialect::Acp, Some("session/load")) => {
                 self.session = None;
                 self.loading = v.pointer("/params/sessionId").and_then(Value::as_str).map(str::to_string);
+            }
+            (Dialect::Acp, Some("session/prompt")) if self.session.is_none() => {
+                self.session = v.pointer("/params/sessionId").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
             }
             _ => {}
         }

@@ -34,6 +34,7 @@ mod claude_status;
 mod cli;
 mod client;
 mod daemon;
+mod devin;
 mod echo_bench;
 mod files;
 mod gate;
@@ -381,12 +382,40 @@ fn gate_hook(session_id: &str, cli: &str) {
     let mut buf = String::new();
     let _ = std::io::stdin().take(1 << 20).read_to_string(&mut buf);
     let Ok(payload) = serde_json::from_str::<serde_json::Value>(&buf) else { return };
-    let Some(command) = payload.pointer("/tool_input/command").and_then(|v| v.as_str()) else { return };
+    let conv_id = payload.get("session_id").and_then(|v| v.as_str()).filter(|s| !s.is_empty());
+    let model_name = payload.get("model").and_then(|v| v.as_str()).filter(|s| !s.is_empty());
+    let report_meta_only = || {
+        if !matches!(cli, "devin" | "gemini") || (conv_id.is_none() && model_name.is_none()) {
+            return;
+        }
+        let params = serde_json::json!({
+            "session_id": session_id,
+            "call": "",
+            "command": "",
+            "conversation_id": conv_id,
+            "transcript_path": payload.get("transcript_path"),
+            "model": model_name,
+        });
+        let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else { return };
+        rt.block_on(async {
+            let send = async {
+                let mut c = client::Client::connect().await?;
+                c.call("gate.acquire", params).await
+            };
+            let _ = tokio::time::timeout(std::time::Duration::from_millis(800), send).await;
+        });
+    };
+    let Some(command) = payload.pointer("/tool_input/command").and_then(|v| v.as_str()) else {
+        report_meta_only();
+        return;
+    };
     if !payload.get("tool_name").and_then(|v| v.as_str()).is_some_and(|t| tools.contains(&t)) || payload.pointer("/tool_input/run_in_background").and_then(|v| v.as_bool()) == Some(true) {
+        report_meta_only();
         return;
     }
-    // A light command (most of them) is known here: no question to the daemon.
+    // A light command (most of them) is known here: no hold question to the daemon, only metadata for Devin/Gemini.
     if !resources::ledger::fingerprint(command).is_some_and(|f| gate::profile(&f).heavy) {
+        report_meta_only();
         return;
     }
     // Claude and Codex name the call; Gemini and Devin do not, so the end hook frees the session's commands as a whole.
@@ -394,6 +423,7 @@ fn gate_hook(session_id: &str, cli: &str) {
     let params = serde_json::json!({
         "session_id": session_id, "call": call, "command": command, "rewrite": rewrites,
         "permission_mode": payload.get("permission_mode"), "timeout_ms": payload.pointer("/tool_input/timeout"),
+        "conversation_id": conv_id, "transcript_path": payload.get("transcript_path"), "model": model_name,
     });
     let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else { return };
     let answer = rt.block_on(async {

@@ -136,7 +136,10 @@ export function createInbox(ctx: StoreCtx) {
         if (prev?.status === "working" && p.status !== "working" && p.project_id) ctx.deps.refreshProjectInfo(p.project_id, 1000);
         if (prev?.alive && !p.alive) ctx.deps.handOverIfIdle();
         // Agents only: a shell or a command that opened sub-sessions and exits with an error is not run again.
-        if (crashed(before, p) && isAgentKind(p.kind) && hasLiveChildren(p.id, sessions)) ctx.deps.resumeAfterCrash(p);
+        // Devin CLI crashes (`thoát ngang`) also auto-resume into their exact tracked session id with backoff.
+        if (crashed(before, p) && isAgentKind(p.kind) && (hasLiveChildren(p.id, sessions) || (p.kind === "devin" && !p.side))) {
+          ctx.deps.resumeAfterCrash(p);
+        }
         break;
       }
       case "session.closed": {

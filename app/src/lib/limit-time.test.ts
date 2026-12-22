@@ -22,6 +22,21 @@ describe("resetTime", () => {
     expect(resetTime({ windows: [], error: "not signed in" }, NOW)).toBeNull();
     expect(resetTime(null, NOW)).toBeNull();
   });
+
+  it("picks the active model group's reset on multi-bucket providers like Antigravity", () => {
+    const multi: ProviderUsage = {
+      error: null,
+      windows: [
+        { label: "5h", used_percent: 100, resets_at: NOW + 2 * 3_600_000, model: "Gemini Models" },
+        { label: "week", used_percent: 45, resets_at: NOW + 5 * 86_400_000, model: "Gemini Models" },
+        { label: "week", used_percent: 100, resets_at: NOW + 4 * 86_400_000, model: "Claude and GPT models" },
+      ],
+    };
+    expect(resetTime(multi, NOW, "Gemini 2.5 Pro")).toBe(NOW + 2 * 3_600_000);
+    expect(resetTime(multi, NOW, "Claude Sonnet 4.5")).toBe(NOW + 4 * 86_400_000);
+    // Unknown model picks the earliest full group so a 5h Gemini reset isn't delayed by an unrelated weekly bucket.
+    expect(resetTime(multi, NOW, null)).toBe(NOW + 2 * 3_600_000);
+  });
 });
 
 describe("nextClockTime", () => {

@@ -35,19 +35,19 @@ export default function LimitBanner(props: { s: SessionInfo }) {
     void scheduleContinue(props.s, at, "meter-auto");
   });
 
-  const check = async () => {
+  const check = async (manual = false) => {
     setReset(undefined);
-    setReset(await usageFor(props.s).then(resetTime, () => null));
+    setReset(await usageFor(props.s, manual).then((u) => resetTime(u, Date.now(), props.s.model), () => null));
   };
   onMount(() => {
-    void check();
+    void check(true);
     if (isQuotaAccountAgent(props.s.kind)) {
       void refreshAccountQuotas(props.s.kind).then(() => {
         void autoSwitchLimitedSession(props.s);
       });
     }
     // The meter moves on: a limit reached later in the day gets its time when it is next asked.
-    const every = window.setInterval(() => reset() == null && void check(), 60_000);
+    const every = window.setInterval(() => reset() == null && void check(true), 60_000);
     onCleanup(() => clearInterval(every));
   });
 

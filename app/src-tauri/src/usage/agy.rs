@@ -31,7 +31,7 @@ use super::{home, now_ms, num, parse_iso_ms, reset_ms, window_label, ProviderUsa
 /// The quiet error when agy says nothing Kelpie understands (the app then shows its own measure).
 pub const NO_QUOTA: &str = "no quota in Antigravity's answer";
 const AUTO_TTL: Duration = Duration::from_secs(5 * 60);
-const MANUAL_TTL: Duration = Duration::from_secs(30);
+const MANUAL_TTL: Duration = Duration::from_secs(2);
 const TIMEOUT: Duration = Duration::from_secs(30);
 
 const CLOUD_CODE_ENDPOINTS: &[&str] = &[
@@ -263,7 +263,8 @@ fn parse_groups(groups: &Value) -> Vec<UsageWindow> {
             let mins = b["window"].as_str().and_then(minutes);
             let (Some(left), Some(mins)) = (left, mins) else { continue };
             let reset = reset_ms(&b["resetTime"]).or_else(|| reset_ms(&b["reset_time"]));
-            windows.push(UsageWindow::new(window_label(mins), (1.0 - left.clamp(0.0, 1.0)) * 100.0, reset, model.clone()));
+            let used = if left <= 0.0005 { 100.0 } else { (1.0 - left.clamp(0.0, 1.0)) * 100.0 };
+            windows.push(UsageWindow::new(window_label(mins), used, reset, model.clone()));
         }
     }
     windows
@@ -283,7 +284,8 @@ fn parse_available_models(body: &Value) -> Vec<UsageWindow> {
             name
         };
         let reset = reset_ms(&quota["resetTime"]).or_else(|| reset_ms(&quota["reset_time"]));
-        let w = UsageWindow::new("5h", (1.0 - left.clamp(0.0, 1.0)) * 100.0, reset, Some(group.to_string()));
+        let used = if left <= 0.0005 { 100.0 } else { (1.0 - left.clamp(0.0, 1.0)) * 100.0 };
+        let w = UsageWindow::new("5h", used, reset, Some(group.to_string()));
         match by_group.iter_mut().find(|x| x.model.as_deref() == Some(group)) {
             Some(existing) if existing.used_percent < w.used_percent => *existing = w,
             Some(_) => {}
@@ -523,6 +525,16 @@ mod tests {
         let mw = parse_available_models(&models);
         let mgot: Vec<(&str, i64, Option<&str>)> = mw.iter().map(|x| (x.label.as_str(), x.used_percent.round() as i64, x.model.as_deref())).collect();
         assert_eq!(mgot, [("5h", 30, Some("Gemini Models")), ("5h", 5, Some("Claude and GPT models"))]);
+
+        // Near-zero remaining fractions (<= 0.0005) snap to 100% used so exhausted buckets schedule auto-continue.
+        let exhausted = json!({
+            "groups": [{
+                "displayName": "Gemini Models",
+                "buckets": [{"window": "5h", "remainingFraction": 0.0002, "resetTime": "2026-12-16T09:00:00Z"}]
+            }]
+        });
+        let ew = parse_groups(&exhausted["groups"]);
+        assert_eq!(ew[0].used_percent, 100.0);
     }
 
     #[test]

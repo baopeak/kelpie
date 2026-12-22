@@ -253,6 +253,15 @@ pub struct ScreenView {
     pub wait: Option<crate::mobile::risk::WaitInfo>,
 }
 
+/// A terminal turn that stopped on a subscription usage or model-quota limit, read from the quiet screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScreenLimit {
+    pub run: u64,
+    pub conversation: Option<String>,
+    pub turn: u64,
+    pub reset_at: Option<u64>,
+}
+
 /// Requests a wait is said to be about at once, far beyond what an agent asks in parallel. Past this the mildest goes (`risk::mildest`).
 const WAIT_REQUESTS_KEPT: usize = 16;
 
@@ -460,6 +469,13 @@ struct Inner {
     answered_now: Option<Resolution>,
     /// Who the next write answers for (set by the answering paths just before they write).
     typing_by: Option<By>,
+    /// Output position last checked for a usage-limit message on the quiet screen, the turn already reported, and any newly found stop.
+    limit_checked_seq: u64,
+    limit_reported_turn: Option<u64>,
+    limit_new: Option<ScreenLimit>,
+    /// Last seen PIDs of this session's process and job tree, preserved across `on_exit` so post-crash
+    /// lock files (`devin`'s `session_locks/<slug>.lock`) can still be matched to the exited run.
+    last_pids: Vec<u32>,
 }
 
 struct PendingPrompt {
@@ -549,6 +565,10 @@ impl Session {
                 resolved: VecDeque::new(),
                 answered_now: None,
                 typing_by: None,
+                limit_checked_seq: 0,
+                limit_reported_turn: None,
+                limit_new: None,
+                last_pids: Vec::new(),
             }),
         })
     }
@@ -614,6 +634,13 @@ impl Session {
             g.interrupted = false;
             g.activity = Activity { alive: true, ..Default::default() };
             g.last_status = Status::Idle;
+            g.limit_checked_seq = 0;
+            g.limit_reported_turn = None;
+            g.limit_new = None;
+            g.last_pids.clear();
+            if let Some(p) = pid {
+                g.last_pids.push(p);
+            }
             g.pty = Some(Pty { ctl: ctl_tx.clone(), killer, tree, pid, start });
             g.generation
         };
@@ -675,6 +702,17 @@ impl Session {
             let mut g = self.inner.lock();
             if g.generation != generation {
                 return;
+            }
+            if let Some(pty) = &g.pty {
+                let mut pids: Vec<u32> = pty.pid.into_iter().collect();
+                for p in pty.tree.as_ref().and_then(|t| t.pids()).into_iter().flatten() {
+                    if !pids.contains(&p) {
+                        pids.push(p);
+                    }
+                }
+                if !pids.is_empty() {
+                    g.last_pids = pids;
+                }
             }
             // Dropping the job kills anything the process left running in its tree.
             g.pty = None;
@@ -807,7 +845,7 @@ impl Session {
             // Enter submits, except inside a paste, as Alt+Enter, or right after a backslash (both start a new line).
             let submits = !bytes.starts_with(b"\x1b") && bytes.iter().position(|b| *b == b'\r').is_some_and(|i| if i == 0 { !g.after_backslash } else { bytes[i - 1] != b'\\' });
             if submits {
-                g.activity.last_enter = Some(now);
+                g.activity.on_submit(now);
             }
             g.after_backslash = bytes.last() == Some(&b'\\');
         }
@@ -1118,6 +1156,24 @@ impl Session {
         Some(crate::procs::Root { pid: pty.pid?, start: pty.start, tree: pty.tree.clone() })
     }
 
+    /// Live PIDs in this session's PTY root and job tree, or the last recorded PIDs if the process just exited.
+    pub fn active_or_last_pids(&self) -> Vec<u32> {
+        let mut g = self.inner.lock();
+        if let Some(pty) = &g.pty {
+            let mut pids: Vec<u32> = pty.pid.into_iter().collect();
+            for p in pty.tree.as_ref().and_then(|t| t.pids()).into_iter().flatten() {
+                if !pids.contains(&p) {
+                    pids.push(p);
+                }
+            }
+            if !pids.is_empty() {
+                g.last_pids = pids.clone();
+                return pids;
+            }
+        }
+        g.last_pids.clone()
+    }
+
     pub fn kill(&self) {
         let mut g = self.inner.lock();
         g.stopped = true;
@@ -1401,6 +1457,44 @@ impl Session {
         }
     }
 
+    /// The turn that just ended on a screen-detected usage limit, taken once by the daemon ticker.
+    pub fn take_limit(&self) -> Option<ScreenLimit> {
+        self.inner.lock().limit_new.take()
+    }
+
+    fn look_for_limit(kind: &str, remote: bool, conversation: Option<&str>, g: &mut Inner, now: Instant) {
+        if g.pty.is_none() || g.seq == g.limit_checked_seq || matches!(kind, "shell" | "custom" | "") {
+            return;
+        }
+        if g.activity.last_output.is_some_and(|o| now.duration_since(o) < PROMPT_LOOK_QUIET) {
+            return;
+        }
+        if g.activity.status(now) != Status::Idle {
+            return;
+        }
+        g.limit_checked_seq = g.seq;
+        if g.activity.limited || g.activity.limit_dead {
+            return;
+        }
+        let turn_candidate = if g.activity.turn_seq == 0 && g.activity.last_typed.is_none() { 1 } else { g.activity.turn_seq };
+        if turn_candidate == 0 || g.limit_reported_turn == Some(turn_candidate) {
+            return;
+        }
+        let tail = g.vt.text_tail(18);
+        let Some(parsed_reset) = crate::limit_reset::detect_screen_limit(kind, &tail) else { return };
+        if g.activity.on_screen_limit(now) {
+            let turn = g.activity.turn_seq;
+            g.limit_reported_turn = Some(turn);
+            g.last_broadcast = None;
+            g.limit_new = Some(ScreenLimit {
+                run: g.generation,
+                conversation: conversation.map(str::to_string),
+                turn,
+                reset_at: if remote { None } else { parsed_reset },
+            });
+        }
+    }
+
     /// Types `text` as a prompt once the program is ready (see [`PendingPrompt`]).
     pub fn queue_prompt(&self, prompt: TypedPrompt) {
         self.inner.lock().pending_prompt = Some(PendingPrompt { prompt, since: Instant::now(), pasted: false });
@@ -1419,6 +1513,7 @@ impl Session {
             let settled = g.last_output.is_none_or(|t| now.duration_since(t) >= PASTE_SETTLE);
             if (since >= Duration::from_millis(400) && settled) || since >= PASTE_MAX_WAIT {
                 let _ = pty.ctl.send(Ctl::Input(b"\r".to_vec()));
+                g.activity.on_submit(now);
                 g.pending_prompt = None;
             }
             return;
@@ -1501,6 +1596,10 @@ impl Session {
 
     /// Recomputes status; returns the new info when anything user-visible changed.
     pub fn tick(&self, now: Instant) -> Option<SessionInfo> {
+        let (kind, remote, conv) = {
+            let spec = self.spec.lock();
+            (spec.kind.clone(), spec.remote.is_some(), spec.agent_session_id.clone())
+        };
         let mut g = self.inner.lock();
         if g.pending_prompt.is_some() {
             Self::deliver_prompt(&mut g, now);
@@ -1509,6 +1608,7 @@ impl Session {
         let before = watched.then(|| (g.waiting_since, g.screen_prompt.clone()));
         Self::look_for_prompt(&mut g, now);
         Self::read_bell(&mut g, now);
+        Self::look_for_limit(&kind, remote, conv.as_deref(), &mut g, now);
         let status = g.activity.status(now);
         g.waiting_since = match (status, g.waiting_since) {
             (Status::Waiting, Some(t)) => Some(t),

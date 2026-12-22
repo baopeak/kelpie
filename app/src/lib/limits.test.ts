@@ -45,8 +45,40 @@ describe("loadScheduled", () => {
 });
 
 const { sessionState } = await import("./session-state");
-const { isLimited } = await import("./limits");
+const { isLimited, probeLimitedSession } = await import("./limits");
 const { continueAt, continueTime, continueTimeShort } = await import("./continue-timers");
+const ipcMock = await import("./ipc");
+
+describe("probeLimitedSession", () => {
+  it("fetches fresh usage and schedules meter-auto continue for a background limited Agy or Codex session", async () => {
+    const resetAt = Date.now() + 3_600_000;
+    vi.mocked(ipcMock.usageFetchAccount).mockResolvedValueOnce({
+      error: null,
+      windows: [{ label: "5h", used_percent: 100, resets_at: resetAt, model: "Gemini Models" }],
+    });
+    const agySession = {
+      id: "agy-bg",
+      handle: "agy-bg:h1",
+      name: "Agy",
+      kind: "agy",
+      model: "Gemini 2.5 Pro",
+      alive: true,
+      limited: true,
+      failed: true,
+      status: "idle",
+      chat: false,
+      last_activity: 100,
+    } as unknown as import("./types").SessionInfo;
+
+    await probeLimitedSession(agySession);
+    expect(ipcMock.usageFetchAccount).toHaveBeenCalledWith("agy", null, null, true);
+    expect(ipcMock.daemon).toHaveBeenCalledWith("session.schedule_continue", {
+      handle: "agy-bg:h1",
+      at: resetAt,
+      source: "meter-auto",
+    });
+  });
+});
 
 describe("a session waiting on its timer", () => {
   const limited = (id: string, chat: boolean) =>

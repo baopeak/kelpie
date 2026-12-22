@@ -57,12 +57,16 @@ export function createResume(ctx: StoreCtx) {
   /** The pending resume of each conversation: a new crash (after a resume by hand) replaces it. */
   const crashTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
-  /** `s` crashed while sub-sessions it opened still run: resumed after a pause, a few times at most (`crash-resume.ts`). A chat is
-   *  resumed in a new chat session, which takes over its sub-sessions and the reports waiting for it. */
+  /** `s` crashed while sub-sessions it opened still run (or a Devin CLI session crashed unexpectedly): resumed after a
+   *  pause, a few times at most (`crash-resume.ts`). A chat is resumed in a new chat session, which takes over its
+   *  sub-sessions and the reports waiting for it. */
   function resumeAfterCrash(s: SessionInfo) {
+    const withSubs = hasLiveChildren(s.id, sessions);
     // A terminal agent needs its conversation's id too (or an agent that resumes the folder's latest): else it would be guessed.
     if (s.chat ? !chatResumable(s) : !ctx.deps.resumable(s)) {
-      ctx.deps.notify(t("{name} stopped with an error while its sub-sessions run: resume it to read their reports", { name: ctx.deps.sessionLabel(s) }), undefined, 10_000);
+      if (withSubs) {
+        ctx.deps.notify(t("{name} stopped with an error while its sub-sessions run: resume it to read their reports", { name: ctx.deps.sessionLabel(s) }), undefined, 10_000);
+      }
       return;
     }
     const key = resumeKey(s);
@@ -73,12 +77,21 @@ export function createResume(ctx: StoreCtx) {
       ctx.deps.notify(t("{name} stopped with an error again: it is no longer resumed by itself", { name: ctx.deps.sessionLabel(s) }), undefined, 10_000);
       return;
     }
-    ctx.deps.notify(t("{name} stopped with an error while its sub-sessions run: resuming it in {n} s", { name: ctx.deps.sessionLabel(s), n: Math.round(delay / 1000) }), undefined, 8000);
+    const n = Math.round(delay / 1000);
+    ctx.deps.notify(
+      withSubs
+        ? t("{name} stopped with an error while its sub-sessions run: resuming it in {n} s", { name: ctx.deps.sessionLabel(s), n })
+        : t("{name} stopped with an error: resuming it in {n} s", { name: ctx.deps.sessionLabel(s), n }),
+      undefined,
+      8000,
+    );
     crashTimers.set(key, setTimeout(() => {
       crashTimers.delete(key);
-      // Still stopped, still with work running under it, and not stopped since by a daemon restart (resumed per the setting).
+      // Still stopped, still eligible, and not stopped since by a daemon restart (resumed per the setting).
       const now = sessions[s.id];
-      if (now && !now.alive && !now.interrupted && !now.switching && hasLiveChildren(s.id, sessions)) void resumeSession(s.id);
+      if (now && !now.alive && !now.interrupted && !now.switching && (hasLiveChildren(s.id, sessions) || (now.kind === "devin" && !now.side))) {
+        void resumeSession(s.id);
+      }
     }, delay));
   }
 

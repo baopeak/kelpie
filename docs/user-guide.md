@@ -850,17 +850,17 @@ is kept there until it is sent, and a phone's entries hold no text.
 
 #### When an agent hits the usage limit
 
-A Claude Code session, in a terminal or a chat, stopped by its subscription's usage limit continues by
-itself once the limit lifts: Kelpie reads the reset time from Claude's message ("resets 3:20am"), and the
+A Claude Code, Codex or Antigravity session, in a terminal or a chat, stopped by its subscription's usage limit continues by
+itself once the limit lifts: Kelpie reads the reset time from the agent's message ("resets 3:20am", "Try again at…"), and the
 sidebar row shows **continues 03:20** instead of an error. The strip above the pane says when and has
-**Cancel**. When the message names no time, the usage meter's is used. To decide yourself, turn off
+**Cancel**. When the message names no time (for example Antigravity's model-quota notice), Kelpie reads the reset time of the affected bucket from the usage meter or the agent's local quota probe. To decide yourself, turn off
 Settings → Agents → **Continue after a usage limit**: the strip then offers **Continue at reset** (the
 time comes from the usage meter; when the meter cannot say, type the time and confirm it). Either way it
 also has **Switch account…**, **Reload CLI**, and **Hand off to…**. The daemon keeps the timer, so it works with
 the window closed. Whenever you sign in to another account after hitting a quota wall and a running coding CLI still holds its old in-memory credentials, use **Reload CLI** (`Ctrl+Alt+R` / `⌘⌥R`, the reload button on the pane toolbar, the limit banner, the terminal or sidebar context menu, or **Reload CLIs** in Accounts) to restart the CLI process in place so it reads the updated credentials from disk or keychain while continuing the same conversation (for both terminal and chat sessions). When the time comes it types `continue` only if the session is still stopped by
 that limit, in the same conversation and the same run, and nothing was typed since its last prompt was sent (a half-written message would otherwise be submitted); otherwise it
 cancels and leaves a note in the inbox saying why. In a chat, `continue` is sent as a message through the
-chat's queue, and only if nothing was sent or queued since the turn the limit stopped. When **Auto-switch on usage limit** is enabled in Settings → Accounts, an idle local session that reaches its usage limit moves by itself to the alternative account with the highest remaining quota (at least 15 % left, at most once every five minutes per session). Other agents do not report their limits, so they
+chat's queue, and only if nothing was sent or queued since the turn the limit stopped. When **Auto-switch on usage limit** is enabled in Settings → Accounts, an idle local session that reaches its usage limit moves by itself to the alternative account with the highest remaining quota (at least 15 % left, at most once every five minutes per session). Other agents that do not report usage limits
 have no strip.
 
 ### Source control and review
@@ -1029,7 +1029,7 @@ sessions keep their in-memory token until restarted, while new sessions pick up 
 account immediately. Adding a new Antigravity or Devin account snapshots the active account first
 and runs `agy login` / `devin auth login` without revoking the old sign-in, and if you cancel or add
 without activating immediately, Kelpie restores the previous active account automatically. Devin
-sessions run with `--process-model in-process` so the CLI does not outlive the session.
+sessions run with `--process-model in-process` so each pane owns an isolated CLI process and session lock; if a Devin session exits unexpectedly, Kelpie cleans any stale lock and resumes that exact session id (`--resume <id>`) rather than guessing from sibling sessions in the same folder.
 
 For Claude Code and Codex, each managed account folder shares your **skills, MCP servers and settings**
 with the default setup without sharing credentials or conversation history. Kelpie links shared customization
