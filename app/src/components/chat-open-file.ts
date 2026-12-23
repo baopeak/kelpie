@@ -15,6 +15,11 @@ import { store } from "../lib/store";
 import { revealInTree } from "../lib/tree-reveal";
 import type { Project } from "../lib/types";
 
+/** How many files of one name are weighed on this computer. The search keeps the shortest paths, so a low limit would drop the newest
+ *  file before the times are compared. On a host each time is a round trip, hence fewer there. */
+const SAME_NAME_LIMIT = 300;
+const REMOTE_SAME_NAME_LIMIT = 50;
+
 const isRooted = (path: string) => /^([a-zA-Z]:|[\\/])/.test(path);
 
 /** `rel` joined to the folder `cwd`, with `.` and `..` worked out (by name only; the result is then placed in or out of the project). */
@@ -52,10 +57,13 @@ export async function resolveChatFile(project: Project, ref: FileRef, cwd?: stri
   const tries = [...new Set([fromCwd, rel].filter((p): p is string => p !== null))];
   if (!tries.length) return outside(project, path, ref.path, cwd);
   const name = basename(tries[0].replace(/[\\/]+$/, ""));
-  let hits = await ipc.quickOpen(project.path, name, 50).catch(() => []);
+  let hits = await (isRemote(project)
+    ? ipc.quickOpen(project.path, name, REMOTE_SAME_NAME_LIMIT)
+    : ipc.quickOpen(project.path, name, SAME_NAME_LIMIT, false, { withMeta: true })
+  ).catch(() => []);
   let exactHits = hits.filter((h) => !h.is_dir && basename(h.path) === name);
   if (!exactHits.length && !isRemote(project)) {
-    hits = await ipc.quickOpen(project.path, name, 50, false, { includeIgnored: true, withMeta: true }).catch(() => []);
+    hits = await ipc.quickOpen(project.path, name, SAME_NAME_LIMIT, false, { includeIgnored: true, withMeta: true }).catch(() => []);
     exactHits = hits.filter((h) => !h.is_dir && basename(h.path) === name);
   }
   const exact = exactHits

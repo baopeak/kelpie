@@ -287,25 +287,19 @@ fn stat_rel(root: &std::path::Path, canon_root: &std::path::Path, rel: &str) -> 
     Some(Resolved { rel: rel.to_string(), is_dir: md.is_dir() })
 }
 
-/// The index entries (files and folders) that end with `candidate` on a segment boundary: one match
-/// wins; of several the shortest, only when it is alone at that length.
+/// The one index entry (file or folder) that ends with `candidate` on a segment boundary. Several
+/// are ambiguous and resolve to nothing: a guess (the shortest, say) opens another folder's file
+/// of the same name, while the caller can list them for the person to pick.
 fn suffix_match(index: &[String], candidate: &str) -> Option<Resolved> {
     let named = candidate.trim_end_matches('/');
-    let mut hits: Vec<&String> = index
-        .iter()
-        .filter(|p| {
-            let p = p.trim_end_matches('/');
-            p == named || (p.len() > named.len() && p.ends_with(named) && p.as_bytes()[p.len() - named.len() - 1] == b'/')
-        })
-        .collect();
-    if hits.is_empty() {
+    let mut hits = index.iter().filter(|p| {
+        let p = p.trim_end_matches('/');
+        p == named || (p.len() > named.len() && p.ends_with(named) && p.as_bytes()[p.len() - named.len() - 1] == b'/')
+    });
+    let p = hits.next()?;
+    if hits.next().is_some() {
         return None;
     }
-    hits.sort_by_key(|p| p.len());
-    if hits.len() > 1 && hits[1].len() == hits[0].len() {
-        return None;
-    }
-    let p = hits[0];
     Some(Resolved { rel: p.trim_end_matches('/').to_string(), is_dir: p.ends_with('/') })
 }
 
@@ -341,6 +335,7 @@ fn resolve_local(index: &FileIndex, root: &str, cwd: Option<&str>, candidates: &
             if let Some(hit) = suffix_match(files, cleaned.trim_end_matches('/')) {
                 return Some(hit);
             }
+            // Ambiguous above stays ambiguous here: this index holds those entries too.
             let all = index.get_all(root);
             suffix_match(&all, cleaned.trim_end_matches('/'))
         })

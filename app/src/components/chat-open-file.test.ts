@@ -129,7 +129,7 @@ describe("openChatFile", () => {
     readFile.mockRejectedValue(new Error("not found"));
     quickOpen.mockResolvedValue([hit("lib/a.ts.map"), hit("lib/a.ts")]);
     await openChatFile(project, { path: "src/a.ts", line: 3 });
-    expect(quickOpen).toHaveBeenCalledWith("D:\\proj", "a.ts", 50);
+    expect(quickOpen).toHaveBeenCalledWith("D:\\proj", "a.ts", 300, false, { withMeta: true });
     expect(openFile).toHaveBeenCalledWith("p1", "lib/a.ts", { line: 3 });
   });
 
@@ -186,6 +186,17 @@ describe("openChatFile", () => {
         "content/old/youtube.vi.md",
       ],
     });
+  });
+
+  it("lists the newest file of a common name even when more than fifty shorter paths share it", async () => {
+    const newest = "content/items/261223-if-backward-earth/package/thumb-1.png";
+    const all = [...Array.from({ length: 56 }, (_, i) => ({ ...hit(`i${i}/thumb-1.png`), mtime: i + 1 })), { ...hit(newest), mtime: 1000 }];
+    quickOpen.mockImplementation(async (_root: string, _name: string, limit: number) => all.slice(0, limit));
+    const e = { preventDefault: () => {}, stopPropagation: () => {}, clientX: 1, clientY: 2 } as MouseEvent;
+    await openChatFile(project, { path: "thumb-1.png" }, undefined, "D:\\proj", e);
+    expect(openFile).not.toHaveBeenCalled();
+    expect(openContextMenu.mock.calls[0][1][0].label).toBe(newest);
+    expect(readFile).not.toHaveBeenCalled();
   });
 
   it("opens the one file whose path ends with the named suffix, no questions asked", async () => {

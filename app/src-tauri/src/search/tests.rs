@@ -202,13 +202,32 @@ fn resolve_finds_git_ignored_folders_by_stat_and_windows_backslashes() {
 }
 
 #[test]
-fn suffix_match_unique_shortest_and_ambiguous() {
+fn suffix_match_unique_or_ambiguous() {
     let index: Vec<String> = ["a/x/", "a/x/deep/", "b/x/", "a/x/file.rs", "top.rs"].map(String::from).to_vec();
-    assert_eq!(suffix_match(&index, "x"), None, "two shortest folders at the same length: ambiguous");
+    assert_eq!(suffix_match(&index, "x"), None, "two folders of the name: ambiguous");
     assert_eq!(suffix_match(&index, "deep"), Some(Resolved { rel: "a/x/deep".into(), is_dir: true }), "one match");
     assert_eq!(suffix_match(&index, "x/deep"), Some(Resolved { rel: "a/x/deep".into(), is_dir: true }));
     assert_eq!(suffix_match(&index, "file.rs"), Some(Resolved { rel: "a/x/file.rs".into(), is_dir: false }));
     assert_eq!(suffix_match(&index, "gone"), None);
+}
+
+#[test]
+fn resolve_never_guesses_between_files_of_the_same_name() {
+    let root = scratch("same-name");
+    // The first is the shortest path: it used to win over the one the agent meant.
+    let pisa = "content/items/261223-hist-pisa/output/thumb-1.png";
+    let earth = "content/items/261223-if-backward-earth/package/thumb-1.png";
+    write(&root, pisa);
+    write(&root, earth);
+    let root_s = root.to_string_lossy().replace('\\', "/");
+    let index = FileIndex::default();
+    let ask = |cwd: Option<&str>, c: &str| resolve_local(&index, &root_s, cwd, &[c.to_string()]).remove(0).map(|r| r.rel);
+    assert_eq!(ask(None, "thumb-1.png"), None, "a bare name shared by two folders is ambiguous");
+    assert_eq!(ask(None, "261223-if-backward-earth/package/thumb-1.png").as_deref(), Some(earth), "enough of the path names one");
+    assert_eq!(ask(None, &format!("{root_s}/{earth}")).as_deref(), Some(earth), "the full path");
+    let cwd = format!("{root_s}/content/items/261223-if-backward-earth/package");
+    assert_eq!(ask(Some(&cwd), "thumb-1.png").as_deref(), Some(earth), "the session's folder decides");
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
