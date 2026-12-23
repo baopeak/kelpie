@@ -150,7 +150,8 @@ impl Daemon {
 
     /// `session.set_env_restart`: gives a stopped coding-CLI terminal session another account's
     /// config home (`claude`/`codex`/`omp`) or swap-account tag (`agy`/`devin`) and starts it again.
-    pub(super) fn set_env_restart(&self, handle: u32, env: &Value) -> Result<SessionInfo> {
+    /// `carry_on`: the usage limit stopped it, so `continue` goes with the resumed conversation.
+    pub(super) fn set_env_restart(&self, handle: u32, env: &Value, carry_on: bool) -> Result<SessionInfo> {
         let Entry::Term(session) = self.entry(handle)? else { bail!("only terminal sessions can change account") };
         anyhow::ensure!(!session.is_alive(), "stop the session first");
         let (kind, var, remote) = {
@@ -254,7 +255,7 @@ impl Daemon {
         }
         self.meta_dirty.store(true, Ordering::Relaxed);
         // A restart that fails leaves the session as it was.
-        self.restart(handle).inspect_err(|_| {
+        self.restart_saying(handle, carry_on.then_some(CONTINUE_TEXT)).inspect_err(|_| {
             let mut spec = session.spec.lock();
             spec.env = prev_env;
             spec.agent_session_id = prev_conv;
@@ -530,6 +531,25 @@ impl Daemon {
     }
 
     pub fn restart(&self, handle: u32) -> Result<SessionInfo> {
+        self.restart_saying(handle, None)
+    }
+
+    /// Whether a prompt sent with `resume` reaches the conversation this session had. "The folder's latest" is that one only
+    /// while no other session of the same agent runs in the folder.
+    pub(super) fn resumes_own_conversation(&self, spec: &SessionSpec, resume: &Resume) -> bool {
+        match resume {
+            Resume::Id(_) => true,
+            Resume::Latest => !self.sessions.read().values().any(|e| {
+                let info = e.info();
+                info.alive && info.spec.id != spec.id && info.spec.kind == spec.kind && info.spec.cwd == spec.cwd
+            }),
+            _ => false,
+        }
+    }
+
+    /// [`Self::restart`], with a first message for the resumed conversation. It is left out when that conversation cannot be
+    /// resumed for certain: nothing is ever said to a new or another one.
+    fn restart_saying(&self, handle: u32, prompt: Option<&str>) -> Result<SessionInfo> {
         let Entry::Term(session) = self.entry(handle)? else { bail!("chat sessions cannot be restarted") };
         anyhow::ensure!(!session.spec.lock().side, "a side question is temporary; ask it again");
         anyhow::ensure!(!session.is_alive(), "session is still running");
@@ -549,8 +569,11 @@ impl Daemon {
                 crate::devin::clean_stale_lock(&cli_dir, id);
             }
         }
-        let launch = Self::launch_for(&spec, Self::resume_for(&spec), None, &self.exe, &self.data_dir, self.agent_tools_on())?;
-        self.drop_timer(&spec.id, "restarted");
+        let resume = Self::resume_for(&spec);
+        let prompt = prompt.filter(|_| self.resumes_own_conversation(&spec, &resume));
+        let launch = Self::launch_for(&spec, resume, prompt, &self.exe, &self.data_dir, self.agent_tools_on())?;
+        // `switched`: its `continue` went with this start, so the app has nothing to report as not sent.
+        self.drop_timer(&spec.id, if prompt.is_some() { "switched" } else { "restarted" });
         // The program starts below the old output, which stays readable above it. A resumed agent
         // redraws only the latest part of its conversation (Claude Code shows about a screenful),
         // so clearing the scrollback here would lose everything said before the restart.
@@ -814,7 +837,7 @@ impl Daemon {
             }
             // The timers now, and the ones a daemon that stopped left behind (reported once).
             "session.scheduled" => json!({"timers": self.scheduled.list(), "lost": self.scheduled.take_lost()}),
-            "session.set_env_restart" => serde_json::to_value(self.set_env_restart(handle_of(&params)?, params.get("env").unwrap_or(&Value::Null))?)?,
+            "session.set_env_restart" => serde_json::to_value(self.set_env_restart(handle_of(&params)?, params.get("env").unwrap_or(&Value::Null), params.get("continue").and_then(Value::as_bool).unwrap_or(false))?)?,
             "session.list" => serde_json::to_value(self.list())?,
             "session.side_question" => serde_json::to_value(self.side_question(&params)?)?,
             "session.create" => {

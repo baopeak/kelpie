@@ -344,7 +344,7 @@ async function resumeChat(s: SessionInfo, overrideEnv?: Record<string, string> |
 
 /** A new chat front-end for `s`'s conversation `conv` (a new conversation when there is none yet), in its pane, on the
  *  same account and environment (or `overrideEnv` when switching accounts in chat view). The old process must have stopped. */
-async function replaceChat(s: SessionInfo, conv: string | null, settings: AgentSettings, overrideEnv?: Record<string, string> | null) {
+async function replaceChat(s: SessionInfo, conv: string | null, settings: AgentSettings, overrideEnv?: Record<string, string> | null, prompt?: string): Promise<string> {
   const id = newSessionId();
   store.inheritPlace(s.id, id);
   const env = overrideEnv === undefined ? preservedSessionEnv(s) : (overrideEnv && Object.keys(overrideEnv).length ? overrideEnv : undefined);
@@ -359,11 +359,20 @@ async function replaceChat(s: SessionInfo, conv: string | null, settings: AgentS
     throw e;
   });
   store.setSessions(info.id, info);
+  if (prompt && conv) {
+    const ctrl = getController(info);
+    ctrl.sendWhenAttached(prompt);
+    // A pane on screen attaches at once; in a background tab nothing would.
+    setTimeout(() => ctrl.attachUnseen(info.handle), 1500);
+    // The old chat's own "continue" timer goes quietly: this message takes its place.
+    await daemon("session.cancel_scheduled", { handle: s.handle }).catch(() => {});
+  }
   const loc = store.paneLocation(s.id);
   if (loc) store.replacePaneIn(loc.projectId, loc.tabId, loc.paneId, { id: loc.paneId, kind: "chat", sessionId: info.id });
   disposeController(s.id);
   // Not closed, it stays listed as a stopped session: it no longer shares the new one's place.
   await daemon("session.close", { handle: s.handle }).catch(() => store.endTakeover(s.id));
+  return info.id;
 }
 
 /** Conversations already started again for bypass: one that is refused again (a host where the flag is left out) is not
@@ -423,7 +432,7 @@ export const chatConversationId = (sessionId: string): string | null => {
  *  credentials (or `nextEnv` when switching accounts) while continuing the same conversation in the same pane. */
 export async function reloadChatSession(
   sessionId: string,
-  opts: { confirm?: boolean; nextEnv?: Record<string, string> | null; prepareAfterStop?: (conv: string | null) => Promise<void> } = {},
+  opts: { confirm?: boolean; nextEnv?: Record<string, string> | null; prepareAfterStop?: (conv: string | null) => Promise<void>; prompt?: string; onReplaced?: (id: string) => void } = {},
 ): Promise<boolean> {
   const s = store.sessions[sessionId];
   if (!s || !s.chat || switching.has(sessionId)) return false;
@@ -453,7 +462,8 @@ export async function reloadChatSession(
       return false;
     }
     if (opts.prepareAfterStop) await opts.prepareAfterStop(conv);
-    await replaceChat(s, conv, ctrl ? chatSettings(ctrl) : (s.kind === "claude" ? await claudeSettings(s, conv) : {}), opts.nextEnv);
+    const id = await replaceChat(s, conv, ctrl ? chatSettings(ctrl) : (s.kind === "claude" ? await claudeSettings(s, conv) : {}), opts.nextEnv, opts.prompt);
+    opts.onReplaced?.(id);
     return true;
   } catch (e) {
     await markSwitching(s, false);

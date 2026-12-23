@@ -692,20 +692,20 @@ fn an_account_switch_changes_only_the_accounts_variable_of_a_stopped_session() {
     let claude = session("claude", false);
     // Only the variable of that agent, only a real folder, never a relative path.
     for bad in [json!({"PATH": home}), json!({"CODEX_HOME": home}), json!({"CLAUDE_CONFIG_DIR": "relative/dir"}), json!({"CLAUDE_CONFIG_DIR": dir.join("missing").to_string_lossy()}), json!({"CLAUDE_CONFIG_DIR": 5}), json!("x")] {
-        assert!(daemon.set_env_restart(claude, &bad).is_err(), "{bad}");
+        assert!(daemon.set_env_restart(claude, &bad, false).is_err(), "{bad}");
     }
-    assert!(daemon.set_env_restart(session("shell", false), &json!({})).unwrap_err().to_string().contains("no account"));
-    assert!(daemon.set_env_restart(session("claude", true), &json!({})).unwrap_err().to_string().contains("another machine"));
+    assert!(daemon.set_env_restart(session("shell", false), &json!({}), false).unwrap_err().to_string().contains("no account"));
+    assert!(daemon.set_env_restart(session("claude", true), &json!({}), false).unwrap_err().to_string().contains("another machine"));
     let spec = match daemon.entry(claude).unwrap() {
         Entry::Term(s) => s.spec.lock().clone(),
         Entry::Chat(_) => unreachable!(),
     };
     assert!(spec.env.is_empty(), "a refused switch changes nothing");
     let agy = session("agy", false);
-    assert!(daemon.set_env_restart(agy, &json!({"KELPIE_ACCOUNT": "../bad"})).is_err());
+    assert!(daemon.set_env_restart(agy, &json!({"KELPIE_ACCOUNT": "../bad"}), false).is_err());
     let omp = session("omp", false);
-    assert!(daemon.set_env_restart(omp, &json!({"OMP_PROFILE": "Bad Name"})).is_err());
-    assert!(daemon.set_env_restart(9999, &json!({})).is_err());
+    assert!(daemon.set_env_restart(omp, &json!({"OMP_PROFILE": "Bad Name"}), false).is_err());
+    assert!(daemon.set_env_restart(9999, &json!({}), false).is_err());
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -1192,5 +1192,28 @@ async fn only_the_verified_app_and_the_person_turn_approvals_from_telegram_on() 
     assert!(code.len() == 12 && reply["result"]["command"] == format!("/bind {code}"), "{reply}");
     assert!(d.notifier.describe(false)["telegram"]["binding_expires_in"].as_u64().is_some_and(|s| (290..=300).contains(&s)));
     d.notifier.telegram_off("the test is over");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_switched_account_says_continue_only_to_the_conversation_the_session_had() {
+    let (daemon, dir) = test_daemon("switch-continue");
+    let spec = |id: &str, kind: &str| SessionSpec { id: id.into(), kind: kind.into(), cwd: dir.to_string_lossy().into_owned(), ..Default::default() };
+    let own = spec("one", "agy");
+    assert!(daemon.resumes_own_conversation(&own, &Resume::Id("conv")));
+    assert!(!daemon.resumes_own_conversation(&own, &Resume::New("conv")), "a new conversation has nothing to continue");
+    assert!(!daemon.resumes_own_conversation(&own, &Resume::None));
+    assert!(daemon.resumes_own_conversation(&own, &Resume::Latest), "alone in the folder: the latest one is its own");
+    let (other, _typed) = crate::session::fake::running(77, "two", "agy");
+    other.spec.lock().cwd = own.cwd.clone();
+    daemon.insert_for_test(Entry::Term(other));
+    assert!(!daemon.resumes_own_conversation(&own, &Resume::Latest), "it may be the other session's");
+    // The message goes with the resumed conversation as an argument, not typed into a program that is still starting.
+    let exe = std::path::Path::new("kelpied");
+    for (kind, tail) in [("codex", vec!["resume", "conv", "continue"]), ("devin", vec!["--resume", "conv", "continue"])] {
+        let launch = Daemon::launch_for(&spec("s", kind), Resume::Id("conv"), Some("continue"), exe, &dir, false).unwrap();
+        assert!(launch.typed_prompt.is_none());
+        assert!(launch.argv.join(" ").ends_with(&tail.join(" ")), "{:?}", launch.argv);
+    }
     let _ = std::fs::remove_dir_all(dir);
 }

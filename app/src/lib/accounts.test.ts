@@ -6,6 +6,9 @@ const settings: {
   autoPickAccount?: Record<string, boolean>;
   shellSyncAccounts?: boolean;
   autoSwitchOnLimit?: boolean;
+  autoSwitchOrder?: "most" | "list";
+  autoSwitchSkip?: string[];
+  autoContinue?: boolean;
 } = { accounts: [], activeAccounts: {}, autoPickAccount: {} };
 
 const sessions: Record<string, Record<string, unknown>> = {};
@@ -68,6 +71,9 @@ const {
   switchSessionAccount,
   shellAccountEnv,
   autoSwitchLimitedSession,
+  autoSwitchAllowed,
+  setAutoSwitchAllowed,
+  moveAccountUp,
   homeEnv,
   envHome,
   accountEnv,
@@ -105,6 +111,9 @@ beforeEach(() => {
   settings.autoPickAccount = {};
   settings.shellSyncAccounts = undefined;
   settings.autoSwitchOnLimit = undefined;
+  settings.autoSwitchOrder = undefined;
+  settings.autoSwitchSkip = undefined;
+  settings.autoContinue = undefined;
   for (const k of Object.keys(sessions)) delete sessions[k];
   notifyMock.mockReset();
   resumeSessionMock.mockReset().mockResolvedValue(undefined);
@@ -313,5 +322,92 @@ describe("multi-account quota refresh and smart auto-pick", () => {
       handle: "h-1",
       env: { CLAUDE_CONFIG_DIR: c2.dir },
     });
+  });
+});
+
+describe("automatic switching at the usage limit", () => {
+  const acct = (id: string) => ({ id, agent: "codex", label: id.toUpperCase(), dir: `C:/data/accounts/codex/${id}` }) as const;
+  const HOUR = 3600_000;
+  const quota = (id: string | null, used: number, resets: number) => setCachedQuota("codex", id, { windows: [{ label: "5h", used_percent: used, resets_at: resets }], at: Date.now() });
+  const limited = (id: string, extra = {}) => session({ id, kind: "codex", alive: false, limited: true, ...extra });
+  const restarts = () => daemonMock.mock.calls.filter((c) => c[0] === "session.set_env_restart").map((c) => c[1]);
+
+  // Which accounts are used up is remembered between calls, so every test has accounts and sessions of its own.
+  const setUp = (...ids: string[]) => {
+    settings.accounts = ids.map(acct);
+    settings.autoSwitchOnLimit = true;
+    invokeMock.mockResolvedValue({ refusal: null, files: 1, bytes: 1 });
+    daemonMock.mockResolvedValue({});
+  };
+
+  it("continues in the resumed conversation, says where it went and offers the way back", async () => {
+    setUp("a1", "a2");
+    quota("a1", 100, Date.now() + HOUR);
+    quota("a2", 40, Date.now() + HOUR);
+    expect(await autoSwitchLimitedSession(limited("s-a", { env: { CODEX_HOME: acct("a1").dir } }))).toBe(true);
+    expect(restarts()).toEqual([{ handle: "h-1", env: { CODEX_HOME: acct("a2").dir }, continue: true }]);
+    const [text, action] = notifyMock.mock.calls.at(-1)!;
+    expect(text).toContain("A1");
+    expect(text).toContain("A2");
+    expect(action.label).toBe("Switch back");
+  });
+
+  it("switches without a message when continuing after a limit is off, and a plain manual switch never sends one", async () => {
+    setUp("b1", "b2");
+    settings.autoContinue = false;
+    quota("b2", 40, Date.now() + HOUR);
+    expect(await autoSwitchLimitedSession(limited("s-b", { env: { CODEX_HOME: acct("b1").dir } }))).toBe(true);
+    settings.autoContinue = true;
+    await switchSessionAccount(limited("s-b2", { env: { CODEX_HOME: acct("b1").dir } }), acct("b2"));
+    expect(restarts()).toHaveLength(2);
+    for (const r of restarts()) expect(r).not.toHaveProperty("continue");
+  });
+
+  it("follows the list order when asked, and leaves out accounts the person excluded", async () => {
+    setUp("c1", "c2", "c3");
+    for (const [id, used] of [["c2", 70], ["c3", 10]] as const) quota(id, used, Date.now() + HOUR);
+    settings.autoSwitchOrder = "list";
+    setAutoSwitchAllowed("codex", null, false);
+    const env = { CODEX_HOME: acct("c1").dir };
+    await autoSwitchLimitedSession(limited("s-c", { env }));
+    expect(restarts().at(-1).env).toEqual({ CODEX_HOME: acct("c2").dir });
+    setAutoSwitchAllowed("codex", "c2", false);
+    expect(autoSwitchAllowed("codex", "c2")).toBe(false);
+    await autoSwitchLimitedSession(limited("s-c2", { env }));
+    expect(restarts().at(-1).env).toEqual({ CODEX_HOME: acct("c3").dir });
+    moveAccountUp("c3");
+    expect((settings.accounts as { id: string }[]).map((a) => a.id)).toEqual(["c1", "c3", "c2"]);
+  });
+
+  it("with every account used up says so once, looks again when the first comes back, and does not bounce", async () => {
+    vi.useFakeTimers();
+    try {
+      setUp("d1", "d2");
+      setAutoSwitchAllowed("codex", null, false);
+      const start = Date.now();
+      quota("d1", 100, start + 3 * HOUR);
+      quota("d2", 100, start + HOUR);
+      const s = limited("s-d", { alive: true, env: { CODEX_HOME: acct("d1").dir } });
+      sessions["s-d"] = s as unknown as Record<string, unknown>;
+      expect(await autoSwitchLimitedSession(s)).toBe(false);
+      expect(await autoSwitchLimitedSession(s)).toBe(false);
+      expect(notifyMock).toHaveBeenCalledTimes(1);
+      expect(restarts()).toHaveLength(0);
+      daemonMock.mockImplementation(async (method: string) => {
+        if (method === "session.kill") sessions["s-d"] = { ...sessions["s-d"], alive: false };
+        return {};
+      });
+      sendInputMock.mockImplementation(async () => void (sessions["s-d"] = { ...sessions["s-d"], alive: false }));
+      await vi.advanceTimersByTimeAsync(HOUR + 31_000);
+      expect(restarts()).toEqual([{ handle: "h-1", env: { CODEX_HOME: acct("d2").dir }, continue: true }]);
+      // Now d2 is stopped too. d1 is still used up, even if a stale reading says otherwise.
+      quota("d1", 0, start + 9 * HOUR);
+      quota("d2", 100, start + 6 * HOUR);
+      expect(await autoSwitchLimitedSession(limited("s-d2", { env: { CODEX_HOME: acct("d2").dir } }))).toBe(false);
+      expect(restarts()).toHaveLength(1);
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    }
   });
 });

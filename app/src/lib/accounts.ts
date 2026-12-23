@@ -14,7 +14,9 @@ import { sleep, uid, isMac, isWindows } from "./platform";
 import { kindInfo } from "./agents";
 import type { AgentAccount, ProviderUsage, SessionInfo } from "./types";
 import { shownEmail, shownName } from "./identity-mask";
-import { clearCachedQuota, getCachedQuota, markQuotaExpired, rankAccountsByQuota, setCachedQuota } from "./quota-cache";
+import { cachedRemaining, clearCachedQuota, getCachedQuota, markQuotaExpired, quotaCacheKey, rankAccountsByQuota, setCachedQuota } from "./quota-cache";
+import { resetTime } from "./limit-time";
+import { continueTime } from "./continue-timers";
 
 export type AccountAgent = "claude" | "codex" | "omp" | "agy" | "devin";
 export type QuotaAccountAgent = "claude" | "codex" | "agy" | "devin";
@@ -358,9 +360,35 @@ async function stopTerminalPolitely(s: SessionInfo): Promise<boolean> {
 /** Moves a session (Terminal or Chat view) to another account in place:
  *  - Only asks for confirmation when the agent is actively working (1-click instant switch when idle or rate-limited).
  *  - Syncs shared MCP/skills/settings and carries over conversation transcripts for Claude/Codex.
- *  - Always recovers the session via `resumeSession` if a terminal restart fails. */
-export async function switchSessionAccount(s: SessionInfo, target: AgentAccount | null, opts: { confirmIfWorking?: boolean } = {}): Promise<boolean> {
+ *  - Always recovers the session via `resumeSession` if a terminal restart fails.
+ *  - `continueAfter`: a session the usage limit stopped gets `continue` in the resumed conversation, unless
+ *    "Continue after a usage limit" is off. `auto`: Kelpie switched by itself, so the notice offers the way back. */
+export async function switchSessionAccount(
+  s: SessionInfo,
+  target: AgentAccount | null,
+  opts: { confirmIfWorking?: boolean; continueAfter?: boolean; auto?: boolean } = {},
+): Promise<boolean> {
   const name = sessionLabel(s);
+  const previous = sessionAccount(s) ?? null;
+  const carryOn = !!opts.continueAfter && !!s.limited && (store.state.settings.autoContinue ?? true);
+  // A chat goes on under a new session id.
+  let liveId = s.id;
+  const chatOpts = { onReplaced: (id: string) => (liveId = id), ...(carryOn ? { prompt: "continue" } : {}) };
+  const restartOpts = carryOn ? { continue: true } : {};
+  const announce = () => {
+    if (!opts.auto) return store.notify(t("{name} now runs on the account “{account}”.", { name, account: who }));
+    store.notify(
+      t("{name} hit its usage limit: switched from “{from}” to “{account}”.", { name, from: previous ? shownName(previous.label) : t("Default"), account: who }),
+      {
+        label: t("Switch back"),
+        run: () => {
+          const live = store.sessions[liveId];
+          if (live) void switchSessionAccount(live, previous);
+        },
+      },
+      15000,
+    );
+  };
   const refusal = switchRefusal(s, target);
   if (refusal) {
     store.notify(refusal, undefined, 8000);
@@ -405,9 +433,9 @@ export async function switchSessionAccount(s: SessionInfo, target: AgentAccount 
     }
     const nextEnv = { ...(store.profileLaunch(agent, { account: target?.id ?? "default" }).env ?? {}), KELPIE_ACCOUNT: target?.id ?? "default" };
     if (s.chat && modeSwitch) {
-      const ok = await modeSwitch.reloadChatSession(s.id, { confirm: false, nextEnv });
+      const ok = await modeSwitch.reloadChatSession(s.id, { confirm: false, nextEnv, ...chatOpts });
       if (ok) {
-        store.notify(t("{name} now runs on the account “{account}”.", { name, account: who }));
+        announce();
         if (isQuotaAccountAgent(agent)) void refreshAccountQuotas(agent, true);
       }
       return ok;
@@ -417,8 +445,8 @@ export async function switchSessionAccount(s: SessionInfo, target: AgentAccount 
       return false;
     }
     try {
-      await daemon("session.set_env_restart", { handle: s.handle, env: { KELPIE_ACCOUNT: target?.id ?? "default" } });
-      store.notify(t("{name} now runs on the account “{account}”.", { name, account: who }));
+      await daemon("session.set_env_restart", { handle: s.handle, env: { KELPIE_ACCOUNT: target?.id ?? "default" }, ...restartOpts });
+      announce();
       if (isQuotaAccountAgent(agent)) void refreshAccountQuotas(agent, true);
       return true;
     } catch (e) {
@@ -436,6 +464,7 @@ export async function switchSessionAccount(s: SessionInfo, target: AgentAccount 
     const ok = await modeSwitch.reloadChatSession(s.id, {
       confirm: false,
       nextEnv: nextChatEnv,
+      ...chatOpts,
       prepareAfterStop: async (stoppedConv) => {
         const finalConv = stoppedConv ?? conv;
         if ((agent === "claude" || agent === "codex") && finalConv) {
@@ -445,7 +474,7 @@ export async function switchSessionAccount(s: SessionInfo, target: AgentAccount 
       },
     });
     if (ok) {
-      store.notify(t("{name} now runs on the account “{account}”.", { name, account: who }));
+      announce();
       if (isQuotaAccountAgent(agent)) void refreshAccountQuotas(agent, true);
     }
     return ok;
@@ -464,8 +493,8 @@ export async function switchSessionAccount(s: SessionInfo, target: AgentAccount 
       agent === "omp"
         ? { OMP_PROFILE: target ? basename(target.dir) : null }
         : { [HOME_VAR[agent]]: target?.dir ?? null };
-    await daemon("session.set_env_restart", { handle: s.handle, env: restartEnv });
-    store.notify(t("{name} now runs on the account “{account}”.", { name, account: who }));
+    await daemon("session.set_env_restart", { handle: s.handle, env: restartEnv, ...restartOpts });
+    announce();
     if (isQuotaAccountAgent(agent)) void refreshAccountQuotas(agent, true);
     return true;
   } catch (e) {
@@ -476,24 +505,92 @@ export async function switchSessionAccount(s: SessionInfo, target: AgentAccount 
 }
 
 const AUTO_SWITCH_COOLDOWN_MS = 5 * 60_000;
+/** An alternative with less left than this would stop again almost at once. */
+const AUTO_SWITCH_MIN_LEFT = 15;
+/** How long an account counts as used up when nothing says when its limit lifts. */
+const UNKNOWN_LIMIT_MS = 30 * 60_000;
+/** After a reset time the limit may still answer for a moment. */
+const RESET_MARGIN_MS = 30_000;
 const lastAutoSwitchAt = new Map<string, number>();
+/** Accounts a session was stopped on, until their limit lifts: never switched back to before that, whatever a stale quota says. */
+const usedUpUntil = new Map<string, number>();
+/** Sessions waiting for an account to come back, and when Kelpie looks again. */
+const rechecks = new Map<string, { at: number; timer: ReturnType<typeof setTimeout> }>();
 
-/** When `settings.autoSwitchOnLimit` is enabled and an idle local session hits a usage limit,
- *  automatically switches it to the highest-quota alternative account (with >= 15% remaining and a 5-min cooldown). */
+/** Whether automatic switching may move a session to this account (`null`: Default). */
+export const autoSwitchAllowed = (agent: string, id: string | null) => !(store.state.settings.autoSwitchSkip ?? []).includes(quotaCacheKey(agent, id));
+
+export function setAutoSwitchAllowed(agent: string, id: string | null, on: boolean) {
+  const key = quotaCacheKey(agent, id);
+  const rest = (store.state.settings.autoSwitchSkip ?? []).filter((k) => k !== key);
+  store.setSettings({ autoSwitchSkip: on ? rest : [...rest, key] });
+}
+
+/** Moves an account one place up among its agent's accounts (the order "Use in list order" follows; Default stays first). */
+export function moveAccountUp(id: string) {
+  const all = [...(store.state.settings.accounts ?? [])];
+  const at = all.findIndex((a) => a.id === id);
+  let above = at - 1;
+  while (above >= 0 && all[above].agent !== all[at].agent) above--;
+  if (at < 0 || above < 0) return;
+  [all[above], all[at]] = [all[at], all[above]];
+  store.setSettings({ accounts: all });
+}
+
+/** Looks again at a session still stopped by its limit at `at`. False when it already waits for that time. */
+function recheckAt(s: SessionInfo, at: number): boolean {
+  const waiting = rechecks.get(s.id);
+  if (waiting?.at === at) return false;
+  if (waiting) clearTimeout(waiting.timer);
+  const timer = setTimeout(() => {
+    rechecks.delete(s.id);
+    const live = store.sessions[s.id];
+    if (!live?.alive || !live.limited || !isQuotaAccountAgent(live.kind)) return;
+    void refreshAccountQuotas(live.kind, true).then(() => {
+      const still = store.sessions[s.id];
+      if (still?.alive && still.limited) void autoSwitchLimitedSession(still);
+    });
+  }, Math.max(0, at - Date.now()));
+  rechecks.set(s.id, { at, timer });
+  return true;
+}
+
+/** When `settings.autoSwitchOnLimit` is enabled and an idle local session hits a usage limit, moves it to another account
+ *  (the one with the most left, or the next in list order) and continues there. When every account is used up it waits
+ *  for the first one to come back; the daemon's own timer still covers the session's current account. */
 export async function autoSwitchLimitedSession(s: SessionInfo): Promise<boolean> {
-  if (!store.state.settings.autoSwitchOnLimit || s.remote || s.status === "working" || !isQuotaAccountAgent(s.kind)) return false;
+  const { settings } = store.state;
+  if (!settings.autoSwitchOnLimit || s.remote || s.status === "working" || !isQuotaAccountAgent(s.kind)) return false;
+  const agent = s.kind;
   const now = Date.now();
-  if (now - (lastAutoSwitchAt.get(s.id) ?? 0) < AUTO_SWITCH_COOLDOWN_MS) return false;
-  const currentId = sessionAccount(s)?.id ?? null;
-  const candidates: { item: AgentAccount | null; cached: ReturnType<typeof getCachedQuota> }[] = [];
-  if (currentId !== null) candidates.push({ item: null, cached: getCachedQuota(s.kind, null) });
-  for (const a of accountsOf(s.kind)) {
-    if (a.id !== currentId) candidates.push({ item: a, cached: getCachedQuota(s.kind, a.id) });
+  const cooled = (lastAutoSwitchAt.get(s.id) ?? -Infinity) + AUTO_SWITCH_COOLDOWN_MS;
+  if (now < cooled) {
+    recheckAt(s, cooled);
+    return false;
   }
-  const best = rankAccountsByQuota(candidates, now).find((r) => !r.expired && r.remaining !== null && r.remaining >= 15);
-  if (!best) return false;
-  lastAutoSwitchAt.set(s.id, now);
-  return switchSessionAccount(s, best.item, { confirmIfWorking: false });
+  const currentId = sessionAccount(s)?.id ?? null;
+  const own = getCachedQuota(agent, currentId);
+  usedUpUntil.set(quotaCacheKey(agent, currentId), resetTime(own ? { windows: own.windows, error: null } : null, now, s.model) ?? now + UNKNOWN_LIMIT_MS);
+  const others = [null, ...accountsOf(agent)]
+    .filter((a) => (a?.id ?? null) !== currentId && autoSwitchAllowed(agent, a?.id ?? null))
+    .map((item) => ({ item, cached: getCachedQuota(agent, item?.id ?? null), usedUp: usedUpUntil.get(quotaCacheKey(agent, item?.id ?? null)) ?? 0 }));
+  const ready = others.filter((o) => o.usedUp <= now && (cachedRemaining(o.cached, now)?.remaining ?? 0) >= AUTO_SWITCH_MIN_LEFT);
+  const best = settings.autoSwitchOrder === "list" ? ready[0] : rankAccountsByQuota(ready, now)[0];
+  if (best) {
+    lastAutoSwitchAt.set(s.id, now);
+    return switchSessionAccount(s, best.item, { confirmIfWorking: false, continueAfter: true, auto: true });
+  }
+  const back = others
+    .filter((o) => !o.cached?.expired)
+    .map((o) => Math.max(o.usedUp, cachedRemaining(o.cached, now)?.resetsAt ?? 0))
+    .filter((at) => at > now);
+  if (back.length) {
+    const at = Math.min(...back);
+    if (recheckAt(s, at + RESET_MARGIN_MS)) {
+      store.notify(t("Every {agent} account is at its usage limit. Kelpie looks again at {time}.", { agent: kindInfo(agent).label, time: continueTime(at) }), undefined, 10000);
+    }
+  }
+  return false;
 }
 
 /** Signs in in the floating terminal: the agent's own login flow, on that account. Swap agents
