@@ -522,7 +522,7 @@ pub fn build_launch(kind: &str, user_args: &[String], resume: Resume, prompt: Op
 
 /// [`build_launch`] with the final step (how the platform starts the program) given, so tests need no agent installed.
 #[allow(clippy::too_many_arguments)]
-fn build_launch_with(
+pub(crate) fn build_launch_with(
     kind: &str,
     user_args: &[String],
     resume: Resume,
