@@ -1211,7 +1211,7 @@ fn a_switched_account_says_continue_only_to_the_conversation_the_session_had() {
     // The message goes with the resumed conversation as an argument, not typed into a program that is still starting.
     let exe = std::path::Path::new("kelpied");
     for (kind, tail) in [("codex", vec!["resume", "conv", "continue"]), ("devin", vec!["--resume", "conv", "continue"])] {
-        let launch = Daemon::launch_for(&spec("s", kind), Resume::Id("conv"), Some("continue"), exe, &dir, false).unwrap();
+        let launch = agents::build_launch_with(kind, &[], Resume::Id("conv"), Some("continue"), exe, &dir, false, Ok).unwrap();
         assert!(launch.typed_prompt.is_none());
         assert!(launch.argv.join(" ").ends_with(&tail.join(" ")), "{:?}", launch.argv);
     }
