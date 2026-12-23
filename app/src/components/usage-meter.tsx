@@ -391,7 +391,7 @@ function CardAccounts(props: { agent: AccountAgent; onClose: () => void }) {
                   <span class="quota-radio-dot" aria-hidden="true" />
                   <span class="quota-account-info">
                     <span class="quota-account-label">
-                      {r.label}
+                      <span class="quota-account-name">{r.label}</span>
                       <Show when={swap() && st()?.live}><span class="badge account-active">{t("Signed in now")}</span></Show>
                     </span>
                     <Show when={email() || st()?.plan}>
