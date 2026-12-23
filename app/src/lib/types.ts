@@ -359,6 +359,10 @@ export interface Settings {
   shellSyncAccounts?: boolean;
   /** Automatically switch an idle session to the highest-quota alternative account when it hits a usage limit. */
   autoSwitchOnLimit?: boolean;
+  /** Which account automatic switching takes: the one with the most quota left (default) or the next in list order. */
+  autoSwitchOrder?: "most" | "list";
+  /** Accounts automatic switching never moves to, as quota cache keys (`agent`, `agent:id`). */
+  autoSwitchSkip?: string[];
   /** Reusable parameterized prompt & workflow templates (Prompt Library). */
   promptTemplates?: PromptTemplate[];
   /** Per-project persistent Markdown scratchpad / context notes (referenced via `@notepad`). */

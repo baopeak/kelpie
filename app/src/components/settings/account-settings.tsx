@@ -13,6 +13,7 @@ import {
   adoptCliChange,
   attachAccount,
   autoPickEnabled,
+  autoSwitchAllowed,
   checkOutOfBandSignIns,
   cliChanges,
   copyConfigFromDefault,
@@ -21,6 +22,7 @@ import {
   envHome,
   isQuotaAccountAgent,
   isSwapAgent,
+  moveAccountUp,
   pickBestAccount,
   quickAddAccount,
   quotaRefreshing,
@@ -30,6 +32,7 @@ import {
   renameAccount,
   setActiveAccount,
   setAutoPickAccount,
+  setAutoSwitchAllowed,
   signIn,
   syncAccountToSystemDefault,
   type AccountAgent,
@@ -160,6 +163,21 @@ function AccountRow(props: { agent: AccountAgent; account: AgentAccount | null; 
           </div>
         </div>
         <div class="account-actions">
+          <Show when={store.state.settings.autoSwitchOnLimit && isQuotaAccountAgent(props.agent) && accountsOf(props.agent).length > 0}>
+            <label class="accounts-autopick" title={t("Automatic switching may move a session to this account")}>
+              <span>{t("Auto-switch")}</span>
+              <Toggle
+                on={autoSwitchAllowed(props.agent, props.account?.id ?? null)}
+                label={t("Automatic switching may move a session to this account")}
+                onChange={(v) => setAutoSwitchAllowed(props.agent, props.account?.id ?? null, v)}
+              />
+            </label>
+            <Show when={store.state.settings.autoSwitchOrder === "list" && props.account && accountsOf(props.agent)[0]?.id !== props.account.id}>
+              <button class="icon-btn mini" title={t("Move up in the switching order")} onClick={() => moveAccountUp(props.account!.id)}>
+                <Icon name="up" size={13} />
+              </button>
+            </Show>
+          </Show>
           <button class="btn mini" onClick={() => void signIn(props.agent, props.account)}>{status()?.signed_in ? t("Sign in again") : t("Sign in")}</button>
           <button class="btn mini" disabled={active()} onClick={() => void setActiveAccount(props.agent, props.account?.id ?? null)}>
             {swap() ? t("Switch") : t("Use for new sessions")}
@@ -349,6 +367,16 @@ function AgentAccounts(props: { agent: AccountAgent; filter: string; ompFound: s
   );
 }
 
+async function setAutoSwitch(on: boolean) {
+  const sure =
+    !on ||
+    (await confirmDialog(
+      t("Switch accounts automatically at the usage limit? Use it only with your own accounts. The providers' terms do not clearly allow rotating several subscriptions, and they may restrict an account."),
+    ));
+  // Set either way: a refused question puts the toggle back.
+  store.setSettings({ autoSwitchOnLimit: on && sure });
+}
+
 export function AccountsManager(props: { showFilter?: boolean }) {
   const [filter, setFilter] = createSignal("");
   const [ompFound, setOmpFound] = createSignal<string[]>([]);
@@ -372,14 +400,27 @@ export function AccountsManager(props: { showFilter?: boolean }) {
             onChange={(v) => store.setSettings({ shellSyncAccounts: v })}
           />
         </label>
-        <label class="accounts-autopick" title={t("Automatically switch an idle session to the highest-quota alternative account when it hits a usage limit")}>
+        <label class="accounts-autopick" title={t("When a session hits its usage limit, move it to another account and continue the same conversation there")}>
           <span>{t("Auto-switch on usage limit")}</span>
           <Toggle
             on={!!store.state.settings.autoSwitchOnLimit}
             label={t("Auto-switch on usage limit")}
-            onChange={(v) => store.setSettings({ autoSwitchOnLimit: v })}
+            onChange={(v) => void setAutoSwitch(v)}
           />
         </label>
+        <Show when={store.state.settings.autoSwitchOnLimit}>
+          <label class="accounts-autopick">
+            <span>{t("Switch to")}</span>
+            <select
+              class="select mini"
+              value={store.state.settings.autoSwitchOrder ?? "most"}
+              onChange={(e) => store.setSettings({ autoSwitchOrder: e.currentTarget.value as "most" | "list" })}
+            >
+              <option value="most">{t("The account with the most left")}</option>
+              <option value="list">{t("The next account in the list")}</option>
+            </select>
+          </label>
+        </Show>
       </div>
       <Show when={props.showFilter || totalAccounts() >= 3}>
         <div class="accounts-filter">

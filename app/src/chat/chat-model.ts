@@ -691,6 +691,11 @@ export class ChatController {
     this.firstMessage = text;
   }
 
+  /** Attaches a chat no view has attached yet: in a background tab its first message would wait until the tab is shown. */
+  attachUnseen(handle: number) {
+    if (this.attachGen === 0) void this.attach(handle);
+  }
+
   detach() {
     this.attachGen++;
     this.live = false;

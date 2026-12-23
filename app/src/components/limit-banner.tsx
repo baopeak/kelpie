@@ -74,7 +74,7 @@ export default function LimitBanner(props: { s: SessionInfo }) {
         : r.remaining != null
           ? ` · ${t("{pct}% left", { pct: r.remaining })}`
           : "";
-      return { label: label + suffix, disabled: !!r.expired, run: () => void switchSessionAccount(s, r.item) };
+      return { label: label + suffix, disabled: !!r.expired, run: () => void switchSessionAccount(s, r.item, { continueAfter: true }) };
     });
     if (!items.length) items.push({ label: t("No other account: add one in Accounts"), run: () => store.setOverlay("accounts") });
     openContextMenu(e, items);
@@ -130,7 +130,7 @@ export default function LimitBanner(props: { s: SessionInfo }) {
                   ? t("Switch to {account} ({pct}% left)", { account: name(), pct: best().remaining! })
                   : t("Switch to {account}", { account: name() });
               return (
-                <button class="btn mini primary" onClick={() => void switchSessionAccount(props.s, best().item)}>
+                <button class="btn mini primary" onClick={() => void switchSessionAccount(props.s, best().item, { continueAfter: true })}>
                   {label()}
                 </button>
               );
