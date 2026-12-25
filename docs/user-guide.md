@@ -1990,6 +1990,28 @@ If Face ID was reset or you moved to a new phone, press *Reset this phone's lock
 
 The computer does not take the phone's word for what is merged: it reads the pull request again first and refuses unless it is the repository and the pull request you confirmed, still open and not a draft, still at the head commit you were shown (a push since then means *look again*), with the list of required checks read and every one of them passed (if `gh` cannot read that list, the line says it cannot tell and nothing is merged) and GitHub's merge state allowing it. Then it runs `gh pr merge` with `--match-head-commit`, so GitHub refuses too if the branch moved in between. It never passes `--admin`, so branch protection holds for the phone as it does for anyone else, and it deletes no branch, removes no worktree and stops no session. A phone paired without a passkey, over the relay or on the hosted app cannot merge, and neither can one whose project the computer's window has not told the daemon about since it started (open Kelpie on the computer once after a restart). Every attempt that got as far as the passkey is a *pr_merge* line in *What phones did*, with the repository, the pull request, the head commit, the method, the phone and what came of it. A program in a session runs as you with the same `gh` sign-in, so it can merge a pull request without Kelpie: the passkey protects the phone's way to it, not the repository from your own agents.
 
+**Reading back in a session.** An open terminal follows the agent until you move the text up. From then on it stands still, however fast the
+agent writes, and the button at the bottom right says *New output* once there is more; tap it to go back to what is live. When you scroll up to the
+top of what the phone has, the older text comes in above it by itself, and *Show older text* asks for it with a tap. If the terminal kept its earlier lines, you
+get those lines. An agent drawn full screen (Claude Code's fullscreen view, for example) leaves the terminal nothing above its screen, so
+Kelpie shows the messages of that session's own conversation from the agent's file instead: what you wrote, what the agent answered and which
+tools it called, without its thinking or the tools' output. This works for Claude Code, Codex, OMP and Antigravity sessions on this computer whose
+conversation Kelpie knows; for anything else the phone says that there is no older text. The computer needs the same version of Kelpie or a newer one.
+
+**Two keyboards, and pictures.** The two buttons beside a terminal session's reply box choose how you type, and the phone remembers the choice. With *Write first* you write the whole reply on the phone and it goes with Enter. With *Live keys* each key goes into the terminal as you type it, which suits menus,
+completion with Tab, and shortcuts such as Ctrl+R; Ctrl+C still asks first unless you turned that off. The picture button sends a photo or a
+screenshot to the agent: the phone scales it down, the computer keeps it in Kelpie's data folder for 14 days, and its path goes into the reply box, where you
+can add your words before you send it. The button is not there for a phone that may only read, and a session on another machine refuses the picture,
+because that machine cannot open the file. Both need the same version of Kelpie on the computer or a newer one.
+
+**When a session needs you.** A sub-session that reported it needs you or is blocked is listed under *Needs you* on the phone as it is on the desktop. If alerts
+are off on the phone, the list says so and offers to turn them on; *Not now* puts that away.
+
+**Moving around the phone app.** The phone's own Back (the button or the swipe from the edge) closes what is on top first: a sheet, the computer's
+screen or a browser pane. The next Back leaves the session. You can also pull a sheet down by the bar at its top. A first prompt or a task
+that you have not sent yet is still there when you open its sheet again, the session list comes back where you left it, and reloading the page
+returns you to the session you were in.
+
 **What a phone is asked to approve.** Every approval card leads with Kelpie's own label (*Low risk*, *Medium risk*, *Dangerous*, *Risk unknown*) and what it is based on, then the whole command, with anything that could hide part of it written out. A long command has to be scrolled to its end before you can approve it. The label is Kelpie's reading of the command and not the agent's description. It is information and not a guarantee: it reads words, it is not a shell, and a command built to fool it can. A terminal prompt has a command and a label only when the agent's hook said what would run; otherwise the label says the risk is unknown, and the session's screen below it is what there is to read. Each button keeps the key it sends and, when the menu on the screen lists it plainly (*1. Yes*), names the choice beside it; when it does not, the button shows the key alone. *Ask again for dangerous commands* (off unless you turn it on) makes approving something labelled dangerous ask for Face ID again. While such a request is open in a terminal, typing and keys from the phone are refused, apart from Esc and Ctrl+C: answer it on the computer, or on its card if one is showing. Once it has been answered that way, or you pressed Esc, you can type again. *Risk unknown* does not ask again, so a command Kelpie could not read gets no second look. Only Claude Code's hooks say what a terminal prompt would run: with any other agent in a terminal, every prompt is *Risk unknown*, so this does not cover it. Chat sessions label their requests themselves.
 
 The phone lists every session, by default grouped by *Needs you / Working / Done / Idle / Stopped*, buzzes when one
@@ -2050,7 +2072,8 @@ it smoothly only as it nears an edge, so the pointer stays in sight and the pict
 (after moving the view) comes back into it at your next slide, and a tap, a hold or a two-finger tap while it is out of sight only brings it
 back and clicks nothing, so nothing is ever clicked where you cannot see. In Direct touch a slide moves the pointer under your finger, and holding the
 finger at an edge for a moment moves the view that way; a tap near an edge clicks without moving the view. To scroll the computer while
-zoomed in, choose *Fit* in the menu and slide two fingers, or use PgUp, PgDn and the arrows in the key row.
+zoomed in, use ▲ and ▼ at the right edge, which go on scrolling while you hold them, or tap *Pan* between them so that it reads *Scroll*: two fingers then
+scroll the computer, and the phone remembers the choice.
 
 A ring shows where each click went (two for a double click, orange for a right click); holding still shows a ring and *Lift for a right click, or move to
 drag* before anything is sent, and *Dragging* stays at the top while the button is held. Android also buzzes for each; Safari on the iPhone cannot. *Fit*
@@ -2063,12 +2086,20 @@ and *Right* click where the pointer is, ▲ and ▼ scroll a notch, and *Hold* k
 take several slides with your finger lifted between them.
 The text field shows what you type, in any language your keyboard has (Vietnamese with its marks included); *Hide* masks it while you type a password. Return
 on the phone's keyboard or *Type it* types it on the computer, the keyboard stays up for more, and the phone says *Typed on the computer* or *Not sent*. While the
-keyboard is up the picture fits in the space above it. In the menu the phone says how it is going (`720p · 15 fps · reduced: computer busy`), and a
+keyboard is up the picture fits in the space above it. The two buttons beside the field choose between two keyboards, and the phone remembers which one you
+used. **Write first** is the field above: you write, then send. **Live keys** sends each key to the computer as you type it, so shortcuts, menus
+and moving about with the arrows and Tab work as at a desk: tap Ctrl, Shift, Alt or Win in the key row and type a letter, or use the keys of a Bluetooth keyboard. A
+strip shows what you typed last (nothing while *Hide* is on), and Vietnamese typed with Telex or VNI is corrected on the computer as the phone's keyboard
+corrects it. If some keys do not arrive, what you type next is dropped until you pause for a second, and the phone says so: check the screen before you type on. Arrows,
+Backspace, Delete, PgUp and PgDn repeat while you hold them, with either keyboard. Scrolling follows your fingers in small steps and glides on when you let go in motion, as on the phone itself; touch the picture to stop it, which clicks nothing.
+*Computer's clipboard* in the menu shows the text that was last copied on the computer, up to 20,000 characters, and *Copy to this phone* puts it on the phone's own clipboard.
+Text that a password manager on Windows marks as secret is not sent. The phone's display stays on while it shows the screen. A session that needs you shows at the top of the picture: tap it to leave
+the screen and open that session. In the menu the phone says how it is going (`720p · 15 fps · reduced: computer busy`), and a
 second line the way it connects, the round trip, the data rate, the frames a second, the size and how old the picture is (`Tailscale · 85 ms round trip ·
 1200 kbps · 30 fps · 1080p · 120 ms old`); tap the first line for more, and *Copy measurements* under it copies those numbers (sizes, timings and
 the kind of connection, never what the picture shows) to paste into a note or a bug report. When text stands still it is sent once more as a sharp picture (*Crisp text* in
 Settings → Mobile → Advanced, on by default; it uses more data, so it turns itself off while the connection is slow, mobile data included, and the phone says
-*crisp text off: slow connection*). Then *Sharpen* sends the part you see sharp once, when you need to read it. On a slow connection the picture gets fewer
+*crisp text off: slow connection*). Then *Sharpen* sends the part you see sharp once, when you need to read it. On a fast connection the picture may use up to 8 Mbps while it moves (4 Mbps through TURN), and next to nothing while it stands still, which is worth knowing on a mobile data plan. On a slow connection the picture gets fewer
 frames first, then smaller, down to about 360p at 5 frames a second (a window stays at least 540 lines tall).
 
 If the connection drops (from Wi-Fi to mobile data, say), the picture freezes, nothing is sent, and the phone says *Reconnecting…* with the seconds left:

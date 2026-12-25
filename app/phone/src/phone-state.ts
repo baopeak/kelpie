@@ -2,6 +2,7 @@
 // session (a terminal's screen or a chat), and the few actions the views call. Views read signals from
 // here and never touch the link directly.
 import { batch, createSignal } from "solid-js";
+import { BackStack } from "./back-stack";
 import { ChatController } from "../../src/chat/chat-model";
 import { fromPhoneMessage } from "../../src/chat/chat-queue";
 import type { AnswerOutcome, ChatTransport, SendOutcome } from "../../src/chat/transport";
@@ -18,6 +19,7 @@ import { pair, type HostedPairing, type PairSocket } from "./pair";
 import { currentPairing, forgetPairing, loadPairing, relayUrl, savePairing, seemsPaired } from "./pairing-store";
 import { HOSTED } from "./hosted";
 import { fingerprint, type Endpoint } from "./noise";
+import { readPage, type OlderPage, type OlderRequest } from "./older";
 import { emptyView, ScreenSync, type Prompt, type ScreenFrame, type ScreenView } from "./screen-sync";
 import { forgetHistory } from "./history";
 import { VOICE_API, type VoicePort } from "./voice";
@@ -26,6 +28,8 @@ import { browserReloadEnv, ShellReload, SHELL_CHANGED } from "./shell-reload";
 import { labelOf } from "./inbox-order";
 import { PageSleep } from "./page-sleep";
 import { hadOldToken, store, wipeTypedText } from "./storage";
+import { LIVE_KEYS_API } from "./live-keys";
+import type { PhotoPort } from "./photo";
 import { lockGrace, rememberedVia, rememberVia, vibrate } from "./prefs";
 import { computerBlock, isLocalHost, isTailscaleHost, livePath, pageMethod, screenOffered, screenWhy } from "./conn-path";
 import { screenNow } from "./install-guide";
@@ -34,7 +38,7 @@ import { Alerts, browserAlerts, readAlertLink, type AlertsState } from "./push";
 import { locale, t } from "./i18n";
 import { TakeoverSession, type FrameMeta, type TakeoverState } from "./takeover";
 import { ScreenSession, type ScreenState } from "./screen";
-import { LOCK_ASK_API, NEW_SESSION_API, PR_API, SCREEN_API, SCREEN_FLOW_API, SCREEN_P2P_API, SCREEN_REMOTE_API, SCREEN_TURN_API, TAKEOVER_API } from "../../src/lib/attention";
+import { HISTORY_API, LOCK_ASK_API, NEW_SESSION_API, PR_API, SCREEN_API, SCREEN_FLOW_API, SCREEN_P2P_API, SCREEN_REMOTE_API, SCREEN_TURN_API, TAKEOVER_API } from "../../src/lib/attention";
 import { challengeOutcome, DEFAULT_METHOD, mergeBlockWords, mergeOutcome, mergeRequestId, mergeRequestOf, type MergeMethod, type MergeRequest } from "./merge";
 import { pullViewAfterLoad, type PullInfo, type PullView } from "./pull-line";
 import { ScreenPeer, type OfferReply } from "./screen-rtc";
@@ -94,6 +98,9 @@ export const voicePort: VoicePort = {
   chunk: (vid, seq, pcm, last) => link.voiceChunk(vid, seq, pcm, last),
   cancel: (vid) => link.voiceCancel(vid),
 };
+/** This phone may send a picture to an agent (`photo`, the same level as the live keyboard). */
+export const canSendPhotos = () => canType() && daemonApi() >= LIVE_KEYS_API;
+export const photoPort = (id: string): PhotoPort => ({ chunk: (pid, seq, data, last) => link.photoChunk(id, pid, seq, data, last) });
 /** The computer's feature level, from its last hello. */
 export const [daemonApi, setDaemonApi] = createSignal(0);
 /** This phone may take over the computer's browser panes here (a device given control, on this computer's HTTPS address, unlocked). */
@@ -101,6 +108,8 @@ export const canTakeOver = () => device()?.permission === "control" && daemonApi
 /** "+" in the inbox: this connection may type and the computer starts sessions for phones. */
 export const canStartSessions = () => canType() && daemonApi() >= NEW_SESSION_API;
 /** Daemon API level with the `boost` verb. */
+/** This computer gives a terminal's older text (`history`). */
+export const canReadOlder = () => daemonApi() >= HISTORY_API;
 const BOOST_API = 52;
 export const canBoost = () => canType() && daemonApi() >= BOOST_API;
 
@@ -443,6 +452,7 @@ const remoteScreens = new ScreenSession({
   ack: (sc, seq) => link.scAck(sc, seq),
   keyframe: (sc) => link.scKey(sc),
   sharpen: (sc, rect) => link.scSharpen(sc, rect),
+  copied: (sc) => link.scCopied(sc),
   kick: () => link.nudge(),
   route: () => route(),
   hosted: () => HOSTED,
@@ -592,12 +602,22 @@ function syncFor(id: string): ScreenSync {
   return s;
 }
 
+/** What lies over a view, and the phone's own Back (back-stack.ts). */
+export const over = new BackStack({
+  state: () => history.state as Record<string, unknown> | null,
+  push: (s) => history.pushState(s, ""),
+  replace: (s) => history.replaceState(s, ""),
+  back: () => history.back(),
+  later: (fn) => void setTimeout(fn, 0),
+});
+
 export function openSession(id: string, push = true) {
   if (openId() === id) return;
   if (openId()) leave();
   const row = sessions().find((s) => s.id === id);
   setOpenId(id);
-  if (push) history.pushState({ s: id }, "");
+  // After a reload the entry is there already.
+  if (push && (history.state as { s?: string } | null)?.s !== id) over.enter({ s: id });
   if (row?.chat) return void openChat(row);
   const sync = syncFor(id);
   setScreen(sync.view);
@@ -608,6 +628,12 @@ export function openSession(id: string, push = true) {
     });
   }
   link.follow(id, "term");
+}
+
+/** Text from before what the phone shows of terminal session `id`. */
+export async function loadOlder(id: string, request: OlderRequest): Promise<OlderPage | "none" | "failed"> {
+  const o = await link.request({ type: "history", id, ...request }, { write: false });
+  return o.t === "ack" ? readPage(o.history) ?? "none" : "failed";
 }
 
 async function openChat(row: SessionRow) {
@@ -753,6 +779,15 @@ export async function sendText(id: string, text: string, force = false): Promise
 export async function sendKey(id: string, key: string): Promise<SendResult> {
   if (!connected()) return { ok: false, reason: "offline" };
   const o = await link.key(id, key);
+  if (o.t === "ack") return { ok: true, entered: true };
+  if (o.t === "error") return { ok: false, reason: "error", message: refusalText(o) };
+  return { ok: false, reason: o.t };
+}
+
+/** Letters from the live keyboard into session `id`, as they are typed. */
+export async function typeLive(id: string, text: string): Promise<SendResult> {
+  if (!connected()) return { ok: false, reason: "offline" };
+  const o = await link.type(id, text);
   if (o.t === "ack") return { ok: true, entered: true };
   if (o.t === "error") return { ok: false, reason: "error", message: refusalText(o) };
   return { ok: false, reason: o.t };
@@ -1116,7 +1151,9 @@ export function startApp() {
   store.del("kelpie-history"); // an earlier build kept sent text here
   void alerts.recheck(null); // Says at once if this page cannot have them; the look itself waits for the computer's hello.
   const { code, want } = readHash();
-  wantSession = want;
+  over.loaded();
+  // A reload (pull to refresh, a page the system dropped) comes back to the session it was in.
+  wantSession = want ?? (history.state as { s?: string } | null)?.s ?? null;
   if (code) {
     link.stop();
     setPairing(code);
@@ -1175,6 +1212,7 @@ export function startApp() {
     const id = (e.state as { s?: string } | null)?.s;
     if (id && sessions().some((s) => s.id === id)) openSession(id, false);
     else closeSession();
+    over.popped();
   });
   // A phone paired with a token by an earlier version: the computer no longer takes those.
   if (hadOldToken()) setNotPairedMessage(t("This device was paired before end-to-end encryption. Pair it again from Kelpie → Settings → Mobile."));

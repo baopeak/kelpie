@@ -75,6 +75,18 @@ const PATHS: Record<string, () => JSX.Element> = {
     </>
   ),
   history: () => <path d="M3 12a9 9 0 1 0 3-6.7M3 4v4h4M12 8v4l3 2" />,
+  copy: () => (
+    <>
+      <rect x="8" y="8" width="12" height="12" rx="2.5" />
+      <path d="M16 8V6.5A2.5 2.5 0 0 0 13.5 4h-7A2.5 2.5 0 0 0 4 6.5v7A2.5 2.5 0 0 0 6.5 16H8" />
+    </>
+  ),
+  image: () => (
+    <>
+      <rect x="3" y="5" width="18" height="14" rx="2.5" />
+      <path d="M4 17l5-5 4 4 2.5-2.5L20 18M15.5 9.5h.01" />
+    </>
+  ),
   paste: () => (
     <>
       <rect x="6" y="4" width="12" height="17" rx="2" />
@@ -100,7 +112,7 @@ const PATHS: Record<string, () => JSX.Element> = {
   stop: () => <rect x="6" y="6" width="12" height="12" rx="2" />,
 };
 
-export type IconName = "back" | "forward" | "plus" | "close" | "gear" | "lock" | "monitor" | "globe" | "needs" | "working" | "done" | "idle" | "stopped" | "alert" | "offline" | "info" | "refresh" | "bolt" | "command" | "menu" | "keyboard" | "keyboardDown" | "chevronDown" | "chevronUp" | "stop" | "mic" | "history" | "paste" | "edit" | "newline" | "send" | "mouse" | "fit" | "touch";
+export type IconName = "back" | "forward" | "plus" | "close" | "gear" | "lock" | "monitor" | "globe" | "needs" | "working" | "done" | "idle" | "stopped" | "alert" | "offline" | "info" | "refresh" | "bolt" | "command" | "menu" | "keyboard" | "keyboardDown" | "chevronDown" | "chevronUp" | "stop" | "mic" | "history" | "paste" | "image" | "copy" | "edit" | "newline" | "send" | "mouse" | "fit" | "touch";
 
 export function Icon(props: { name: IconName; size?: number; class?: string }): JSX.Element {
   return (

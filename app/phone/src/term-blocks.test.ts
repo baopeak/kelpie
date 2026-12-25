@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { joinStyled, parseTerminalScreen, sliceStyled, trimStartStyled, type StyledLine } from "./term-blocks";
+import { joinStyled, parseTerminalScreen, reuseBlocks, sliceStyled, trimStartStyled, type StyledLine } from "./term-blocks";
 import type { Run } from "./screen-sync";
 
 describe("styled line slicing and joining", () => {
@@ -22,6 +22,19 @@ describe("styled line slicing and joining", () => {
     const s = sliceStyled(line, 2, 4);
     expect(s.text).toBe("🙂");
     expect(s.runs).toEqual([[2, 2, -1, 0]]);
+  });
+});
+
+describe("blocks of the next screen", () => {
+  it("keep the object of an unchanged block, also one that moved, so that only what changed is drawn again", () => {
+    const rows = (last: string) => ["❯ first question", "", "⏺ First answer", "", "❯ first question", "", `⏺ ${last}`];
+    const prev = parseTerminalScreen(rows("a"), []).blocks;
+    const next = parseTerminalScreen(["new line above", "", ...rows("b")], []).blocks;
+    const kept = reuseBlocks(prev, next);
+    expect(kept).toEqual(next);
+    const shared = kept.filter((b) => prev.includes(b));
+    expect(shared.length).toBeGreaterThanOrEqual(3);
+    expect(new Set(kept).size, "no block twice").toBe(kept.length);
   });
 });
 

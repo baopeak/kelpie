@@ -346,6 +346,13 @@ fn claude_permission_menu() {
 }
 
 #[test]
+fn claude_asks_how_to_resume_an_old_session() {
+    let s = "● Done.\n\n This session is 6h 12m old and 535.8k tokens.\n\n Resuming the full session uses a lot of your usage limits. We recommend resuming\n from a summary.\n\n ❯ 1. Resume from summary (recommended)\n   2. Resume full session as-is\n   3. Don't ask me again\n\n Enter to confirm · Esc to cancel\n";
+    let p = detect(s).expect("a menu that waits for the person");
+    assert_eq!(p.keys, ["1", "2", "3"]);
+}
+
+#[test]
 fn a_button_from_afar_is_offered_only_for_an_unmistakable_yes_once_and_no() {
     let claude = "● Bash(npm test)\n\n Bash command\n   npm test\n Do you want to proceed?\n ❯ 1. Yes\n   2. Yes, and don't ask again for npm test commands in D:\\proj\n   3. No, and tell Claude what to do differently (esc)\n";
     assert_eq!(one_time_answers(claude), Some(("1".into(), "3".into())));

@@ -21,6 +21,7 @@
 
 pub mod audit;
 mod conn;
+mod history;
 mod http;
 mod lanes;
 mod launch;
@@ -39,6 +40,7 @@ pub mod tailscale;
 mod translate;
 pub(crate) mod turn;
 mod verbs;
+mod photo;
 mod voice;
 mod webauthn;
 
@@ -435,6 +437,8 @@ pub struct Mobile {
     send_rate: Mutex<HashMap<String, SendBucket>>,
     /// How fast each device has been having speech turned into text (`voice`).
     voice_rate: Mutex<HashMap<String, SendBucket>>,
+    /// How fast each device has been sending pictures (`photo`).
+    photo_rate: Mutex<HashMap<String, SendBucket>>,
     /// The desktop's Noise static key, once read from (or made in) the credential store.
     link_key: Mutex<Option<kelpie_link::Keypair>>,
     mac_key: Mutex<Option<[u8; 32]>>,
@@ -688,6 +692,7 @@ impl Mobile {
             revoked: broadcast::channel(16).0,
             send_rate: Mutex::new(HashMap::new()),
             voice_rate: Mutex::new(HashMap::new()),
+            photo_rate: Mutex::new(HashMap::new()),
             link_key: Mutex::new(None),
             mac_key: Mutex::new(None),
             replies: Mutex::new(HashMap::new()),

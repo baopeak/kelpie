@@ -146,6 +146,19 @@ function summarizeFooter(lines: StyledLine[]): string {
   return flat.length > 72 ? `${flat.slice(0, 71)}…` : flat;
 }
 
+/** `next` with each block that says the same as one of `prev` replaced by that one, so that the page leaves it as it is (a folded tool
+ *  call the person opened stays open) and draws only what changed. */
+export function reuseBlocks(prev: TermBlock[], next: TermBlock[]): TermBlock[] {
+  const had = new Map<string, TermBlock[]>();
+  for (const b of prev) {
+    const key = JSON.stringify(b);
+    const same = had.get(key);
+    if (same) same.push(b);
+    else had.set(key, [b]);
+  }
+  return next.map((b) => had.get(JSON.stringify(b))?.shift() ?? b);
+}
+
 /** Whether `kind` is an interactive coding agent TUI (not a plain shell). */
 export function isAgentTerminalKind(kind?: string): boolean {
   return !!kind && kind !== "shell";

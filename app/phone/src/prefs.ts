@@ -44,6 +44,15 @@ export const screenMouseBar = flag("kelpie-screen-mouse-bar", false);
 /** The computer's screen opens with its key and shortcut bar shown; closing it is remembered. */
 export const screenBarOpen = flag("kelpie-screen-bar", true);
 
+/** The two keyboards: `compose` writes a text on the phone and sends it whole, `live` sends each key as it is typed. One choice for the
+ *  computer's screen, another for terminal sessions. */
+export const KEYBOARDS = ["compose", "live"] as const;
+export type Keyboard = (typeof KEYBOARDS)[number];
+export const screenKeyboard = choice<Keyboard>("kelpie-screen-keyboard", KEYBOARDS, "compose");
+export const terminalKeyboard = choice<Keyboard>("kelpie-terminal-keyboard", KEYBOARDS, "compose");
+/** Zoomed in on the computer's screen, two fingers scroll the computer (else they move the picture). */
+export const screenZoomScroll = flag("kelpie-screen-zoom-scroll", false);
+
 /** How long the app may stay out of sight before coming back asks for the passkey again, in seconds. 0 is "Immediately". */
 export const LOCK_GRACE_CHOICES = [0, 60, 300, 900] as const;
 export type LockGrace = (typeof LOCK_GRACE_CHOICES)[number];
@@ -73,6 +82,9 @@ export const confirmCtrlC = flag("kelpie-confirm-ctrl-c", true);
 
 /** A buzz when a session starts needing the person, while the app is open (where the phone can buzz at all). */
 export const vibrate = flag("kelpie-vibrate", true);
+
+/** "Alerts are off on this phone" was put away. */
+export const alertsCardAway = flag("kelpie-alerts-card-away", false);
 
 /** The inbox lists sessions by what they ask of the person, or by the workspace they run in. */
 export const INBOX_VIEWS = ["workspace", "status"] as const;

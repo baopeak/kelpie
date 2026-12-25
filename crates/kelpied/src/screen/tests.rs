@@ -24,6 +24,8 @@ struct Rig {
     phone: mpsc::Receiver<String>,
     frames: mpsc::Receiver<Vec<u8>>,
     notes: Arc<Mutex<Vec<Value>>>,
+    /// The text on the fake app's clipboard.
+    copied: Arc<Mutex<String>>,
 }
 
 const APP: u64 = 901;
@@ -39,11 +41,14 @@ fn rig_with(lane: usize, start: Start) -> Rig {
     d.providers.register(APP, &Role::App, "screen", None, &tx).unwrap();
     let notes = Arc::new(Mutex::new(Vec::new()));
     let (app, kept) = (d.clone(), notes.clone());
+    let copied = Arc::new(Mutex::new(String::from("line one\nline two")));
+    let clip = copied.clone();
     tokio::spawn(async move {
         while let Some(o) = rx.recv().await {
             let m: Value = serde_json::from_slice(&o.data[5..]).unwrap();
             if let Some(id) = m["preq"].as_u64() {
                 kept.lock().push(m.clone());
+                let kept_copied = clip.clone();
                 let (app, method) = (app.clone(), m["method"].as_str().unwrap_or_default().to_string());
                 let typed = m["params"]["text"].as_str().unwrap_or_default().to_string();
                 let sc = m["params"]["sc"].as_str().unwrap_or_default().to_string();
@@ -73,6 +78,10 @@ fn rig_with(lane: usize, start: Start) -> Rig {
                                 }
                             }
                         }
+                        "screen.copied" => match kept_copied.lock().clone().as_str() {
+                            "secret" => json!({"error": {"message": "concealed: the app's own words"}}),
+                            text => json!({"result": {"text": text}}),
+                        },
                         // What the helper answers when the focus is elsewhere: by what is typed, so a test picks the case.
                         "screen.text" => match typed.as_str() {
                             "elsewhere" => json!({"error": {"message": "not_front: the shared window is not in front on the computer, so nothing was typed"}}),
@@ -99,7 +108,7 @@ fn rig_with(lane: usize, start: Start) -> Rig {
     });
     let (out, phone) = mpsc::channel(32);
     let (media, frames) = mpsc::channel(lane);
-    Rig { d, out, media, cursor: CursorSlot::default(), phone, frames, notes }
+    Rig { d, out, media, cursor: CursorSlot::default(), phone, frames, notes, copied }
 }
 
 fn rig() -> Rig {
@@ -176,6 +185,21 @@ impl Rig {
     fn asked(&self, method: &str) -> Vec<Value> {
         self.notes.lock().iter().filter(|n| n["preq"].is_u64() && n["method"] == method).map(|n| n["params"].clone()).collect()
     }
+}
+
+#[tokio::test]
+async fn the_clipboards_text_comes_when_asked_cut_to_a_size_and_never_a_secret() {
+    let r = rig();
+    assert_eq!(r.verb("sc_copied", json!({"sc": "nope"})).await.unwrap_err().code, "sc_gone");
+    let sc = r.start().await;
+    let got = r.verb("sc_copied", json!({"sc": sc})).await.unwrap().unwrap();
+    assert_eq!((got["text"].as_str(), got["cut"].as_bool()), (Some("line one\nline two"), Some(false)));
+    *r.copied.lock() = "ệ".repeat(MAX_COPIED + 1);
+    let got = r.verb("sc_copied", json!({"sc": sc})).await.unwrap().unwrap();
+    assert_eq!((got["text"].as_str().unwrap().chars().count(), got["cut"].as_bool()), (MAX_COPIED, Some(true)));
+    *r.copied.lock() = "secret".into();
+    let no = r.verb("sc_copied", json!({"sc": sc})).await.unwrap_err();
+    assert_eq!((no.code, no.message.contains("app's own")), ("not_copied", false), "said in the daemon's words");
 }
 
 #[tokio::test]

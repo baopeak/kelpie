@@ -86,6 +86,15 @@ impl Daemon {
         }
     }
 
+    /// The file of the conversation session `spec` is in, for a phone reading back in it (`mobile::history`). Only one known by its id: a guess by
+    /// folder could be another session's. Looks on the disk.
+    pub(crate) fn conversation_file(&self, spec: &SessionSpec) -> Option<(kelpie_proto::usage::UsageAgent, PathBuf)> {
+        let agent = usage_agent(&spec.kind).filter(|_| spec.remote.is_none())?;
+        let conv = spec.agent_session_id.as_deref().filter(|c| !c.is_empty())?;
+        let hook_path = self.transcripts.lock().get(&spec.id).cloned();
+        find_transcript(agent, &agent_home(&spec.kind, &spec.env)?, conv, &spec.cwd, hook_path.as_deref()).map(|file| (agent, file))
+    }
+
     /// A turn of `info`'s session ended: what its transcript added is counted, off the event loop, and the windows told.
     pub(super) fn usage_turn_ended(self: &Arc<Self>, info: &SessionInfo) {
         let spec = &info.spec;

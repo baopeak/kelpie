@@ -6,16 +6,21 @@
 // A chat has its own box (`ChatComposer`): a message to an agent is prose, often long and in a language that is
 // typed through an input method, so Enter is a new line and the Send button sends (Ctrl/Cmd+Enter from a hardware
 // keyboard).
-import { createEffect, createSignal, For, on, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
 import { checkSend, EnterGuard, isLongPaste, looksLikePasswordPrompt, MAX_SEND_CHARS, SendLatch, unsentRest } from "../../src/lib/composer-core";
-import { ctrlArmed, ctrlKey, pressKey, setCtrlArmed } from "./key-bar";
-import { cancelQueued, chat, chatPending, connected, discardChat, resumeChat, retryChat, screen, sendChat, sendText, stopChat, stopping, takeChat, setStopping } from "./phone-state";
+import { ctrlArmed, ctrlKey, pressKey, setCtrlArmed, setKeysAfter } from "./key-bar";
+import { KeyboardSwitch } from "./keyboard-switch";
+import { LiveKeyboard, type LiveHandle } from "./live-field";
+import { LIVE_KEYS_API, LiveQueue, terminalKey, type LiveOp } from "./live-keys";
+import { cancelQueued, chat, chatPending, connected, daemonApi, discardChat, resumeChat, retryChat, screen, sendChat, sendText, stopChat, stopping, takeChat, setStopping, sendKey, typeLive } from "./phone-state";
 import { chipView, type PendingSend, type SendResult as ChatSendResult } from "./chat-send";
 import { history } from "./history";
 import { insertChip } from "./compose";
 import { QuickChips } from "./quick-chips";
 import { MicButton } from "./mic-button";
-import { chipTapSends } from "./prefs";
+import { PhotoButton } from "./photo-button";
+import { chipTapSends, confirmCtrlC, terminalKeyboard, type Keyboard } from "./prefs";
+import { keyResultText } from "./notice";
 import { keepFocusOnPointerDown } from "./screen-page-guard";
 import { store } from "./storage";
 import { t } from "./i18n";
@@ -170,11 +175,62 @@ export function Composer(props: {
     box.focus({ preventScroll: true });
   };
 
+  // The live keyboard: each key goes into the terminal as it is typed, in order.
+  let liveField: LiveHandle | undefined;
+  const isLive = () => terminalKeyboard.get() === "live" && daemonApi() >= LIVE_KEYS_API;
+  const queueFor = (id: string) => new LiveQueue({
+    text: async (typed) => {
+      const r = await typeLive(id, typed);
+      if (!r.ok) props.setNotice(r.message ?? t("Some keys did not reach the computer: check the screen before typing on."));
+      return r.ok;
+    },
+    keys: async (ops) => {
+      for (const op of ops) {
+        const key = terminalKey(op);
+        if (!key) props.setNotice(t("A terminal has no such key."));
+        // Asks first, when the person wants that: what was typed after it goes on.
+        else if (key === "ctrl-c" && confirmCtrlC.get()) pressKey(id, key, props.setNotice);
+        else {
+          const r = await sendKey(id, key);
+          if (!r.ok) {
+            props.setNotice(keyResultText(r));
+            return false;
+          }
+        }
+      }
+      return true;
+    },
+    wait: (ms) => new Promise((done) => setTimeout(done, ms)),
+    now: () => performance.now(),
+  }, () => {}, 150);
+  // One queue a session: what is still on its way goes where it was typed.
+  const liveQueue = createMemo(() => queueFor(props.id));
+  createEffect(() => {
+    const queue = liveQueue();
+    setKeysAfter(() => queue.settled());
+  });
+  onCleanup(() => setKeysAfter(null));
+  /** A quick text, or what was said: into the box, or with the live keyboard straight into the terminal. */
+  const insert = (chunk: string) => {
+    if (!isLive()) return putChip(chunk);
+    const ops: LiveOp[] = [{ t: "text", text: chunk }];
+    liveQueue().push(ops);
+    liveField?.pressed(ops);
+  };
+  const switchKeyboard = (k: Keyboard) => {
+    const wasUp = document.activeElement === box || !!document.activeElement?.closest("[data-live-field]");
+    terminalKeyboard.set(k);
+    props.setNotice(null);
+    if (!wasUp) return;
+    if (k === "live") liveField?.focus();
+    else box.focus({ preventScroll: true });
+  };
+
   return (
     <div class="send">
       <Show when={props.showQuickChips !== false}>
         <QuickChips
-          onInsert={putChip}
+          onInsert={insert}
           onSend={(chip) => void submit(false, chip)}
           tapSends={chipTapSends.get() && !hasDraftText()}
           disabled={!connected()}
@@ -195,7 +251,9 @@ export function Composer(props: {
           <button class="btn primary" onClick={acceptPaste}>{t("Paste")}</button>
         </div>
       </Show>
-      <div class="send-row">
+      <div class="send-row" classList={{ live: isLive(), two: !isLive() && daemonApi() >= LIVE_KEYS_API }}>
+        <Show when={daemonApi() >= LIVE_KEYS_API}><KeyboardSwitch value={isLive() ? "live" : "compose"} onChange={switchKeyboard} /></Show>
+        <LiveKeyboard send={(ops) => { props.setNotice(null); liveQueue().push(ops); }} mods={() => (ctrlArmed() ? ["ctrl"] : [])} modsUsed={() => setCtrlArmed(false)} os="windows" hidden={looksLikePasswordPrompt(screen().rows)} disabled={!connected()} handle={(h) => { liveField = h; }} />
         <textarea
           ref={box} class="field" rows="1" enterkeyhint="send" autocapitalize="off" autocomplete="off" spellcheck={false}
           placeholder={connected() ? t("Type a reply…") : t("Offline: your draft is kept")}
@@ -203,7 +261,8 @@ export function Composer(props: {
           onCompositionStart={() => guard.compositionStart()} onCompositionEnd={() => guard.compositionEnd()}
           onInput={() => { history.edited(); props.setNotice(null); saveDraft(); grow(); }}
         />
-        <MicButton onText={putChip} setNote={props.setNotice} />
+        <PhotoButton id={props.id} onPath={putChip} setNote={props.setNotice} />
+        <MicButton onText={insert} setNote={props.setNotice} />
         <button class="btn primary" disabled={sending() || !connected()} onClick={() => void submit(force())}>{force() ? t("Send anyway") : t("Send")}</button>
       </div>
       <Show when={props.notice}><div class="notice" role="status">{props.notice}</div></Show>
@@ -445,6 +504,7 @@ export function ChatComposer(props: { id: string; alive: boolean }) {
             onKeyDown={onKeyDown} onCompositionStart={() => guard.compositionStart()} onCompositionEnd={() => guard.compositionEnd()}
             onInput={() => { setNotice(null); saveDraft(); grow(); }}
           />
+          <PhotoButton id={props.id} onPath={putChip} setNote={setNotice} disabled={!props.alive} />
           <MicButton onText={putChip} setNote={setNotice} disabled={!props.alive} />
           <button class="btn primary" disabled={sending() || !connected() || !props.alive} onClick={() => void submit()}>{t("Send")}</button>
         </div>

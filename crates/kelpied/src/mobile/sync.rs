@@ -54,13 +54,13 @@ const MAX_TITLE_CHARS: usize = 200;
 const HEAVY_FRAME_BYTES: f64 = 8.0 * 1024.0;
 
 /// `line` cut to at most `chars` characters.
-fn cut(line: &str, chars: usize) -> &str {
+pub(super) fn cut(line: &str, chars: usize) -> &str {
     line.char_indices().nth(chars).map_or(line, |(at, _)| &line[..at])
 }
 
 /// Text and runs cut together to at most `chars` characters. Run lengths are UTF-16 code units, so
 /// the cut is measured in those as well once the character count is known.
-fn cut_styled(line: &str, runs: &[Run], chars: usize) -> (String, Vec<Run>) {
+pub(super) fn cut_styled(line: &str, runs: &[Run], chars: usize) -> (String, Vec<Run>) {
     let text = cut(line, chars).to_string();
     let mut left = text.chars().map(char::len_utf16).sum::<usize>();
     let mut out = Vec::new();
@@ -81,7 +81,7 @@ fn run_cost(run: &Run) -> usize {
 }
 
 /// What a row costs in a frame: its text, the `[index,"…"],` around it, escapes, and its runs.
-fn cost(line: &str, runs: &[Run]) -> usize {
+pub(super) fn cost(line: &str, runs: &[Run]) -> usize {
     let mut cost = line.len() + 8 + line.bytes().filter(|b| matches!(b, b'"' | b'\\') || *b < 0x20).count() * 5;
     if !runs.is_empty() {
         cost += 3 + runs.iter().map(run_cost).sum::<usize>() + runs.len().saturating_sub(1);

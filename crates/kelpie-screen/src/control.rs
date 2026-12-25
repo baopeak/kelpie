@@ -123,7 +123,11 @@ impl Overuse {
 
 pub const START_KBPS: u32 = 1500;
 pub const MIN_KBPS: u32 = 150;
-pub const MAX_KBPS: u32 = 4000;
+/// 1080p text in motion needs it: measured on 2026-12-25 on a hardware encoder with a page of code scrolling, 4 Mbps gives 23 dB (SSIM) and
+/// 8 Mbps 30 dB. Only a link that has shown it carries that much gets there, and a still screen sends next to nothing at any rate.
+pub const MAX_KBPS: u32 = 8000;
+/// The most through TURN, whose traffic is counted and paid for by the relay's operator.
+pub const TURN_MAX_KBPS: u32 = 4000;
 /// Queueing delay that counts as overuse: the round trip's floor of the last trend window (`trend_window_ms`) over its floor of
 /// `MIN_RTT_WINDOW_MS` (the research's "act at +40-50 ms", GCC-like, instead of waiting for 150 ms for two seconds).
 const QUEUE_LAG_MS: f64 = 40.0;
@@ -151,6 +155,15 @@ const SHIFT_TOLERANCE_MS: u32 = 15;
 /// Queueing cuts at most this many in `CUT_WINDOW_MS`, whatever the round trips say.
 const MAX_CUTS: usize = 3;
 const CUT_WINDOW_MS: u64 = 10_000;
+/// What the link has shown it carries (`Bandwidth::proven`): a frame of `n` bytes acknowledged after `t` was carried at `n / t` or faster, its
+/// travel and decoding included. Kept this long, and half of the second best is trusted (one burst alone proves nothing).
+const PROOF_WINDOW_MS: u64 = 10_000;
+/// A frame smaller than this says more of the travel than of the link.
+const PROOF_MIN_BYTES: usize = 1500;
+/// Below what was proven, the bitrate climbs by half this often.
+const PROOF_STEP_MS: u64 = 1000;
+/// The stream's own sending is looked at over this long: under half of the bitrate, a late acknowledgement is not a queue of ours.
+const SEND_LOOK_MS: u64 = 1000;
 /// Crisp tiles turn themselves off below this bitrate, and for this long after the bitrate was cut (owner decision 2026-11-06).
 pub const CRISP_MIN_KBPS: u32 = 1000;
 pub const CRISP_CALM_MS: u64 = 10_000;
@@ -164,7 +177,9 @@ pub const CRISP_CALM_MS: u64 = 10_000;
 /// daemon and back and its own loop, which on a busy computer (a game, a build) are slow while the link is not: that slowness is the encoder
 /// controller's (`Overuse`) and the window's gate (`Controller::may_encode`), not a cut. Ten seconds with neither, while frames are being
 /// sent, add 10 %; an application-limited stream (a still screen, or frames held up on this computer) earns no increase, so a rate is never
-/// raised on no evidence and motion that resumes after a pause starts from the last rate the link carried. An up-step undone within 10 s
+/// raised on no evidence and motion that resumes after a pause starts from the last rate the link carried. Two things keep a good link from
+/// being taken for a slow one: a frame's size over its round trip is a rate the link **carried** (`proven`), up to which the bitrate climbs by
+/// half every second and under which queueing never cuts; and queueing counts only while the stream really sends (`fills_the_link`). An up-step undone within 10 s
 /// doubles the wait before the next (to a minute), so a link that cannot hold a rate is not pushed to it every few seconds. Every cut is kept
 /// with what its rule saw (`Cut`), for the daemon's log and the stats.
 #[derive(Debug)]
@@ -195,6 +210,11 @@ pub struct Bandwidth {
     pub window: u32,
     /// The most this stream may send (`set_cap`).
     cap: u32,
+    /// The rates frames were carried at (kbps), at least (`on_delivered`), and when the bitrate last climbed on them.
+    proofs: VecDeque<(u64, u32)>,
+    proof_step: Option<u64>,
+    /// The frames sent in the last `SEND_LOOK_MS` (when, bytes).
+    sent: VecDeque<(u64, usize)>,
 }
 
 /// Which rule cut the bitrate.
@@ -260,6 +280,9 @@ impl Bandwidth {
             fps: RUNGS[0].fps,
             window: MIN_WINDOW,
             cap: MAX_KBPS,
+            proofs: VecDeque::new(),
+            proof_step: None,
+            sent: VecDeque::new(),
         }
     }
 
@@ -330,6 +353,55 @@ impl Bandwidth {
     pub fn new_route(&mut self) {
         self.rtts.clear();
         self.cut_floor = None;
+        self.proofs.clear();
+        self.sent.clear();
+    }
+
+    /// The picture goes another way from now on (the relay to peer to peer, or back): what the old way carried, and every cut made on it, says
+    /// nothing about this one. The rate starts again, within the way's own cap (`set_cap`, told first).
+    pub fn new_way(&mut self, now: u64) {
+        self.new_route();
+        self.kbps = START_KBPS.min(self.cap);
+        self.link_full_ms = 0;
+        self.window_cut_at = None;
+        self.clean_since = now;
+        self.last_down = None;
+        self.last_up = None;
+        self.up_wait = UP_WAIT_MS;
+        self.cuts.clear();
+        self.proof_step = None;
+    }
+
+    /// The phone acknowledged a frame of `bytes` after `rtt_ms`.
+    pub fn on_delivered(&mut self, bytes: usize, rtt_ms: u32, now: u64) {
+        if bytes < PROOF_MIN_BYTES {
+            return;
+        }
+        let kbps = (bytes as u64 * 8 / u64::from(rtt_ms.max(1))).min(u64::from(MAX_KBPS) * 4) as u32;
+        self.proofs.push_back((now, kbps));
+        while self.proofs.front().is_some_and(|(t, _)| now.saturating_sub(*t) > PROOF_WINDOW_MS) {
+            self.proofs.pop_front();
+        }
+    }
+
+    /// The rate the link has shown it carries lately (kbps), when two frames or more say so.
+    fn proven(&self, now: u64) -> Option<u32> {
+        let (mut best, mut second) = (0, 0);
+        for &(_, k) in self.proofs.iter().filter(|(t, _)| now.saturating_sub(*t) <= PROOF_WINDOW_MS) {
+            if k > best {
+                (best, second) = (k, best);
+            } else {
+                second = second.max(k);
+            }
+        }
+        (second > 0).then_some(second / 2)
+    }
+
+    /// Whether the stream sent enough lately for a queue on the link to be its own. On a still screen it is not: a phone's Wi-Fi asleep between
+    /// two small frames, or a busy decoder, answers late too, and a lower bitrate mends neither.
+    fn fills_the_link(&self, now: u64) -> bool {
+        let bytes: usize = self.sent.iter().filter(|(t, _)| now.saturating_sub(*t) <= SEND_LOOK_MS).map(|(_, b)| b).sum();
+        bytes as u64 * 8 * 2 >= u64::from(self.kbps) * SEND_LOOK_MS
     }
 
     /// The round trip's floor over the last trend window, counted from after the last cut, with enough samples to be a trend.
@@ -355,6 +427,10 @@ impl Bandwidth {
             None => return false,
         }
         if self.last_down.is_some_and(|d| now.saturating_sub(d) < self.trend_window_ms()) {
+            return false;
+        }
+        // Late, but not for our rate: the link carries more than this, or hardly anything is sent.
+        if self.proven(now).is_some_and(|p| p >= self.kbps) || !self.fills_the_link(now) {
             return false;
         }
         let Some(recent) = self.recent_floor() else { return false };
@@ -387,9 +463,13 @@ impl Bandwidth {
         }
     }
 
-    /// A frame went out.
-    pub fn on_sent(&mut self, now: u64) {
+    /// A frame of `bytes` went out.
+    pub fn on_sent(&mut self, bytes: usize, now: u64) {
         self.last_sent = Some(now);
+        self.sent.push_back((now, bytes));
+        while self.sent.front().is_some_and(|(t, _)| now.saturating_sub(*t) > SEND_LOOK_MS) {
+            self.sent.pop_front();
+        }
     }
 
     /// No frame went out lately: what the link carries is not being tested.
@@ -428,6 +508,19 @@ impl Bandwidth {
         // That long of it for the first cut, and a second more of the same spell for each cut after it (a link that stalls altogether, for a
         // dropped path, is not cut to the floor twice as fast).
         let window_cut = self.link_full_ms >= self.window_cut_at.map_or(full_for, |at| at + FULL_FOR_MS);
+        if window_cut {
+            // It stopped taking frames: what it carried before no longer holds.
+            self.proofs.clear();
+        }
+        // The link has shown it carries more: up by half a second at a time, with no ten clean seconds to wait for.
+        if self.link_full_ms == 0 && self.kbps < self.cap && self.proof_step.is_none_or(|at| now.saturating_sub(at) >= PROOF_STEP_MS) {
+            if let Some(proven) = self.proven(now).filter(|p| *p > self.kbps) {
+                self.kbps = (self.kbps * 3 / 2).min(proven).min(self.cap);
+                self.proof_step = Some(now);
+                self.clean_since = now;
+                return true;
+            }
+        }
         if queueing || link_full {
             self.clean_since = now;
             if queue_cut || window_cut {
@@ -568,6 +661,11 @@ impl Flight {
         while self.sizes.front().is_some_and(|(s, _)| *s <= seq) {
             self.sizes.pop_front();
         }
+    }
+
+    /// The bytes of frame `seq`, while it is in flight.
+    pub fn size_of(&self, seq: u32) -> Option<usize> {
+        self.sizes.iter().find(|(s, _)| *s == seq).map(|(_, b)| *b)
     }
 
     /// The next frame is to be a keyframe.

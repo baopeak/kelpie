@@ -65,8 +65,16 @@ pub(super) struct Conn {
     pub(super) relay_offer: Option<String>,
     /// A recording coming in to be turned into text (`voice`).
     pub(super) voice: Option<voice::Upload>,
+    /// A picture coming in for an agent (`photo`).
+    pub(super) photo: Option<photo::Upload>,
     pub(super) _phone: Option<crate::load::PhoneGuard>,
+    /// Where the live keyboard was last noted as typing, and when (`note`).
+    pub(super) live_noted: parking_lot::Mutex<Option<(String, std::time::Instant)>>,
 }
+
+/// The live keyboard's typing is noted this often at most, and a text longer than this (a paste) is noted as any other.
+const LIVE_NOTE_EVERY: Duration = Duration::from_secs(60);
+const LIVE_TEXT_MAX: usize = 64;
 
 impl Conn {
     /// The session list and project names as they are now, with the next `rev`, when they differ
@@ -142,7 +150,18 @@ impl Conn {
         // Looking at what may be started changes nothing, and a start is noted by its handler (`session_new`), which knows the agent and the project.
         // A challenge for a merge changes nothing either, and a merge is noted by its own handler (`pr_merge`), from the thread that carries it out.
         // Speech is noted by its handler (`voice`), once per recording and by its length only.
-        if matches!(name, "new_options" | "new_session" | "pr_challenge" | "pr_merge" | "voice") {
+        if matches!(name, "new_options" | "new_session" | "pr_challenge" | "pr_merge" | "voice" | "photo") {
+            return;
+        }
+        // The live keyboard sends each key as it is typed (API 65): one line a minute says so, not one a letter, which would push everything
+        // else out of the log and tell a password's length.
+        if req["live"].as_bool() == Some(true) && name == "input" && req["text"].as_str().is_some_and(|t| t.len() <= LIVE_TEXT_MAX) {
+            let at = req["id"].as_str().unwrap_or_default().to_string();
+            let mut noted = self.live_noted.lock();
+            if !noted.as_ref().is_some_and(|(was, when)| *was == at && when.elapsed() < LIVE_NOTE_EVERY) {
+                self.daemon.mobile.audit(&self.device, name, &format!("{at}: live keyboard"));
+                *noted = Some((at, std::time::Instant::now()));
+            }
             return;
         }
         let id = req["id"].as_str().unwrap_or_default();
@@ -475,6 +494,30 @@ impl Conn {
                     }
                 }
             }
+            Verb::History => {
+                let (_, session) = self.terminal(req)?;
+                let before = req["before"].as_u64();
+                let above: Vec<String> = req["above"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
+                if before.is_none() && (above.is_empty() || above.len() > 16 || above.iter().map(String::len).sum::<usize>() > 64 * 1024) {
+                    return Err(refuse("bad_request", "missing the place to read from"));
+                }
+                let skip = req["skip"].as_u64().unwrap_or(0) as usize;
+                let daemon = self.daemon.clone();
+                let spec = session.spec.lock().clone();
+                let page = tokio::task::spawn_blocking(move || {
+                    if before.is_none() {
+                        let above: Vec<&str> = above.iter().map(String::as_str).collect();
+                        if let Some(rows) = history::rows_above(&session.kept_lines(), &above, skip) {
+                            return Some(rows);
+                        }
+                    }
+                    let (agent, file) = daemon.conversation_file(&spec)?;
+                    history::conversation(agent, &file, before).ok()
+                })
+                .await
+                .map_err(|_| refuse("failed", "The older text could not be read."))?;
+                return Ok(Some(json!({"type": "history", "history": page.unwrap_or_else(|| json!({"source": "none"}))})));
+            }
             Verb::ChatSub => {
                 let (id, chat) = self.chat(req)?;
                 self.make_room(&id)?;
@@ -521,6 +564,7 @@ impl Conn {
                     return Ok((!entered || req.get("req").is_some()).then(|| json!({"type": "ack", "entered": entered})));
                 }
             }
+            Verb::Photo => return self.photo(granted, req).await,
             Verb::Key => {
                 let (id, session) = self.terminal(req)?;
                 self.daemon.mobile.views.boost(&id);
@@ -774,7 +818,7 @@ impl Conn {
             Verb::LockTouch => self.daemon.mobile.lock_touch(&self.device, self.resume.as_deref()),
             // Carried out by the broker above.
             Verb::Panes | Verb::TkStart | Verb::TkInput | Verb::TkText | Verb::TkAck | Verb::TkStop | Verb::TkRebind => return Err(refuse("bad_request", "not here")),
-            Verb::Screens | Verb::ScStart | Verb::ScStop | Verb::ScAck | Verb::ScInput | Verb::ScText | Verb::ScKey | Verb::ScRebind | Verb::ScResume | Verb::ScSharpen | Verb::ScRtcOffer | Verb::ScRtcIce | Verb::ScVia | Verb::ScRtcServers => return Err(refuse("bad_request", "not here")),
+            Verb::Screens | Verb::ScStart | Verb::ScStop | Verb::ScAck | Verb::ScInput | Verb::ScText | Verb::ScKey | Verb::ScRebind | Verb::ScResume | Verb::ScSharpen | Verb::ScCopied | Verb::ScRtcOffer | Verb::ScRtcIce | Verb::ScVia | Verb::ScRtcServers => return Err(refuse("bad_request", "not here")),
             Verb::ChatAnswer => {
                 let (_, chat) = self.chat(req)?;
                 let request_id = req.get("request_id").filter(|r| r.is_string() || r.is_number()).ok_or_else(|| refuse("bad_request", "missing request_id"))?;
@@ -1034,7 +1078,7 @@ pub(super) async fn client(daemon: Arc<Daemon>, mut wire: Wire, generation: Arc<
         daemon: daemon.clone(), device: device.id.clone(), name: device.name.clone(), id, tx, out: lanes.bulk.clone(), media: lanes.media.clone(), cursor: lanes.cursor.clone(), ctl: lanes.ctl.clone(), media_locked: Arc::new(AtomicBool::new(false)),
         followed: HashMap::new(), watched: HashSet::new(), owed: HashSet::new(), chat_at: HashMap::new(), waiting, overflowed,
         cap, route, list: None, rev: 0, page_origin: peer.origin.clone(), legacy, lock_path, secure_page, resume: first["resume"].as_str().filter(|r| r.len() <= 64).map(str::to_string), locked: false, lock_told: "", lock_asked: false,
-        relay_offer: daemon.mobile.relay_grant(&device, &first), voice: None, _phone: Some(daemon.mobile.load.phone()),
+        relay_offer: daemon.mobile.relay_grant(&device, &first), voice: None, photo: None, _phone: Some(daemon.mobile.load.phone()), live_noted: Default::default(),
     };
     // The device's older connection, if any, is told it was replaced.
     let replaced = Arc::new(Notify::new());

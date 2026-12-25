@@ -505,7 +505,7 @@ records remain available for a new connection, and a phone that was connected ke
 Turning access off is therefore not how to cut a phone off: `mobile.enable` stays open to any holder of the user token (audited,
 `phone_access_on`), and every paired phone then has its access back with no prompt. `mobile.revoke` and `mobile.revoke_all` remove it.
 
-- **Verb table** (`mobile/verbs.rs`, closed; least permission each): `list`, `hb`, `ack`, `sub`, `unsub`, `chat_sub`, and
+- **Verb table** (`mobile/verbs.rs`, closed; least permission each): `list`, `hb`, `ack`, `sub`, `unsub`, `history` (API 64), `chat_sub`, and
   `push_info`, `push_sub`, `push_unsub`, `push_prefs`, `push_test` (refused `insecure` where `transport_cap` would not let a page type), and
   `lock_challenge`, `lock_enrol`, `lock_unlock`, `lock_now`, `lock_touch`, `lock_ask`, `lock_ask_cancel` (API 61), `pr_get` (API 49) need
   *read*; `input`, `key`, `answer`, `chat_answer`, `chat_send`, `chat_cancel`, `chat_stop`, `chat_resume`, `new_options`, `new_session`, `boost {id, boost: 30m|1h|2h|turn|off, replace?}` (API 52) need *write*; `pr_challenge`, `pr_merge` (API 49) need *control*, as a pane's takeover and the screen do (see "Merging a pull request" below);
@@ -521,6 +521,23 @@ Turning access off is therefore not how to cut a phone off: `mobile.enable` stay
   it then rebuilds the list and sends `sessions {rev, sessions, projects}` only if it changed. Nothing
   polls. The adapter never blocks on the socket for events (only for chat lines, below) and a socket
   that takes 10 s to accept a message is cut (`slow_consumer`, see "Bad networks and busy machines").
+- **Live keyboard** (`app/phone/src/live-keys.ts`, API 65): the phone compares its field's text before and after each edit and sends the difference as
+  Backspaces and text, so input methods that rewrite a word work. `input` with `live: true` carries a letter or a few (at most 64 bytes); the audit
+  log gets one line a minute for them (what is typed on the screen is never in it), and no hash of a text under 16 bytes, which would give the letter away. One request is under way at a time, and
+  keys (`key`, `sc_input`) go on the same link as the text, never peer to peer, so that their order holds.
+- **The computer's clipboard** (API 65): `sc_copied {sc}` needs `control` and the phone's own live screen; the app reads the clipboard's text once (`screen.copied`), the daemon cuts
+  it to 20,000 characters, and nothing of it is logged. A clipboard marked `ExcludeClipboardContentFromMonitorProcessing` (Windows) is refused. The phone copies it on a second tap, since a
+  browser gives its clipboard only to a tap.
+- **Pictures for an agent** (`mobile/photo.rs`, API 65): `photo {id, op: "chunk", pid, seq, data, last}` needs `write`; a JPEG or PNG by its first bytes, at most
+  6 MB in pieces of 256 KiB, kept under a name made here in `phone-photos` for 14 days and answered with its path. The daemon types nothing and never opens it.
+- **A sub-session's report**: rows of `list` carry `reported` (`needs_user`, `blocked`…), which the phone groups as the desktop does.
+- **Text from before the screen** (`mobile/history.rs`, API 64): `history {id, above, skip}` names the place by the first lines the phone holds (at
+  most 16) and how many lines it has from there on; the answer is `{source: "rows", rows, more}`, up to 200 lines above that place from the
+  terminal's own scrollback, nearest match first since more may have been printed. With none there (the alternate screen keeps no scrollback), it is `{source:
+  "conversation", entries: [{kind: user|assistant|tool, text}], before}` from the transcript of the session's own conversation, found by
+  `Daemon::conversation_file` as the token ledger finds it and only by a known conversation id; `history {id, before}` goes on from that byte. `{source:
+  "none"}` otherwise. A phone never names a path, thinking and tool output are never sent, a page stays under 44 KiB, and one request reads at
+  most 8 MiB of the file, off the async threads.
 - **Screens are state, not a stream** (`mobile/sync.rs`): `sub {id, height?, have_rev?, focus?}` follows a terminal
   session. One task per followed session, shared by all its phones, waits on the session's `watch` (bumped
   by `ingest`, a resize, and a tick that changes the prompt or the wait) and, at most once per 100 ms,
@@ -1163,7 +1180,7 @@ relay WebSocket and moves peer to peer when the phone's peer opens (or, for a ph
 paused until it opens, when the relay WebSocket is turned off; another phone is refused with `method_off`); the offer is answered off the connection's read
 loop, as `sc_text` is; `sc_via` switches mid-screen. A screen through the relay's connection needs the same Face ID whichever way its picture takes, and the remote switch
 ends it too (`screen_policy::held`, the way included). Rate: the relay WebSocket's cap is lifted peer to peer and put back on the link (`screen.cap`, the
-helper's `Bandwidth::set_cap`); under loss, while `"m"` stays at its 256 KiB budget for more than twice the round trip, the stream is held to 0.85 × what
+helper's `Bandwidth::set_cap`; with `new_way` the bitrate starts again and what was measured on the way before is forgotten); under loss, while `"m"` stays at its 256 KiB budget for more than twice the round trip, the stream is held to 0.85 × what
 the phone acknowledged, let out a quarter every two clear seconds. Each side sees the other's IP addresses. `KELPIE_RTC_TEST_IMPAIR` (or the file
 `KELPIE_RTC_TEST_IMPAIR_FILE` names) loses, delays and slows the peer's packets in a debug build or an e2e run only; `KELPIE_RTC_STUN=off` skips STUN.
 
@@ -1327,13 +1344,15 @@ phone ◀══ peer to peer (DTLS/SCTP over UDP): "m" media chunks (0x02…) ·
   down, under 0.42 for 10 s up), the link (queueing: the round trip's floor over the last 500 ms or three frames, whichever is longer, with three samples or
   two below 12 fps, counted from after the last cut, more than 40 ms over its
   floor of 10 s cuts 15 % at once; after a cut a floor that rose further cuts again half a second later, one that fell is a queue draining, and one that
-  held for a second is a new base (another route, a slower decoder), taken as the floor rather than cut for; three queueing cuts in ten seconds at most, and
+  held for a second is a new base (another route, a slower decoder), taken as the floor rather than cut for; no queueing cut while the link has shown it
+  carries the bitrate (`Bandwidth::proven`: half the second-fastest delivery of a frame in ten seconds, up to which the bitrate also climbs by half a second at a
+  time) or while the stream sends under half of it, since late answers then say nothing of the link; three queueing cuts in ten seconds at most, and
   a new connection forgets the round trips before it; the link's window of frames full for twice the round trip (half a second to a second) cuts the same, full as the daemon counts it, from a
   frame leaving for the phone to its acknowledgement arriving (`screen.flow`'s `link_full_ms`, sent at every look of the hold's task while it is full), never
   as the helper counts it, since the helper's count also holds the way through the app and its own loop, which a busy computer (a game, a build) slows while
   the link is fine: that slowness is the encoder's controller and the window's gate, never a bandwidth cut; 10
   seconds with neither while frames go out add 10 %, and a still screen, or frames held up on this computer, earn no increase; an up-step undone within 10 s doubles the
-  wait up to a minute; 150 kbps–4 Mbps, start 1.5), and the load level (L1 ≤ 1080p20, L2 ≤
+  wait up to a minute; 150 kbps–8 Mbps, 4 through TURN, start 1.5), and the load level (L1 ≤ 1080p20, L2 ≤
   720p15, L3 ≤ 540p8; five minutes of L3 pause the stream until the person resumes it). The hardware encoder gives way to the software one (capped at 720p15)
   only when it fails, or is over 33 ms p95 for 5 s at the lowest rung, and the phone is told. Stats once a second: `sc_stats {fps, w, h, kbps, encode_ms_p95,
   dropped, reason, degraded, level, encoder, idr_ratio, crisp, stages}`, `stages` the helper's timings for the measurement plan (`control::Stages`: picture
@@ -1421,6 +1440,11 @@ The same source builds the hosted app (`pnpm build:phone:hosted` → `app/dist-p
   the agent works; a stopped queue shows *Resume*. The chips list every origin's waiting messages, each with ✕ (Edit on the
   phone's own). Codex `/` and `!` commands, ACP `/new`, `/clear`, `/reset` and Claude's terminal-only commands are refused on the
   phone with a hint to use the computer.
+- **Scrolling** (`follow.ts`, `terminal-text.tsx`, `chat-view.tsx`): a text follows its end until the person moves it up, decided from their scroll
+  and never from where the text happens to be after a frame. While they are away, or a finger is down, the terminal draws the frame they left; frames
+  go on being applied and acknowledged underneath. Older pages go in only once the text has been still for 120 ms, with the reader's place kept.
+- **Back** (`back-stack.ts`): sheets, the remote screen and a pane under control share one history entry `{…, over: true}` above the view's own;
+  `popstate` closes the one on top. Views enter the history through `over.enter`, never `history.pushState`.
 - The phone has no `focus` or `visibility` verb (the table is closed): focus is `sub {focus}`, and a hidden page unsubscribes
   everything and re-subscribes, resuming, when it is shown.
 - **Approval cards** (`command-block.tsx`, `command-text.ts`) show the daemon's label first, then the full command, monospaced, nothing cut, with every control, bidi and zero-width character written out as `\u{202E}` and set apart. A long one must be scrolled to its end before it can be approved; a refusal never waits for that.

@@ -131,3 +131,6 @@ export function keyAnswer(prompt: ScreenPrompt, key: string): { data: string; en
 /** The session the quick-answer popover is open for. */
 const [answering, setAnswering] = createSignal<string | null>(null);
 export { answering, setAnswering };
+
+/** Daemon API level that gives a phone the text from before a terminal's screen (the phone's `history`). Below it the phone offers none. */
+export const HISTORY_API = 64;

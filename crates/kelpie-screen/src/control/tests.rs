@@ -56,9 +56,16 @@ fn a_test_delay_drives_the_encoder_down_the_whole_ladder() {
     assert_eq!((p.fps, p.h, p.reason, p.degraded), (5, 356, Reason::Cpu, true));
 }
 
+/// A frame that fills the bitrate for `gap` ms.
+fn full(b: &Bandwidth, gap: u64) -> usize {
+    (u64::from(b.kbps) * gap / 8) as usize
+}
+
+/// Frames that fill the link, each acknowledged after `rtt`.
 fn acks(b: &mut Bandwidth, rtt: u32, from: u64, to: u64) {
     let mut t = from;
     while t < to {
+        b.on_sent(full(b, 33), t);
         b.on_ack(rtt, t);
         t += 33;
     }
@@ -97,7 +104,7 @@ fn a_full_window_for_twice_the_round_trip_takes_fifteen_percent_off_and_ten_seco
     b.on_link_window(0);
     let mut t = 3500;
     let up = loop {
-        b.on_sent(t);
+        b.on_sent(full(&b, 33), t);
         if b.tick(0, t) {
             break t;
         }
@@ -135,7 +142,7 @@ fn a_slow_helper_on_a_perfect_link_is_never_cut() {
     let (mut t, mut heard_at, mut owed) = (0u64, 0u64, Vec::<u32>::new());
     while t < 120_000 {
         // A frame goes out every 70 ms (a slow encoder); the daemon has it acknowledged 1-2 ms later.
-        b.on_sent(t);
+        b.on_sent(full(&b, 33), t);
         owed.push(1 + (t % 2) as u32);
         // The flows reach the helper only every 1.5 s (its stdin unread while the loop is stuck in a slow capture or encode).
         if t.saturating_sub(heard_at) >= 1500 {
@@ -196,17 +203,18 @@ fn a_round_trip_that_steps_up_and_stays_is_a_new_base_not_a_queue_to_cut_for_min
     // Another route (LAN to the relay, Wi-Fi to LTE), or a phone's decoder that got slower: 30 ms, then 90 ms for good.
     let mut b = Bandwidth::new(0);
     acks(&mut b, 30, 0, 2000);
-    let (mut cuts, mut t, mut next_tick) = (0, 2000u64, 2000u64);
+    let (mut t, mut next_tick) = (2000u64, 2000u64);
     while t < 30_000 {
+        b.on_sent(full(&b, 33), t);
         b.on_ack(90, t);
         if t >= next_tick {
             next_tick += 100;
-            if b.tick(1, t) {
-                cuts += 1;
-            }
+            b.tick(1, t);
         }
         t += 33;
     }
+    // Counted by the controller itself: with frames going out all along, the bitrate also climbs meanwhile.
+    let cuts = b.cut_counts.total();
     assert!(cuts <= 2, "{cuts} cuts for a step that held: the floor is taken again, not cut to the bottom");
     assert!(b.kbps >= START_KBPS * 70 / 100, "{} kbps", b.kbps);
     // Cuts are bounded whatever the round trips say: a link that keeps rising is cut three times in ten seconds at most.
@@ -214,6 +222,7 @@ fn a_round_trip_that_steps_up_and_stays_is_a_new_base_not_a_queue_to_cut_for_min
     acks(&mut c, 30, 0, 2000);
     let (mut rtt, mut t, mut cuts, mut next_tick) = (100u32, 2000u64, 0, 2000u64);
     while t < 12_000 {
+        c.on_sent(full(&c, 33), t);
         c.on_ack(rtt, t);
         rtt += 2;
         if t >= next_tick {
@@ -236,7 +245,7 @@ fn a_link_that_answers_every_frame_at_once_is_never_cut() {
     while t < 120_000 {
         // A still second in every five (nothing sent), else a frame every 33 ms, acknowledged 1-2 ms later.
         if (t / 1000) % 5 != 4 {
-            b.on_sent(t);
+            b.on_sent(full(&b, 33), t);
             inflight += 1;
             b.tick(inflight, t);
             b.on_ack(1 + (t % 2) as u32, t + 2);
@@ -267,7 +276,7 @@ fn a_link_that_cannot_hold_a_rate_is_not_pushed_to_it_more_than_three_times_a_mi
     let (mut t, mut lag_until) = (0u64, 0u64);
     while t < 300_000 {
         let was = b.kbps;
-        b.on_sent(t);
+        b.on_sent(full(&b, 33), t);
         // The lag is the link's: the daemon sees its window full from the up-step on.
         let lagging = t < lag_until;
         b.on_link_window(if lagging { t + 1500 - lag_until } else { 0 });
@@ -334,7 +343,7 @@ fn a_capped_stream_starts_at_its_cap_and_never_climbs_past_it() {
     assert_eq!(b.kbps, 500);
     let mut t = 0;
     while t < 120_000 {
-        b.on_sent(t);
+        b.on_sent(full(&b, 33), t);
         b.tick(0, t);
         t += 500;
     }
@@ -342,6 +351,63 @@ fn a_capped_stream_starts_at_its_cap_and_never_climbs_past_it() {
     assert_eq!(b.rung(), 4, "500 kbps: 8 fps");
     b.set_cap(10);
     assert_eq!(b.kbps, MIN_KBPS, "never under the floor");
+}
+
+/// A screen that began on the relay (500 kbps, cut there to 361) and moved to a peer 13-29 ms away: a phone's Wi-Fi asleep between small frames
+/// answers some of them 60-90 ms late. This took the picture down to 150 kbps, a third of its size, for minutes.
+#[test]
+fn a_new_way_starts_the_rate_again_and_a_good_link_is_never_cut_for_late_answers() {
+    let mut b = Bandwidth::new(0);
+    b.set_cap(500);
+    b.kbps = 361;
+    b.last_down = Some(0);
+    b.set_cap(MAX_KBPS);
+    assert_eq!(b.kbps, 361, "a cap let out alone raises nothing");
+    b.new_way(1000);
+    assert_eq!((b.kbps, b.last_down), (START_KBPS, None), "nothing of the other way is kept");
+    // Mostly still: a 5 KB frame every 200 ms, a second in three answered late.
+    let mut t = 1000;
+    while t < 61_000 {
+        b.on_sent(5000, t);
+        let rtt = if (t / 1000) % 3 == 2 { 85 } else { 20 };
+        b.on_ack(rtt, t);
+        b.on_delivered(5000, rtt, t);
+        b.tick(1, t);
+        t += 200;
+    }
+    assert_eq!(b.cut_counts.total(), 0, "{:?}", b.take_cuts());
+    assert!(b.kbps >= START_KBPS && b.rung() == 0, "{} kbps", b.kbps);
+    // Held to the relay's rate again, it starts within it.
+    b.set_cap(500);
+    b.new_way(t);
+    assert_eq!(b.kbps, 500);
+}
+
+#[test]
+fn a_link_that_carried_a_big_frame_fast_is_climbed_within_seconds_and_let_go_once_it_is_full() {
+    let mut b = Bandwidth::new(0);
+    b.kbps = 300;
+    b.on_delivered(90_000, 40, 0);
+    assert!(!b.tick(1, 10), "one burst alone proves nothing");
+    b.on_delivered(90_000, 45, 20);
+    let mut t = 100;
+    while t < 9500 {
+        b.on_sent(4000, t);
+        b.tick(1, t);
+        t += 100;
+    }
+    assert_eq!(b.kbps, MAX_KBPS, "under ten seconds, not minutes");
+    // The link stops taking frames: what it carried before counts for nothing, and it is cut.
+    b.on_link_window(1000);
+    assert!(b.tick(3, 9600));
+    b.on_link_window(0);
+    assert!(b.kbps < MAX_KBPS && !b.tick(1, 10_700), "{} kbps, and not back up on old evidence", b.kbps);
+    // A slow link proves only what it carries: 12 KB in 480 ms is 200 kbps, half of which is trusted.
+    let mut slow = Bandwidth::new(0);
+    slow.kbps = 400;
+    slow.on_delivered(12_000, 480, 0);
+    slow.on_delivered(12_000, 480, 100);
+    assert!(!slow.tick(1, 200) && slow.kbps == 400);
 }
 
 #[test]
@@ -406,6 +472,7 @@ fn a_queue_is_seen_within_a_few_frames_at_any_rate_and_one_late_frame_is_not_one
         }
         let step = t;
         while t < step + 3000 {
+            b.on_sent(full(&b, gap), t);
             b.on_ack(90, t);
             if b.tick(1, t) {
                 return Some(t - step);

@@ -8,6 +8,8 @@ export function groupOf(s: SessionRow): GroupKey {
   if (!s.alive) return "stopped";
   if (s.status === "waiting") return "needs";
   if (s.status === "working") return "working";
+  // A quiet sub-session that said it needs the person, or is blocked: the desktop shows it so too (`stateWithReport`).
+  if (s.reported === "needs_user" || s.reported === "blocked") return "needs";
   return s.unread ? "done" : "idle";
 }
 
@@ -39,6 +41,9 @@ export function shownRows(rows: readonly SessionRow[], showStopped: boolean): { 
   const shown = showStopped ? [...rows] : rows.filter((s) => s.alive);
   return { rows: shown, hidden: rows.length - shown.length };
 }
+
+/** The sessions that need the person now, the longest wait first. */
+export const needsSessions = (rows: readonly SessionRow[]): SessionRow[] => rows.filter((s) => groupOf(s) === "needs").sort(compare("needs"));
 
 /** How many sessions need the person now (the badge). */
 export const needsCount = (rows: readonly SessionRow[]) => rows.filter((s) => groupOf(s) === "needs").length;

@@ -142,6 +142,8 @@ export function MicButton(props: { onText: (text: string) => void; setNote: (mes
     if (props.disabled || !connected()) return;
     const p = phase().k;
     if (p === "idle") {
+      // The lift is heard wherever the finger ends up: a recording never goes on because it slid off the button.
+      (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
       pressedAt = Date.now();
       void begin();
     } else if (p === "recording") {
@@ -151,16 +153,20 @@ export function MicButton(props: { onText: (text: string) => void; setNote: (mes
   };
   const up = () => {
     // Held long enough: push to talk, the lift ends it. A tap leaves it recording until the next tap.
-    if (pressedAt && Date.now() - pressedAt >= HOLD_MS && phase().k === "recording") void finish();
+    const held = pressedAt > 0 && Date.now() - pressedAt >= HOLD_MS;
     pressedAt = 0;
+    if (!held) return;
+    if (phase().k === "recording") void finish();
+    // Let go before the microphone was on (the phone was asking for leave, or was slow): nothing was said, and nothing is left listening.
+    else if (phase().k === "starting") cancel();
   };
 
   return (
     <Show when={canVoice()}>
       <span class="mic" classList={{ live: phase().k === "recording" }} data-mic={phase().k}>
-        <button type="button" class="btn mic-btn" classList={{ primary: phase().k === "recording" }} disabled={props.disabled || !connected() || phase().k === "working" || phase().k === "starting"}
+        <button type="button" class="btn mic-btn" classList={{ primary: phase().k === "recording" }} disabled={props.disabled || !connected() || phase().k === "working"}
           aria-label={phase().k === "recording" ? t("Stop and turn into text") : t("Speak")} title={phase().k === "recording" ? t("Stop and turn into text") : t("Speak: hold to talk, or tap to start and tap again to stop")}
-          onPointerDown={down} onPointerUp={up} onContextMenu={(e) => e.preventDefault()} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (phase().k === "idle") void begin(); else if (phase().k === "recording") void finish(); } }} data-mic-button>
+          onPointerDown={down} onPointerUp={up} onPointerCancel={up} onContextMenu={(e) => e.preventDefault()} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (phase().k === "idle") void begin(); else if (phase().k === "recording") void finish(); } }} data-mic-button>
           <Show when={phase().k === "working" || phase().k === "starting"} fallback={<Icon name="mic" size={18} />}><span class="spinner" aria-hidden="true" /></Show>
           <Show when={phase().k === "recording"}><span class="mic-time" data-mic-time>{elapsedText(now() - (phase() as { since: number }).since)}</span></Show>
         </button>

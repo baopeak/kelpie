@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { coalesce, drawnBox, FREEZE_MS, Gesture, LONG_PRESS_MS, TakeoverSession, toPage, type Reply, type TakeoverPort, type TakeoverState, type TkOp } from "./takeover";
+import { coalesce, DRAG_PX, drawnBox, FREEZE_MS, Gesture, LONG_PRESS_MS, TakeoverSession, toPage, type Reply, type TakeoverPort, type TakeoverState, type TkOp } from "./takeover";
 
 describe("where a touch lands on the page", () => {
   const meta = { deviceWidth: 800, deviceHeight: 600 };
@@ -22,6 +22,14 @@ describe("what a finger does", () => {
     g.down(1, { x: 10, y: 10 }, 0);
     expect(g.move(1, { x: 12, y: 11 }, 50)).toEqual([]);
     expect(g.up(1, { x: 12, y: 11 })).toEqual([{ k: "tap", x: 10, y: 10 }]);
+  });
+
+  it("a touch that rolls a little on the glass is still a tap when the page is drawn at a third of its size", () => {
+    const g = new Gesture();
+    g.slop = DRAG_PX * 3;
+    g.down(1, { x: 300, y: 300 }, 0);
+    expect(g.move(1, { x: 324, y: 303 }, 40), "8 px of glass").toEqual([]);
+    expect(g.up(1, { x: 324, y: 303 })).toEqual([{ k: "tap", x: 300, y: 300 }]);
   });
 
   it("a quick move scrolls the page along with the finger", () => {
@@ -180,6 +188,22 @@ describe("a takeover from the phone", () => {
     expect(r.sent.length).toBe(1);
     r.advance(40);
     expect(r.sent[1].ops).toEqual([{ k: "wheel", x: 1, y: 1, dx: 0, dy: 12 }]);
+  });
+
+  it("a drag let go while the picture stood still is let go in the page once it is back, and only then", async () => {
+    const r = rig();
+    await r.session.openPicker(null);
+    await r.session.pick("browser-a");
+    r.session.input([{ k: "down", x: 1, y: 1 }]);
+    r.advance(FREEZE_MS + 600);
+    r.session.input([{ k: "up", x: 5, y: 5 }]);
+    expect(r.sent.length).toBe(1);
+    r.session.onMessage({ type: "tk_fhb", tk: "tk1", seq: 0 });
+    expect(r.sent.slice(1).map((x) => x.ops)).toEqual([[{ k: "up", x: 5, y: 5 }]]);
+    r.advance(FREEZE_MS + 600);
+    r.session.input([{ k: "up", x: 6, y: 6 }]);
+    r.session.onMessage({ type: "tk_fhb", tk: "tk1", seq: 0 });
+    expect(r.sent.length, "nothing was held").toBe(2);
   });
 
   it("dims after a few silent seconds, drops input meanwhile, and goes live again when the computer is heard", async () => {

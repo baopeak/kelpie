@@ -4,6 +4,7 @@
 // surface automatically at the start of the row for 1-tap control.
 import { createSignal, For, onCleanup, Show } from "solid-js";
 import { keyResultText } from "./notice";
+import { holdToRepeat } from "./press-repeat";
 import { connected, sendKey } from "./phone-state";
 import { confirmCtrlC, keyBar, shownKeys, type KeyId } from "./prefs";
 import type { TuiHint } from "./term-blocks";
@@ -32,6 +33,9 @@ export const KEYS: Record<KeyId, { label: string; title?: string }> = {
   enter: { label: "Enter" },
 };
 
+/** The keys that go on while they are held. */
+const REPEATS: ReadonlySet<KeyId> = new Set<KeyId>(["left", "up", "down", "right", "pgup", "pgdn", "backspace"]);
+
 /** Most-used Ctrl chords surfaced directly in the bar when Ctrl is armed (2 taps, zero soft-keyboard popup). */
 export const CTRL_CHORDS: readonly { letter: string; label: string; hint: string }[] = [
   { letter: "c", label: "⌃C", hint: msg("Stop") },
@@ -46,10 +50,14 @@ export const CTRL_CHORDS: readonly { letter: string; label: string; hint: string
 /** A Ctrl+C waiting for the person to say Send: what sends it. */
 const [askingCtrlC, setAskingCtrlC] = createSignal<(() => void) | null>(null);
 
+/** What a key waits for before it goes: the live keyboard's letters still on their way (composer.tsx). */
+let before: (() => Promise<void>) | null = null;
+export const setKeysAfter = (f: (() => Promise<void>) | null) => void (before = f);
+
 /** Sends `key` to session `id` and says how it went. Ctrl+C stops what the agent is doing, so it asks first when the person wants that:
  *  the key bar's key and Ctrl with "c" in the reply box both come through here. */
 export function pressKey(id: string, key: string, onResult: (message: string | null) => void) {
-  const go = () => void sendKey(id, key).then((r) => onResult(keyResultText(r)));
+  const go = () => void (before?.() ?? Promise.resolve()).then(() => sendKey(id, key)).then((r) => onResult(keyResultText(r)));
   if (key === "ctrl-c" && confirmCtrlC.get()) setAskingCtrlC(() => go);
   else go();
 }
@@ -64,7 +72,11 @@ export function KeyBar(props: {
   onSwitch?: () => void;
 }) {
   // A question about another session, or one left when this bar goes, is not asked any more.
-  onCleanup(() => setAskingCtrlC(null));
+  // Nor is Ctrl held for a letter typed elsewhere, with nothing on screen saying so.
+  onCleanup(() => {
+    setAskingCtrlC(null);
+    setCtrlArmed(false);
+  });
   const press = (key: string) => {
     setCtrlArmed(false);
     pressKey(props.id, key, props.onResult);
@@ -134,7 +146,7 @@ export function KeyBar(props: {
           </Show>
           <For each={shownKeys(keyBar.get())}>
             {(k) => (
-              <button type="button" class="key" data-key={k} title={KEYS[k].title} disabled={!connected()} onPointerDown={(e) => e.preventDefault()} onClick={() => press(k)}>
+              <button type="button" class="key" data-key={k} title={KEYS[k].title} disabled={!connected()} {...(REPEATS.has(k) ? holdToRepeat(() => press(k), connected) : { onPointerDown: (e: Event) => e.preventDefault(), onClick: () => press(k) })}>
                 {KEYS[k].label}
               </button>
             )}

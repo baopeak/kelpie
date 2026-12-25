@@ -66,7 +66,8 @@ pub enum Cmd {
     ResumeLoad,
     /// The most the stream may send from now on (kbps; None: no more than any stream): the way changed (the relay WebSocket is held to a rate,
     /// peer to peer is not), or the daemon holds it under the rate a lossy path carries.
-    Cap(Option<u32>),
+    /// `new_way`: the picture has just moved to another way, so the rate starts again (`Bandwidth::new_way`).
+    Cap { kbps: Option<u32>, new_way: bool },
     Stop(String),
 }
 
@@ -106,7 +107,7 @@ impl Cmd {
             "keyframe" => Cmd::Keyframe,
             "pause" => Cmd::Pause(req["paused"].as_bool() == Some(true)),
             "resume_load" => Cmd::ResumeLoad,
-            "cap" => Cmd::Cap(req["max_kbps"].as_u64().map(|k| k.min(u64::from(u32::MAX)) as u32)),
+            "cap" => Cmd::Cap { kbps: req["max_kbps"].as_u64().map(|k| k.min(u64::from(u32::MAX)) as u32), new_way: req["new_way"].as_bool() == Some(true) },
             _ => return Parsed::Unknown,
         })
     }
@@ -342,12 +343,16 @@ pub fn run<B: Backend>(cfg: Config, mut ctl: Controller, backend: &mut B, cmds: 
                 Ok(Cmd::Stop(r)) => break 'stream r,
                 Ok(Cmd::Flow { acked, rtt_ms, level, lost_tiles, dropped_through, raw, wire, link_full_ms, win }) => {
                     ctl.set_win(win);
+                    let delivered = flight.size_of(acked);
                     flight.acked(acked);
                     ctl.bandwidth.on_link_window(link_full_ms);
                     // Frames the daemon dropped will never be acknowledged: they no longer count as in flight.
                     flight.dropped_through(dropped_through);
                     if rtt_ms > 0 {
                         ctl.bandwidth.on_ack(rtt_ms, now);
+                        if let Some(bytes) = delivered {
+                            ctl.bandwidth.on_delivered(bytes, rtt_ms, now);
+                        }
                         stats.ack(rtt_ms);
                     }
                     ctl.bandwidth.on_wire(raw, wire);
@@ -381,7 +386,12 @@ pub fn run<B: Backend>(cfg: Config, mut ctl: Controller, backend: &mut B, cmds: 
                         unpaint_all = true;
                     }
                 }
-                Ok(Cmd::Cap(kbps)) => ctl.bandwidth.set_cap(kbps.unwrap_or(MAX_KBPS)),
+                Ok(Cmd::Cap { kbps, new_way }) => {
+                    ctl.bandwidth.set_cap(kbps.unwrap_or(MAX_KBPS));
+                    if new_way {
+                        ctl.bandwidth.new_way(now);
+                    }
+                }
                 Ok(Cmd::ResumeLoad) => {
                     ctl.resume(now);
                     flight.restart();
@@ -671,7 +681,7 @@ pub fn run<B: Backend>(cfg: Config, mut ctl: Controller, backend: &mut B, cmds: 
                         continue;
                     }
                     flight.sent(msg.len());
-                    ctl.bandwidth.on_sent(now);
+                    ctl.bandwidth.on_sent(msg.len(), now);
                     stats.frame(msg.len(), key, encode_ms);
                     let _ = out.send(wire::out_media(sc, &msg));
                     let sent_at = now_ms();
@@ -1230,7 +1240,8 @@ mod tests {
         assert!(matches!(Cmd::parse("flow", &flow), Parsed::Cmd(Cmd::Flow { acked: 7, rtt_ms: 60_000, level: 3, lost_tiles: true, link_full_ms: 3_600_000, win: true, .. })));
         assert!(matches!(Cmd::parse("sharpen", &json!({"rect": {"x": 1, "y": 2, "w": 3, "h": 4}})), Parsed::Cmd(Cmd::Sharpen(r)) if r == Rect::new(1, 2, 3, 4)));
         assert!(matches!(Cmd::parse("sharpen", &json!({"rect": {"x": 1, "y": 2, "w": 70_000, "h": 4}})), Parsed::Nothing), "not a rectangle the picture can have");
-        assert!(matches!(Cmd::parse("cap", &json!({"max_kbps": 500})), Parsed::Cmd(Cmd::Cap(Some(500)))));
+        assert!(matches!(Cmd::parse("cap", &json!({"max_kbps": 500})), Parsed::Cmd(Cmd::Cap { kbps: Some(500), new_way: false })));
+        assert!(matches!(Cmd::parse("cap", &json!({"max_kbps": null, "new_way": true})), Parsed::Cmd(Cmd::Cap { kbps: None, new_way: true })));
         assert!(matches!(Cmd::parse("pause", &json!({"paused": true})), Parsed::Cmd(Cmd::Pause(true))));
         for host_only in ["input", "text", "stop", "nonsense"] {
             assert!(matches!(Cmd::parse(host_only, &json!({})), Parsed::Unknown), "{host_only}");

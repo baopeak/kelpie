@@ -31,9 +31,13 @@ export function QuickChips(props: {
 
   const instant = (chip: string) => shouldTapSend(chip, { tapSends: props.tapSends, hasOnSend: !!props.onSend, sendDisabled: props.sendDisabled });
 
+  /** A chip a tap sends, while the last one is still on its way: a second tap does nothing (it would put a copy in the box). */
+  const busy = (chip: string) => !!props.sendDisabled && !instant(chip) && shouldTapSend(chip, { tapSends: props.tapSends, hasOnSend: !!props.onSend });
+
   const down = (e: PointerEvent, chip: string) => {
     // The box keeps the focus.
     e.preventDefault();
+    if (busy(chip)) return;
     start = { x: e.clientX, y: e.clientY };
     held = false;
     clearTimeout(timer);
@@ -105,7 +109,7 @@ export function QuickChips(props: {
                 title={tapSend() ? t("Tap to send, hold to insert into the box") : props.onSend ? t("Tap to put it in the box, hold to send it") : undefined}
                 onPointerDown={(e) => down(e, chip)} onPointerMove={move} onPointerUp={() => up(chip)} onPointerCancel={cancel} onPointerLeave={cancel}
                 onContextMenu={(e) => e.preventDefault()}
-                onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (tapSend()) props.onSend?.(chip); else props.onInsert(chip); } }}
+                onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (tapSend()) props.onSend?.(chip); else if (!busy(chip)) props.onInsert(chip); } }}
                 data-chip={chip}
               >
                 {chip}

@@ -12,7 +12,7 @@ import { TerminalText } from "./terminal-text";
 import { isAgentTerminalKind, parseTerminalScreen } from "./term-blocks";
 import { compactActionBar, termView } from "./prefs";
 import { groupOf, labelOf } from "./inbox-order";
-import { canType, connected, dataState, device, dismissNotice, lastLiveAt, notice as sessionNotice, now, openSession, paintedFrom, screen, sessions, stateBannerShown } from "./phone-state";
+import { canReadOlder, canType, connected, dataState, device, dismissNotice, lastLiveAt, loadOlder, notice as sessionNotice, now, openSession, paintedFrom, screen, sessions, stateBannerShown } from "./phone-state";
 import { Icon } from "./icons";
 import { keepFocusOnPointerDown } from "./screen-page-guard";
 import { promptKey } from "./screen-sync";
@@ -107,6 +107,7 @@ export function SessionView(props: { id: string }) {
               canType={canType() && s().alive && connected()}
               onSendKey={sendKeyNow}
               onInterrupt={sendInterrupt}
+              loadOlder={canReadOlder() ? (request) => loadOlder(props.id, request) : undefined}
             />
             <Show
               when={canType() && s().alive}

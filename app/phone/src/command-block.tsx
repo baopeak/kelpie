@@ -1,5 +1,5 @@
 // The daemon's label first, then the full command: monospaced, nothing cut, what could hide something written out. A long one must be read to its end before it can be approved.
-import { createEffect, createSignal, For, on, Show } from "solid-js";
+import { createEffect, createSignal, For, on, onCleanup, Show } from "solid-js";
 import { commandParts, levelClass, levelText, tagText, type Risk } from "./command-text";
 import { t } from "./i18n";
 
@@ -22,11 +22,14 @@ export function CommandBlock(props: { command: string | null | undefined; risk: 
     props.onSeen?.(!more);
   };
   createEffect(on(() => props.command, () => queueMicrotask(look)));
+  // Turned on its side, or with the keyboard gone, the whole command may show without a scroll.
+  const sized = new ResizeObserver(look);
+  onCleanup(() => sized.disconnect());
   return (
     <div class="command-block" data-command-block>
       <RiskLabel risk={props.risk} />
       <Show when={props.command}>
-        <pre class="code command" ref={box} data-command onScroll={look}>
+        <pre class="code command" ref={(el) => { box = el; sized.observe(el); }} data-command onScroll={look}>
           <For each={commandParts(props.command!)}>{(p) => (p.escaped ? <span class="escaped">{p.text}</span> : <>{p.text}</>)}</For>
         </pre>
         <Show when={unread()}><div class="muted" role="status" data-command-unread>{t("Scroll to the end of the command to approve it.")}</div></Show>

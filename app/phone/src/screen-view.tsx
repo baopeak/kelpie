@@ -12,8 +12,14 @@ import { deviceOrientation, FAB_IDLE_MS, FabFinger, fabFaded, fabFromPoint, fabP
 import { Icon, type IconName } from "./icons";
 import { afterKey, avcChunk, Backlog, canDecode, clampView, decoderWedged, fedSince, detailsText, echoAt, echoPoint, fitView, FrameTimes, followHostCursor, Gestures, heldMods, keepInView, keyLabel, keyOp, keysFor, LONG_PRESS_MS, mergeMods, modChar, modLabel, modsFor, Overlay, parseMedia, pickerHint, qualityText, remoteText, sameSetup, setupFor, shortcutHint, shortcutsFor, tapMod, toClient, visibleRect, type CursorEcho, type DecoderSetup, type Feel, type Frame, type GestureOut, type Mod, type ModState, type ScOp, type Shortcut, type TargetRow, type View } from "./screen";
 import { holdPageStill, keepFocusOnPointerDown, watchKeyboardState, type KeyboardViewportState } from "./screen-page-guard";
-import { screenBarOpen, screenGesturesSeen, screenMouseBar } from "./prefs";
-import { canSharpen, connected, daemonApi, livePathNow, onScreenMedia, remoteScreen, remoteScreens, route } from "./phone-state";
+import { screenBarOpen, screenGesturesSeen, screenKeyboard, screenMouseBar, screenZoomScroll, type Keyboard } from "./prefs";
+import { KeyboardSwitch } from "./keyboard-switch";
+import { LiveKeyboard, type LiveHandle } from "./live-field";
+import { chordFor, LIVE_KEYS_API, LiveQueue, type LiveOp } from "./live-keys";
+import { holdToRepeat } from "./press-repeat";
+import { needsSessions } from "./inbox-order";
+import { NeedsYou } from "./needs-you";
+import { canSharpen, connected, daemonApi, livePathNow, onScreenMedia, openSession, sessions, remoteScreen, remoteScreens, route } from "./phone-state";
 import { EnterGuard } from "../../src/lib/composer-core";
 import { growCap, insertChip, SCREEN_DRAFT_KEY, SCREEN_TEXT_OPTS_API, screenNewLine, screenSubmit, screenTextRequest, typingPieces } from "./compose";
 import { screenHistory } from "./history";
@@ -24,6 +30,7 @@ import { pathText } from "./conn-path";
 import { needsProof, pathRows, type ViaId } from "./screen-paths";
 import { HOSTED } from "./hosted";
 import { msg, t } from "./i18n";
+import { stayAwake } from "./stay-awake";
 
 
 type Deck = "shortcuts" | "keys" | "quick" | "tools";
@@ -38,6 +45,9 @@ const readDeck = (v: string | null): Deck => (v === "keys" || v === "quick" || v
 
 /** Characters a phone keyboard keeps on another page, for prompts and shells: the key bar puts them in the text box. */
 const CHAR_KEYS = ["/", "@", "~", "|", "`"] as const;
+
+/** The keys that go on while they are held, as on a keyboard. */
+const REPEATS: ReadonlySet<string> = new Set(["Backspace", "Delete", "ArrowLeft", "ArrowUp", "ArrowDown", "ArrowRight", "PageUp", "PageDown"]);
 
 /** What a finger does in each mode, as the help sheet lists it: the gesture, then what the computer gets. */
 const GESTURE_ROWS: Record<"trackpad" | "direct", [string, string][]> = {
@@ -222,9 +232,31 @@ function Live() {
   const [mouseBar, setMouseBar] = createSignal(screenMouseBar.get());
   const [holding, setHolding] = createSignal(false);
   // Zoomed in (>1x): toggle whether two parallel fingers scroll the remote computer instead of panning the phone's viewport.
-  const [zoomScroll, setZoomScroll] = createSignal(false);
+  const zoomScroll = screenZoomScroll.get;
   // Live monitor/window switcher inside the screen menu.
   const [switcherOpen, setSwitcherOpen] = createSignal(false);
+  /** The text on the computer's clipboard, shown to be copied here (null: not asked for). */
+  const [pcClip, setPcClip] = createSignal<{ text?: string; cut?: boolean; error?: string; done?: boolean } | null>(null);
+  let copiedBox: HTMLTextAreaElement | undefined;
+  const askCopied = async () => {
+    closeMenu();
+    setPcClip({});
+    const got = await remoteScreens.copied();
+    // Put away meanwhile: it stays away.
+    if (pcClip()) setPcClip(got);
+  };
+  /** On a tap of its own: a browser gives its clipboard only to one, which the computer's answer comes too late for. */
+  const keepCopied = async () => {
+    const c = pcClip();
+    if (!c?.text) return;
+    try {
+      await navigator.clipboard.writeText(c.text);
+      setPcClip({ ...c, done: true });
+    } catch {
+      copiedBox?.select();
+      setPcClip({ ...c, error: t("This browser did not let Kelpie copy: hold the text and copy it.") });
+    }
+  };
   const [switching, setSwitching] = createSignal(false);
   // The text field shows what is typed; hidden (a password) on request.
   const [hideText, setHideText] = createSignal(false);
@@ -473,6 +505,7 @@ function Live() {
     room.observe(stage);
     onCleanup(() => room.disconnect());
     wake();
+    onCleanup(stayAwake());
     // A wedged decoder is looked for on a timer: one that never answers leaves frames unacknowledged, and the computer stops sending.
     const wedgeCheck = setInterval(unwedge, 500);
     onCleanup(() => clearInterval(wedgeCheck));
@@ -509,7 +542,8 @@ function Live() {
   });
 
   const send = (ops: ScOp[]) => {
-    if (ops.length && live()) remoteScreens.input(ops);
+    // The lift of a held button goes to the session even while nothing can be sent: it keeps it for when the picture is back.
+    if (ops.length && (live() || ops.some((o) => o.k === "up"))) remoteScreens.input(ops);
   };
   /** A source point → CSS pixels from the picture box's corner. */
   const inBox = (p: { x: number; y: number }) => {
@@ -602,7 +636,7 @@ function Live() {
   });
 
   const down = (e: PointerEvent) => {
-    if (document.activeElement === textField) e.preventDefault();
+    if (document.activeElement === textField || document.activeElement?.closest("[data-live-field]")) e.preventDefault();
     if (!live() || !src.w) return;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     gestures.mode = mode();
@@ -616,9 +650,15 @@ function Live() {
     }, LONG_PRESS_MS + 10);
   };
   // Direct touch, zoomed in: while a finger moving the cursor or dragging is held near an edge, the view pans each frame (`Gestures.tick`),
-  // even with the finger still.
+  // even with the finger still. A scroll let go in motion glides on the same way (`Gestures.glideTick`), while the picture is live.
   const edgePan = () => {
     panFrame = 0;
+    if (gestures.gliding()) {
+      if (!live()) return void gestures.stopGlide();
+      out(gestures.glideTick(performance.now()));
+      panFrame = requestAnimationFrame(edgePan);
+      return;
+    }
     if (!gestures.edgePanning()) return;
     out(gestures.tick(performance.now(), frame()));
     if (loupe()) showHeld();
@@ -631,6 +671,7 @@ function Live() {
   };
   const up = (e: PointerEvent) => {
     out(gestures.up(touch(e), e.timeStamp, frame()));
+    if (!panFrame && gestures.gliding()) panFrame = requestAnimationFrame(edgePan);
     if (gestures.idle()) clearTimeout(holdTimer);
     showHeld();
   };
@@ -644,6 +685,7 @@ function Live() {
    *  A cursor out of sight (zoomed away from it) is brought back first, and nothing else is done. */
   const mouse = (what: "left" | "middle" | "right" | "up" | "down" | "hold") => {
     if (!live() || !src.w) return;
+    gestures.stopGlide();
     gestures.mode = mode();
     // Release lets go where the cursor is, seen or not: bringing it back first would drag what is held to the view's edge.
     if (what === "hold" && holding()) {
@@ -673,13 +715,41 @@ function Live() {
     screenMouseBar.set(on);
   };
 
+  // The live keyboard: each key goes as it is typed, letters as text (which the computer says it typed) and the rest as keys, in order.
+  let liveField: LiveHandle | undefined;
+  const isLive = () => screenKeyboard.get() === "live" && daemonApi() >= LIVE_KEYS_API;
+  const liveQueue = new LiveQueue({
+    text: async (typed) => {
+      for (const piece of typingPieces(typed)) if (!(await remoteScreens.type(piece, { nl: "shift_enter", live: true }))) return false;
+      return true;
+    },
+    keys: async (ops) => remoteScreens.keys(ops.map((op) => ({ k: "key" as const, key: op.key, mods: op.mods }))),
+    wait: (ms) => new Promise((done) => setTimeout(done, ms)),
+    now: () => performance.now(),
+  }, () => setNote(t("Some keys did not reach the computer: check the screen before typing on.")));
+  const sendLive = (ops: LiveOp[]) => {
+    setNote(null);
+    liveQueue.push(ops);
+  };
+  /** A key of the bar while the live keyboard is up: after what was typed, and shown with it. */
+  const pressLive = (op: ScOp) => {
+    if (op.k !== "key") return;
+    const ops: LiveOp[] = [{ t: "key", key: op.key, mods: op.mods }];
+    sendLive(ops);
+    liveField?.pressed(ops);
+  };
+
   const key = (k: string) => {
-    send([keyOp(k, heldMods(modState()))]);
+    const op = keyOp(k, heldMods(modState()));
+    if (isLive()) pressLive(op);
+    else send([op]);
     setModState(afterKey);
   };
   const sendShortcut = (shortcut: Shortcut) => {
     if (shortcut.op.k !== "key") return;
-    send([{ ...shortcut.op, mods: mergeMods(shortcut.op.mods, heldMods(modState())) }]);
+    const op = { ...shortcut.op, mods: mergeMods(shortcut.op.mods, heldMods(modState())) };
+    if (isLive()) pressLive(op);
+    else send([op]);
     setModState(afterKey);
   };
   const toggleMod = (m: Mod) => setModState((all) => tapMod(all, m));
@@ -724,6 +794,15 @@ function Live() {
   /** `chunk` at the caret (in place of a selection); a chip gets a space before it when it would stick to a word. Keeps an open keyboard up
    *  without popping a closed keyboard open unexpectedly. */
   const insert = (chunk: string, chip = false) => {
+    if (isLive()) {
+      const held = heldMods(modState());
+      const chord = held.length ? chordFor(chunk, held) : null;
+      const ops: LiveOp[] = [chord ?? { t: "text", text: chunk }];
+      if (chord) setModState(afterKey);
+      sendLive(ops);
+      liveField?.pressed(ops);
+      return;
+    }
     const wasFocused = document.activeElement === textField;
     const start = textField.selectionStart ?? text().length;
     const end = textField.selectionEnd ?? start;
@@ -804,12 +883,19 @@ function Live() {
     );
   };
   /** The field keeps the focus (and the keyboard stays up) after a button next to it: asked again within the tap itself. */
-  const keepTyping = () => textField.focus({ preventScroll: true });
+  const keepTyping = () => (isLive() ? liveField?.focus() : textField.focus({ preventScroll: true }));
+  const switchKeyboard = (k: Keyboard) => {
+    const wasUp = keyboard().open;
+    screenKeyboard.set(k);
+    setNote(null);
+    // Within the tap, so that the phone's keyboard moves to the other field instead of closing.
+    if (wasUp) keepTyping();
+  };
   const keepTypingIfFocused = (wasFocused: boolean) => {
     if (wasFocused) keepTyping();
   };
   /** Drops only the OS soft keyboard while keeping the shortcut/key bar visible. */
-  const hideSoftKeyboard = () => textField.blur();
+  const hideSoftKeyboard = () => (isLive() ? liveField?.blur() : textField.blur());
   // The part shown now, sent crisp once (while crisp text is off for a slow connection).
   const sharpen = () => remoteScreens.sharpen(visibleRect(frame().el, src.w, src.h, view()));
   const resetView = () => {
@@ -829,7 +915,7 @@ function Live() {
     keepTyping();
   };
   const closeKeys = () => {
-    textField.blur();
+    hideSoftKeyboard();
     setKeys(false);
     screenBarOpen.set(false);
   };
@@ -935,15 +1021,16 @@ function Live() {
             <pre class="screen-debug">{JSON.stringify({ ...s().stats, age_ms_p50: s().age, queue: queue(), shown: shownSeq, tiles: overlay.count, encoder: s().encoder, phone: { ...times.snapshot(), desynchronized: lowLatency() } }, null, 1)}</pre>
           </Show>
         </div>
+        <NeedsYou rows={needsSessions(sessions())} onOpen={(id) => { remoteScreens.close(); openSession(id); }} />
         <Show when={view().zoom > 1.05 && live()}>
           {/* Floating right-edge scroll rail while zoomed in: quick scroll notches and a 2-finger Pan/Scroll toggle without un-zooming or losing keyboard focus. */}
           <div class="screen-zoom-rail" role="toolbar" aria-label={t("Zoom scroll controls")} data-screen-zoom-rail onPointerDown={keepFocusOnPointerDown}>
-            <button type="button" class="btn" aria-label={t("Scroll up")} title={t("Scroll up")} onClick={() => mouse("up")} data-zoom-scroll="up">▲</button>
+            <button type="button" class="btn" aria-label={t("Scroll up")} title={t("Scroll up")} {...holdToRepeat(() => mouse("up"), live)} data-zoom-scroll="up">▲</button>
             <button type="button" class="btn" classList={{ primary: zoomScroll() }} aria-pressed={zoomScroll()}
-              title={t("Two fingers scroll the computer while zoomed in")} onClick={() => setZoomScroll(!zoomScroll())} data-screen-zoom-scroll>
+              title={t("Two fingers scroll the computer while zoomed in")} onClick={() => screenZoomScroll.set(!zoomScroll())} data-screen-zoom-scroll>
               {zoomScroll() ? t("Scroll") : t("Pan")}
             </button>
-            <button type="button" class="btn" aria-label={t("Scroll down")} title={t("Scroll down")} onClick={() => mouse("down")} data-zoom-scroll="down">▼</button>
+            <button type="button" class="btn" aria-label={t("Scroll down")} title={t("Scroll down")} {...holdToRepeat(() => mouse("down"), live)} data-zoom-scroll="down">▼</button>
           </div>
         </Show>
         <Show when={mouseBar()}>
@@ -953,8 +1040,8 @@ function Live() {
             <button class="btn" disabled={!live()} onClick={() => mouse("left")} data-mouse="left">{t("Left")}</button>
             <button class="btn" disabled={!live()} onClick={() => mouse("middle")} data-mouse="middle">{t("Middle")}</button>
             <button class="btn" disabled={!live()} onClick={() => mouse("right")} data-mouse="right">{t("Right")}</button>
-            <button class="btn" disabled={!live()} aria-label={t("Scroll up")} onClick={() => mouse("up")} data-mouse="up">▲</button>
-            <button class="btn" disabled={!live()} aria-label={t("Scroll down")} onClick={() => mouse("down")} data-mouse="down">▼</button>
+            <button class="btn" disabled={!live()} aria-label={t("Scroll up")} {...holdToRepeat(() => mouse("up"), live)} data-mouse="up">▲</button>
+            <button class="btn" disabled={!live()} aria-label={t("Scroll down")} {...holdToRepeat(() => mouse("down"), live)} data-mouse="down">▼</button>
             <button class="btn" classList={{ primary: holding() }} aria-pressed={holding()} disabled={!live()} onClick={() => mouse("hold")} data-mouse="hold">{holding() ? t("Release") : t("Hold")}</button>
           </div>
         </Show>
@@ -973,6 +1060,7 @@ function Live() {
             <button class="btn tile" data-screen-mode onClick={() => setMode(mode() === "trackpad" ? "direct" : "trackpad")}><Icon name="touch" size={22} /><span>{mode() === "trackpad" ? t("Trackpad") : t("Direct touch")}</span></button>
             <Show when={view().zoom > 1}><button class="btn tile" data-screen-fit onClick={() => { resetView(); closeMenu(); }}><Icon name="fit" size={22} /><span>{t("Fit")}</span></button></Show>
             <button class="btn tile" classList={{ primary: switcherOpen() }} aria-expanded={switcherOpen()} data-screen-switch-toggle onClick={toggleSwitcher}><Icon name="monitor" size={22} /><span>{t("Switch window")}</span></button>
+            <Show when={daemonApi() >= LIVE_KEYS_API}><button class="btn tile" disabled={!live()} data-screen-copied onClick={() => void askCopied()}><Icon name="copy" size={22} /><span>{t("Computer's clipboard")}</span></button></Show>
             <button class="btn tile" aria-expanded={help()} data-screen-help onClick={() => { setMenu(false); help() ? closeHelp() : setHelp(true); }}><Icon name="info" size={22} /><span>{t("How the fingers work")}</span></button>
           </div>
           <Show when={switcherOpen()}>
@@ -1025,6 +1113,22 @@ function Live() {
             <div class="actions"><button class="btn primary" data-screen-help-close onClick={closeHelp}>{t("Got it")}</button></div>
           </div>
         </Show>
+        <Show when={pcClip()}>
+          {(c) => (
+            <div class="screen-help card" role="dialog" aria-modal="false" aria-label={t("Computer's clipboard")} data-screen-copied-sheet>
+              <h3>{t("Computer's clipboard")}</h3>
+              <Show when={c().text} fallback={<p class="muted" data-screen-copied-note>{c().error ?? t("Asking the computer…")}</p>}>
+                <textarea class="screen-copied" ref={copiedBox} readonly rows={6} value={c().text} />
+                <Show when={c().cut}><p class="muted">{t("Only the beginning is here: the text is longer.")}</p></Show>
+                <Show when={c().error}><p class="muted">{c().error}</p></Show>
+              </Show>
+              <div class="actions">
+                <button class="btn" data-screen-copied-close onClick={() => setPcClip(null)}>{t("Close")}</button>
+                <Show when={c().text}><button class="btn primary" data-screen-copied-keep onClick={() => void keepCopied()}>{c().done ? t("Copied") : t("Copy to this phone")}</button></Show>
+              </div>
+            </div>
+          )}
+        </Show>
         {/* The round button: over the picture, not part of it. */}
         <button class="screen-fab" classList={{ faded: faded(), open: menu(), gone: keyboard().open && keys() }} data-fab-side={fabPos()[orientation()].fx < 0.5 ? "left" : "right"} style={{ translate: `${fabAt().x}px ${fabAt().y}px` }}
           aria-label={t("Screen menu")} aria-expanded={menu()} data-screen-menu-button
@@ -1047,11 +1151,11 @@ function Live() {
           </div>
           <div class="screen-acc-row" data-deck={deck()}>
             <div class="keybar shortcutbar" role="toolbar" aria-label={t("Shortcuts")}>
-              <For each={shortcutsFor(s().os)}>{(shortcut) => <button type="button" class="btn" disabled={!live()} title={t(shortcut.title)} aria-label={t(shortcut.title)} data-shortcut={shortcut.id} onClick={() => sendShortcut(shortcut)}>{shortcut.label}</button>}</For>
+              <For each={shortcutsFor(s().os)}>{(shortcut) => <button type="button" class="btn" disabled={!live()} title={t(shortcut.title)} aria-label={t(shortcut.title)} data-shortcut={shortcut.id} {...(REPEATS.has(shortcut.id) ? holdToRepeat(() => sendShortcut(shortcut), live) : { onClick: () => sendShortcut(shortcut) })}>{shortcut.label}</button>}</For>
             </div>
             <div class="keybar" role="toolbar" aria-label={t("Keys")}>
               <For each={modsFor(s().os)}>{(m) => <button type="button" class="btn" classList={{ primary: !!modState()[m], locked: modState()[m] === "locked" }} aria-pressed={!!modState()[m]} disabled={!live()} onClick={() => toggleMod(m)} data-mod={m}>{modLabel(m, s().os)}</button>}</For>
-              <For each={keysFor(s().os)}>{(k) => <button type="button" class="btn" disabled={!live()} aria-label={k} onClick={() => key(k)} data-key={k}>{keyLabel(k)}</button>}</For>
+              <For each={keysFor(s().os)}>{(k) => <button type="button" class="btn" disabled={!live()} aria-label={k} {...(REPEATS.has(k) ? holdToRepeat(() => key(k), live) : { onClick: () => key(k) })} data-key={k}>{keyLabel(k)}</button>}</For>
               {/* Characters a phone keyboard hides behind its symbols page: they go into the box at the caret, with what is typed around them. */}
               <For each={CHAR_KEYS}>{(c) => <button type="button" class="btn" disabled={!live()} onClick={() => insert(c)} data-char={c}>{c}</button>}</For>
             </div>
@@ -1075,14 +1179,17 @@ function Live() {
             </div>
           </div>
         </div>
-        <form class="takeover-text" onSubmit={(e) => { e.preventDefault(); const f = document.activeElement === textField; void sendText(); keepTypingIfFocused(f); }}>
+        <form class="takeover-text" classList={{ live: isLive(), two: daemonApi() >= LIVE_KEYS_API && (!isLive() || keyboard().open) }} onSubmit={(e) => { e.preventDefault(); const f = document.activeElement === textField; void sendText(); keepTypingIfFocused(f); }}>
+          <Show when={daemonApi() >= LIVE_KEYS_API}><KeyboardSwitch value={isLive() ? "live" : "compose"} onChange={switchKeyboard} /></Show>
+          {/* Both fields stay in the page: moving from one to the other keeps the phone's keyboard up. */}
+          <LiveKeyboard send={sendLive} mods={() => heldMods(modState())} modsUsed={() => setModState(afterKey)} os={s().os} hidden={hideText()} disabled={!live()} handle={(h) => { liveField = h; }} />
           {/* Shown as typed, so the person sees what goes to the computer; Hide masks it for a password (and keeps it out of the history and the
               draft). The phone's own text field, so its input methods, autocorrect and dictation work. Enter while a word is still being composed
               does not send; Shift+Enter is a new line. */}
           <textarea class="field" classList={{ masked: hideText() }} ref={textField} rows="1" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck={false} enterkeyhint="send"
             placeholder={t("Text to type on the computer")} value={text()}
             onBeforeInput={beforeTextInput} onInput={(e) => { edit(e.currentTarget.value); screenHistory.edited(); }} onKeyDown={onTextKey}
-            onCompositionStart={() => guard.compositionStart()} onCompositionEnd={() => guard.compositionEnd()} disabled={!live()} data-screen-text />
+            onCompositionStart={() => guard.compositionStart()} onCompositionEnd={() => guard.compositionEnd()} data-screen-text />
           <Show when={keyboard().open}>
             <button type="button" class="btn" classList={{ primary: menu() }} aria-label={t("Screen menu")} aria-expanded={menu()} onClick={() => setMenu(!menu())} data-screen-acc-menu><Icon name="menu" size={18} /></button>
             <button type="button" class="btn screen-kb-hide" aria-label={t("Hide keyboard")} title={t("Hide keyboard")} onClick={hideSoftKeyboard} data-screen-kb-hide><Icon name="keyboardDown" size={18} /></button>

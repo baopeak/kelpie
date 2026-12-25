@@ -1,12 +1,12 @@
 // A chat session on the phone: the conversation as the desktop's adapters read it from the agent's log (in
 // observer mode), and the agent's questions answered with a tap. Messages to a chat are written on the
 // computer; the phone never starts, configures or talks to the agent.
-import { createEffect, createSignal, For, Match, Show, Switch } from "solid-js";
-import { Dynamic } from "solid-js/web";
-import { inlineParts, proseBlocks } from "./prose";
+import { createEffect, createSignal, For, Match, onCleanup, onMount, Show, Switch } from "solid-js";
 import type { ChatItem } from "../../src/chat/chat-model";
 import { describeTool } from "../../src/chat/tool-view";
 import { CommandBlock } from "./command-block";
+import { Follower } from "./follow";
+import { Rich } from "./rich";
 import { t } from "./i18n";
 import { ChatComposer, PendingChips } from "./composer";
 import { canType, chat, chatPending, connected, device, openId, requestInfoFor } from "./phone-state";
@@ -20,52 +20,6 @@ const SHOWN = 200;
 
 /** The phone shows no pictures: a message that is only pictures shows their names, not an empty bubble. */
 const userText = (u: User) => u.text || (u.images ?? []).map((i) => `[${i.name}]`).join(" ");
-
-/** Text with fenced code as code blocks; everything else as is, line breaks kept. Plain text nodes only: nothing is parsed into markup. */
-function splitFences(text: string): { code: boolean; text: string }[] {
-  const out: { code: boolean; text: string }[] = [];
-  let code = false;
-  let buf: string[] = [];
-  const flush = () => {
-    if (buf.length) out.push({ code, text: buf.join("\n") });
-    buf = [];
-  };
-  for (const line of text.split("\n")) {
-    if (/^\s*```/.test(line)) {
-      flush();
-      code = !code;
-    } else buf.push(line);
-  }
-  flush();
-  return out;
-}
-
-/** A line of prose with its **bold** and `code`, each piece a text node. */
-function Inlines(props: { text: string }) {
-  return <For each={inlineParts(props.text)}>{(p) => (p.kind === "bold" ? <strong>{p.text}</strong> : p.kind === "code" ? <code>{p.text}</code> : <>{p.text}</>)}</For>;
-}
-
-function Rich(props: { text: string }) {
-  return (
-    <For each={splitFences(props.text)}>
-      {(b) =>
-        b.code ? (
-          <pre class="code">{b.text}</pre>
-        ) : (
-          <For each={proseBlocks(b.text)}>
-            {(p) =>
-              p.kind === "para" ? (
-                <p class="prose"><Inlines text={p.text} /></p>
-              ) : (
-                <Dynamic component={p.ordered ? "ol" : "ul"} class="md-list" start={p.ordered && p.start !== 1 ? p.start : undefined}><For each={p.items}>{(item) => <li><Inlines text={item} /></li>}</For></Dynamic>
-              )
-            }
-          </For>
-        )
-      }
-    </For>
-  );
-}
 
 function ToolRow(props: { item: Tool }) {
   const v = () => describeTool(props.item);
@@ -208,19 +162,48 @@ function NotRunning(props: { alive: boolean }) {
 
 export function ChatView(props: { row: SessionRow; dim: boolean }) {
   let scroller!: HTMLDivElement;
-  let stick = true;
-  const items = () => (chat() ? chat()!.state.items.slice(-SHOWN) : []);
+  const follower = new Follower();
+  let touching = false;
+  /** The first message shown while the reader is away from the end (null: the last `SHOWN` as they come). */
+  const [first, setFirst] = createSignal<number | null>(null);
+  const all = () => chat()?.state.items ?? [];
+  const from = () => first() ?? Math.max(0, all().length - SHOWN);
+  const items = () => all().slice(from());
+  const stick = () => {
+    if (first() === null && !touching && scroller) follower.stick(scroller);
+  };
+  const older = () => {
+    if (first() === null) {
+      follower.leave(scroller);
+      setFirst(from());
+    }
+    follower.keep(scroller, () => setFirst(Math.max(0, from() - SHOWN)));
+  };
+  const scrolled = () => {
+    if (follower.scrolled(scroller)) setFirst(null);
+    else if (first() === null) setFirst(from());
+  };
+  const touched = (e: TouchEvent) => {
+    touching = e.touches.length > 0;
+    stick();
+  };
   createEffect(() => {
     const list = items();
     void list.length;
     const last = list[list.length - 1];
     void (last && "text" in last ? last.text : last);
-    if (stick) queueMicrotask(() => scroller && (scroller.scrollTop = scroller.scrollHeight));
+    queueMicrotask(stick);
+  });
+  onMount(() => {
+    const size = new ResizeObserver(stick);
+    size.observe(scroller);
+    onCleanup(() => size.disconnect());
   });
   return (
     <div class="session chat" data-id={props.row.id} classList={{ dim: props.dim }}>
-      <div class="chat-log" ref={scroller} onScroll={() => (stick = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 40)}>
+      <div class="chat-log" ref={scroller} onScroll={scrolled} onTouchStart={touched} onTouchEnd={touched} onTouchCancel={touched}>
         <Show when={chat()?.state.ready} fallback={<div class="muted center">{connected() ? <><div class="load-bar" />{t("Loading the conversation…")}</> : t("This chat is not available offline. It opens when the connection is back.")}</div>}>
+          <Show when={from() > 0}><button type="button" class="btn" data-older onClick={older}>{t("Show older messages")}</button></Show>
           <For each={items()}>{(item) => <Row item={item} />}</For>
           <Show when={chat()?.state.busy}><div class="muted working" role="status">{t("Working…")}</div></Show>
         </Show>

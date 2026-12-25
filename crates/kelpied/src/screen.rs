@@ -68,6 +68,9 @@ pub const HEARTBEAT: Duration = Duration::from_secs(1);
 /// A dropped link keeps a screen this long for the same device's next connection: long enough for a phone moving from Wi-Fi to mobile data, or
 /// a relay that restarts. A pane's takeover keeps its own, shorter one (`takeover::REBIND_WINDOW`).
 pub const SCREEN_REBIND_WINDOW: Duration = Duration::from_secs(45);
+/// The computer's clipboard for the phone (`sc_copied`): how long the app may take to read it, and the most characters sent.
+const COPIED_LIMIT: Duration = Duration::from_secs(3);
+const MAX_COPIED: usize = 20_000;
 /// One Sharpen at most this often.
 pub const SHARPEN_GAP: Duration = Duration::from_secs(3);
 /// Input messages that wait for a text being typed, at most (more are dropped: the phone sends a few a second).
@@ -796,6 +799,17 @@ impl Broker {
                 }
                 d.providers.notify("screen", "screen.sharpen", json!({"sc": hold.sc, "rect": {"x": x, "y": y, "w": w, "h": h}}));
                 Ok(None)
+            }
+            // The text on the computer's clipboard, for the phone to copy: read by the app, once, when the person asks. A phone that may use the
+            // screen could paste it there and read it, so this shows it nothing new.
+            "sc_copied" => {
+                let hold = self.held_here(&phone, req)?;
+                hold.state.lock().last_input = Instant::now();
+                let got = d.providers.request_within("screen", "screen.copied", json!({"sc": hold.sc}), COPIED_LIMIT).await;
+                let got = got.map_err(|e| refused("not_copied", if e.to_string().starts_with("concealed") { "The program it was copied from marked it as secret, so Kelpie does not send it." } else { "Kelpie could not read the computer's clipboard. Try again." }))?;
+                let all = got["text"].as_str().unwrap_or_default();
+                let text: String = all.chars().take(MAX_COPIED).collect();
+                Ok(Some(json!({"type": "ack", "result": "ok", "cut": text.len() < all.len(), "text": text})))
             }
             "sc_key" => {
                 let hold = self.held_here(&phone, req)?;

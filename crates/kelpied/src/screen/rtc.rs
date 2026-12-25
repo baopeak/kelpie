@@ -340,7 +340,7 @@ impl Broker {
         st.paused_for_p2p = false;
         st.ceiling = None;
         restart_flow(st);
-        self.cap(d, hold, st);
+        self.cap(d, hold, st, true);
         if st.conn.is_some() {
             d.providers.notify("screen", "screen.pause", pause_notice(st, &hold.sc, false));
         }
@@ -351,14 +351,15 @@ impl Broker {
 
     /// What the stream may send now: the relay WebSocket's rate on that way (for a screen held to it from its start), the ceiling under loss peer
     /// to peer; told under the hold's lock,
-    /// so in order.
-    pub(super) fn cap(&self, d: &Daemon, hold: &Hold, st: &State) {
-        let way_cap = (!st.on_p2p && hold.capped).then(|| d.mobile.relay_ws_kbps());
+    /// so in order. TURN has a rate of its own (`TURN_MAX_KBPS`). `new_way`: the picture has just moved there, so the helper's rate starts again instead of keeping what the other way carried
+    /// (a screen that began on the relay's 500 kbps stayed near it for minutes peer to peer).
+    pub(super) fn cap(&self, d: &Daemon, hold: &Hold, st: &State, new_way: bool) {
+        let way_cap = if st.on_p2p { (way_now(hold, st) == Via::Turn).then_some(kelpie_screen::control::TURN_MAX_KBPS) } else { hold.capped.then(|| d.mobile.relay_ws_kbps()) };
         let cap = match (way_cap, st.ceiling) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         };
-        d.providers.notify("screen", "screen.cap", json!({"sc": hold.sc, "max_kbps": cap}));
+        d.providers.notify("screen", "screen.cap", json!({"sc": hold.sc, "max_kbps": cap, "new_way": new_way}));
     }
 
     /// The peer `id` is open and said its hello: the picture moves onto it.
@@ -377,7 +378,7 @@ impl Broker {
             st.acked_bytes = 0;
             st.turn_path = None;
             restart_flow(&mut st);
-            self.cap(d, hold, &st);
+            self.cap(d, hold, &st, true);
             // A keyframe first, every tile painted again: as on a new connection. While the link is away the helper stays paused, and its
             // rebind resumes it.
             st.paused_for_p2p = false;
@@ -479,7 +480,11 @@ impl Broker {
         st.peer_bytes = (id, total);
         // Known once a pair is chosen.
         if !s.remote.is_empty() {
+            let was = way_now(hold, &st);
             st.turn_path = Some(s.path() == "turn");
+            if was != way_now(hold, &st) {
+                self.cap(d, hold, &st, false);
+            }
         }
         if st.turn_path == Some(true) {
             st.turn_bytes += delta;
@@ -506,7 +511,7 @@ impl Broker {
         if next != st.ceiling {
             tracing::info!(sc = %hold.sc, from = ?st.ceiling, to = ?next, full_ms = s.media_full_ms, acked_kbps, "screen: peer to peer ceiling");
             st.ceiling = next;
-            self.cap(d, hold, &st);
+            self.cap(d, hold, &st, false);
         }
     }
 }

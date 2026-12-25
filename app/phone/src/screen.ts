@@ -745,6 +745,20 @@ export function accel(speed: number): number {
 
 const NONE: GestureOut = { ops: [] };
 
+/** The wheel goes in steps of this much (120 is a mouse wheel's notch), as a precision touchpad's does: a quarter of a notch, so that the page
+ *  moves with the finger instead of jumping, and four of them are a whole notch for a program that counts those. */
+export const WHEEL_STEP = 30;
+/** Letting go of a scroll in motion lets it glide: the finger's speed over its last `GLIDE_LOOK_MS`, unless it rested `GLIDE_REST_MS` before it
+ *  lifted; slower than `GLIDE_MIN` (screen pixels a millisecond) it just stops. The speed falls by e every `GLIDE_TAU_MS`, as a phone's own
+ *  scrolling does, until `GLIDE_STOP`; the wheel is sent at most every `GLIDE_GAP_MS`. */
+export const GLIDE_LOOK_MS = 100;
+export const GLIDE_REST_MS = 50;
+export const GLIDE_MIN = 0.3;
+export const GLIDE_MAX = 6;
+export const GLIDE_STOP = 0.12;
+export const GLIDE_TAU_MS = 325;
+export const GLIDE_GAP_MS = 24;
+
 /**
  * Fingers on the picture.
  * - **Trackpad** (the default): one finger moves the computer's cursor by how far it moves, more for a quick move and less for a slow one
@@ -781,6 +795,12 @@ export class Gestures {
   /** Direct touch, zoomed in: since when the finger is near an edge, and the last edge pan's time (null: not near one). */
   private edge: { since: number; last: number } | null = null;
   private carry = { x: 0, y: 0 };
+  /** Where the scroll going on is on the computer, and its last moves: when, and how far it had gone (source pixels). */
+  private scrolled: { at: { x: number; y: number }; x: number; y: number; moves: { time: number; x: number; y: number }[] } | null = null;
+  /** A scroll let go in motion: where, its speed then (source pixels a millisecond), when, for how long, and how much of it was sent. */
+  private glide: { at: { x: number; y: number }; vx: number; vy: number; from: number; ms: number; done: number; last: number } | null = null;
+  /** This touch stopped a glide: lifting it clicks nothing. */
+  private caught = false;
   /** What trackpad moves leave over of a source pixel, so that a slow finger still moves the cursor. */
   private rest = { x: 0, y: 0 };
   /** The finger's last move (for its speed). */
@@ -797,7 +817,7 @@ export class Gestures {
   /** A long press is held now (one finger, not moved, `LONG_PRESS_MS` or more): where its right click or drag would be (source pixels),
    *  for the page to show; null otherwise. */
   held(time: number, f: Frame): { x: number; y: number } | null {
-    if (this.state !== "press" || this.touches.size !== 1 || this.first === null) return null;
+    if (this.state !== "press" || this.touches.size !== 1 || this.first === null || this.caught) return null;
     const t = this.touches.get(this.first)!;
     if (time - t.t0 < LONG_PRESS_MS) return null;
     // A trackpad cursor out of the picture shown: the press only brings it back, nothing to show held.
@@ -852,14 +872,18 @@ export class Gestures {
 
   down(t: Touch, time: number, f: Frame): GestureOut {
     this.touches.set(t.id, { x: t.x, y: t.y, x0: t.x, y0: t.y, t0: time });
+    const gliding = this.stopGlide();
+    this.scrolled = null;
     if (this.touches.size === 1) {
+      this.caught = gliding;
       this.state = "press";
       this.first = t.id;
       this.lastMove = null;
       this.edge = null;
     }
-    else if (this.touches.size === 2 && (this.state === "press" || this.state === "idle")) {
-      this.state = "two";
+    // A finger lifted out of a pinch and put back: the pinch goes on from where the two are now, not from where they first were.
+    else if (this.touches.size === 2 && (this.state === "press" || this.state === "idle" || this.state === "pinch")) {
+      if (this.state !== "pinch") this.state = "two";
       const p = this.pair()!;
       // Trackpad mode zooms around the cursor (where the person is working), direct mode around the fingers.
       const c = toClient(this.cursor.x, this.cursor.y, f.el, f.srcW, f.srcH, f.view);
@@ -903,7 +927,7 @@ export class Gestures {
       const far = Math.hypot(t.x - was.x0, t.y - was.y0);
       if (far <= TAP_SLOP && !this.nudging(was, time)) return NONE;
       // Held, then moved: a drag from where it was held; but never from a trackpad cursor out of sight (then it is a plain slide).
-      if (time - was.t0 >= LONG_PRESS_MS && !this.bringIn(f)) {
+      if (time - was.t0 >= LONG_PRESS_MS && !this.caught && !this.bringIn(f)) {
         this.state = "drag";
         const at = this.mode === "trackpad" ? { ...this.cursor } : this.src(f, was.x0, was.y0);
         if (!at) return NONE;
@@ -923,7 +947,7 @@ export class Gestures {
       case "drag":
         return this.follow(f, t, dx, dy, s);
       case "scroll1":
-        return this.wheel(f, t.x, t.y, -dx / s, -dy / s);
+        return this.wheel(f, t.x, t.y, -dx / s, -dy / s, time);
       case "two":
       case "scroll2":
       case "pinch": {
@@ -944,7 +968,7 @@ export class Gestures {
           return { ops: [], view: clampView(f.el, f.srcW, f.srcH, { ...zoomed, cx: zoomed.cx - (p.mid.x - this.pinch0.mid.x) / zs, cy: zoomed.cy - (p.mid.y - this.pinch0.mid.y) / zs }) };
         }
         // Both fingers move the page with them: each finger's move is half the pair's.
-        return this.wheel(f, p.mid.x, p.mid.y, -dx / s / 2, -dy / s / 2);
+        return this.wheel(f, p.mid.x, p.mid.y, -dx / s / 2, -dy / s / 2, time);
       }
       default:
         return NONE;
@@ -1012,15 +1036,70 @@ export class Gestures {
     return { ops: [{ k: "move", x: p.x, y: p.y }], view };
   }
 
-  /** Scroll by a distance in source pixels: whole notches of 120 go, the rest waits for the next move. */
-  private wheel(f: Frame, clientX: number, clientY: number, sx: number, sy: number): GestureOut {
+  /** A scroll let go in motion goes on by itself: call `glideTick` each frame. */
+  gliding(): boolean {
+    return this.glide !== null;
+  }
+
+  /** Stops a glide where it is (a touch, a mouse button, the picture gone). True when there was one. */
+  stopGlide(): boolean {
+    const was = this.glide !== null;
+    this.glide = null;
+    return was;
+  }
+
+  /** The scroll's end: it glides when the fingers were moving as they lifted. */
+  private letGlide(time: number, s: number) {
+    const m = this.scrolled?.moves ?? [];
+    const at = this.scrolled?.at;
+    this.scrolled = null;
+    const [a, b] = [m[0], m[m.length - 1]];
+    if (!at || !a || !b || b.time <= a.time || time - b.time > GLIDE_REST_MS || !s) return;
+    const vx = (b.x - a.x) / (b.time - a.time);
+    const vy = (b.y - a.y) / (b.time - a.time);
+    const speed = Math.hypot(vx, vy) * s;
+    if (speed < GLIDE_MIN) return;
+    const k = Math.min(1, GLIDE_MAX / speed);
+    this.glide = { at, vx: vx * k, vy: vy * k, from: time, ms: GLIDE_TAU_MS * Math.log((speed * k) / GLIDE_STOP), done: 0, last: time };
+  }
+
+  /** The glide's next part. How far it goes comes from the time that passed, so a late frame loses nothing. */
+  glideTick(time: number): GestureOut {
+    const g = this.glide;
+    if (!g) return NONE;
+    const over = time - g.from >= g.ms;
+    if (!over && time - g.last < GLIDE_GAP_MS) return NONE;
+    g.last = time;
+    const gone = 1 - Math.exp(-Math.min(Math.max(time - g.from, 0), g.ms) / GLIDE_TAU_MS);
+    const part = Math.max(0, gone - g.done) * GLIDE_TAU_MS;
+    g.done = Math.max(gone, g.done);
+    const out = this.turn(g.at, g.vx * part, g.vy * part);
+    if (over) {
+      this.glide = null;
+      this.carry = { x: 0, y: 0 };
+    }
+    return out;
+  }
+
+  /** Scroll with the fingers by a distance in source pixels. */
+  private wheel(f: Frame, clientX: number, clientY: number, sx: number, sy: number, time: number): GestureOut {
     const at = this.mode === "trackpad" ? this.cursor : this.src(f, clientX, clientY);
     if (!at) return NONE;
+    const was = this.scrolled ?? { at, x: 0, y: 0, moves: [] };
+    const now = { at: { ...at }, x: was.x + sx, y: was.y + sy, moves: was.moves };
+    now.moves.push({ time, x: now.x, y: now.y });
+    while (time - now.moves[0].time > GLIDE_LOOK_MS) now.moves.shift();
+    this.scrolled = now;
+    return this.turn(at, sx, sy);
+  }
+
+  /** Turns the wheel at `at` by a distance in source pixels: whole steps go, the rest waits for the next move. */
+  private turn(at: { x: number; y: number }, sx: number, sy: number): GestureOut {
     // About 40 source pixels a notch: what a mouse wheel scrolls in most programs.
     this.carry.x += (sx / 40) * 120;
     this.carry.y += (sy / 40) * 120;
-    const dx = Math.trunc(this.carry.x / 120) * 120;
-    const dy = Math.trunc(this.carry.y / 120) * 120;
+    const dx = Math.trunc(this.carry.x / WHEEL_STEP) * WHEEL_STEP;
+    const dy = Math.trunc(this.carry.y / WHEEL_STEP) * WHEEL_STEP;
     this.carry.x -= dx;
     this.carry.y -= dy;
     if (!dx && !dy) return NONE;
@@ -1032,9 +1111,10 @@ export class Gestures {
     this.touches.delete(t.id);
     if (!was) return NONE;
     const state = this.state;
+    if (state === "scroll2" || (state === "scroll1" && t.id === this.first)) this.letGlide(time, scaleOf(f.el, f.srcW, f.srcH, f.view));
     if (!this.touches.size) {
       this.state = "idle";
-      this.carry = { x: 0, y: 0 };
+      if (!this.glide) this.carry = { x: 0, y: 0 };
       this.edge = null;
     }
     const oneFinger = state === "point" || state === "drag" || state === "scroll1";
@@ -1052,6 +1132,8 @@ export class Gestures {
       const at = this.mode === "trackpad" ? this.cursor : this.src(f, t.x, t.y);
       return at ? { ops: [{ k: "up", x: at.x, y: at.y, b: "left" }] } : NONE;
     }
+    // The touch that stopped a glide did what it was for.
+    if (this.caught && (state === "press" || state === "two" || state === "two_up")) return NONE;
     if (state === "press") {
       // A tap or a long press with the trackpad's cursor out of sight brings it back first, and clicks nothing: the next tap clicks there.
       const hidden = this.bringIn(f);
@@ -1102,6 +1184,8 @@ export class Gestures {
     this.lastTap = null;
     this.carry = { x: 0, y: 0 };
     this.edge = null;
+    this.glide = null;
+    this.scrolled = null;
     return dragging ? { ops: [{ k: "up", x: this.cursor.x, y: this.cursor.y, b: "left" }] } : NONE;
   }
 }
@@ -1120,7 +1204,7 @@ export interface TargetRow {
 }
 
 export type Reply =
-  | { t: "ack"; result?: string; sc?: string; title?: string; kind?: string; w?: number; h?: number; encoder?: string; t0?: number; targets?: TargetRow[]; paths?: PathInfo[]; relay?: RelayInfo | null; via?: string; ice_servers?: RTCIceServer[]; turn?: string | null; os?: string }
+  | { t: "ack"; result?: string; /** `sc_copied`. */ text?: string; cut?: boolean; sc?: string; title?: string; kind?: string; w?: number; h?: number; encoder?: string; t0?: number; targets?: TargetRow[]; paths?: PathInfo[]; relay?: RelayInfo | null; via?: string; ice_servers?: RTCIceServer[]; turn?: string | null; os?: string }
   | { t: "error"; code: string; message: string; reason?: string | null; busy?: BusyInfo | null }
   | { t: "offline" }
   | { t: "unknown" };
@@ -1131,6 +1215,8 @@ type Translate = (text: string, vars?: Record<string, string | number>) => strin
 export interface TextOpts {
   nl?: "shift_enter";
   enter?: true;
+  /** From the live keyboard, a letter or a few at a time: only a failure is said. */
+  live?: true;
 }
 const fillIn: Translate = (s, vars) => (vars ? s.replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m)) : s);
 
@@ -1148,6 +1234,8 @@ export interface ScreenPort {
   keyframe(sc: string): void;
   /** The crisp tiles of `rect` (source pixels) once, while crisp text is off for a slow connection. */
   sharpen(sc: string, rect: Rect): void;
+  /** The text on the computer's clipboard. */
+  copied(sc: string): Promise<Reply>;
   /** The connection is checked now, and made again when it is gone, leaving one being made to finish (`Link.nudge`). */
   kick(): void;
   /** The way this phone's connection takes now, and whether this app came from the relay (the only way it can reach the computer). */
@@ -1408,7 +1496,16 @@ export class ScreenSession {
 
   private patch(p: Partial<ScreenState>) {
     if (this.state) this.set({ ...this.state, ...p });
+    const up = this.owed;
+    if (up && this.live()) {
+      this.owed = null;
+      this.input([up]);
+    }
   }
+
+  /** The button held on the computer, and its lift when that came while the picture stood still: sent once it goes on, or it would stay down. */
+  private held: string | null = null;
+  private owed: ScOp | null = null;
 
   private phase() {
     return this.state?.phase ?? null;
@@ -1746,6 +1843,14 @@ export class ScreenSession {
     return true;
   }
 
+  /** The text on the computer's clipboard, for the person to copy here; `cut`: it was longer. Or why there is none. */
+  async copied(): Promise<{ text: string; cut: boolean } | { error: string }> {
+    if (!this.live() || !this.state?.sc) return { error: this.t("Not connected") };
+    const r = await this.port.copied(this.state.sc);
+    if (r.t === "ack") return r.text ? { text: r.text, cut: r.cut === true } : { error: this.t("There is no text on the computer's clipboard. Copy something there first.") };
+    return { error: r.t === "error" ? this.t(r.message ?? "Kelpie could not read the computer's clipboard. Try again.") : this.t("Not connected") };
+  }
+
   /** Video frame `seq` came out of the decoder: the computer may send more. */
   decoded(seq: number) {
     this.decodedAt = this.port.now();
@@ -1782,13 +1887,21 @@ export class ScreenSession {
     return this.state?.phase === "live";
   }
 
-  /** Input, while the picture is live: anything else is dropped here, never kept for later. */
+  /** Input, while the picture is live: anything else is dropped here, never kept for later, but the lift of a button held down. */
   input(ops: ScOp[]) {
-    if (!this.live() || !ops.length) return;
+    if (!this.live()) {
+      if (this.held) this.owed = ops.find((o) => o.k === "up" && o.b === this.held) ?? this.owed;
+      return;
+    }
+    if (!ops.length) return;
     if (this.state?.remote === "paused_load" && this.state.sc) {
       this.port.resume(this.state.sc);
       this.patch({ remote: "live" });
       return;
+    }
+    for (const o of ops) {
+      if (o.k === "down") this.held = o.b;
+      else if (o.k === "up" && o.b === this.held) this.held = null;
     }
     this.queue.push(...ops);
     if (ops.some((o) => o.k !== "move" && o.k !== "wheel")) this.flush();
@@ -1805,15 +1918,24 @@ export class ScreenSession {
     }
   }
 
+  /** Keys of the live keyboard, on the link its text goes by, also while the picture and the pointer go peer to peer: on two roads a Backspace
+   *  could come after the letters typed over it. False when nothing was sent. */
+  keys(ops: ScOp[]): boolean {
+    if (!this.live() || !this.state?.sc || this.state.remote === "paused_load") return false;
+    this.flush();
+    this.port.input(this.state.sc, ops, this.port.serverNow());
+    return true;
+  }
+
   /** Text into the focused field: said as sent or not sent, never sent twice. */
   async type(text: string, opts?: TextOpts): Promise<boolean> {
     if (!this.live() || !this.state?.sc || !text) return false;
     this.flush();
-    this.patch({ text: "sending" });
+    if (!opts?.live) this.patch({ text: "sending" });
     const r = await this.port.text(this.state.sc, text, this.port.serverNow(), opts);
     const ok = r.t === "ack" && r.result === "sent";
     // A Mac that has not allowed Kelpie to control it: the line over the picture says so, as for a tap it refused.
-    this.patch(r.t === "error" && r.code === "no_accessibility" ? { text: "not_sent", remote: "blocked" } : { text: ok ? "sent" : "not_sent" });
+    this.patch(r.t === "error" && r.code === "no_accessibility" ? { text: "not_sent", remote: "blocked" } : { text: ok ? (opts?.live ? null : "sent") : "not_sent" });
     return ok;
   }
 
@@ -1859,6 +1981,7 @@ export class ScreenSession {
   }
 
   private ended(message: string) {
+    this.held = this.owed = null;
     this.queue = [];
     this.unwatch();
     this.closePeers();

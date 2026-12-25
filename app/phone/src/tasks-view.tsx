@@ -5,6 +5,15 @@ import { createSignal, For, onMount, Show } from "solid-js";
 import { t } from "./i18n";
 import { connected } from "./phone-state";
 import { approveBoardTask, fileBoardTask, loadBoardTasks, type PhoneTask } from "./phone-state";
+import { store } from "./storage";
+
+/** A task half written is kept until it is filed, as a session's first prompt is (new-session.tsx). */
+const DRAFT_KEY = "kelpie-draft:task";
+interface Draft {
+  project?: string;
+  title?: string;
+  spec?: string;
+}
 
 const STATUS_WORD: Record<string, string> = {
   inbox: "Inbox",
@@ -19,12 +28,14 @@ const STATUS_WORD: Record<string, string> = {
 export function TasksSheet(props: { onClose: () => void }) {
   const [tasks, setTasks] = createSignal<PhoneTask[] | null>(null);
   const [message, setMessage] = createSignal<string | null>(null);
-  const [adding, setAdding] = createSignal(false);
+  const kept = store.json<Draft>(DRAFT_KEY, {});
+  const [title, setTitle] = createSignal(kept.title ?? "");
+  const [spec, setSpec] = createSignal(kept.spec ?? "");
+  const [adding, setAdding] = createSignal(!!(kept.title || kept.spec));
   const [project, setProject] = createSignal("");
   const [options, setOptions] = createSignal<{ id: string; name: string }[]>([]);
   const [busy, setBusy] = createSignal(false);
-  let title!: HTMLInputElement;
-  let spec!: HTMLTextAreaElement;
+  const keep = () => (title() || spec() ? store.set(DRAFT_KEY, JSON.stringify({ project: project(), title: title(), spec: spec() } satisfies Draft)) : store.del(DRAFT_KEY));
 
   const refresh = async () => {
     const r = await loadBoardTasks();
@@ -41,7 +52,7 @@ export function TasksSheet(props: { onClose: () => void }) {
     const o = await loadNewOptions();
     if (o.ok) {
       setOptions(o.options.projects);
-      setProject(o.options.projects[0]?.id ?? "");
+      setProject((o.options.projects.find((p) => p.id === kept.project) ?? o.options.projects[0])?.id ?? "");
     }
   });
 
@@ -54,17 +65,18 @@ export function TasksSheet(props: { onClose: () => void }) {
   };
 
   const file = async () => {
-    if (busy() || !project() || !title.value.trim() || !spec.value.trim()) return;
+    if (busy() || !project() || !title().trim() || !spec().trim()) return;
     setBusy(true);
     setMessage(null);
-    const r = await fileBoardTask(project(), title.value, spec.value);
+    const r = await fileBoardTask(project(), title(), spec());
     setBusy(false);
     if (!r.ok) {
       setMessage(r.message ?? t("No answer from your computer. Try again."));
       return;
     }
-    title.value = "";
-    spec.value = "";
+    setTitle("");
+    setSpec("");
+    keep();
     setAdding(false);
     await refresh();
   };
@@ -100,15 +112,15 @@ export function TasksSheet(props: { onClose: () => void }) {
         </Show>
         <Show when={adding()}>
           <label class="row-setting">{t("Project")}
-            <select class="field" data-task-project value={project()} onChange={(e) => setProject(e.currentTarget.value)}>
+            <select class="field" data-task-project value={project()} onChange={(e) => { setProject(e.currentTarget.value); keep(); }}>
               <For each={options()}>{(p) => <option value={p.id}>{p.name || p.id}</option>}</For>
             </select>
           </label>
           <label class="row-setting">{t("Title")}
-            <input class="field" data-task-title ref={title} />
+            <input class="field" data-task-title value={title()} onInput={(e) => { setTitle(e.currentTarget.value); keep(); }} />
           </label>
           <label class="row-setting">{t("The full brief the implementing agent works from")}
-            <textarea class="field" data-task-spec rows="4" ref={spec} />
+            <textarea class="field" data-task-spec rows="4" value={spec()} onInput={(e) => { setSpec(e.currentTarget.value); keep(); }} />
           </label>
         </Show>
         <div class="actions">
@@ -118,7 +130,7 @@ export function TasksSheet(props: { onClose: () => void }) {
           <Show when={adding()}>
             <button class="btn primary" data-task-file disabled={busy() || !connected() || !project()} onClick={() => void file()}>{busy() ? t("Filing…") : t("File the task")}</button>
           </Show>
-          <button class="btn" onClick={props.onClose}>{adding() ? t("Back") : t("Close")}</button>
+          <button class="btn" data-tasks-back onClick={() => (adding() ? setAdding(false) : props.onClose())}>{adding() ? t("Back") : t("Close")}</button>
         </div>
       </div>
     </div>

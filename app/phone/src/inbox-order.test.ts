@@ -36,6 +36,12 @@ describe("inbox", () => {
     expect(groupOf(row({ chat: true, status: "waiting" }))).toBe("needs");
   });
 
+  it("lists a quiet sub-session that reported it needs the person, or is blocked, as the desktop does", () => {
+    expect(["needs_user", "blocked", "done", null].map((reported) => groupOf(row({ reported })))).toEqual(["needs", "needs", "idle", "idle"]);
+    expect(groupOf(row({ reported: "needs_user", status: "working" }))).toBe("working");
+    expect(groupOf(row({ reported: "blocked", alive: false }))).toBe("stopped");
+  });
+
   it("names a session by its name, a short title, or its kind, and finds its project", () => {
     expect(labelOf(row({ name: "build" }))).toBe("build");
     expect(labelOf(row({ title: "✳ Fix the login bug" }))).toBe("Fix the login bug");

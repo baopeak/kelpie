@@ -1,5 +1,6 @@
 use super::*;
 
+mod history;
 mod lock;
 mod new_session;
 mod pr;
@@ -234,6 +235,32 @@ async fn control_holds_only_while_the_passkey_has_opened_a_device_that_may_have_
     r.conn.note("sc_text", &json!({"type": "sc_text", "sc": "s", "text": "hunter3"}), Some(&json!({"type": "ack", "result": "sent"})));
     let audit = r.daemon.mobile.audit_of(50, None).to_string();
     assert!(!audit.contains("hunter2") && !audit.contains("hunter3"));
+    // The live keyboard sends a letter at a time: one line says so, with neither the letters, nor hashes to try them against, nor how many.
+    let lines = |r: &Rig| r.daemon.mobile.audit_of(100, None)["entries"].as_array().unwrap().len();
+    let before = lines(&r);
+    for letter in ["h", "u", "n", "t", "e", "r", "4"] {
+        r.conn.note("input", &json!({"type": "input", "id": "t1", "text": letter, "enter": false, "live": true}), Some(&json!({"type": "ack"})));
+    }
+    assert_eq!(lines(&r), before + 1);
+    assert_eq!(crate::mobile::audit::text_summary("h"), "1 bytes");
+    // A paste is noted as any other text, whatever the phone calls it.
+    r.conn.note("input", &json!({"type": "input", "id": "x", "text": "y".repeat(100), "live": true}), Some(&json!({"type": "ack"})));
+    assert_eq!(lines(&r), before + 2);
+}
+
+#[tokio::test]
+async fn a_picture_for_an_agent_needs_typing_and_comes_back_as_a_path() {
+    let mut r = rig();
+    let photo = |seq: u64, data: &str, last: bool| json!({"type": "photo", "id": "t1", "op": "chunk", "pid": "p1", "seq": seq, "data": data, "last": last});
+    // "/9j/" is a JPEG's start.
+    assert_eq!(code(&r.ask(Permission::Read, photo(0, "/9j/", true)).await), Some("read_only"));
+    assert_eq!(code(&r.ask(Permission::Write, photo(0, "TVqQ", true)).await), Some("not_a_picture"));
+    assert_eq!(code(&r.ask(Permission::Write, photo(1, "/9j/", true)).await), Some("bad_request"), "out of order");
+    r.ask(Permission::Write, photo(0, "/9j/", false)).await;
+    let done = r.ask(Permission::Write, photo(1, "AAAA", true)).await;
+    let path = std::path::PathBuf::from(done["text"].as_str().unwrap());
+    assert_eq!(std::fs::read(&path).unwrap(), [0xff, 0xd8, 0xff, 0, 0, 0]);
+    assert!(path.starts_with(&r.daemon.data_dir), "{path:?}");
 }
 
 #[test]
@@ -301,7 +328,7 @@ fn rig() -> Rig {
     let (ctl_tx, ctl) = mpsc::channel(16);
     let conn = Conn {
         daemon: daemon.clone(), device: "phone".into(), name: "Phone".into(), id: 1, tx, out: out_tx, media: mpsc::channel(4).0, cursor: lanes::CursorSlot::default(), ctl: ctl_tx, media_locked: Arc::new(AtomicBool::new(false)), followed: HashMap::new(), watched: HashSet::new(), owed: HashSet::new(),
-        chat_at: HashMap::new(), waiting: Arc::new(AtomicUsize::new(0)), overflowed, cap: Permission::Control, route: "local", list: None, rev: 0, page_origin: None, legacy: false, lock_path: LockPath::Local, secure_page: None, resume: None, locked: false, lock_told: "none", lock_asked: false, relay_offer: None, voice: None, _phone: None,
+        chat_at: HashMap::new(), waiting: Arc::new(AtomicUsize::new(0)), overflowed, cap: Permission::Control, route: "local", list: None, rev: 0, page_origin: None, legacy: false, lock_path: LockPath::Local, secure_page: None, resume: None, locked: false, lock_told: "none", lock_asked: false, relay_offer: None, voice: None, photo: None, _phone: None, live_noted: Default::default(),
     };
     Rig { daemon, conn, out, ctl, term, typed, chat, phone }
 }
@@ -2113,7 +2140,7 @@ fn other_conn(r: &Rig, device: &str, name: &str, id: u64) -> Conn {
     let (out, _out_rx) = mpsc::channel(16);
     Conn {
         daemon: r.daemon.clone(), device: device.into(), name: name.into(), id, tx, out, media: mpsc::channel(4).0, cursor: lanes::CursorSlot::default(), ctl: mpsc::channel(4).0, media_locked: Arc::new(AtomicBool::new(false)), followed: HashMap::new(), watched: HashSet::new(), owed: HashSet::new(),
-        chat_at: HashMap::new(), waiting: Arc::new(AtomicUsize::new(0)), overflowed, cap: Permission::Control, route: "local", list: None, rev: 0, page_origin: None, legacy: false, lock_path: LockPath::Local, secure_page: None, resume: None, locked: false, lock_told: "none", lock_asked: false, relay_offer: None, voice: None, _phone: None,
+        chat_at: HashMap::new(), waiting: Arc::new(AtomicUsize::new(0)), overflowed, cap: Permission::Control, route: "local", list: None, rev: 0, page_origin: None, legacy: false, lock_path: LockPath::Local, secure_page: None, resume: None, locked: false, lock_told: "none", lock_asked: false, relay_offer: None, voice: None, photo: None, _phone: None, live_noted: Default::default(),
     }
 }
 

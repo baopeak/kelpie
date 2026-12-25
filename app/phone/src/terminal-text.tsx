@@ -1,18 +1,26 @@
 // A terminal session on the phone: either raw monospace rows (`mode="raw"`, for shells and full-screen TUIs) or
 // structured coding-agent blocks (`mode="smart"`, separating user input, tool calls, tables, unsent desktop TUI drafts
-// and compacting the TUI footer into one expandable strip). Follows the bottom while the reader is there, with pinch zoom
-// and a floating jump-to-bottom / previous-prompt pill when scrolled away.
-import { createEffect, createSignal, For, Match, onCleanup, Show, Switch } from "solid-js";
+// and compacting the TUI footer into one expandable strip). Follows the bottom while the reader is there. Once they move up, or while a
+// finger is on it, the text stands still however fast the agent writes, older text can be brought in above it, and a floating
+// jump-to-bottom / previous-prompt pill goes back to what is live. Pinch zoom.
+import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, onMount, Show, Switch, untrack } from "solid-js";
+import { Follower } from "./follow";
 import { Icon } from "./icons";
 import { t } from "./i18n";
+import { dropShown, nextRequest, type OlderPage, type OlderRequest, type Said } from "./older";
+import { Rich } from "./rich";
 import { store } from "./storage";
 import { runCss } from "./term-style";
-import type { ParsedTerminal, StyledLine, TermBlock } from "./term-blocks";
+import { parseTerminalScreen, reuseBlocks, type ParsedTerminal, type StyledLine, type TermBlock } from "./term-blocks";
 import type { Run } from "./screen-sync";
 
 const ZOOM_KEY = "kelpie-zoom";
 const MIN = 8;
 const MAX = 24;
+/** Older text goes in once the text has stood still this long: putting it in under a moving finger or a flick would stop the flick. */
+const STILL_MS = 120;
+/** Pages with nothing to show (a long stretch of tool output) passed over in one go. */
+const EMPTY_PAGES = 6;
 
 const [size, setSize] = createSignal(Math.min(MAX, Math.max(MIN, Number(store.get(ZOOM_KEY)) || 12)));
 
@@ -148,6 +156,49 @@ function BlockView(props: { block: TermBlock }) {
   );
 }
 
+/** Terminal rows with their colours, filled in one go. */
+function RawRows(props: { rows: string[]; styles: (Run[] | null)[] }) {
+  let pre!: HTMLPreElement;
+  createEffect(() => {
+    const { rows, styles } = props;
+    const fragment = document.createDocumentFragment();
+    rows.forEach((row, i) => {
+      appendStyled(fragment, row, styles[i] ?? null);
+      if (i + 1 < rows.length) fragment.appendChild(document.createTextNode("\n"));
+    });
+    pre.replaceChildren(fragment);
+  });
+  return <pre class="screen-rows" ref={pre} />;
+}
+
+function SaidRow(props: { said: Said }) {
+  return (
+    <Switch fallback={<div class="term-said"><Rich text={props.said.text} /></div>}>
+      <Match when={props.said.kind === "user"}>
+        <div class="term-block user" data-term-block="user">
+          <div class="term-role">{t("You")}</div>
+          <div class="term-user-line term-said"><Rich text={props.said.text} /></div>
+        </div>
+      </Match>
+      <Match when={props.said.kind === "tool"}>
+        <div class="term-block meta" data-term-block="meta">{props.said.text}</div>
+      </Match>
+    </Switch>
+  );
+}
+
+/** One page of older text: the conversation's messages, or terminal lines shown as the screen under them is. */
+function OlderView(props: { page: OlderPage; smart: boolean }) {
+  const p = props.page;
+  if (p.source === "conversation") return <div class="term-older"><For each={p.entries}>{(said) => <SaidRow said={said} />}</For></div>;
+  return (
+    <Show when={props.smart} fallback={<RawRows rows={p.rows} styles={p.styles} />}>
+      {/* `hasPrompt`: no input box or footer is looked for at the end of what is a piece of the middle. */}
+      <div class="term-older"><For each={parseTerminalScreen(p.rows, p.styles, { hasPrompt: true }).blocks}>{(b) => <BlockView block={b} />}</For></div>
+    </Show>
+  );
+}
+
 export function TerminalText(props: {
   rows: string[];
   styles?: (Run[] | null)[];
@@ -160,80 +211,143 @@ export function TerminalText(props: {
   canType?: boolean;
   onSendKey?: (key: string) => void;
   onInterrupt?: (hint: "esc2" | "esc") => void;
+  /** Asks the computer for text from before what is shown: a page, "none" when there is none, "failed" when it did not answer. Absent: it cannot. */
+  loadOlder?: (request: OlderRequest) => Promise<OlderPage | "none" | "failed">;
 }) {
-  let scroller!: HTMLElement;
-  let rawPre: HTMLPreElement | undefined;
+  let scroller!: HTMLDivElement;
+  const follower = new Follower();
   const pointers = new Map<number, { x: number; y: number }>();
   let pinch: { from: number; start: number } | null = null;
-  const [away, setAway] = createSignal(false);
+  const [following, setFollowing] = createSignal(true);
+  const [touching, setTouching] = createSignal(false);
   const [footerOpen, setFooterOpen] = createSignal(false);
+  /** Older text above the screen, the oldest page first, and how the next one stands ("none": there was never any). */
+  const [pages, setPages] = createSignal<OlderPage[]>([]);
+  const [older, setOlder] = createSignal<"idle" | "loading" | "none" | "failed">("idle");
+  /** Raised when the text goes back to its end: a page asked for before that is not put in any more. */
+  let visit = 0;
+  /** The last time the text or a finger on it moved. */
+  let lastMoved = 0;
+  let gone = false;
 
-  const isSmart = () => props.mode === "smart" && !!props.parsed;
+  // A memo, not a function: `parsed` is new with every frame, and what follows a change of view must not run with each.
+  const isSmart = createMemo(() => props.mode === "smart" && !!props.parsed);
+
+  /** What is on the screen: as it comes while the reader follows it, else as it was when they moved away or put a finger down. */
+  const shown = createMemo<{ rows: string[]; styles: (Run[] | null)[]; parsed?: ParsedTerminal }>((was) => {
+    if (was && (!following() || touching())) return was;
+    const parsed = props.parsed;
+    return { rows: props.rows, styles: props.styles ?? [], parsed: parsed && { ...parsed, blocks: reuseBlocks(was?.parsed?.blocks ?? [], parsed.blocks) } };
+  });
+  const behind = createMemo(() => {
+    const [now, then] = [props.rows, shown().rows];
+    return now !== then && (now.length !== then.length || now.some((r, i) => r !== then[i]));
+  });
 
   const distance = () => {
     const [a, b] = [...pointers.values()];
     return Math.hypot(a.x - b.x, a.y - b.y);
   };
 
-  const updateScroll = () => {
-    if (!scroller) return;
-    const atEnd = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 36;
-    setAway(!atEnd && scroller.scrollHeight > scroller.clientHeight + 40);
+  const stick = () => {
+    if (untrack(following) && !untrack(touching) && scroller) follower.stick(scroller);
   };
 
-  const scrollToBottom = () => {
-    if (!scroller) return;
-    scroller.scrollTop = scroller.scrollHeight;
-    setAway(false);
+  /** Back to what is live. The older text goes: the screen moves on meanwhile, and there would be a hole between the two. */
+  const follow = () => {
+    visit++;
+    setPages([]);
+    setOlder("idle");
+    setFollowing(true);
+    queueMicrotask(stick);
+  };
+
+  const leave = () => {
+    follower.leave(scroller);
+    setFollowing(false);
+  };
+
+  const scrolled = () => {
+    lastMoved = performance.now();
+    const now = follower.scrolled(scroller);
+    if (now && !following()) return follow();
+    setFollowing(now);
+    if (!now && older() === "idle" && scroller.scrollTop < scroller.clientHeight) void bringOlder();
+  };
+
+  const canBring = () => !!props.loadOlder && older() !== "none" && nextRequest(shown().rows, pages()) !== null;
+
+  /** Brings in the page before the first one shown. */
+  const bringOlder = async () => {
+    const load = props.loadOlder;
+    if (!load || older() === "loading" || !canBring()) return;
+    const mine = visit;
+    setOlder("loading");
+    let got: OlderPage | "none" | "failed" = "none";
+    let before = pages();
+    for (let i = 0; i < EMPTY_PAGES; i++) {
+      const request = nextRequest(shown().rows, before);
+      if (!request) break;
+      got = await load(request);
+      if (mine !== visit || gone) return;
+      if (typeof got === "string") break;
+      if (got.source === "conversation" && !before.some((p) => p.source === "conversation")) got = { ...got, entries: dropShown(got.entries, [...before.flatMap((p) => (p.source === "rows" ? p.rows : [])), ...shown().rows]) };
+      before = [got, ...before];
+      if (got.source === "rows" || got.entries.length) break;
+    }
+    while (touching() || performance.now() - lastMoved < STILL_MS) {
+      await new Promise((r) => setTimeout(r, STILL_MS / 2));
+      if (mine !== visit || gone) return;
+    }
+    if (got === "failed") return void setOlder("failed");
+    if (got === "none" && !before.some((p) => p.source === "rows" || p.entries.length)) return void setOlder("none");
+    const first = got === "none" ? before.map((p, i) => (i ? p : p.source === "rows" ? { ...p, more: false } : { ...p, before: null })) : before;
+    follower.keep(scroller, () => {
+      setPages(first);
+      setOlder("idle");
+    });
+  };
+
+  /** The button at the top: the reader asked, so some of what came in shows. */
+  const askOlder = async () => {
+    leave();
+    const at = scroller.scrollTop;
+    await bringOlder();
+    if (!gone && at < 8 && scroller.scrollTop > at) scroller.scrollTo({ top: Math.max(0, scroller.scrollTop - scroller.clientHeight * 0.6) });
   };
 
   const jumpPrevPrompt = () => {
-    if (!scroller) return;
-    const nodes = [...scroller.querySelectorAll<HTMLElement>('[data-term-block="user"]')];
-    const curTop = scroller.scrollTop;
-    const target = [...nodes].reverse().find((el) => el.offsetTop < curTop - 12);
-    if (target) scroller.scrollTo({ top: Math.max(0, target.offsetTop - 8), behavior: "smooth" });
-    else scroller.scrollTo({ top: 0, behavior: "smooth" });
+    leave();
+    const box = scroller.getBoundingClientRect();
+    const tops = [...scroller.querySelectorAll<HTMLElement>('[data-term-block="user"]')].map((el) => el.getBoundingClientRect().top - box.top + scroller.scrollTop);
+    const target = tops.reverse().find((top) => top < scroller.scrollTop - 12);
+    scroller.scrollTo({ top: target === undefined ? 0 : Math.max(0, target - 8), behavior: "smooth" });
   };
 
-  // Raw mode DOM fill (keeps fast DocumentFragment updates).
+  // The text or its size changed: at its end again, once everything in it is in place.
   createEffect(() => {
-    if (isSmart()) return;
-    const pre = rawPre;
-    if (!pre) return;
-    const rows = props.rows;
-    const styles = props.styles ?? [];
-    const atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 30;
-    const fragment = document.createDocumentFragment();
-    rows.forEach((row, rowIndex) => {
-      appendStyled(fragment, row, styles[rowIndex] ?? null);
-      if (rowIndex + 1 < rows.length) fragment.appendChild(document.createTextNode("\n"));
-    });
-    pre.replaceChildren(fragment);
-    if (atEnd) pre.scrollTop = pre.scrollHeight;
-    updateScroll();
+    void shown();
+    void size();
+    queueMicrotask(stick);
+  });
+  createEffect(on(isSmart, follow, { defer: true }));
+  onMount(() => {
+    // The keyboard, a card above or the footer took some of the room.
+    const room = new ResizeObserver(stick);
+    room.observe(scroller);
+    onCleanup(() => room.disconnect());
+  });
+  onCleanup(() => {
+    gone = true;
+    pointers.clear();
   });
 
-  // Smart mode auto-follow bottom when reader is already at the bottom.
-  createEffect(() => {
-    if (!isSmart()) return;
-    const p = props.parsed;
-    void p?.blocks.length;
-    void p?.activity?.text;
-    void p?.tuiDraft?.text;
-    const el = scroller;
-    if (!el) return;
-    const atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 40;
-    if (atEnd) {
-      queueMicrotask(() => {
-        if (scroller) scroller.scrollTop = scroller.scrollHeight;
-        setAway(false);
-      });
-    } else {
-      updateScroll();
-    }
-  });
-
+  const touched = (e: TouchEvent) => {
+    // A lift counts too: the browser is still settling the scroll it ends.
+    lastMoved = performance.now();
+    setTouching(e.touches.length > 0);
+    queueMicrotask(stick);
+  };
   const down = (e: PointerEvent) => {
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pointers.size === 2) pinch = { from: distance(), start: size() };
@@ -250,7 +364,6 @@ export function TerminalText(props: {
       store.set(ZOOM_KEY, String(size()));
     }
   };
-  onCleanup(() => pointers.clear());
 
   return (
     <div class="term-card" classList={{ dim: props.dim }} style={{ "--term-size": `${size()}px` }}>
@@ -274,51 +387,53 @@ export function TerminalText(props: {
           </Show>
         </div>
       </Show>
-      <Show
-        when={isSmart()}
-        fallback={
-          <pre
-            ref={(el) => { rawPre = el; scroller = el; }}
-            class="screen"
-            classList={{ dim: props.dim }}
-            onScroll={updateScroll}
-            onPointerDown={down}
-            onPointerMove={move}
-            onPointerUp={up}
-            onPointerCancel={up}
-          />
-        }
+      <div
+        ref={scroller}
+        class="screen"
+        classList={{ dim: props.dim, "term-smart": isSmart() }}
+        onScroll={scrolled}
+        onTouchStart={touched}
+        onTouchEnd={touched}
+        onTouchCancel={touched}
+        onPointerDown={down}
+        onPointerMove={move}
+        onPointerUp={up}
+        onPointerCancel={up}
       >
-        <div
-          ref={(el) => { scroller = el; }}
-          class="screen term-smart"
-          classList={{ dim: props.dim }}
-          onScroll={updateScroll}
-          onPointerDown={down}
-          onPointerMove={move}
-          onPointerUp={up}
-          onPointerCancel={up}
-        >
-          <For each={props.parsed!.blocks}>{(block) => <BlockView block={block} />}</For>
-          <Show when={props.parsed!.tuiDraft}>
-            {(draft) => (
-              <div class="term-draft-card" role="status" data-tui-draft>
-                <div class="term-draft-head">
-                  <span class="term-role">{t("You · Draft on computer")}</span>
-                  <Show when={draft().hasImages}><span class="term-draft-badge">{t("Images attached")}</span></Show>
-                </div>
-                <div class="term-draft-text">{draft().text}</div>
-                <Show when={props.canType && props.onSendKey}>
-                  <div class="term-draft-actions">
-                    <button type="button" class="btn primary" data-tui-draft-send onClick={() => props.onSendKey?.("enter")}>{t("Send draft (⏎)")}</button>
-                    <button type="button" class="btn" data-tui-draft-clear onClick={() => props.onSendKey?.("ctrl-u")}>{t("Clear draft (⌃U)")}</button>
+        <Show when={props.loadOlder}>
+          <div class="term-older-top">
+            <Show when={canBring()} fallback={<Show when={older() === "none"} fallback={<Show when={pages().length}><span data-older-start>{t("The beginning.")}</span></Show>}><span data-older-none>{t("There is no older text: the program keeps only what is on its screen.")}</span></Show>}>
+              <button type="button" class="term-mini-btn" data-older={older()} disabled={older() === "loading"} onClick={() => void askOlder()}>
+                {older() === "loading" ? t("Loading older text…") : older() === "failed" ? t("Older text did not load. Try again") : t("Show older text")}
+              </button>
+            </Show>
+          </div>
+        </Show>
+        <For each={pages()}>{(page) => <OlderView page={page} smart={isSmart()} />}</For>
+        <Show when={pages().some((p) => p.source === "conversation")}>
+          <div class="term-older-line" role="separator">{t("Messages above · screen below")}</div>
+        </Show>
+        <Show when={isSmart()} fallback={<RawRows rows={shown().rows} styles={shown().styles} />}>
+          <For each={shown().parsed?.blocks}>{(block) => <BlockView block={block} />}</For>
+            <Show when={shown().parsed?.tuiDraft}>
+              {(draft) => (
+                <div class="term-draft-card" role="status" data-tui-draft>
+                  <div class="term-draft-head">
+                    <span class="term-role">{t("You · Draft on computer")}</span>
+                    <Show when={draft().hasImages}><span class="term-draft-badge">{t("Images attached")}</span></Show>
                   </div>
-                </Show>
-              </div>
-            )}
-          </Show>
-        </div>
-      </Show>
+                  <div class="term-draft-text">{draft().text}</div>
+                  <Show when={props.canType && props.onSendKey}>
+                    <div class="term-draft-actions">
+                      <button type="button" class="btn primary" data-tui-draft-send onClick={() => props.onSendKey?.("enter")}>{t("Send draft (⏎)")}</button>
+                      <button type="button" class="btn" data-tui-draft-clear onClick={() => props.onSendKey?.("ctrl-u")}>{t("Clear draft (⌃U)")}</button>
+                    </div>
+                  </Show>
+                </div>
+              )}
+            </Show>
+        </Show>
+      </div>
       <Show when={isSmart() && props.parsed?.footer}>
         {(foot) => (
           <div class="term-footer" classList={{ open: footerOpen() }} data-term-footer>
@@ -334,14 +449,14 @@ export function TerminalText(props: {
           </div>
         )}
       </Show>
-      <Show when={away()}>
+      <Show when={!following()}>
         <div class="term-jump-pill" data-term-jump>
-          <Show when={isSmart() && props.parsed?.blocks.some((b) => b.kind === "user")}>
+          <Show when={shown().parsed?.blocks.some((b) => b.kind === "user") || pages().length}>
             <button type="button" class="term-jump-btn" aria-label={t("Previous prompt")} onClick={jumpPrevPrompt}><Icon name="chevronUp" size={16} /></button>
           </Show>
-          <button type="button" class="term-jump-btn primary" onClick={scrollToBottom}>
+          <button type="button" class="term-jump-btn primary" onClick={follow}>
             <Icon name="chevronDown" size={16} />
-            <span>{t("Bottom")}</span>
+            <span>{behind() ? t("New output") : t("Bottom")}</span>
           </button>
         </div>
       </Show>

@@ -1340,6 +1340,11 @@ impl Session {
         self.inner.lock().vt.text_tail(lines)
     }
 
+    /// Every line the terminal still has, those above the screen included, with their colours.
+    pub fn kept_lines(&self) -> crate::vt::Tail {
+        self.inner.lock().vt.tail_lines(usize::MAX)
+    }
+
     /// Whether `key` chooses, on the prompt shown now, something that outlasts it (`Prompt::lasting`).
     pub fn choice_lasts(&self, key: &str) -> bool {
         // Where a prompt tells `a` from `A`, each is its own choice; otherwise a key is the same whichever way it is typed.

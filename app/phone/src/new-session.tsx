@@ -5,6 +5,16 @@ import { t } from "./i18n";
 import type { NewOptions } from "./link";
 import { connected, loadNewOptions, sessions, startSession } from "./phone-state";
 import { notOfferedText, projectChoices } from "./start-session";
+import { store } from "./storage";
+
+/** What is chosen and typed here is kept until the session starts: a tap beside the sheet, Back or the lock takes the sheet away, not the words.
+ *  Under `kelpie-draft:`, so forgetting the pairing wipes it with the other drafts. */
+const DRAFT_KEY = "kelpie-draft:new-session";
+interface Draft {
+  project?: string;
+  kind?: string;
+  prompt?: string;
+}
 
 export function NewSessionSheet(props: { onClose: () => void }) {
   const [options, setOptions] = createSignal<NewOptions | null>(null);
@@ -12,7 +22,9 @@ export function NewSessionSheet(props: { onClose: () => void }) {
   const [project, setProject] = createSignal("");
   const [kind, setKind] = createSignal("");
   const [busy, setBusy] = createSignal(false);
-  let prompt!: HTMLTextAreaElement;
+  const kept = store.json<Draft>(DRAFT_KEY, {});
+  const [prompt, setPrompt] = createSignal(kept.prompt ?? "");
+  const keep = () => (prompt() ? store.set(DRAFT_KEY, JSON.stringify({ project: project(), kind: kind(), prompt: prompt() } satisfies Draft)) : store.del(DRAFT_KEY));
 
   const projects = () => projectChoices(options()?.projects ?? [], sessions());
   const agent = () => options()?.agents.find((a) => a.kind === kind());
@@ -21,18 +33,20 @@ export function NewSessionSheet(props: { onClose: () => void }) {
     const r = await loadNewOptions();
     if (!r.ok) return setMessage(r.message);
     setOptions(r.options);
-    setProject(projectChoices(r.options.projects, sessions())[0]?.id ?? "");
-    setKind(r.options.agents[0]?.kind ?? "");
+    const choices = projectChoices(r.options.projects, sessions());
+    setProject((choices.find((p) => p.id === kept.project) ?? choices[0])?.id ?? "");
+    setKind((r.options.agents.find((a) => a.kind === kept.kind) ?? r.options.agents[0])?.kind ?? "");
   });
 
   const start = async () => {
     if (busy() || !project() || !kind()) return;
     setBusy(true);
     setMessage(null);
-    const r = await startSession(project(), kind(), prompt.value);
+    const r = await startSession(project(), kind(), prompt());
     setBusy(false);
-    if (r.ok) props.onClose();
-    else setMessage(r.message);
+    if (!r.ok) return setMessage(r.message);
+    store.del(DRAFT_KEY);
+    props.onClose();
   };
 
   return (
@@ -44,21 +58,21 @@ export function NewSessionSheet(props: { onClose: () => void }) {
             <>
               <Show when={o().projects.length} fallback={<p class="muted" data-new-none="projects">{t("No project on your computer can be started from the phone.")}</p>}>
                 <label class="row-setting">{t("Project")}
-                  <select class="field" data-new-project value={project()} onChange={(e) => setProject(e.currentTarget.value)}>
+                  <select class="field" data-new-project value={project()} onChange={(e) => { setProject(e.currentTarget.value); keep(); }}>
                     <For each={projects()}>{(p) => <option value={p.id}>{p.name || p.id}</option>}</For>
                   </select>
                 </label>
               </Show>
               <Show when={o().agents.length} fallback={<p class="muted" data-new-none="agents">{t("No agent installed on your computer can be started from the phone.")}</p>}>
                 <label class="row-setting">{t("Agent")}
-                  <select class="field" data-new-agent value={kind()} onChange={(e) => setKind(e.currentTarget.value)}>
+                  <select class="field" data-new-agent value={kind()} onChange={(e) => { setKind(e.currentTarget.value); keep(); }}>
                     <For each={o().agents}>{(a) => <option value={a.kind}>{a.label || a.kind}</option>}</For>
                   </select>
                 </label>
                 <Show when={agent()?.skips}><p class="notice" role="status" data-new-skips>{t("Does not ask before acting, as on your computer.")}</p></Show>
               </Show>
               <label class="row-setting">{t("First prompt (optional)")}
-                <textarea class="field" data-new-prompt rows="3" ref={prompt} />
+                <textarea class="field" data-new-prompt rows="3" value={prompt()} onInput={(e) => { setPrompt(e.currentTarget.value); keep(); }} />
               </label>
               <p class="muted">{notOfferedText()}</p>
             </>

@@ -237,7 +237,7 @@ describe("what fingers do", () => {
     expect(d.cancel().ops).toEqual([{ k: "up", x: 600, y: 400, b: "left" }]);
   });
 
-  it("direct: a tap clicks under the finger, a quick drag scrolls in whole notches", () => {
+  it("direct: a tap clicks under the finger, a quick drag scrolls in quarter notches", () => {
     const g = new Gestures();
     g.mode = "direct";
     g.down({ id: 1, x: 200, y: 100 }, 0, f());
@@ -245,8 +245,83 @@ describe("what fingers do", () => {
     g.down({ id: 1, x: 200, y: 200 }, 100, f());
     // 50 screen px up = 200 source px: the page moves with the finger, so the wheel goes down, 5 notches.
     expect(g.move({ id: 1, x: 200, y: 150 }, 150, f()).ops).toEqual([{ k: "wheel", x: 800, y: 600, dx: 0, dy: 600 }]);
-    expect(g.move({ id: 1, x: 200, y: 148 }, 160, f()).ops, "less than a notch waits").toEqual([]);
+    expect(g.move({ id: 1, x: 200, y: 148 }, 160, f()).ops, "less than a step waits").toEqual([]);
     expect(g.up({ id: 1, x: 200, y: 148 }, 170, f()).ops).toEqual([]);
+  });
+
+  it("a scroll let go in motion glides on and slows to a stop; one that rested, or a slow one, just ends", () => {
+    const flick = (rest = 0, step = 12) => {
+      const g = new Gestures();
+      g.mode = "direct";
+      g.down({ id: 1, x: 200, y: 250 }, 0, f());
+      let sent = 0;
+      for (let i = 1; i <= 10; i++) for (const o of g.move({ id: 1, x: 200, y: 250 - i * step }, i * 16, f()).ops) if (o.k === "wheel") sent += o.dy;
+      g.up({ id: 1, x: 200, y: 250 - 10 * step }, 160 + rest, f());
+      return { g, sent };
+    };
+    const { g, sent } = flick();
+    expect(sent, "120 screen px = 480 source px").toBe(1440);
+    expect(g.gliding()).toBe(true);
+    const parts: number[] = [];
+    let t = 160;
+    while (g.gliding() && t < 5000) {
+      t += 16;
+      const { ops } = g.glideTick(t);
+      expect(ops.length).toBeLessThan(2);
+      for (const o of ops) {
+        expect(o).toMatchObject({ k: "wheel", x: 800, y: 520, dx: 0 });
+        if (o.k === "wheel") parts.push(o.dy);
+      }
+    }
+    expect(t).toBeLessThan(1200);
+    expect(parts[0]).toBeGreaterThan(parts[parts.length - 1] * 3);
+    // 0.75 px/ms, e-folding in 325 ms down to 0.12: about 205 screen px more.
+    const total = parts.reduce((a, b) => a + b, 0);
+    expect(total).toBeGreaterThan(2300);
+    expect(total).toBeLessThan(2500);
+    expect(flick(80).g.gliding(), "the finger rested before it lifted").toBe(false);
+    expect(flick(0, 3).g.gliding(), "too slow").toBe(false);
+  });
+
+  it("a touch stops a glide and clicks nothing, with one finger or two, and the next tap clicks again", () => {
+    const g = new Gestures();
+    g.cursor = { x: 10, y: 10 };
+    const flick = (t: number) => {
+      g.down({ id: 1, x: 100, y: 200 }, t, f());
+      g.down({ id: 2, x: 200, y: 200 }, t + 5, f());
+      for (let i = 1; i <= 6; i++) {
+        g.move({ id: 1, x: 100, y: 200 - i * 15 }, t + 10 + i * 16, f());
+        g.move({ id: 2, x: 200, y: 200 - i * 15 }, t + 11 + i * 16, f());
+      }
+      g.up({ id: 1, x: 100, y: 110 }, t + 112, f());
+      g.up({ id: 2, x: 200, y: 110 }, t + 120, f());
+      expect(g.gliding(), "two fingers let go").toBe(true);
+    };
+    flick(0);
+    g.down({ id: 3, x: 50, y: 50 }, 200, f());
+    expect(g.gliding()).toBe(false);
+    expect(g.held(200 + LONG_PRESS_MS + 1, f())).toBeNull();
+    expect(g.up({ id: 3, x: 50, y: 50 }, 240, f()).ops).toEqual([]);
+    flick(1000);
+    g.down({ id: 4, x: 50, y: 50 }, 1200, f());
+    g.down({ id: 5, x: 90, y: 50 }, 1205, f());
+    expect(g.up({ id: 4, x: 50, y: 50 }, 1240, f()).ops).toEqual([]);
+    expect(g.up({ id: 5, x: 90, y: 50 }, 1245, f()).ops, "no right click").toEqual([]);
+    g.down({ id: 6, x: 50, y: 50 }, 3000, f());
+    expect(g.up({ id: 6, x: 50, y: 50 }, 3040, f()).ops).toEqual([{ k: "click", x: 10, y: 10, b: "left" }]);
+    flick(4000);
+    g.cancel();
+    expect(g.gliding()).toBe(false);
+  });
+
+  it("a finger lifted out of a pinch and put back elsewhere does not make the picture jump", () => {
+    const g = new Gestures();
+    g.down({ id: 1, x: 100, y: 100 }, 0, f());
+    g.down({ id: 2, x: 200, y: 100 }, 10, f());
+    expect(g.move({ id: 2, x: 300, y: 100 }, 50, f()).view?.zoom).toBeCloseTo(2);
+    g.up({ id: 2, x: 300, y: 100 }, 60, f(2));
+    g.down({ id: 3, x: 150, y: 100 }, 90, f(2));
+    expect(g.move({ id: 3, x: 151, y: 100 }, 100, f(2)).view?.zoom).toBeCloseTo(2.04);
   });
 
   it("two fingers: a tap right-clicks, moving together scrolls, pinching zooms the view and sends nothing", () => {
@@ -363,6 +438,7 @@ function rig(replies: Partial<Record<"targets" | "start" | "stop" | "text" | "re
   const states: (ScreenState | null)[] = [];
   const stopped: string[] = [];
   const kicks: number[] = [];
+  let clip: Reply = { t: "offline" };
   const sharpened: { sc: string; rect: { x: number; y: number; w: number; h: number } }[] = [];
   const starts: { target: string; via: ViaId | null; recheck?: Record<string, unknown> }[] = [];
   const remembered: ViaId[] = [];
@@ -411,6 +487,7 @@ function rig(replies: Partial<Record<"targets" | "start" | "stop" | "text" | "re
     ack: (_sc, seq) => acks.push(seq),
     keyframe: () => keyframes.push(now),
     sharpen: (sc, rect) => sharpened.push({ sc, rect }),
+    copied: async () => clip,
     kick: () => kicks.push(now),
     route: () => opts.route ?? "direct",
     hosted: () => opts.hosted ?? false,
@@ -445,7 +522,7 @@ function rig(replies: Partial<Record<"targets" | "start" | "stop" | "text" | "re
     now = end;
   };
   const s = new ScreenSession(port, (x) => states.push(x));
-  return { s, sent, acks, keyframes, resumed, texts, states, stopped, kicks, sharpened, starts, remembered, proofs, peers, vias, delivered, serverAsks, advance, now: () => now };
+  return { setClip: (r: Reply) => void (clip = r), s, sent, acks, keyframes, resumed, texts, states, stopped, kicks, sharpened, starts, remembered, proofs, peers, vias, delivered, serverAsks, advance, now: () => now };
 }
 
 describe("one screen from the phone", () => {
@@ -575,6 +652,23 @@ describe("one screen from the phone", () => {
     other.advance(10 * 60_000);
     await settle();
     expect(other.starts.map((x) => x.target), "another start replaces the waiting try").toEqual(["w:1:2", "w:3:4"]);
+  });
+
+  it("a button let go while the picture stood still is let go on the computer once it goes on, and only if it was held", async () => {
+    const r = rig();
+    await r.s.openPicker();
+    await r.s.pick("w:1:2");
+    r.s.input([{ k: "down", x: 1, y: 1, b: "left" }]);
+    r.advance(FREEZE_MS + 300);
+    r.s.input([{ k: "move", x: 4, y: 4 }]);
+    r.s.input([{ k: "up", x: 5, y: 5, b: "left" }]);
+    expect(r.sent.length).toBe(1);
+    r.s.media();
+    expect(r.sent.slice(1).map((x) => x.ops)).toEqual([[{ k: "up", x: 5, y: 5, b: "left" }]]);
+    r.advance(FREEZE_MS + 300);
+    r.s.input([{ k: "up", x: 6, y: 6, b: "left" }]);
+    r.s.media();
+    expect(r.sent.length).toBe(2);
   });
 
   it("input goes merged and stamped while live, and is dropped, not kept, otherwise", async () => {
@@ -779,6 +873,22 @@ describe("one screen from the phone", () => {
     expect(r.s.sharpen(null), "no picture shown: nothing").toBe(false);
     expect(r.s.sharpen(rect)).toBe(true);
     expect(r.sharpened).toEqual([{ sc: "sc1", rect }, { sc: "sc1", rect }]);
+  });
+
+  it("the computer's clipboard: its text, or why there is none, and nothing asked without a live picture", async () => {
+    const r = rig();
+    r.setClip({ t: "ack", text: "x" });
+    expect(await r.s.copied()).toHaveProperty("error");
+    await r.s.openPicker();
+    await r.s.pick("m:1");
+    r.s.media();
+    expect(await r.s.copied()).toEqual({ text: "x", cut: false });
+    r.setClip({ t: "ack", text: "x", cut: true });
+    expect(await r.s.copied()).toEqual({ text: "x", cut: true });
+    r.setClip({ t: "ack", text: "" });
+    expect(await r.s.copied()).toMatchObject({ error: expect.stringContaining("no text") });
+    r.setClip({ t: "error", code: "not_copied", message: "marked as secret" });
+    expect(await r.s.copied()).toEqual({ error: "marked as secret" });
   });
 
   it("the part shown is the whole picture at zoom 1 and the zoomed part otherwise, in whole source pixels", () => {
@@ -1472,6 +1582,18 @@ describe("the screen peer to peer", () => {
     expect(r.acks).toEqual([1, 3]);
   });
 
+  it("the live keyboard's keys stay on the link its text goes by, so that a Backspace never comes after the letters typed over it", async () => {
+    const r = onRelay("relay");
+    await r.s.openPicker();
+    await r.s.pick("w:1:2");
+    r.peers[0].open = true;
+    r.s.onMessage({ type: "sc_path", sc: "sc1", path: "p2p", state: "live" });
+    expect(r.s.keys([{ k: "key", key: "Backspace", mods: [] }])).toBe(true);
+    expect(r.peers[0].sent).toEqual([]);
+    r.s.onMessage({ type: "sc_end", sc: "sc1", reason: "hotkey" });
+    expect(r.s.keys([{ k: "key", key: "Enter", mods: [] }])).toBe(false);
+  });
+
   it("the details line names P2P from the browser's stats", async () => {
     const r = onRelay("relay");
     await r.s.openPicker();
@@ -1790,6 +1912,7 @@ describe("zoomed two-finger scroll and live target switching", () => {
       rebind: async () => ({ t: "ack" }),
       input: () => {},
       text: async () => ({ t: "ack", result: "sent" }),
+      copied: async () => ({ t: "offline" }),
       ack: () => {},
       keyframe: () => {},
       resume: () => {},

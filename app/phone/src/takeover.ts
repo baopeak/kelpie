@@ -33,7 +33,7 @@ export const FREEZE_MS = 3000;
 /** A press held this long before it moves drags (a slider, a selection); a quicker one scrolls. */
 export const LONG_PRESS_MS = 400;
 /** A touch that moves less than this is a tap. */
-const DRAG_PX = 8;
+export const DRAG_PX = 10;
 /** Moves and scrolls are merged and sent at most this often. */
 const FLUSH_MS = 33;
 
@@ -76,6 +76,8 @@ export class Gesture {
   private pointer: number | null = null;
   private fingers = new Set<number>();
   private blocked = false;
+  /** How far a finger moves before it is no tap, in the page's pixels: the picture is drawn smaller than the page, so `DRAG_PX` of glass is more. */
+  slop = DRAG_PX;
 
   down(id: number, p: { x: number; y: number }, t: number): TkOp[] {
     this.fingers.add(id);
@@ -94,7 +96,7 @@ export class Gesture {
   move(id: number, p: { x: number; y: number }, t: number): TkOp[] {
     if (this.blocked || id !== this.pointer || !this.start || !this.last) return [];
     if (this.mode === "none") {
-      if (Math.hypot(p.x - this.start.x, p.y - this.start.y) < DRAG_PX) return [];
+      if (Math.hypot(p.x - this.start.x, p.y - this.start.y) < this.slop) return [];
       this.mode = t - this.start.t >= LONG_PRESS_MS ? "drag" : "scroll";
       if (this.mode === "drag") {
         this.last = p;
@@ -229,6 +231,9 @@ export class TakeoverSession {
   private flushTimer: unknown = null;
   private watchTimer: unknown = null;
   private heardAt = 0;
+  /** The button is held in the page, and a lift that came while the picture stood still: sent once it goes on, or the page would drag for good. */
+  private held = false;
+  private owed: TkOp | null = null;
 
   private port: TakeoverPort;
   private changed: (s: TakeoverState | null) => void;
@@ -253,6 +258,11 @@ export class TakeoverSession {
 
   private patch(p: Partial<TakeoverState>) {
     if (this.state) this.set({ ...this.state, ...p });
+    const up = this.owed;
+    if (up && this.state?.phase === "live") {
+      this.owed = null;
+      this.input([up]);
+    }
   }
 
   /** Shows the panes (those of `project` first). */
@@ -328,9 +338,14 @@ export class TakeoverSession {
     return this.state?.frame?.meta.window_id ?? 0;
   }
 
-  /** Input, while the picture is live: anything else is dropped here, never kept for later. */
+  /** Input, while the picture is live: anything else is dropped here, never kept for later, but the lift of a drag. */
   input(ops: TkOp[]) {
-    if (this.state?.phase !== "live" || !ops.length) return;
+    if (this.state?.phase !== "live") {
+      if (this.held) this.owed = ops.find((o) => o.k === "up") ?? this.owed;
+      return;
+    }
+    if (!ops.length) return;
+    for (const o of ops) if (o.k === "down" || o.k === "up") this.held = o.k === "down";
     // Input mapped against another window's picture goes on its own, with that window's id.
     const w = this.windowNow();
     if (this.queue.length && w !== this.queueWindow) this.flush();
@@ -387,6 +402,8 @@ export class TakeoverSession {
 
   private ended(message: string) {
     this.queue = [];
+    this.held = false;
+    this.owed = null;
     this.unwatch();
     this.patch({ phase: "ended", message, frame: null });
   }

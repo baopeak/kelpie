@@ -409,7 +409,7 @@ pub fn provider_message(app: &AppHandle, msg: Value) {
         }
         "screen.resume_load" => send(&h, json!({"cmd": "resume_load", "sc": sc})),
         // The most the stream may send now (null: no cap of the way's): the daemon tells it under the screen's lock, so in order.
-        "screen.cap" => send(&h, json!({"cmd": "cap", "sc": sc, "max_kbps": params["max_kbps"]})),
+        "screen.cap" => send(&h, json!({"cmd": "cap", "sc": sc, "max_kbps": params["max_kbps"], "new_way": params["new_way"]})),
         "screen.stop" => {
             let reason = params["reason"].as_str().unwrap_or("phone").to_string();
             if let Some(sc) = sc.as_str() {
@@ -472,8 +472,36 @@ async fn request(app: &AppHandle, method: &str, params: Value) -> Result<Value, 
             kelpie_screen::input::TextOpts::from_request(&params).to_request(&mut cmd);
             ask(&h, cmd).await.map(|_| json!(true))
         }
+        "screen.copied" => {
+            if !app.state::<Screens>().viewers.lock().contains_key(params["sc"].as_str().unwrap_or_default()) {
+                return Err("the screen has ended".into());
+            }
+            let app = app.clone();
+            crate::fs_ops::blocking(move || {
+                if clipboard_concealed() {
+                    return Err("concealed: a password manager marked it".into());
+                }
+                // Nothing copied, or not text (a picture, files): an empty text, which the phone says.
+                Ok(json!({"text": tauri_plugin_clipboard_manager::ClipboardExt::clipboard(&app).read_text().unwrap_or_default()}))
+            })
+            .await
+        }
         _ => Err(format!("unknown request {method}")),
     }
+}
+
+/// Whether the program that copied asked for it to be left out of clipboard histories, as password managers do.
+#[cfg(windows)]
+fn clipboard_concealed() -> bool {
+    use windows::core::w;
+    use windows::Win32::System::DataExchange::{IsClipboardFormatAvailable, RegisterClipboardFormatW};
+    let format = unsafe { RegisterClipboardFormatW(w!("ExcludeClipboardContentFromMonitorProcessing")) };
+    format != 0 && unsafe { IsClipboardFormatAvailable(format) }.is_ok()
+}
+
+#[cfg(not(windows))]
+fn clipboard_concealed() -> bool {
+    false
 }
 
 /// The daemon's connection dropped: it ended every screen with it.

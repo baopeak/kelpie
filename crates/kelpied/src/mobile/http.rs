@@ -79,6 +79,8 @@ pub(super) fn sessions(daemon: &Daemon) -> Value {
             let boost = priorities.get(&s.spec.id).filter(|e| e.boosted);
             json!({
                 "id": s.spec.id, "name": s.spec.name, "kind": s.spec.kind, "title": s.title,
+                // What a sub-session last said of itself (`needs_user`, `blocked`…): the desktop shows a quiet one that needs the person so.
+                "reported": s.spec.report.as_ref().map(|r| r.status.as_str()),
                 "status": s.status, "unread": s.unread, "alive": s.alive, "chat": s.chat,
                 "project_id": s.spec.project_id, "cwd": s.spec.cwd, "last_activity": s.last_activity,
                 "waiting_since": s.waiting_since, "boosted": boost.is_some(), "boost_until": boost.and_then(|e| e.boost_until),

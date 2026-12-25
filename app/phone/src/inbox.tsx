@@ -1,14 +1,14 @@
 // The inbox: every session across projects, grouped by what it needs from you (the longest waiting first) or by the workspace it
 // runs in, as chosen above the list or in Settings.
-import { createSignal, For, Show } from "solid-js";
+import { createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 import { endedAgo } from "./conn-text";
 import { intlLocale, msg, t } from "./i18n";
 import { groupByWorkspace, groupOf, groupSessions, labelOf, shownRows, whereOf, type GroupKey } from "./inbox-order";
 import type { SessionRow } from "./link";
-import { canSeeScreen, canStartSessions, connected, discardNotSent, notSent, now, openScreenPicker, openSession, paintedFrom, projects, sessions, setTasksOpen } from "./phone-state";
+import { alertsError, alertsState, canSeeScreen, canStartSessions, connected, discardNotSent, notSent, now, openScreenPicker, openSession, paintedFrom, projects, sessions, setTasksOpen, turnAlertsOn } from "./phone-state";
 import { Icon, type IconName } from "./icons";
 import kip from "../../src/assets/brand/kip-peek.svg";
-import { INBOX_VIEWS, inboxView, order, showStopped, type InboxView } from "./prefs";
+import { alertsCardAway, INBOX_VIEWS, inboxView, order, showStopped, type InboxView } from "./prefs";
 import { waitedFor } from "../../src/lib/attention";
 
 /** Messages this phone sent to chats that are gone from the computer's list (closed, or resumed as a new session) and that were
@@ -112,12 +112,90 @@ function SessionItem(props: { s: SessionRow; byWorkspace: boolean }) {
   );
 }
 
-export function Inbox() {
-  const shown = () => shownRows(sessions(), showStopped.get());
-  const groups = () => groupSessions(shown().rows, order.get(), intlLocale());
-  const workspaces = () => groupByWorkspace(shown().rows, projects(), order.get(), intlLocale());
+/** After the last finger is up, how long the list still stands: the tap it made comes a moment later. */
+const SETTLE_MS = 400;
+
+/** One section as drawn: its rows by id, so that news of a session changes its row in place. */
+interface Section {
+  key: string;
+  name: string;
+  count: number;
+  ids: string[];
+}
+
+/** A phone whose alerts are off hears nothing once the app is closed: said here, with the one tap that turns them on, until it is put away. */
+function AlertsCard() {
+  const state = alertsState;
+  const why = () => {
+    if (state() === "install_first") return t("On an iPhone, alerts only work in the installed app: add Kelpie to the Home Screen and open it from there.");
+    if (state() === "blocked") return t("Alerts are blocked for this app. Allow notifications for it in this phone's settings, then come back.");
+    if (state() === "failed") return t("Alerts could not be turned on: {error}", { error: alertsError() ?? "" });
+    return t("When a session needs you, this phone says nothing while Kelpie is closed or the phone is locked.");
+  };
   return (
-    <div class="inbox" classList={{ painted: paintedFrom() !== null }}>
+    <Show when={connected() && !alertsCardAway.get() && ["off", "asking", "failed", "blocked", "install_first"].includes(state())}>
+      <div class="alerts-card" role="status" data-alerts-card={state()}>
+        <span class="entry-icon"><Icon name="alert" size={20} /></span>
+        <div class="grow">
+          <b>{t("Alerts are off on this phone")}</b>
+          <p>{why()}</p>
+          <div class="actions">
+            <Show when={state() !== "blocked" && state() !== "install_first"}><button type="button" class="btn primary" data-alerts-card-on disabled={state() === "asking"} onClick={() => void turnAlertsOn()}>{state() === "asking" ? t("Asking…") : t("Turn on alerts")}</button></Show>
+            <button type="button" class="btn" data-alerts-card-away onClick={() => alertsCardAway.set(true)}>{t("Not now")}</button>
+          </div>
+        </div>
+      </div>
+    </Show>
+  );
+}
+
+export function Inbox() {
+  const shown = createMemo(() => shownRows(sessions(), showStopped.get()));
+  // Agents at work move their sessions up the list all the time: not while a finger is on it, or it would land on another row.
+  const [touched, setTouched] = createSignal(false);
+  let settle: ReturnType<typeof setTimeout> | undefined;
+  onCleanup(() => clearTimeout(settle));
+  const finger = (e: TouchEvent) => {
+    clearTimeout(settle);
+    if (e.touches.length) setTouched(true);
+    else settle = setTimeout(() => setTouched(false), SETTLE_MS);
+  };
+  const byWorkspace = () => inboxView.get() === "workspace";
+  const current = createMemo((): Section[] => {
+    const ids = (rows: SessionRow[]) => ({ count: rows.length, ids: rows.map((s) => s.id) });
+    return byWorkspace()
+      ? groupByWorkspace(shown().rows, projects(), order.get(), intlLocale()).map((w) => ({ key: w.key, name: w.name ?? t("Other folders"), ...ids(w.rows) }))
+      : groupSessions(shown().rows, order.get(), intlLocale()).map((g) => ({ key: g.key, name: t(STATE_WORDS[g.key]), ...ids(g.rows) }));
+  });
+  const drawn = createMemo<{ byWorkspace: boolean; sections: Section[] }>((was) => (touched() && was && was.byWorkspace === byWorkspace() ? was : { byWorkspace: byWorkspace(), sections: current() }));
+  const rows = createMemo(() => new Map(sessions().map((s) => [s.id, s])));
+  const Rows = (p: { section: Section; byWorkspace: boolean }) => (
+    <div class="rows">
+      <For each={p.section.ids}>
+        {(id) => {
+          // One that is gone while a finger holds the list is drawn as it last was.
+          const row = createMemo<SessionRow | undefined>((was) => rows().get(id) ?? was);
+          return <Show when={row()}>{(s) => <SessionItem s={s()} byWorkspace={p.byWorkspace} />}</Show>;
+        }}
+      </For>
+    </div>
+  );
+  const Sections = (p: { byWorkspace: boolean }) => (
+    <For each={drawn().sections.map((g) => g.key)} fallback={<Empty />}>
+      {(key) => {
+        const section = createMemo<Section>((was) => drawn().sections.find((g) => g.key === key) ?? was!);
+        return (
+          <section class={p.byWorkspace ? "workspace" : undefined} data-group={p.byWorkspace ? undefined : key} data-workspace={p.byWorkspace ? key : undefined}>
+            <div class="group">{section().name} <span class="count">{section().count}</span></div>
+            <Rows section={section()} byWorkspace={p.byWorkspace} />
+          </section>
+        );
+      }}
+    </For>
+  );
+  return (
+    <div class="inbox" classList={{ painted: paintedFrom() !== null }} onTouchStart={finger} onTouchEnd={finger} onTouchCancel={finger}>
+      <AlertsCard />
       {/* The computer's screen is reached from here too, not only from a session (a dialog may have nothing to do with one). */}
       <Show when={canSeeScreen()}>
         <button class="entry" data-see-screen disabled={!connected()} onClick={openScreenPicker}>
@@ -136,27 +214,8 @@ export function Inbox() {
           {(v) => <button classList={{ on: inboxView.get() === v }} data-view={v} aria-pressed={inboxView.get() === v} onClick={() => inboxView.set(v)}>{inboxViewName(v)}</button>}
         </For>
       </div>
-      <Show
-        when={inboxView.get() === "workspace"}
-        fallback={
-          <For each={groups()} fallback={<Empty />}>
-            {(g) => (
-              <section data-group={g.key}>
-                <div class="group">{t(STATE_WORDS[g.key])} <span class="count">{g.rows.length}</span></div>
-                <div class="rows"><For each={g.rows}>{(s) => <SessionItem s={s} byWorkspace={false} />}</For></div>
-              </section>
-            )}
-          </For>
-        }
-      >
-        <For each={workspaces()} fallback={<Empty />}>
-          {(w) => (
-            <section class="workspace" data-workspace={w.key}>
-              <div class="group">{w.name ?? t("Other folders")} <span class="count">{w.rows.length}</span></div>
-              <div class="rows"><For each={w.rows}>{(s) => <SessionItem s={s} byWorkspace />}</For></div>
-            </section>
-          )}
-        </For>
+      <Show when={drawn().byWorkspace} fallback={<Sections byWorkspace={false} />}>
+        <Sections byWorkspace />
       </Show>
       <Show when={shown().hidden}>
         <button class="stopped-hidden" data-stopped-hidden={shown().hidden} onClick={() => showStopped.set(true)}>

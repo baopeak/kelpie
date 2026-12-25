@@ -6,7 +6,7 @@ app, its screen helper and a daemon of this script's own (Windows). Every functi
 <app> is a debug build of the app with its frontend embedded (`cd app && pnpm tauri build --debug --no-bundle`), with the debug kelpied (built
 after `pnpm build:phone`, which it embeds: the page tested is the daemon's own) and kelpie-screen next to it. Needs tauri-driver (PATH or
 ~/.cargo/bin), msedgedriver matching WebView2 (PATH or MSEDGEDRIVER), Playwright for Python with Chromium, Python's `cryptography`,
-`websockets` and tkinter.
+`websockets`, `psutil` and tkinter.
 
 Isolation as screen.py's (screen_support.prepare/start): this process's own endpoint and data folder, set before anything starts; a fake
 Tailscale CLI; the app started by this script's tauri-driver. The user's daemon, data, Tailscale and keyring are never reached, and only the
@@ -28,11 +28,11 @@ Checks, each PASS or FAIL, then a summary (`--json` writes them too):
    cursor under the finger, a finger held at an edge pans the view and a tap there does not; the page itself never zooms or scrolls, and
    its touch and Safari gesture listeners cancel (Chromium honours touch-action anyway: the iPhone's own page zoom is not reproducible here).
 6. text: shown in the field as typed, Hide masks it; text with Vietnamese diacritics arrives whole; Backspace, Enter, Tab, Esc; Ctrl with a
-   letter is a shortcut.
+   letter is a shortcut. The live keyboard: letters, a word composed in Telex and shortcuts land as they are typed.
 7. Stop ends it, and it starts again; leaving the app (the page hidden) ends it within a second and nothing more lands.
-8. The phone sleeping (an iPhone locking), with CDP's page lifecycle and network: a decoder that wedges (takes chunks, shows nothing, never
+8. The phone sleeping (an iPhone locking), its processes suspended and its network gone: a decoder that wedges (takes chunks, shows nothing, never
    fails) is made again and the picture comes back, also after new ones stay wedged for a while, the page answering throughout; a page
-   frozen with no hiding (offline meanwhile) ends its screen on waking, found by its own clock (as on Safari, Chrome's lifecycle events kept
+   stopped with no hiding (offline meanwhile) ends its screen on waking, found by its own clock (as on Safari, Chrome's lifecycle events kept
    from it) and by Chrome's `resume`; the app answers and the next screen asks for Face ID again; hidden, frozen and shown again, the same.
 `--chrome` runs the phone in the installed Google Chrome (Playwright's `chrome` channel, a throwaway profile) instead of Playwright's own
 Chromium: the browser a person has. `--load` pins this script's daemon at a load level (`KELPIE_LOAD_FORCE`, calm by default). At L2 every check above runs on a screen that started
@@ -46,6 +46,8 @@ import statistics
 import sys
 import time
 import traceback
+
+import psutil
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import screen_support as ss  # noqa: E402
@@ -90,6 +92,12 @@ for i in range(0, 960, 60):
     pad.create_line(i, 0, i, 500, fill="#d8d8d8")
 for j in range(0, 500, 60):
     pad.create_line(0, j, 960, j, fill="#d8d8d8")
+# Always something new to see: a still window sends no frames, and the checks that count them would hang on the caret's blinking.
+spot = pad.create_rectangle(2, 2, 12, 12, outline="", fill="#c0c0c0")
+def blink(on=True):
+    pad.itemconfig(spot, fill="#c0c0c0" if on else "#808080")
+    root.after(150, blink, not on)
+blink()
 press = {}
 def b1(e):
     pad.focus_set()
@@ -109,6 +117,11 @@ pad.bind("<ButtonRelease-1>", r1)
 pad.bind("<Double-Button-1>", lambda e: note("double:%d,%d" % (e.x_root, e.y_root)))
 pad.bind("<Button-3>", lambda e: note("right:%d,%d" % (e.x_root, e.y_root)))
 root.bind_all("<MouseWheel>", lambda e: note("wheel:%d" % e.delta))
+# Tk 9 names a turn of less than a whole notch, as a touchpad and the phone send, by an event of its own: x in the high half, y in the low.
+try:
+    root.bind_all("<TouchpadScroll>", lambda e: note("wheel:%d" % (((e.delta & 0xFFFF) ^ 0x8000) - 0x8000)))
+except tk.TclError:
+    pass  # Tk 8 adds them up to whole notches itself
 field = tk.Entry(root, font=("Segoe UI", 14))
 field.place(x=20, y=530, width=700, height=44)
 def key(e):
@@ -175,7 +188,10 @@ PROBE = r'''
     let wedgeUntil = 0;
     const decode = Decoder.prototype.decode;
     Decoder.prototype.decode = function (chunk) {
-      if (this.__wedged || performance.now() < wedgeUntil) return;
+      if (performance.now() < wedgeUntil) this.__hung = true;
+      // One that swallowed a keyframe stays hung until the next: a real one refuses what comes between, which a hung one never does.
+      else if (chunk.type === "key") this.__hung = false;
+      if (this.__wedged || this.__hung) return;
       return decode.call(this, chunk);
     };
     window.VideoDecoder = class extends Decoder {
@@ -709,6 +725,29 @@ def run_phone(d, phone, hwnd):
     got = until(lambda: [e for e in since(n, "key") if e.lower().startswith("a:1")], 5)
     check("Ctrl then a letter is a shortcut (Ctrl+A), not text", bool(got), since(n, "key"))
 
+    # ---------- 6b. the live keyboard ----------
+    phone.tap(*pic.at(field[0] + 40, field[1] + field[3] // 2))
+    time.sleep(0.4)
+    page.click("[data-keyboard-choice=live]")
+    page.click("[data-live-field]")
+    n = len(events())
+    page.keyboard.press("Control+a")
+    check("live: a hardware keyboard's Ctrl+A is a shortcut at once", bool(until(lambda: [e for e in since(n, "key") if e.lower().startswith("a:1")], 5)), since(n, "key"))
+    page.keyboard.press("Backspace")
+    n = len(events())
+    page.keyboard.type("ls -", delay=60)
+    check("live: letters land with no Enter", bool(until(lambda: since(n, "text")[-1:] == ["ls -"], 6)), since(n, "text")[-1:])
+    for step in ("t", "ti", "tie", "tiê", "tiên", "tiêng", "tiếng"):
+        phone.cdp.send("Input.imeSetComposition", {"text": step, "selectionStart": len(step), "selectionEnd": len(step)})
+        time.sleep(0.06)
+    phone.cdp.send("Input.insertText", {"text": "tiếng"})
+    check("live: a word composed in Telex comes out right", bool(until(lambda: since(n, "text")[-1:] == ["ls -tiếng"], 6)), since(n, "text")[-8:])
+    n = len(events())
+    page.locator(".keybar:not(.shortcutbar) button:has-text('Ctrl')").click()
+    page.keyboard.type("a")
+    check("live: Ctrl on the key bar, then a letter, is a shortcut", bool(until(lambda: [e for e in since(n, "key") if e.lower().startswith("a:1")], 5)), since(n, "key"))
+    page.click("[data-keyboard-choice=compose]")
+
     # ---------- 7. Stop, again, leaving the app ----------
     if page.locator(".screen-live[data-screen-keys=open]").count():
         page.click("[data-screen-keys-close]")
@@ -747,15 +786,25 @@ def frames(phone):
 
 
 def asleep(phone, secs, hidden):
-    """The phone sleeps `secs`: the page frozen (CDP's lifecycle) with the network gone, hidden first or not, then running and shown."""
+    """The phone sleeps `secs`: the page's own processes stopped with the network gone, hidden first or not, then running and shown. CDP's
+    `Page.setWebLifecycleState` no longer freezes a page that is shown (Chromium drops it silently), so the processes really are suspended, and
+    Chrome's `freeze` and `resume` are said by hand (the probe keeps them from the page when it plays Safari)."""
     if hidden:
         phone.js(SHOWN, True)
         time.sleep(0.3)
     phone.cdp.send("Network.enable")
     phone.cdp.send("Network.emulateNetworkConditions", {"offline": True, "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1})
-    phone.cdp.send("Page.setWebLifecycleState", {"state": "frozen"})
-    time.sleep(secs)
-    phone.cdp.send("Page.setWebLifecycleState", {"state": "active"})
+    phone.js("() => document.dispatchEvent(new Event('freeze'))")
+    info = phone.browser.new_browser_cdp_session().send("SystemInfo.getProcessInfo")["processInfo"]
+    pages = [psutil.Process(p["id"]) for p in info if p["type"] == "renderer"]
+    try:
+        for p in pages:
+            p.suspend()
+        time.sleep(secs)
+    finally:
+        for p in pages:
+            p.resume()
+    phone.js("() => document.dispatchEvent(new Event('resume'))")
     phone.cdp.send("Network.emulateNetworkConditions", {"offline": False, "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1})
     if hidden:
         phone.js(SHOWN, False)
@@ -894,8 +943,10 @@ def zoomed_fingers(phone, pic, pad, centre):
     tol = max(6, int(3 / (pic.scale() * (v4["zoom"] if v4["zoom"] > 1 else 1))))
     check("zoomed direct touch: a slide moves the cursor, which ends under the finger", near(shown, end, 3) and near(ss.cursor(), pic.under(*end, v4), tol + 4), (shown, end, ss.cursor(), pic.under(*end, v4)))
     check("…and sends no scroll, the view where it was", not since(n, "wheel") and v5 == v4, (since(n, "wheel"), v4, v5))
-    # A tap near the right edge: a click there (where the computer's cursor went), the view where it was.
-    edge = (b["x"] + b["width"] - 8, mid[1])
+    # A tap near the right edge: a click there (where the computer's cursor went), the view where it was. Below the scroll buttons, which stand at the
+    # middle of that edge while zoomed in.
+    rail = page.locator(".screen-zoom-rail").bounding_box()
+    edge = (b["x"] + b["width"] - 8, rail["y"] + rail["height"] + 16)
     phone.tap(*edge)
     time.sleep(0.8)
     check("zoomed direct touch: a tap near an edge clicks under the finger and does not pan the view", view(phone) == v5 and near(ss.cursor(), pic.under(*edge, v5), tol + 4), (v5, view(phone), ss.cursor(), pic.under(*edge, v5)))

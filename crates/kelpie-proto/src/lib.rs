@@ -170,7 +170,14 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// 63: forking a conversation: `session.create` may carry `fork_from` (the Kelpie session whose conversation the new one
 /// copies), specs carry `forked_from {session, conversation, name}`, and `agent.presets` reports `fork` (Claude and Codex).
 /// An older daemon has none of it.
-pub const API_LEVEL: u32 = 63;
+/// 64: the phone's `history {id, above, skip | before}` (needs `read`): the text from before a terminal's screen, as the lines the terminal kept or,
+/// when it kept none, the messages of the session's own conversation from the agent's file. An older daemon has none of it.
+/// 65: the phone's live keyboard, which sends each key as it is typed: `input` and `sc_text` take `live: true` (noted once a minute, not once a
+/// letter), `key` knows `alt-<letter or digit>`, `alt-enter`, `ctrl-left`/`ctrl-right`, `delete` and F1-F12, and a screen's `key` op the
+/// punctuation keys (`Slash`, `Backquote`…). The phone's list also says what a sub-session last `reported`, and `screen.cap` carries `new_way`.
+/// Also at 65: the phone's `photo {id, op: chunk}` (needs `write`): a picture for an agent, kept on this computer, answered with its path.
+/// Also at 65: the phone's `sc_copied {sc}` (needs `control`): the text on this computer's clipboard, while the phone shows its screen.
+pub const API_LEVEL: u32 = 65;
 /// Raised by a release that fixes a security problem in the daemon. Updates keep the previous
 /// daemon running with its sessions; an app whose level is higher keeps asking the user to switch
 /// (it never stops sessions by itself). Daemons that predate it report none: level 1.

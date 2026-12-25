@@ -169,8 +169,13 @@ impl AuditLog {
     }
 }
 
-/// A summary of text a phone sent: its length and the start of its hash, never the text.
+/// A summary of text a phone sent: its length and the start of its hash, never the text. A text this short has no hash: anyone could try them
+/// all and read a letter, or a short password, back out of it.
+const HASHED_FROM: usize = 16;
 pub fn text_summary(text: &str) -> String {
+    if text.len() < HASHED_FROM {
+        return format!("{} bytes", text.len());
+    }
     let digest: String = Sha256::digest(text.as_bytes()).iter().take(6).map(|b| format!("{b:02x}")).collect();
     format!("{} bytes, sha256 {digest}", text.len())
 }

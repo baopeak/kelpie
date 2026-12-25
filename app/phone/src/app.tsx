@@ -1,13 +1,14 @@
 // The phone app's frame: header with the connection indicator, the banners that say what is wrong,
 // and the inbox, the open session or Settings below.
-import { createEffect, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
 import { watchKeyboardState } from "./screen-page-guard";
 import { clock, describeConn, ago } from "./conn-text";
 import { Inbox, STATE_WORDS } from "./inbox";
 import { t } from "./i18n";
-import { ask, canBoost, canSeeScreen, canStartSessions, closeSession, toggleBoost, conn, connected, device, deviceNews, forgetDevice, link, lastLiveAt, livePathNow, lockShown, movedHost, notPairedMessage, now, openId, openScreenPicker, paintedFrom, paired, pairDevice, pairing, pairShown, plainHttpOrigin, projects, remoteScreen, remoteScreens, stateBannerShown, sessions, setPairing, setTrustOpen, takeover, takeovers, trustOpen, tasksOpen, setTasksOpen } from "./phone-state";
+import { ask, canBoost, canSeeScreen, canStartSessions, closeSession, toggleBoost, conn, connected, device, deviceNews, forgetDevice, link, lastLiveAt, livePathNow, lockShown, movedHost, notPairedMessage, now, openId, openScreenPicker, paintedFrom, paired, pairDevice, pairing, pairShown, plainHttpOrigin, projects, remoteScreen, remoteScreens, stateBannerShown, sessions, setPairing, setTrustOpen, takeover, takeovers, trustOpen, tasksOpen, setTasksOpen, closeMerge, mergeSheet, over, recheckAsked } from "./phone-state";
 import { SessionSwitcher } from "./session-switcher";
 import { NewSessionSheet } from "./new-session";
+import { slideSheets } from "./sheet-slide";
 import { TasksSheet } from "./tasks-view";
 import { APP_VERSION, HOSTED, servedVersion, trustText, type ServedVersion } from "./hosted";
 import { PaneTakeover } from "./pane-takeover";
@@ -229,6 +230,9 @@ export function App() {
       root.classList.add("kb-vv");
       root.style.setProperty("--vv-top", `${st.box.top}px`);
       root.style.setProperty("--vv-height", `${st.box.height}px`);
+      // A sheet shrinks with it: the field being typed in stays in sight.
+      const field = document.activeElement;
+      if (field?.closest(".sheet")) requestAnimationFrame(() => field.scrollIntoView({ block: "nearest" }));
     });
     onCleanup(() => {
       stop();
@@ -246,11 +250,18 @@ export function App() {
   const onPop = () => setSettings(!!(history.state as { settings?: boolean } | null)?.settings);
   window.addEventListener("popstate", onPop);
   onCleanup(() => window.removeEventListener("popstate", onPop));
+  /** Back closes `is` first while it is open. */
+  const backCloses = (is: () => unknown, close: () => void) => {
+    const open = createMemo(() => !!is());
+    createEffect(() => {
+      if (open()) onCleanup(over.opened(close));
+    });
+  };
   const openSettings = () => {
     // A screen or a pane under control ends (the gear is not shown over them; the sheet's Settings button can still lead here).
     remoteScreens.close();
     takeovers.close();
-    if (!settings()) history.pushState({ settings: true }, "");
+    if (!settings()) over.enter({ settings: true });
     setSettings(true);
   };
   const closeSettings = () => {
@@ -272,6 +283,16 @@ export function App() {
     const s = id && open() ? sessions().find((x) => x.id === id) : undefined;
     return s ? labelOf(s) : "Kelpie";
   };
+  backCloses(() => remoteScreen() && open(), () => remoteScreens.close());
+  backCloses(() => takeover() && open(), () => takeovers.close());
+  backCloses(() => switcher() && open(), () => setSwitcher(false));
+  backCloses(sheet, () => setSheet(false));
+  backCloses(() => starting() && open() && canStartSessions(), () => setStarting(false));
+  backCloses(() => tasksOpen() && open(), () => setTasksOpen(false));
+  backCloses(() => HOSTED && trustOpen(), () => setTrustOpen(false));
+  backCloses(recheckAsked, () => recheckAsked()?.cancel());
+  backCloses(mergeSheet, closeMerge);
+  onMount(() => onCleanup(slideSheets(document)));
   const badge = () => (open() ? needsCount(sessions()) : 0);
   /** The open, live session the person may boost (a device that can type, a daemon that ranks work). */
   const boostable = () => {
@@ -281,6 +302,12 @@ export function App() {
   };
   const back = () => (inSettings() ? closeSettings() : remoteScreen() ? remoteScreens.close() : takeover() ? takeovers.close() : history.state?.s ? history.back() : closeSession());
   const onInbox = () => paired() && open() && !inSettings() && !openId() && !takeover() && !remoteScreen();
+  // One scroller holds every view: the list comes back where it was left, and any other view starts at its top.
+  let view!: HTMLElement;
+  let listTop = 0;
+  createEffect(on(() => (onInbox() ? "" : inSettings() ? "settings" : openId() ?? "other"), (at) => {
+    view.scrollTop = at === "" ? listTop : 0;
+  }));
   /** The currently open session (for header actions, colored state dot and quick switching). */
   const openSessionRow = () => {
     const id = openId();
@@ -343,7 +370,7 @@ export function App() {
       </header>
       <StateBanner />
       <SecurityBanner />
-      <main id="view">
+      <main id="view" ref={view} onScroll={() => { if (onInbox()) listTop = view.scrollTop; }}>
         <Show when={paired()} fallback={<NotPaired />}>
           <Show when={lockShown().clear} fallback={<LockScreen />}>
             <Show when={!settings()} fallback={<SettingsView onClose={closeSettings} />}>
