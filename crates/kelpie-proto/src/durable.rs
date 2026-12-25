@@ -403,13 +403,40 @@ fn swap_in(file: std::fs::File, tmp: &Path, target: &Path) -> io::Result<()> {
     }
 }
 
+/// The absolute path, in the `\\?\` form once it is long: without it these calls stop at 260 characters, while the
+/// standard library has already created the temporary file beside a longer target.
+#[cfg(windows)]
+fn long_path(path: &Path) -> io::Result<PathBuf> {
+    use std::path::{Component, Prefix};
+    let path = std::path::absolute(path)?;
+    if path.as_os_str().len() < 240 {
+        return Ok(path);
+    }
+    let mut long = std::ffi::OsString::from(r"\\?\");
+    match path.components().next() {
+        Some(Component::Prefix(p)) => match p.kind() {
+            Prefix::Disk(_) => long.push(&path),
+            Prefix::UNC(server, share) => {
+                long.push("UNC\\");
+                long.push(server);
+                long.push("\\");
+                long.push(share);
+                long.push(path.components().skip(1).collect::<PathBuf>());
+            }
+            _ => return Ok(path),
+        },
+        _ => return Ok(path),
+    }
+    Ok(long.into())
+}
+
 /// `MoveFileEx` replacing the target, returning once the move is on the disk.
 #[cfg(windows)]
 fn move_replace(from: &Path, to: &Path) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH};
-    let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<u16>>();
-    let (from, to) = (wide(from), wide(to));
+    let wide = |p: &Path| Ok::<_, io::Error>(long_path(p)?.as_os_str().encode_wide().chain([0]).collect::<Vec<u16>>());
+    let (from, to) = (wide(from)?, wide(to)?);
     // SAFETY: both are NUL-terminated UTF-16 strings that live across the call.
     if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) } == 0 {
         return Err(io::Error::last_os_error());
@@ -431,7 +458,7 @@ fn posix_replace(file: &std::fs::File, destination: &Path) -> io::Result<()> {
     const POSIX_SEMANTICS: u32 = 2;
     const { assert!(align_of::<usize>() >= align_of::<FILE_RENAME_INFO>()) };
     let too_long = || io::Error::new(io::ErrorKind::InvalidInput, "destination path is too long");
-    let destination = std::path::absolute(destination)?;
+    let destination = long_path(destination)?;
     let name_units = destination.as_os_str().encode_wide().count();
     let name_bytes = u32::try_from(name_units.checked_mul(2).ok_or_else(too_long)?).map_err(|_| too_long())?;
     let offset = offset_of!(FILE_RENAME_INFO, FileName);
@@ -499,6 +526,32 @@ mod tests {
         write(&path, b"{\"a\":2}").unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"{\"a\":2}");
         assert_eq!(d.names(), ["state.json"]);
+    }
+
+    /// Past Windows' 260 characters: a conversation of a project deep in the folders, in an account's own home.
+    #[test]
+    fn a_file_with_a_long_path_is_written_replaced_and_copied() {
+        let d = Dir::new();
+        let deep = d.0.join("a".repeat(120)).join("b".repeat(120));
+        std::fs::create_dir_all(&deep).unwrap();
+        let (src, dest) = (d.0.join("src"), deep.join("conversation.jsonl"));
+        std::fs::write(&src, b"copied").unwrap();
+        write(&dest, b"one").unwrap();
+        write(&dest, b"two").unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"two");
+        copy(&src, &dest).unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"copied");
+        #[cfg(windows)]
+        {
+            let tmp = deep.join("tmp");
+            std::fs::write(&tmp, b"moved").unwrap();
+            move_replace(&tmp, &dest).unwrap();
+            assert_eq!(std::fs::read(&dest).unwrap(), b"moved");
+            let share = PathBuf::from(format!(r"\\server\share\{}\f", "a".repeat(250)));
+            assert_eq!(long_path(&share).unwrap(), PathBuf::from(format!(r"\\?\UNC\server\share\{}\f", "a".repeat(250))));
+            assert_eq!(long_path(Path::new(r"C:\short")).unwrap(), Path::new(r"C:\short"));
+        }
+        assert_eq!(std::fs::read_dir(&deep).unwrap().count(), 1, "no temporary file is left");
     }
 
     #[test]

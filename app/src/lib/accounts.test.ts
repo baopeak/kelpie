@@ -202,6 +202,21 @@ describe("switchSessionAccount & shellAccountEnv", () => {
     );
   });
 
+  it("leaves an idle terminal or chat running when its conversation cannot be copied", async () => {
+    for (const chat of [false, true]) {
+      daemonMock.mockClear();
+      sendInputMock.mockClear();
+      reloadChatSessionMock.mockClear();
+      notifyMock.mockClear();
+      invokeMock.mockRejectedValueOnce("no space left");
+      expect(await switchSessionAccount(session({ chat }), work, { auto: true })).toBe(false);
+      expect(sendInputMock).not.toHaveBeenCalled();
+      expect(daemonMock).not.toHaveBeenCalled();
+      expect(reloadChatSessionMock).not.toHaveBeenCalled();
+      expect(notifyMock).toHaveBeenCalledTimes(1);
+    }
+  });
+
   it("exports active per-session account env to local shell terminals unless shellSyncAccounts is false", () => {
     const codexWork = { id: "cx-w", agent: "codex", label: "CX", dir: "C:\\accounts\\codex\\work" } as const;
     const ompWork = { id: "om-w", agent: "omp", label: "OMP", dir: "C:\\Users\\u\\.omp\\profiles\\work" } as const;

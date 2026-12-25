@@ -4,14 +4,18 @@ const inbox: { title: string; body: string; sessionId?: string }[] = [];
 const sessions: Record<string, { id: string; name: string; project_id: null }> = { s1: { id: "s1", name: "work", project_id: null } };
 const reply = { current: { timers: [] as { session: string; fire_at: number }[], lost: [] as { session: string }[] } };
 
+const settings: { autoSwitchOnLimit?: boolean } = {};
+const autoSwitch = vi.fn(async () => true);
 vi.mock("./store", () => ({
-  store: { sessions, addInbox: (i: (typeof inbox)[number]) => inbox.push(i), notify: vi.fn(), connected: () => true, daemonApi: () => 12 },
+  store: { state: { settings }, sessions, addInbox: (i: (typeof inbox)[number]) => inbox.push(i), notify: vi.fn(), connected: () => true, daemonApi: () => 12 },
   sessionLabel: (s: { name: string }) => s.name,
 }));
 vi.mock("./ipc", () => ({ daemon: vi.fn(async () => reply.current), usageFetch: vi.fn(), usageFetchAccount: vi.fn() }));
 vi.mock("./accounts", () => ({
   sessionHome: () => undefined,
   sessionAccount: () => null,
+  refreshAccountQuotas: async () => {},
+  autoSwitchLimitedSession: autoSwitch,
   isQuotaAccountAgent: (k: string) => ["claude", "codex", "agy", "devin"].includes(k),
 }));
 
@@ -45,11 +49,27 @@ describe("loadScheduled", () => {
 });
 
 const { sessionState } = await import("./session-state");
-const { isLimited, probeLimitedSession } = await import("./limits");
+const { isLimited, needsProbe, probeLimitedSession } = await import("./limits");
 const { continueAt, continueTime, continueTimeShort } = await import("./continue-timers");
 const ipcMock = await import("./ipc");
 
 describe("probeLimitedSession", () => {
+  it("still tries another account when the daemon already set a timer, and only with automatic switching on", async () => {
+    const s = { id: "bg", handle: "bg:h", kind: "claude", alive: true, limited: true, status: "idle", chat: true } as unknown as import("./types").SessionInfo;
+    expect(needsProbe(s)).toBe(true);
+    reply.current = { timers: [{ session: "bg", fire_at: Date.now() + 60_000 }], lost: [] };
+    await loadScheduled();
+    expect(needsProbe(s)).toBe(false);
+    settings.autoSwitchOnLimit = true;
+    expect(needsProbe(s)).toBe(true);
+    autoSwitch.mockClear();
+    await probeLimitedSession(s);
+    expect(autoSwitch).toHaveBeenCalledTimes(1);
+    delete settings.autoSwitchOnLimit;
+    reply.current = { timers: [], lost: [] };
+    await loadScheduled();
+  });
+
   it("fetches fresh usage and schedules meter-auto continue for a background limited Agy or Codex session", async () => {
     const resetAt = Date.now() + 3_600_000;
     vi.mocked(ipcMock.usageFetchAccount).mockResolvedValueOnce({

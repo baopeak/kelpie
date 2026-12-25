@@ -79,6 +79,9 @@ function onScheduled(p: ScheduledEvent) {
 
 const probedStops = new Map<string, number>();
 
+/** Whether a limited session is looked at when no view shows it: it has no timer yet, or another account may take it before that. */
+export const needsProbe = (s: SessionInfo) => isLimited(s) && (!scheduled[s.id] || !!store.state?.settings?.autoSwitchOnLimit);
+
 /** Probes the usage meter and schedules `meter-auto` for a newly limited session even if its tab is in the background. */
 export async function probeLimitedSession(s: SessionInfo) {
   if (!isLimited(s)) return;
@@ -116,7 +119,7 @@ export function initLimits() {
     for (const s of all) {
       if (!isLimited(s)) continue;
       activeIds.add(s.id);
-      if (scheduled[s.id]) continue;
+      if (!needsProbe(s)) continue;
       const stopKey = s.last_activity || 1;
       if (probedStops.get(s.id) === stopKey) continue;
       probedStops.set(s.id, stopKey);

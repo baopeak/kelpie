@@ -404,9 +404,16 @@ export async function switchSessionAccount(
     await accountSync(s.kind, target.dir).catch(() => {});
   }
   if ((s.kind === "claude" || s.kind === "codex") && conv) {
-    const plan = await accountTranscript(s, target, false, conv);
-    if (plan?.refusal) {
-      store.notify(t(plan.refusal), undefined, 10000);
+    // An idle session's conversation is copied now, so a copy that fails (a full disk) leaves the session and its
+    // "continue" timer alone. What it still writes while stopping is copied after that.
+    try {
+      const plan = await accountTranscript(s, target, !working, conv);
+      if (plan?.refusal) {
+        store.notify(t(plan.refusal), undefined, 10000);
+        return false;
+      }
+    } catch (e) {
+      store.notify(t("Could not switch {name}: {error}", { name, error: errorText(e) }), undefined, 10000);
       return false;
     }
   } else if (s.kind === "claude" || s.kind === "codex") {
