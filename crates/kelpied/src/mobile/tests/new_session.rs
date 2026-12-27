@@ -181,6 +181,38 @@ async fn a_start_takes_the_catalogues_arguments_and_environment_is_done_once_and
 }
 
 #[tokio::test]
+async fn a_start_in_a_worktree_gets_its_own_folder_and_branch_and_a_folder_without_git_starts_nothing() {
+    let _plugins = fake_agents();
+    let mut r = rig();
+    let path = folder("apart");
+    set_launch(&r.daemon, catalogue(&path)).unwrap();
+    let apart = |cid: &str| {
+        let mut q = start("p1", "phone-fake", cid);
+        q["worktree"] = json!(true);
+        q
+    };
+    let sessions = r.daemon.list().len();
+    assert_eq!(code(&r.ask_write(apart("w0")).await), Some("no_worktree"), "not a repository");
+    assert_eq!(r.daemon.list().len(), sessions);
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git").args(["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]).args(args).current_dir(&path).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    git(&["init", "-q"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "first"]);
+    let reply = r.ask_write(apart("w1")).await;
+    assert_eq!(reply["result"], "ok", "{reply}");
+    let info = r.daemon.list().into_iter().find(|i| i.spec.id == reply["id"].as_str().unwrap()).expect("started");
+    assert_eq!(info.spec.project_id.as_deref(), Some("p1"));
+    assert!(info.spec.cwd.contains("-worktrees") && std::path::Path::new(&info.spec.cwd).join(".git").exists(), "{}", info.spec.cwd);
+    assert!(git(&["branch", "--list", "kelpie/phone-*"]).contains("kelpie/phone-echo-phone-started-"));
+    let _ = r.daemon.close(info.handle);
+    let _ = std::fs::remove_dir_all(format!("{path}-worktrees"));
+    let _ = std::fs::remove_dir_all(path);
+}
+
+#[tokio::test]
 async fn a_start_sent_again_while_the_first_still_runs_waits_for_it_and_never_starts_a_second() {
     let _plugins = fake_agents();
     let mut r = rig();

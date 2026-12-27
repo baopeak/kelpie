@@ -29,6 +29,7 @@ export const remoteScreens = {
   stop: none,
   close: none,
   sharpen: none,
+  look: none,
   choosePath: none,
   switchVia: async () => {},
   pick: async () => {},

@@ -13,7 +13,7 @@ pub(super) fn phone_asset(path: &str) -> Option<(&'static str, &'static [u8])> {
 
 /// `relay`: what the page may connect to besides itself, the relay while it is on (`Mobile::relay_connect_src`) and nothing else.
 pub(super) fn secure_headers(mut r: Response, relay: Option<&str>) -> Response {
-    const ONLY_SELF: &str = "default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+    const ONLY_SELF: &str = "default-src 'self'; connect-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
     let h = r.headers_mut();
     let csp = relay.and_then(|relay| HeaderValue::from_str(&ONLY_SELF.replace("connect-src 'self'", &format!("connect-src 'self' {relay}"))).ok());
     h.insert(header::CONTENT_SECURITY_POLICY, csp.unwrap_or(HeaderValue::from_static(ONLY_SELF)));
@@ -78,11 +78,11 @@ pub(super) fn sessions(daemon: &Daemon) -> Value {
             // The person's boost of it: until when (null: until its turn ends), so the phone shows and ends it.
             let boost = priorities.get(&s.spec.id).filter(|e| e.boosted);
             json!({
-                "id": s.spec.id, "name": s.spec.name, "kind": s.spec.kind, "title": s.title,
+                "id": s.spec.id, "name": s.spec.name, "kind": s.spec.kind, "title": s.title, "task": s.spec.task,
                 // What a sub-session last said of itself (`needs_user`, `blocked`…): the desktop shows a quiet one that needs the person so.
                 "reported": s.spec.report.as_ref().map(|r| r.status.as_str()),
                 "status": s.status, "unread": s.unread, "alive": s.alive, "chat": s.chat,
-                "project_id": s.spec.project_id, "cwd": s.spec.cwd, "last_activity": s.last_activity,
+                "project_id": s.spec.project_id, "cwd": s.spec.cwd, "host": s.spec.remote.as_ref().map(|r| r.dest.as_str()), "last_activity": s.last_activity,
                 "waiting_since": s.waiting_since, "boosted": boost.is_some(), "boost_until": boost.and_then(|e| e.boost_until),
             })
         })

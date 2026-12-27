@@ -107,7 +107,7 @@ The [full feature list](#everything-in-the-box) below links every feature to the
 
 ## Your sessions on your phone
 
-Phone access is optional and off by default. Once you pair a phone, it lists your sessions by status, buzzes when one needs you, and lets you read, type, approve and start agents, with everything end-to-end encrypted. You approve each phone on the computer by typing the code it shows, and the phone's app lock asks for Face ID, a fingerprint or its passcode. If you allow it, the phone also sees and controls the computer's own screen on Windows and on macOS 12.3 or later, while an orange border and a stop hotkey stay on the computer. The [phone access guide](docs/user-guide.md#phone-access) explains the three ways to connect and what each one trusts.
+Phone access is optional and off by default. Once you pair a phone, it lists your sessions by status, buzzes when one needs you, and lets you read, type, approve and start agents, with everything end-to-end encrypted. Tap a file path in a session to open and edit the file on the phone, or review what changed, send comments on lines back to the agent, and commit and push. You can also stop or restart a session, undo what an agent did in one turn, and run your automations. You approve each phone on the computer by typing the code it shows, and the phone's app lock asks for Face ID, a fingerprint or its passcode. If you allow it, the phone also sees and controls the computer's own screen on Windows and on macOS 12.3 or later, while an orange border and a stop hotkey stay on the computer. The [phone access guide](docs/user-guide.md#phone-access) explains the three ways to connect and what each one trusts.
 
 <table>
 <tr>

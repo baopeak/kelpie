@@ -135,7 +135,7 @@
   "Tree": "Cây JSON",
   "Log": "Nhật ký",
   "Grid": "Lưới nền",
-  "Background audio — keeps playing if you switch or close this tab": "Phát nền — nhạc vẫn tiếp tục khi bạn chuyển hoặc đóng tab này",
+  "Keeps playing when you switch tabs — closing this tab stops it": "Nhạc vẫn phát khi bạn chuyển tab và dừng khi bạn đóng tab này",
   "Previous track": "Bài trước",
   "Play": "Phát",
   "Next track": "Bài kế tiếp",

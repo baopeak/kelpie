@@ -4,6 +4,8 @@
 // finger is on it, the text stands still however fast the agent writes, older text can be brought in above it, and a floating
 // jump-to-bottom / previous-prompt pill goes back to what is live. Pinch zoom.
 import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, onMount, Show, Switch, untrack } from "solid-js";
+import { segments, sliceRuns } from "./files";
+import { canOpenFiles } from "./files-state";
 import { Follower } from "./follow";
 import { Icon } from "./icons";
 import { t } from "./i18n";
@@ -28,6 +30,34 @@ const [size, setSize] = createSignal(Math.min(MAX, Math.max(MIN, Number(store.ge
 function pinchSize(start: number, from: number, to: number): number {
   if (!(from > 0) || !(to > 0)) return start;
   return Math.round(Math.min(MAX, Math.max(MIN, start * (to / from))) * 2) / 2;
+}
+
+/** One line with its colours, and what can be tapped in it (a path, a web address) as an element of its own around its coloured pieces. */
+function appendLine(parent: Node, text: string, runs: Run[] | null) {
+  const segs = segments(text, canOpenFiles());
+  if (!segs) return appendStyled(parent, text, runs);
+  let at = 0;
+  for (const s of segs) {
+    let into = parent;
+    if (s.path || s.url || s.local) {
+      const el = document.createElement(s.url ? "a" : "span");
+      el.className = "path";
+      if (el instanceof HTMLAnchorElement) {
+        el.href = s.url!;
+        el.target = "_blank";
+        el.rel = "noopener noreferrer";
+      } else {
+        el.setAttribute("role", "link");
+        if (s.local) el.dataset.local = s.local;
+        else el.dataset.path = s.path!;
+        if (s.line) el.dataset.line = String(s.line);
+      }
+      parent.appendChild(el);
+      into = el;
+    }
+    appendStyled(into, s.text, runs && sliceRuns(runs, at, at + s.text.length));
+    at += s.text.length;
+  }
 }
 
 /** Appends styled spans for one line into a DOM node. */
@@ -61,7 +91,7 @@ function StyledText(props: { line: StyledLine; class?: string }) {
   let el!: HTMLSpanElement;
   createEffect(() => {
     const frag = document.createDocumentFragment();
-    appendStyled(frag, props.line.text, props.line.runs);
+    appendLine(frag, props.line.text, props.line.runs);
     el.replaceChildren(frag);
   });
   return <span ref={el} class={props.class} />;
@@ -163,7 +193,7 @@ function RawRows(props: { rows: string[]; styles: (Run[] | null)[] }) {
     const { rows, styles } = props;
     const fragment = document.createDocumentFragment();
     rows.forEach((row, i) => {
-      appendStyled(fragment, row, styles[i] ?? null);
+      appendLine(fragment, row, styles[i] ?? null);
       if (i + 1 < rows.length) fragment.appendChild(document.createTextNode("\n"));
     });
     pre.replaceChildren(fragment);

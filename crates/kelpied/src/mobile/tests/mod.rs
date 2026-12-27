@@ -1,5 +1,7 @@
 use super::*;
 
+mod files;
+mod manage;
 mod history;
 mod lock;
 mod new_session;
@@ -339,11 +341,20 @@ impl Rig {
         req["req"] = json!(1);
         match self.conn.handle(granted, &req).await {
             Some(reply) => reply,
-            // A verb that waits for a program answers on the control queue once it is done.
-            None => {
-                let later = tokio::time::timeout(Duration::from_secs(20), self.ctl.recv()).await.expect("an answer in time").expect("an open queue");
-                serde_json::from_str(&later).expect("an answer that is JSON")
-            }
+            // A verb that waits for a program or the disk answers once it is done: on the control queue, or on the bulk one when it is long (`files`).
+            None => loop {
+                let next = async {
+                    tokio::select! {
+                        m = self.ctl.recv() => m,
+                        m = self.out.recv() => m,
+                    }
+                };
+                let later = tokio::time::timeout(Duration::from_secs(20), next).await.expect("an answer in time").expect("an open queue");
+                let later: Value = serde_json::from_str(&later).expect("an answer that is JSON");
+                if later["req"] == 1 {
+                    break later;
+                }
+            },
         }
     }
 
@@ -2744,10 +2755,10 @@ async fn what_a_phone_does_is_in_the_audit_log_without_what_it_typed() {
     assert!(!file.contains("secret"), "{file}");
 }
 
-/// A phone's approvals are one-shot: an answer or a key that makes a rule (for the session, always, don't ask again) is
-/// refused by the daemon, whatever its permission, and nothing reaches the agent. The same answer without it goes through.
+/// An answer or a key that makes a rule (for the session, always, don't ask again) is refused by the daemon unless the request says that it was
+/// meant (`lasting`), and nothing reaches the agent. The same answer without the rule goes through.
 #[tokio::test]
-async fn a_phone_cannot_make_a_rule_that_outlasts_one_answer() {
+async fn a_phone_makes_a_rule_that_outlasts_one_answer_only_when_it_says_so() {
     let mut r = rig();
     let mut stdin = r.chat.live_for_test();
     let ask = |id: &str| json!({"type": "control_request", "request_id": id, "request": {"subtype": "can_use_tool", "tool_name": "Bash"}}).to_string();
@@ -2762,6 +2773,12 @@ async fn a_phone_cannot_make_a_rule_that_outlasts_one_answer() {
     let lasting = r.ask_write(json!({"type": "chat_answer", "id": "c1", "request_id": "r1", "line": answer("r1", json!({"updatedPermissions": [{"type": "setMode", "mode": "acceptEdits", "destination": "session"}]}))})).await;
     assert_eq!(code(&lasting), Some("one_shot"), "{lasting}");
     assert!(stdin.try_recv().is_err(), "nothing reached the agent");
+    r.chat.ingest_for_test(ask("r2"));
+    let mut meant = json!({"type": "chat_answer", "id": "c1", "request_id": "r2", "line": answer("r2", json!({"updatedPermissions": [{"type": "setMode", "mode": "acceptEdits", "destination": "session"}]})), "lasting": true});
+    assert_eq!(code(&r.ask(Permission::Read, meant.clone()).await), Some("read_only"));
+    meant["cid"] = json!("again");
+    assert_eq!(r.ask_write(meant).await["result"], "ok");
+    assert!(String::from_utf8(stdin.try_recv().unwrap()).unwrap().contains("acceptEdits"));
     let once = r.ask_write(json!({"type": "chat_answer", "id": "c1", "request_id": "r1", "line": answer("r1", json!({}))})).await;
     assert_eq!(once["result"], "ok", "{once}");
     assert!(stdin.try_recv().is_ok());
@@ -2801,6 +2818,8 @@ async fn a_phone_cannot_make_a_rule_that_outlasts_one_answer() {
     assert!(r.typed.writes().is_empty(), "nothing was typed");
     assert_eq!(r.ask_write(json!({"type": "key", "id": "t1", "key": "1"})).await["type"], "ack");
     assert_eq!(r.typed.writes(), vec![b"1".to_vec()]);
+    assert_eq!(r.ask_write(json!({"type": "key", "id": "t1", "key": "2", "lasting": true})).await["type"], "ack");
+    assert_eq!(r.typed.writes().last(), Some(&b"2".to_vec()));
 }
 
 /// What a phone can name is the closed verb table: device management, settings, agent configuration, pairing, automations

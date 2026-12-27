@@ -5,8 +5,9 @@
 //! (they start with `{`), and are little-endian:
 //!
 //! ```text
-//! video  (kind 1): 01 01 flags n_unpaint | seq u32 | capture_ms u32 | src_w u16 src_h u16 | coded_w u16 coded_h u16 | n_unpaint × (x y w h u16) | Annex B access unit
-//!                  flags: 1 key, 2 unpaint every tile
+//! video  (kind 1): 01 01 flags n_unpaint | seq u32 | capture_ms u32 | src_w u16 src_h u16 | coded_w u16 coded_h u16 | n_unpaint × (x y w h u16) | [x y w h u16] | Annex B access unit
+//!                  flags: 1 key, 2 unpaint every tile, 4 the picture is the part of the source given after the unpaint rectangles,
+//!                  8 H.265 (else H.264); 4 and 8 only for a phone that asked (`sc_view`)
 //! tile   (kind 2): 01 02 format 00 | seq u32 | id u32 | x y w h u16 | PNG (format 1) or JPEG (format 2)
 //! cursor (kind 3): 01 03 shape visible | x i32 | y i32
 //! ```
@@ -28,6 +29,8 @@ pub const KIND_TILE: u8 = 2;
 pub const KIND_CURSOR: u8 = 3;
 pub const FLAG_KEY: u8 = 1;
 pub const FLAG_UNPAINT_ALL: u8 = 2;
+pub const FLAG_PART: u8 = 4;
+pub const FLAG_HEVC: u8 = 8;
 pub const FORMAT_PNG: u8 = 1;
 pub const FORMAT_JPEG: u8 = 2;
 pub const VIDEO_HEADER: usize = 20;
@@ -72,6 +75,9 @@ pub struct Video {
     /// Tiles to drop as this frame is drawn; more than `MAX_UNPAINT` become "all".
     pub unpaint: Vec<Rect>,
     pub unpaint_all: bool,
+    /// The part of the source this picture is (`region`); None: all of it.
+    pub part: Option<Rect>,
+    pub hevc: bool,
 }
 
 fn u16_of(v: i32) -> [u8; 2] {
@@ -88,7 +94,7 @@ pub fn video(v: &Video, au: &[u8]) -> Vec<u8> {
     let all = v.unpaint_all || v.unpaint.len() > MAX_UNPAINT;
     let rects: &[Rect] = if all { &[] } else { &v.unpaint };
     let mut out = Vec::with_capacity(VIDEO_HEADER + rects.len() * 8 + au.len());
-    let flags = (u8::from(v.key) * FLAG_KEY) | (u8::from(all) * FLAG_UNPAINT_ALL);
+    let flags = (u8::from(v.key) * FLAG_KEY) | (u8::from(all) * FLAG_UNPAINT_ALL) | (u8::from(v.part.is_some()) * FLAG_PART) | (u8::from(v.hevc) * FLAG_HEVC);
     out.extend_from_slice(&[MEDIA, KIND_VIDEO, flags, rects.len() as u8]);
     out.extend_from_slice(&v.seq.to_le_bytes());
     out.extend_from_slice(&v.capture_ms.to_le_bytes());
@@ -97,6 +103,9 @@ pub fn video(v: &Video, au: &[u8]) -> Vec<u8> {
     }
     for r in rects {
         rect_bytes(&mut out, *r);
+    }
+    if let Some(r) = v.part {
+        rect_bytes(&mut out, r);
     }
     out.extend_from_slice(au);
     out
@@ -137,7 +146,8 @@ pub fn peek(m: &[u8]) -> Option<Peek> {
     match *m.get(1)? {
         KIND_VIDEO => {
             let n = usize::from(*m.get(3)?);
-            (m.len() > VIDEO_HEADER + n * 8).then_some(())?;
+            let part = usize::from(m[2] & FLAG_PART != 0);
+            (m.len() > VIDEO_HEADER + (n + part) * 8).then_some(())?;
             Some(Peek { kind: KIND_VIDEO, key: m[2] & FLAG_KEY != 0, seq: seq(m)? })
         }
         KIND_TILE if m.len() > TILE_HEADER => Some(Peek { kind: KIND_TILE, key: false, seq: seq(m)? }),
@@ -227,7 +237,7 @@ mod tests {
 
     #[test]
     fn a_video_message_has_its_header_where_the_phone_reads_it() {
-        let v = Video { key: true, seq: 0x0102_0304, capture_ms: 7, src: (2560, 1440), coded: (1280, 720), unpaint: vec![Rect::new(64, 128, 192, 64)], unpaint_all: false };
+        let v = Video { key: true, seq: 0x0102_0304, capture_ms: 7, src: (2560, 1440), coded: (1280, 720), unpaint: vec![Rect::new(64, 128, 192, 64)], unpaint_all: false, part: None, hevc: false };
         let m = video(&v, &[0, 0, 0, 1, 0x65, 0xaa]);
         assert_eq!(&m[..4], &[MEDIA, KIND_VIDEO, FLAG_KEY, 1]);
         assert_eq!(&m[4..8], &[4, 3, 2, 1]);
@@ -237,13 +247,23 @@ mod tests {
         assert_eq!(&m[28..], &[0, 0, 0, 1, 0x65, 0xaa]);
         assert_eq!(peek(&m), Some(Peek { kind: KIND_VIDEO, key: true, seq: 0x0102_0304 }));
         // The phone's fixture (app/phone/src/screen.test.ts) is this message.
-        let fixture = video(&Video { key: false, seq: 9, capture_ms: 1000, src: (100, 50), coded: (100, 50), unpaint: vec![], unpaint_all: true }, &[0, 0, 0, 1, 0x41, 0x9a]);
+        let fixture = video(&Video { key: false, seq: 9, capture_ms: 1000, src: (100, 50), coded: (100, 50), unpaint: vec![], unpaint_all: true, part: None, hevc: false }, &[0, 0, 0, 1, 0x41, 0x9a]);
         assert_eq!(fixture, [1, 1, 2, 0, 9, 0, 0, 0, 0xe8, 3, 0, 0, 100, 0, 50, 0, 100, 0, 50, 0, 0, 0, 0, 1, 0x41, 0x9a]);
     }
 
     #[test]
+    fn a_part_of_the_picture_says_which_and_h265_says_so() {
+        let v = Video { key: false, seq: 9, capture_ms: 1000, src: (100, 50), coded: (60, 40), unpaint: vec![Rect::new(1, 2, 3, 4)], unpaint_all: false, part: Some(Rect::new(10, 6, 60, 40)), hevc: true };
+        let m = video(&v, &[0, 0, 0, 1, 2, 1]);
+        // The phone's fixture (app/phone/src/screen.test.ts) is this message.
+        assert_eq!(m, [1, 1, 12, 1, 9, 0, 0, 0, 0xe8, 3, 0, 0, 100, 0, 50, 0, 60, 0, 40, 0, 1, 0, 2, 0, 3, 0, 4, 0, 10, 0, 6, 0, 60, 0, 40, 0, 0, 0, 0, 1, 2, 1]);
+        assert!(peek(&m).is_some());
+        assert_eq!(peek(&m[..36]), None, "a header that promises a part and no picture");
+    }
+
+    #[test]
     fn too_many_unpaint_rectangles_become_unpaint_all() {
-        let v = Video { key: false, seq: 1, capture_ms: 0, src: (10, 10), coded: (10, 10), unpaint: vec![Rect::new(0, 0, 1, 1); MAX_UNPAINT + 1], unpaint_all: false };
+        let v = Video { key: false, seq: 1, capture_ms: 0, src: (10, 10), coded: (10, 10), unpaint: vec![Rect::new(0, 0, 1, 1); MAX_UNPAINT + 1], unpaint_all: false, part: None, hevc: false };
         let m = video(&v, &[1]);
         assert_eq!((m[2], m[3], m.len()), (FLAG_UNPAINT_ALL, 0, VIDEO_HEADER + 1));
     }
@@ -264,7 +284,7 @@ mod tests {
         for bad in [&b"{\"type\":\"hb\"}"[..], &[], &[1], &[1, 1, 0, 0, 1, 0, 0, 0], &[1, 9, 0, 0, 0, 0, 0, 0, 0], &[1, 3, 0, 0], &[1, 2, 1, 0, 1, 0, 0, 0]] {
             assert_eq!(peek(bad), None, "{bad:?}");
         }
-        let v = video(&Video { key: false, seq: 1, capture_ms: 0, src: (1, 1), coded: (1, 1), unpaint: vec![Rect::default(); 3], unpaint_all: false }, &[]);
+        let v = video(&Video { key: false, seq: 1, capture_ms: 0, src: (1, 1), coded: (1, 1), unpaint: vec![Rect::default(); 3], unpaint_all: false, part: None, hevc: false }, &[]);
         assert_eq!(peek(&v), None, "a header that promises rectangles and no picture");
         assert_eq!(peek(&vec![1u8; MAX_MEDIA + 1]), None);
     }

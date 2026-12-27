@@ -39,6 +39,10 @@ kelpie-screen = { path = "../kelpie-screen", default-features = false }
 # The screen peer to peer (screen/rtc.rs): WebRTC data channels with str0m, on Windows only (where the screen helper runs).
 kelpie-rtc = { path = "../kelpie-rtc" }
 regex = "1"
+# A project's files for a phone's search (mobile/files.rs), as `.gitignore` leaves them; the same walk as the app's.
+ignore = "0.4"
+# What a phone deletes goes to the system's trash, as from the window.
+trash = "5"
 # The address an agent asks the window to open (`page.open`), read by the WHATWG rules the window's own parser follows.
 url = "2.5"
 if-addrs = "0.15"

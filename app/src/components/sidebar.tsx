@@ -2,7 +2,7 @@
 // branch subtitle, filter/sort, and context menus. Each row binds only to its own session's
 // fields, so status ticks from 20 agents re-render single rows, not the list.
 import { For, Show, createEffect, createMemo, createResource, createSignal, on } from "solid-js";
-import { store, sessionLabel } from "../lib/store";
+import { store, sessionLabel, sessionTopic } from "../lib/store";
 import { defaultSettings } from "../lib/default-settings";
 import { pickProjectFolder, chordOf, commandHint, commands } from "../lib/commands";
 import { chordLabel, isMac, relTimeShort } from "../lib/platform";
@@ -451,7 +451,21 @@ function SessionNode(props: { s: SessionInfo; nested?: boolean }) {
 function SessionRow(props: { s: SessionInfo; kids: number }) {
   const state = () => reportedState(props.s);
   const hasKids = () => props.kids > 0;
-  const modelLine = () => [props.s.model && shortModel(props.s.model), shownName(sessionAccount(props.s)?.label ?? "")].filter(Boolean).join(" · ");
+  const account = (s: SessionInfo) => shownName(sessionAccount(s)?.label ?? "");
+  const modelLine = () => [props.s.model && shortModel(props.s.model), account(props.s)].filter(Boolean).join(" · ");
+  /** Beside the name's agent icon, the agent's name would only take the room of the words that tell the rows apart. */
+  const name = () => (isAgentKind(props.s.kind) ? sessionTopic(props.s) : null) ?? sessionLabel(props.s);
+  /** What the session is on now, when its name does not say so already. */
+  const doing = () => (props.s.doing && props.s.doing !== name() ? props.s.doing : "");
+  /** The second line: what the session is on, behind the model or account where the project's agents differ in it. Before the first prompt,
+   *  the model and the account. */
+  const detail = createMemo(() => {
+    if (!doing()) return modelLine();
+    const peers = projectSessions(props.s.project_id ?? "").filter((s) => isAgentKind(s.kind));
+    const differs = (of: (s: SessionInfo) => string) => peers.some((s) => of(s) && of(s) !== of(props.s));
+    const model = (s: SessionInfo) => shortModel(s.model);
+    return [differs(model) && model(props.s), differs(account) && account(props.s), doing()].filter(Boolean).join(" · ");
+  });
   const selected = () => store.focusedSession() === props.s.id;
   /** Folded, with the session on screen somewhere below it: the row stands in for the hidden one. */
   const holdsSelected = () => {
@@ -469,17 +483,19 @@ function SessionRow(props: { s: SessionInfo; kids: number }) {
       aria-current={selected() ? "true" : undefined}
       onClick={() => store.goToSession(props.s.id)}
       onContextMenu={(e) => openContextMenu(e, sessionMenu(props.s))}
-      title={[props.s.title, props.s.model, props.s.cwd, relTimeShort(props.s.last_activity || props.s.created_at, now())].filter(Boolean).join("\n")}
+      title={[`#${props.s.handle} ${name()}`, props.s.title, doing(), modelLine(), props.s.cwd, relTimeShort(props.s.last_activity || props.s.created_at, now())].filter(Boolean).join("\n")}
     >
       <StatusDot s={props.s} />
       <KindGlyph kind={props.s.kind} size={14} />
+      {/* The number agents call this session by ("phiên #7", "#7"). */}
+      <span class="handle">#{props.s.handle}</span>
       <span class="session-text">
-        <Show when={renaming() === `s:${props.s.id}`} fallback={<span class="name">{sessionLabel(props.s)}</span>}>
+        <Show when={renaming() === `s:${props.s.id}`} fallback={<span class="name">{name()}</span>}>
           <RenameInput value={props.s.name ?? sessionLabel(props.s)} onDone={(v) => v !== null && void store.renameSession(props.s.id, v.trim() || null)} />
         </Show>
         {/* An agent keeps the line while its model is not known yet, so its row is as tall as its neighbours' and does not grow later. */}
-        <Show when={isAgentKind(props.s.kind) || modelLine()}>
-          <span class="model">{modelLine() || " "}</span>
+        <Show when={isAgentKind(props.s.kind) || detail()}>
+          <span class={`model${doing() ? " doing" : ""}`}>{detail() || " "}</span>
         </Show>
       </span>
       {/* The fold arrow sits with the count, at the right: a parent's dot, icon and name line up with the rows beside it. */}

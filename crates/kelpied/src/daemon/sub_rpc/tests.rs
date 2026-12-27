@@ -1996,3 +1996,41 @@ fn the_roster_answer_carries_each_seats_costs_and_a_hint() {
     assert!(hints[0].as_str().unwrap().to_lowercase().contains("claude"), "{}", hints[0]);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Sessions sent one brief by `/goal`, which Claude Code gives no title: each is named by its own work, the name agents see is the
+/// name the row shows, and another conversation in the session starts over.
+#[test]
+fn sessions_without_a_title_are_named_by_their_first_prompt() {
+    let (d, dir) = daemon("task-hook");
+    let start = |handle: u32, conv: &str, folder: &str| {
+        let (s, _typed) = add(&d, handle, &format!("s{handle}"), "claude", None);
+        s.spec.lock().name = None;
+        s.ingest("\x1b]0;✳ Claude Code\x07".as_bytes());
+        let brief = format!("<command-name>/goal</command-name><command-args>Make one long film for the channel. Folder: `items/{folder}`.</command-args>");
+        std::fs::write(dir.join(format!("{conv}.jsonl")), json!({"type": "user", "message": {"content": brief}}).to_string() + "\n").unwrap();
+        s
+    };
+    let hook = |id: &str, conv: &str, event: &str, prompt: Option<&str>| {
+        let path = dir.join(format!("{conv}.jsonl"));
+        d.hook(&json!({"session_id": id, "agent": "claude", "payload": {"hook_event_name": event, "session_id": conv, "transcript_path": path, "prompt": prompt}})).unwrap();
+    };
+    let (a, b) = (start(1, "conv-a", "261224-steel-tube"), start(2, "conv-b", "261224-red-ring"));
+    hook("s1", "conv-a", "PreToolUse", None);
+    assert!(a.info().spec.task.unwrap().starts_with("Make one long film"), "alone, the prompt itself");
+    hook("s2", "conv-b", "PreToolUse", None);
+    assert_eq!((a.info().spec.task.as_deref(), b.info().spec.task.as_deref()), (Some("steel-tube"), Some("red-ring")));
+    let tag = d.session_tag(&a.info());
+    assert!(tag.contains("steel-tube") && tag.contains("#1"), "{tag}");
+
+    // Later prompts say what it is on and never rename it; mail from another session is not the person's.
+    hook("s1", "conv-a", "UserPromptSubmit", Some("Now draw the cover"));
+    hook("s1", "conv-a", "UserPromptSubmit", Some("[Kelpie] 1 message from another session (not from the user)"));
+    assert_eq!((a.info().spec.task.as_deref(), a.info().doing.as_deref()), (Some("steel-tube"), Some("Now draw the cover")));
+
+    // `/clear`: another conversation.
+    hook("s1", "conv-c", "SessionStart", None);
+    assert_eq!((a.info().spec.task, a.info().doing), (None, None));
+    hook("s1", "conv-c", "UserPromptSubmit", Some("Clean up drive D"));
+    assert_eq!(a.info().spec.task.as_deref(), Some("Clean up drive D"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

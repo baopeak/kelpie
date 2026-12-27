@@ -299,6 +299,11 @@ struct WinBackend {
     src: (u32, u32),
     conv: Converter,
     encoder: Encoder,
+    /// The part of the picture that is encoded (`crate::region`), and whether the phone decodes H.265.
+    part: Option<Rect>,
+    want_hevc: bool,
+    /// No H.265 encoder here opened: it is not tried again at every change of the view.
+    hevc_failed: bool,
     source: Source,
     d: Device,
 }
@@ -390,9 +395,10 @@ impl Backend for WinBackend {
         let fps = u32::from(params.fps);
         // The CPU conversion feeds only the software encoder.
         let cpu = self.conv.cpu();
-        match (Converter::new(&self.d, src, (params.w, params.h), fps, cpu), Encoder::open(&self.d, params.w, params.h, fps, params.kbps, hardware && !cpu)) {
+        match (Converter::new(&self.d, src, self.part, (params.w, params.h), fps, cpu), Encoder::open(&self.d, params.w, params.h, fps, params.kbps, hardware && !cpu, self.want_hevc && !self.hevc_failed)) {
             (Ok(c), Ok(e)) => {
                 self.conv = c;
+                self.hevc_failed |= self.want_hevc && e.hardware && !e.hevc;
                 self.encoder = e;
                 self.src = src;
                 Ok(())
@@ -403,8 +409,23 @@ impl Backend for WinBackend {
     }
 
     fn software_encoder(&mut self, params: &Params) -> Result<(), String> {
-        self.encoder = Encoder::open(&self.d, params.w, params.h, u32::from(params.fps), params.kbps, false).map_err(|e| e.to_string())?;
+        self.encoder = Encoder::open(&self.d, params.w, params.h, u32::from(params.fps), params.kbps, false, false).map_err(|e| e.to_string())?;
         Ok(())
+    }
+
+    fn set_part(&mut self, part: Option<Rect>) -> bool {
+        self.part = part;
+        self.conv.set_part(part);
+        true
+    }
+
+    fn set_hevc(&mut self, on: bool) -> bool {
+        self.want_hevc = on;
+        self.encoder.hardware && self.encoder.hevc != on && (!on || (!self.hevc_failed && encode_mf::has_hevc()))
+    }
+
+    fn hevc(&self) -> bool {
+        self.encoder.hevc
     }
 
     fn encoder_info(&self) -> EncoderInfo {
@@ -497,7 +518,7 @@ fn run(opts: Opts, cmds: Receiver<Cmd>, input_rx: Receiver<InputCmd>, out: SyncS
     // Graphics without video support: the picture is converted on the CPU, for the software encoder.
     let mut cpu = !d.video;
     let mut fallback = d.fallback.clone();
-    let open = |hardware: bool, params: &Params| Encoder::open(&d, params.w, params.h, u32::from(params.fps), params.kbps, hardware);
+    let open = |hardware: bool, params: &Params| Encoder::open(&d, params.w, params.h, u32::from(params.fps), params.kbps, hardware, false);
     // The software encoder is opened at the software rung's size and rate, which the converter is made for too: an encoder of another size
     // refuses every frame (MF_E_BUFFERTOOSMALL).
     let opened = (if cpu { Err(windows::core::Error::empty()) } else { open(true, &params) }).or_else(|_| {
@@ -512,7 +533,7 @@ fn run(opts: Opts, cmds: Receiver<Cmd>, input_rx: Receiver<InputCmd>, out: SyncS
             return;
         }
     };
-    let conv = match Converter::new(&d, src, (params.w, params.h), u32::from(params.fps), cpu) {
+    let conv = match Converter::new(&d, src, None, (params.w, params.h), u32::from(params.fps), cpu) {
         Ok(c) => c,
         // A video processor that cannot be made: the CPU converts, and the software encoder takes it.
         Err(e) => {
@@ -529,7 +550,7 @@ fn run(opts: Opts, cmds: Receiver<Cmd>, input_rx: Receiver<InputCmd>, out: SyncS
                     }
                 };
             }
-            match Converter::new(&d, src, (params.w, params.h), u32::from(params.fps), cpu) {
+            match Converter::new(&d, src, None, (params.w, params.h), u32::from(params.fps), cpu) {
                 Ok(c) => c,
                 Err(e) => {
                     let _ = started.send(Err(format!("the picture cannot be converted for the encoder: {e}")));
@@ -557,7 +578,7 @@ fn run(opts: Opts, cmds: Receiver<Cmd>, input_rx: Receiver<InputCmd>, out: SyncS
         let (shared, out, stopping) = (shared.clone(), out.clone(), stopping.clone());
         InputGuard { stopping: stopping.clone(), thread: Some(std::thread::spawn(move || input_loop(input_rx, shared, outcome_tx, out, stopping))) }
     };
-    let mut backend = WinBackend { input_guard: Some(input_guard), border: Some(border), shared: Some(shared), hk_rx, outcome_rx, stopping, readback: Readback::new(), read_whole: false, fallback, looker: Looker::new(), window_handle, desktop, src, conv, encoder, source, d };
+    let mut backend = WinBackend { input_guard: Some(input_guard), border: Some(border), shared: Some(shared), hk_rx, outcome_rx, stopping, readback: Readback::new(), read_whole: false, fallback, looker: Looker::new(), window_handle, desktop, src, conv, encoder, part: None, want_hevc: false, hevc_failed: false, source, d };
     stream_core::run(cfg, ctl, &mut backend, cmds, out, started);
 }
 

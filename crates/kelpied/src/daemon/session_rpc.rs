@@ -357,6 +357,7 @@ impl Daemon {
             dispatch_id: p.dispatch_id,
             forked_from: None,
             side,
+            task: None,
         };
         if self.by_id(&spec.id).is_some() {
             bail!("session id {} already exists", spec.id);
@@ -713,6 +714,45 @@ impl Daemon {
         Ok(entry.info())
     }
 
+    /// Learns what a session was asked to do from the hooks that have a prompt behind them, and names it (`SessionSpec::task`). Sessions
+    /// of one project that were sent the same brief are named again together, by what differs.
+    fn task_hook(&self, session: &Arc<Session>, event: &str, payload: &Value, conversation: Option<&str>) {
+        if !matches!(event, "UserPromptSubmit" | "PreToolUse" | "Stop" | "SessionStart") {
+            return;
+        }
+        let spec = session.spec.lock().clone();
+        // A remote agent's file is on its own computer.
+        let path = payload.get("transcript_path").and_then(Value::as_str).filter(|_| spec.remote.is_none());
+        let file = task_label::conversation_file(path, conversation);
+        let prompt = payload.get("prompt").and_then(Value::as_str).filter(|_| event == "UserPromptSubmit");
+        if !session.learn_prompts(prompt, file) {
+            return;
+        }
+        let place = |s: &SessionSpec| s.project_id.clone().unwrap_or_else(|| s.cwd.clone());
+        let here = place(&spec);
+        let peers: Vec<(Arc<Session>, String)> = self
+            .sessions
+            .read()
+            .values()
+            .filter_map(|e| if let Entry::Term(s) = e { Some(s.clone()) } else { None })
+            .filter(|s| place(&s.spec.lock()) == here)
+            .filter_map(|s| s.first_prompt().map(|p| (s, p)))
+            .collect();
+        for (i, (peer, prompt)) in peers.iter().enumerate() {
+            let others: Vec<&str> = peers.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, (_, p))| p.as_str()).collect();
+            let mut spec = peer.spec.lock();
+            // A name that already tells it apart stays, also when the others are gone: agents and the person know it by that.
+            if spec.task.as_ref().is_some_and(|t| *t != task_label::short(prompt)) {
+                continue;
+            }
+            let label = task_label::label(prompt, &others);
+            if !label.is_empty() && spec.task.as_ref() != Some(&label) {
+                spec.task = Some(label);
+                self.meta_dirty.store(true, Ordering::Relaxed);
+            }
+        }
+    }
+
     /// `kelpied hook` reports from Claude Code / Codex running inside a session.
     pub fn hook(&self, params: &Value) -> Result<()> {
         let session_id = param(params, "session_id")?.as_str().unwrap_or_default();
@@ -739,12 +779,15 @@ impl Daemon {
         }
         .and_then(Value::as_str);
         if let Some(conv) = agent_conv {
-            let mut spec = session.spec.lock();
-            if spec.agent_session_id.as_deref() != Some(conv) {
-                spec.agent_session_id = Some(conv.to_string());
+            let before = session.spec.lock().agent_session_id.replace(conv.to_string());
+            if before.as_deref() != Some(conv) {
+                if before.is_some() {
+                    session.forget_prompts();
+                }
                 self.meta_dirty.store(true, Ordering::Relaxed);
             }
         }
+        self.task_hook(&session, event, &payload, agent_conv);
         // Claude's SessionStart carries the model (string or {id, display_name}).
         let model = payload.get("model").and_then(|m| m.as_str().map(str::to_string).or_else(|| {
             m.get("display_name").or_else(|| m.get("id")).and_then(Value::as_str).map(str::to_string)

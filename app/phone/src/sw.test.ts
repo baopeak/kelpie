@@ -22,6 +22,39 @@ async function ask(request: { url: string; mode: string; method?: string }, netw
 
 const page = { url: "/", mode: "navigate" };
 
+describe("what Android shares with the app", () => {
+  it("is kept for the page and never sent on, and the app opens on it", async () => {
+    vi.resetModules();
+    const handlers: Record<string, (e: unknown) => void> = {};
+    const kept = new Map<string, Response>();
+    const cache = { put: async (k: string, r: Response) => void kept.set(k, r), match: async (k: string) => kept.get(k)?.clone() };
+    vi.stubGlobal("self", { addEventListener: (type: string, h: (e: unknown) => void) => (handlers[type] = h), location: { origin: ORIGIN }, skipWaiting: async () => {}, clients: {} });
+    vi.stubGlobal("caches", { open: async () => cache, delete: async () => (kept.clear(), true) });
+    vi.stubGlobal("fetch", vi.fn());
+    vi.stubGlobal("__PRECACHE__", ["/"]);
+    vi.stubGlobal("__VERSION__", "test");
+    vi.stubGlobal("Response", class extends Response { static redirect(to: string, status: number) { return new Response(null, { status, headers: { location: to } }); } });
+    await import("./sw");
+    const form = new FormData();
+    form.set("title", "Bug");
+    form.set("text", "Bug report https://example.com/1");
+    form.append("files", new File(["log"], "app log.txt", { type: "text/plain" }));
+    const post = (url: string) => {
+      let answer: Promise<Response> | null = null;
+      handlers.fetch({ request: { method: "POST", url: ORIGIN + url, formData: async () => form }, respondWith: (p: Promise<Response>) => (answer = p), waitUntil: () => {} });
+      return answer as Promise<Response> | null;
+    };
+    expect(post("/other")).toBeNull();
+    const r = await post("/share")!;
+    expect([r.status, r.headers.get("location")]).toEqual([303, "/?shared=1"]);
+    expect(fetch).not.toHaveBeenCalled();
+    const { readShared } = await import("./shared");
+    const got = (await readShared({ open: async () => cache as unknown as Cache }))!;
+    expect(got.text).toBe("Bug report https://example.com/1");
+    expect([got.files[0].name, await got.files[0].text()]).toEqual(["app log.txt", "log"]);
+  });
+});
+
 /** The worker, loaded fresh, with what its alerts reach. */
 async function worker(open: { url: string; focus: () => Promise<void>; postMessage: (m: unknown) => void }[] = []) {
   vi.resetModules();

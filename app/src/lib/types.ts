@@ -52,6 +52,10 @@ export interface SessionInfo {
   side?: boolean;
   /** Most recent user prompt submitted to this session (additive, e.g. from mobile). */
   last_prompt?: { text: string; ts: number; source: string } | null;
+  /** What it was asked to do, in a few words of the first prompt: its name while neither the person nor the agent gave it one. */
+  task?: string;
+  /** The person's latest prompt to it, in a few words. */
+  doing?: string;
 }
 
 /** A sub-session's last report: what its row shows. `auto`: Kelpie worked it out from the session's state (waiting for the user,

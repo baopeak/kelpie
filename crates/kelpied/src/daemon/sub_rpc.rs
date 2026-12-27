@@ -245,7 +245,9 @@ impl Daemon {
     pub(super) fn session_tag(&self, info: &SessionInfo) -> String {
         let spec = &info.spec;
         let kind_label = agents::preset_for(&spec.kind).map_or(spec.kind.as_str(), |p| p.label);
-        let name = notify::session_label(spec.name.as_deref(), info.title.as_deref(), &spec.kind, kind_label, spec.remote.as_ref().map(|r| r.dest.as_str()));
+        // The same words as the row in the window, so that what an agent calls a session leads the person to it.
+        let task = spec.task.as_deref().filter(|_| notify::telling_title(info.title.as_deref(), &spec.kind, kind_label).is_none());
+        let name = notify::session_label(spec.name.as_deref().filter(|n| !n.trim().is_empty()).or(task), info.title.as_deref(), &spec.kind, kind_label, spec.remote.as_ref().map(|r| r.dest.as_str()));
         let name = subs::label_text(&name);
         // A plugin agent's label is free text: like the name, it is typed into another agent, so no new lines or quotes.
         let kind_label = subs::label_text(kind_label);

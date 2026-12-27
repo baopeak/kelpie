@@ -800,6 +800,25 @@ impl Broker {
                 d.providers.notify("screen", "screen.sharpen", json!({"sc": hold.sc, "rect": {"x": x, "y": y, "w": w, "h": h}}));
                 Ok(None)
             }
+            // The part of the picture the phone shows (`rect`; none: all of it) and whether it decodes H.265: the helper encodes that part alone, at
+            // the source's own resolution, no more often than it can use (`kelpie_screen::region`).
+            "sc_view" => {
+                let hold = self.held_here(&phone, req)?;
+                let r = &req["rect"];
+                let rect = if r.is_null() {
+                    Value::Null
+                } else {
+                    let n = |k: &str| r[k].as_u64().filter(|v| *v <= u64::from(u16::MAX));
+                    let (Some(x), Some(y), Some(w), Some(h)) = (n("x"), n("y"), n("w"), n("h")) else { return Err(refused("bad_request", "not a rect")) };
+                    if w == 0 || h == 0 {
+                        return Err(refused("bad_request", "an empty rect"));
+                    }
+                    json!({"x": x, "y": y, "w": w, "h": h})
+                };
+                hold.state.lock().last_input = Instant::now();
+                d.providers.notify("screen", "screen.view", json!({"sc": hold.sc, "rect": rect, "hevc": req["hevc"] == true}));
+                Ok(None)
+            }
             // The text on the computer's clipboard, for the phone to copy: read by the app, once, when the person asks. A phone that may use the
             // screen could paste it there and read it, so this shows it nothing new.
             "sc_copied" => {

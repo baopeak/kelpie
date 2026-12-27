@@ -38,12 +38,16 @@ export interface SessionRow {
   name: string | null;
   kind: string;
   title: string | null;
+  /** What it was asked to do, for a session without a name or a title that tells. */
+  task?: string | null;
   status: "idle" | "working" | "waiting" | string;
   unread: boolean;
   alive: boolean;
   chat: boolean;
   project_id: string | null;
   cwd: string;
+  /** The machine it runs on over SSH (with `files`, daemon API 66): its files are there. */
+  host?: string | null;
   last_activity: number;
   waiting_since: number | null;
   /** The person boosted it (daemon API 52): until when, or null until its turn ends. */
@@ -233,7 +237,7 @@ export type Outcome =
   /** `qid`, `state` and `ahead` come with a `chat_send`: what the message was called, and where it stands. `vapid` with a `push_info`: the key alerts are signed with.
    *  `prefs` with a `push_prefs`: the choices the computer keeps. `ready`, `projects`, `agents` and `why` with a `new_options`; `id` with a `new_session` (the session
    *  started), `dup` when that start was asked for before. */
-  | { t: "ack"; entered?: boolean; result?: string; qid?: string; state?: string; ahead?: number; vapid?: string; prefs?: AlertPrefs | null; lock?: LockInfo; resume?: string; tk?: string; title?: string; host?: string; panes?: PaneRow[]; sc?: string; kind?: string; w?: number; h?: number; encoder?: string; t0?: number; targets?: TargetRow[]; paths?: PathInfo[]; relay?: RelayInfo | null; via?: string; ready?: boolean; projects?: NewOptions["projects"]; agents?: NewOptions["agents"]; why?: string; id?: string; dup?: boolean; sdp?: string; nonce?: string; ice_servers?: RTCIceServer[]; turn?: string | null; pr?: PullStatus; expiry?: number; command?: string; repo?: string; number?: number; head?: string; method?: string; os?: string; tasks?: PhoneTaskRow[]; text?: string; cut?: boolean; seconds?: number; model?: string; /** With a `history`: older text (`readPage`). */ history?: unknown }
+  | { t: "ack"; entered?: boolean; result?: string; qid?: string; state?: string; ahead?: number; vapid?: string; prefs?: AlertPrefs | null; lock?: LockInfo; resume?: string; tk?: string; title?: string; host?: string; panes?: PaneRow[]; sc?: string; kind?: string; w?: number; h?: number; encoder?: string; t0?: number; targets?: TargetRow[]; paths?: PathInfo[]; relay?: RelayInfo | null; via?: string; ready?: boolean; projects?: NewOptions["projects"]; agents?: NewOptions["agents"]; why?: string; id?: string; dup?: boolean; sdp?: string; nonce?: string; ice_servers?: RTCIceServer[]; turn?: string | null; pr?: PullStatus; expiry?: number; command?: string; repo?: string; number?: number; head?: string; method?: string; os?: string; tasks?: PhoneTaskRow[]; text?: string; cut?: boolean; seconds?: number; model?: string; /** With a `history`: older text (`readPage`). */ history?: unknown; /** With a `files`: what was asked for (files.ts). */ files?: unknown; /** With a `manage`: what was asked for (manage.ts). */ manage?: unknown }
   | ({ t: "error" } & ReplyError)
   /** Not connected: nothing was sent (and nothing is kept to send later). */
   | { t: "offline" }
@@ -740,30 +744,43 @@ export class Link {
   }
 
   input(id: string, text: string, force = false) {
-    return this.request({ type: "input", id, text, enter: true, ...(force ? { force: true } : {}) });
+    return this.request({ type: "input", id, text, enter: true, lasting: true, ...(force ? { force: true } : {}) });
   }
 
+  // `lasting` (API 66): a choice that outlasts its prompt ("always") is meant when it is made here, as on the computer. An older one refuses it.
   key(id: string, key: string) {
-    return this.request({ type: "key", id, key });
+    return this.request({ type: "key", id, key, lasting: true });
   }
 
-  /** One piece of a picture for the agent of session `id`; the last one's answer carries where the computer keeps it. */
-  photoChunk(id: string, pid: string, seq: number, data: string, last: boolean) {
-    return this.request({ type: "photo", op: "chunk", id, pid, seq, data, last }, { wait: 60_000 });
+  /** One piece of a picture for the agent of session `id`; the last one's answer carries where the computer keeps it. `name`: any other file (API 66). */
+  photoChunk(id: string, pid: string, seq: number, data: string, last: boolean, name?: string) {
+    return this.request({ type: "photo", op: "chunk", id, pid, seq, data, last, name }, { wait: 60_000 });
+  }
+
+  /** The files and the repository of session `id`'s project: `op` and what goes with it (API 66, files.ts). A commit's hooks and the network take
+   *  their time: a little more than the computer gives them. */
+  files(id: string, body: Record<string, unknown>) {
+    const wait = body.op === "commit" ? 620_000 : body.op === "remote" ? 380_000 : 70_000;
+    return this.request({ type: "files", id, ...body }, { wait });
+  }
+
+  /** Names, stops, starts and closes sessions, takes back a turn, and what else the window's own menus do (API 66, manage.ts). */
+  manage(op: string, body: Record<string, unknown>) {
+    return this.request({ type: "manage", op, ...body }, { wait: 70_000 });
   }
 
   /** Letters from the live keyboard, as they are typed: no Enter after them, and into a prompt's menu too, where a key is an answer. */
   type(id: string, text: string) {
-    return this.request({ type: "input", id, text, enter: false, force: true, live: true });
+    return this.request({ type: "input", id, text, enter: false, force: true, live: true, lasting: true });
   }
 
   /** Answers the prompt a terminal session waits on (`waiting_since` names which one). */
   answer(id: string, waitingSince: number | null, answer: { key: string } | { text: string }, enter: boolean, recheck?: Record<string, unknown>) {
-    return this.request({ type: "answer", id, waiting_since: waitingSince, ...answer, enter, ...(recheck ? { recheck } : {}) }, { retry: true });
+    return this.request({ type: "answer", id, waiting_since: waitingSince, ...answer, enter, lasting: true, ...(recheck ? { recheck } : {}) }, { retry: true });
   }
 
   chatAnswer(id: string, requestId: string | number, line: string, recheck?: Record<string, unknown>) {
-    return this.request({ type: "chat_answer", id, request_id: requestId, line, ...(recheck ? { recheck } : {}) }, { retry: true });
+    return this.request({ type: "chat_answer", id, request_id: requestId, line, lasting: true, ...(recheck ? { recheck } : {}) }, { retry: true });
   }
 
   /** Sends a message to a chat. `cid` names it: if the connection drops with it in flight it is sent once more, with the
@@ -935,6 +952,11 @@ export class Link {
 
   scResume(sc: string) {
     this.post({ type: "sc_resume", sc });
+  }
+
+  /** The part of the screen shown now (null: all of it), and whether this phone decodes H.265 (`sc_view`, API 66). */
+  scView(sc: string, rect: { x: number; y: number; w: number; h: number } | null, hevc: boolean) {
+    this.post({ type: "sc_view", sc, rect, hevc });
   }
 
   scSharpen(sc: string, rect: { x: number; y: number; w: number; h: number }) {
@@ -1504,7 +1526,7 @@ export class Link {
       const { code, reason, message, result, answered_by, at, busy } = m;
       p.resolve({ t: "error", code, reason, message, result, answered_by, at, busy });
     } else {
-      p.resolve({ t: "ack", entered: m.entered, result: m.result, qid: m.qid, state: m.state, ahead: m.ahead, vapid: m.vapid, prefs: m.prefs, lock: m.lock, resume: m.resume, tk: m.tk, title: m.title, host: m.host, panes: m.panes, sc: m.sc, kind: m.kind, w: m.w, h: m.h, encoder: m.encoder, t0: m.t0, targets: m.targets, paths: m.paths, relay: m.relay, via: m.via, ready: m.ready, projects: m.projects, agents: m.agents, why: m.why, id: m.id, dup: m.dup, sdp: m.sdp, nonce: m.nonce, ice_servers: m.ice_servers, turn: m.turn, pr: m.pr, expiry: m.expiry, command: m.command, repo: m.repo, number: m.number, head: m.head, method: m.method, os: m.os, tasks: m.tasks, text: m.text, seconds: m.seconds, model: m.model, history: m.history });
+      p.resolve({ t: "ack", entered: m.entered, result: m.result, qid: m.qid, state: m.state, ahead: m.ahead, vapid: m.vapid, prefs: m.prefs, lock: m.lock, resume: m.resume, tk: m.tk, title: m.title, host: m.host, panes: m.panes, sc: m.sc, kind: m.kind, w: m.w, h: m.h, encoder: m.encoder, t0: m.t0, targets: m.targets, paths: m.paths, relay: m.relay, via: m.via, ready: m.ready, projects: m.projects, agents: m.agents, why: m.why, id: m.id, dup: m.dup, sdp: m.sdp, nonce: m.nonce, ice_servers: m.ice_servers, turn: m.turn, pr: m.pr, expiry: m.expiry, command: m.command, repo: m.repo, number: m.number, head: m.head, method: m.method, os: m.os, tasks: m.tasks, text: m.text, seconds: m.seconds, model: m.model, history: m.history, files: m.files, manage: m.manage });
     }
     this.h.changed();
     return true;

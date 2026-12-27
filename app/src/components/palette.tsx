@@ -130,7 +130,7 @@ function sessionItem(s: SessionInfo, marks?: number[]): Item {
     key: "s" + s.id,
     label,
     marks: marks?.filter((i) => i < label.length),
-    hint: `${proj?.name ?? "—"} · ${t(STATUS_WORDS[s.alive ? s.status : "exited"])}${s.model ? " · " + s.model : ""} · ${relTime(s.last_activity || s.created_at)}`,
+    hint: `#${s.handle} · ${proj?.name ?? "—"} · ${t(STATUS_WORDS[s.alive ? s.status : "exited"])}${s.model ? " · " + s.model : ""} · ${relTime(s.last_activity || s.created_at)}`,
     icon: () => <><StatusDot s={s} /><KindGlyph kind={s.kind} size={16} /></>,
     run: () => store.revealSession(s.id),
   };
@@ -393,7 +393,7 @@ export function Palette(props: { scope: SearchScope }) {
       for (const s of visibleSessions(Object.values(store.sessions))) {
         const proj = projectOf(s.project_id);
         const label = sessionLabel(s);
-        const m = fuzzy(q, `${label} ${proj?.name ?? ""} ${s.model ?? ""}`);
+        const m = fuzzy(q, `${label} #${s.handle} ${proj?.name ?? ""} ${s.model ?? ""} ${s.doing ?? ""}`);
         if (m) ranked.push({ ...sessionItem(s, m.marks), score: m.score - sessionOrder[s.alive ? s.status : "exited"] * 0.5 });
       }
       ranked.sort((a, b) => b.score - a.score);

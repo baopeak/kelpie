@@ -154,7 +154,10 @@ export interface ChatSetting {
   id: string;
   label: string;
   value: string | null;
-  options: { value: string; label: string; description?: string }[];
+  /** `effort`: the one the model starts with (Codex). */
+  options: { value: string; label: string; description?: string; effort?: string }[];
+  /** An ACP agent's from before config options: it is changed by a request of its own. */
+  legacy?: true;
 }
 
 export interface ChatState {
@@ -205,6 +208,8 @@ export interface Adapter {
   /** Reset internal bookkeeping before a full log replay. */
   reset(): void;
   setSetting?(id: string, value: string): void;
+  /** A setting a phone chose, from the daemon's log (`kelpie_setting`), for an agent that takes it with the next turn (Codex). */
+  picked?(id: string, value: string, effort?: string): void;
   /** What the conversation ran with before this front-end (model, effort), shown until the
    *  agent reports its own. */
   seed?(settings: { model?: string | null; effort?: string | null }): void;
@@ -576,6 +581,10 @@ export class ChatController {
       }
       if (msg?.type === "kelpie_answer") {
         this.applyLoggedAnswer(msg);
+        continue;
+      }
+      if (msg?.type === "kelpie_setting") {
+        this.adapter.picked?.(String(msg.setting), String(msg.value), msg.effort ?? undefined);
         continue;
       }
       if (msg?.type === "kelpie_sent") {

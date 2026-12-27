@@ -1,4 +1,4 @@
-//! H.264 with Media Foundation. The hardware encoder of the adapter the picture is on is tried first (an asynchronous MFT fed D3D11 NV12
+//! H.264 with Media Foundation, or H.265 from a hardware encoder for a phone that decodes it. The hardware encoder of the adapter the picture is on is tried first (an asynchronous MFT fed D3D11 NV12
 //! surfaces through a DXGI device manager); the inbox software encoder (synchronous, CPU NV12) is the fallback, never openh264.
 //!
 //! Settings, from the H.264 encoder's documentation: output type before input type; CBR with a buffer of about two frames; no B-frames;
@@ -55,6 +55,8 @@ pub struct Encoder {
     /// Output the hardware encoder finished while it was being fed: `poll` returns it, never drops it.
     pending: Vec<Encoded>,
     pub hardware: bool,
+    /// It makes H.265 (else H.264).
+    pub hevc: bool,
     pub name: String,
     pub w: u32,
     pub h: u32,
@@ -89,9 +91,9 @@ fn video_type(subtype: &GUID, w: u32, h: u32, fps: u32) -> Result<IMFMediaType> 
 }
 
 /// The encoders on offer, best first (hardware: those of `luid`'s adapter first).
-fn candidates(hardware: bool, luid: Option<(u32, i32)>) -> Result<Vec<IMFActivate>> {
+fn candidates(hardware: bool, hevc: bool, luid: Option<(u32, i32)>) -> Result<Vec<IMFActivate>> {
     let input = MFT_REGISTER_TYPE_INFO { guidMajorType: MFMediaType_Video, guidSubtype: MFVideoFormat_NV12 };
-    let output = MFT_REGISTER_TYPE_INFO { guidMajorType: MFMediaType_Video, guidSubtype: MFVideoFormat_H264 };
+    let output = MFT_REGISTER_TYPE_INFO { guidMajorType: MFMediaType_Video, guidSubtype: if hevc { MFVideoFormat_HEVC } else { MFVideoFormat_H264 } };
     let flags = if hardware { MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER } else { MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_LOCALMFT | MFT_ENUM_FLAG_SORTANDFILTER };
     let mut list: *mut Option<IMFActivate> = std::ptr::null_mut();
     let mut count = 0u32;
@@ -113,12 +115,17 @@ fn candidates(hardware: bool, luid: Option<(u32, i32)>) -> Result<Vec<IMFActivat
     Ok(all)
 }
 
+/// Whether this computer has a hardware H.265 encoder.
+pub fn has_hevc() -> bool {
+    candidates(true, true, None).is_ok_and(|c| !c.is_empty())
+}
+
 fn friendly_name(a: &IMFActivate) -> String {
     unsafe {
         let mut p = PWSTR::null();
         let mut len = 0u32;
         if a.GetAllocatedString(&MFT_FRIENDLY_NAME_Attribute, &mut p, &mut len).is_err() || p.is_null() {
-            return "H.264 encoder".into();
+            return "video encoder".into();
         }
         let s = p.to_string().unwrap_or_default();
         CoTaskMemFree(Some(p.0 as *const _));
@@ -127,12 +134,19 @@ fn friendly_name(a: &IMFActivate) -> String {
 }
 
 impl Encoder {
-    /// The hardware encoder if `hardware` and one works, else the software one.
-    pub fn open(d: &Device, w: u32, h: u32, fps: u32, kbps: u32, hardware: bool) -> Result<Encoder> {
+    /// The hardware encoder if `hardware` and one works, else the software one. `hevc`: a hardware H.265 encoder first, if one works.
+    pub fn open(d: &Device, w: u32, h: u32, fps: u32, kbps: u32, hardware: bool, hevc: bool) -> Result<Encoder> {
         let luid = unsafe { d.adapter.GetDesc1() }.ok().map(|desc| (desc.AdapterLuid.LowPart, desc.AdapterLuid.HighPart));
         let mut last = windows::core::Error::new(windows::Win32::Foundation::E_FAIL, if hardware { "no hardware H.264 encoder works here" } else { "no software H.264 encoder works here" });
-        for a in candidates(hardware, luid)? {
-            match Encoder::with(d, a, w, h, fps, kbps, hardware) {
+        if hardware && hevc {
+            for a in candidates(true, true, luid).unwrap_or_default() {
+                if let Ok(e) = Encoder::with(d, a, w, h, fps, kbps, true, true) {
+                    return Ok(e);
+                }
+            }
+        }
+        for a in candidates(hardware, false, luid)? {
+            match Encoder::with(d, a, w, h, fps, kbps, hardware, false) {
                 Ok(e) => return Ok(e),
                 Err(e) => last = e,
             }
@@ -140,7 +154,8 @@ impl Encoder {
         Err(last)
     }
 
-    fn with(d: &Device, activate: IMFActivate, w: u32, h: u32, fps: u32, kbps: u32, hardware: bool) -> Result<Encoder> {
+    #[allow(clippy::too_many_arguments)]
+    fn with(d: &Device, activate: IMFActivate, w: u32, h: u32, fps: u32, kbps: u32, hardware: bool, hevc: bool) -> Result<Encoder> {
         let name = friendly_name(&activate);
         let mft: IMFTransform = unsafe { activate.ActivateObject()? };
         let mut manager = None;
@@ -178,6 +193,7 @@ impl Encoder {
             staging: None,
             pending: Vec::new(),
             hardware,
+            hevc,
             name,
             w,
             h,
@@ -201,9 +217,9 @@ impl Encoder {
         // Towards speed (0 is the fastest, 100 the best quality): optional for hardware, which may refuse it.
         me.set("speed", &CODECAPI_AVEncCommonQualityVsSpeed, VARIANT::from(20u32));
         unsafe {
-            let out = video_type(&MFVideoFormat_H264, w, h, fps)?;
+            let out = video_type(if hevc { &MFVideoFormat_HEVC } else { &MFVideoFormat_H264 }, w, h, fps)?;
             out.SetUINT32(&MF_MT_AVG_BITRATE, kbps * 1000)?;
-            out.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_Main.0 as u32)?;
+            out.SetUINT32(&MF_MT_MPEG2_PROFILE, if hevc { eAVEncH265VProfile_Main_420_8.0 } else { eAVEncH264VProfile_Main.0 } as u32)?;
             me.mft.SetOutputType(me.out_id, &out, 0)?;
             let input = video_type(&MFVideoFormat_NV12, w, h, fps)?;
             me.mft.SetInputType(me.in_id, &input, 0)?;

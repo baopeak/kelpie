@@ -1,13 +1,13 @@
 // Central app state. Fine-grained Solid stores: a status change on one of 20 sessions
 // re-renders only the dots/cards bound to that session.
-import { createRoot, createSignal } from "solid-js";
+import { createEffect, createRoot, createSignal } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import * as ipc from "./ipc";
 import { t } from "./i18n";
 import { migrateLayout } from "./layout";
 import { isMac } from "./platform";
 import { resetStreams } from "./terminal-host";
-import { kindShortName } from "./agents";
+import { kindInfo, kindShortName } from "./agents";
 import type { SettingsSection } from "./settings-catalog";
 import type { AppState, BranchInfo, Project, SessionInfo, Workspace, WorkspaceMeta } from "./types";
 import { defaultSettings } from "./default-settings";
@@ -20,6 +20,7 @@ import { createReviewNotes } from "./store/review-notes";
 import { createPromptHistory } from "./store/prompt-history";
 import { createLayout } from "./store/layout";
 import { createLayoutFamily } from "./store/layout-family";
+import { visited } from "./recent-focus";
 import { createHibernation } from "./store/hibernation";
 import { createResume } from "./store/resume";
 import { createFloating } from "./store/floating";
@@ -104,6 +105,11 @@ function createAppStore() {
   const layoutFamily = createLayoutFamily(ctx);
   assignDeps(layoutFamily);
   const { showInPane, familyFallback, foldFamilyTabs, acceptFlags, openFile, pinTab, pinPaneTab, closePane, updatePane, replacePaneIn, resizeSplit, setRightPanel, openSettings, setCollapsed, setWorktreesExpanded, markUnread, renameSession, showRightPanel, setSettings, replaceSettings, profileLaunch, setProfile } = layoutFamily;
+  // Every way to another tab or pane counts (a click, a shortcut, an opened file), so it is read from the state.
+  createEffect(() => {
+    const tab = state.activeProject ? activeTab(state.activeProject) : undefined;
+    if (tab) visited(tab.id, tab.focus);
+  });
   const hibernation = createHibernation(ctx);
   assignDeps(hibernation);
   const { resumable, hibernateSessions, sleepProject, hibernateIdle, wakeVisible } = hibernation;
@@ -224,11 +230,20 @@ function createAppStore() {
 
 export const store = createRoot(createAppStore);
 
-export function sessionLabel(s: SessionInfo): string {
+/** What a session is about, without its agent's name: the person's name for it, else the agent's title, else what it was asked to do.
+ *  `null` when nothing tells. */
+export function sessionTopic(s: Pick<SessionInfo, "name" | "title" | "kind" | "task">): string | null {
   if (s.name) return s.name;
   const title = s.title?.replace(/^[⠀-⣿✳✶✻✽·*◐◑◒◓⠂⠐]\s*/u, "").trim();
   const kind = kindShortName(s.kind);
-  const redundant = title && [s.kind, kind.toLowerCase()].includes(title.toLowerCase());
-  if (title && !redundant && title.length < 48 && !/^[A-Z]:\\|\.exe$/i.test(title)) return s.kind === "shell" ? title : `${kind} · ${title}`;
-  return kind;
+  const redundant = title && [s.kind, kind.toLowerCase(), kindInfo(s.kind).label.toLowerCase()].includes(title.toLowerCase());
+  if (title && !redundant && title.length < 48 && !/^[A-Z]:\\|\.exe$/i.test(title)) return title;
+  return s.task || null;
+}
+
+export function sessionLabel(s: SessionInfo): string {
+  const topic = sessionTopic(s);
+  const kind = kindShortName(s.kind);
+  if (!topic) return kind;
+  return s.name || s.kind === "shell" ? topic : `${kind} · ${topic}`;
 }

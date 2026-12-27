@@ -1,10 +1,11 @@
 // Plays video and audio in the file pane, fed by the kelpie-file byte stream.
 // Audio uses the global persistent `audioPlayer` so music/voiceovers keep playing across tab
-// and project switches (or even after closing the tab). Video supports Picture-in-Picture,
+// and project switches, until the tab is closed. Video supports Picture-in-Picture,
 // playback speed, frame-step (`,` / `.`), background-audio handoff, and auto-loaded sibling
 // `.srt`/`.vtt` subtitles.
-import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js";
 import { audioPlayer, formatAudioTime, parentFolderOf } from "../lib/audio-player";
+import { fileKey } from "../lib/audio-tab";
 import { openStream } from "../lib/file-stream";
 import { t } from "../lib/i18n";
 import { fileOpenDefault, listDir, readFile } from "../lib/ipc";
@@ -43,21 +44,21 @@ export default function MediaView(props: { project: Project; path: string }) {
 
 function AudioPane(props: { project: Project; path: string; name: string }) {
   const s = audioPlayer.state;
-  const isCurrent = createMemo(
-    () =>
-      s().track?.project.id === props.project.id &&
-      s().track?.path.replace(/\\/g, "/") === props.path.replace(/\\/g, "/"),
-  );
+  // The tab stays the player's own while the folder playlist moves to another file.
+  const isCurrent = createMemo(() => {
+    const source = s().source;
+    return !!source && fileKey(source.project.path, source.path) === fileKey(props.project.path, props.path);
+  });
+  const shownName = () => (isCurrent() && s().track?.name) || props.name;
 
   // Load track into persistent background engine (without interrupting if already playing this track).
-  createEffect(() => {
-    const project = props.project;
-    const path = props.path;
-    if (isRemote(project)) return;
-    if (!isCurrent()) {
-      void audioPlayer.loadTrack(project, path, { autoplay: false });
-    }
-  });
+  // Only when the pane opens a file: stopping from the mini-player must not load it again. Looking at another audio file
+  // leaves the one that is playing alone, until Play is pressed here.
+  createEffect(on(() => fileKey(props.project.path, props.path), (key) => {
+    if (isRemote(props.project) || isCurrent()) return;
+    const { track, playing } = s();
+    if (!playing || (track && fileKey(track.project.path, track.path) === key)) void audioPlayer.loadTrack(props.project, props.path, { autoplay: false });
+  }));
 
   const info = () => {
     if (!isCurrent()) return "";
@@ -86,9 +87,9 @@ function AudioPane(props: { project: Project; path: string; name: string }) {
         <div class="media-audio-card">
           <div class="media-audio-badge">
             <Icon name="music" size={14} />
-            <span>{t("Background audio — keeps playing if you switch or close this tab")}</span>
+            <span>{t("Keeps playing when you switch tabs — closing this tab stops it")}</span>
           </div>
-          <div class="media-audio-name" title={props.path}>{props.name}</div>
+          <div class="media-audio-name" title={(isCurrent() && s().track?.path) || props.path}>{shownName()}</div>
           <div class="media-audio-seek">
             <span>{isCurrent() ? formatAudioTime(s().currentTime) : "0:00"}</span>
             <input
@@ -161,12 +162,12 @@ function AudioPane(props: { project: Project; path: string; name: string }) {
               <div class="mp-pop-qlist">
                 <For each={s().queue}>
                   {(p) => {
-                    const active = () => p.replace(/\\/g, "/") === props.path.replace(/\\/g, "/");
+                    const active = () => p.replace(/\\/g, "/") === s().track?.path.replace(/\\/g, "/");
                     return (
                       <button
                         type="button"
                         class={`mp-qrow${active() ? " on" : ""}`}
-                        onClick={() => void audioPlayer.loadTrack(props.project, p, { autoplay: true })}
+                        onClick={() => audioPlayer.playFromQueue(p)}
                       >
                         <span>{basename(p)}</span>
                       </button>

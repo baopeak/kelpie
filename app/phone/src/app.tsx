@@ -5,7 +5,7 @@ import { watchKeyboardState } from "./screen-page-guard";
 import { clock, describeConn, ago } from "./conn-text";
 import { Inbox, STATE_WORDS } from "./inbox";
 import { t } from "./i18n";
-import { ask, canBoost, canSeeScreen, canStartSessions, closeSession, toggleBoost, conn, connected, device, deviceNews, forgetDevice, link, lastLiveAt, livePathNow, lockShown, movedHost, notPairedMessage, now, openId, openScreenPicker, paintedFrom, paired, pairDevice, pairing, pairShown, plainHttpOrigin, projects, remoteScreen, remoteScreens, stateBannerShown, sessions, setPairing, setTrustOpen, takeover, takeovers, trustOpen, tasksOpen, setTasksOpen, closeMerge, mergeSheet, over, recheckAsked } from "./phone-state";
+import { ask, canBoost, canSeeScreen, canStartSessions, canType, closeSession, toggleBoost, conn, connected, device, deviceNews, forgetDevice, link, lastLiveAt, livePathNow, lockShown, movedHost, notPairedMessage, now, openId, openScreenPicker, paintedFrom, paired, pairDevice, pairing, pairShown, plainHttpOrigin, projects, remoteScreen, remoteScreens, stateBannerShown, sessions, setPairing, setTrustOpen, takeover, takeovers, trustOpen, tasksOpen, setTasksOpen, closeMerge, mergeSheet, over, recheckAsked } from "./phone-state";
 import { SessionSwitcher } from "./session-switcher";
 import { NewSessionSheet } from "./new-session";
 import { slideSheets } from "./sheet-slide";
@@ -15,6 +15,13 @@ import { PaneTakeover } from "./pane-takeover";
 import { ScreenView } from "./screen-view";
 import { LockCover, LockScreen, RecheckSheet } from "./lock-screen";
 import { MergeSheet } from "./merge-sheet";
+import { FilesView } from "./files-view";
+import { FileSheet } from "./file-sheets";
+import { ManageSheet, sessionMenu } from "./manage-sheets";
+import { localTapped } from "./local-page";
+import { SharedSheet } from "./shared-sheet";
+import { canManage } from "./manage-state";
+import { canOpenFiles, filesOf, openFiles, pathTapped } from "./files-state";
 import { InstallGuide, PairWays, ScanCode, screenNow } from "./install-guide";
 import { groupOf, labelOf, needsCount, whereOf } from "./inbox-order";
 import { Icon } from "./icons";
@@ -350,6 +357,9 @@ export function App() {
           </div>
           <Show when={onInbox() && badge() > 0}><span class="badge" aria-label={t("Sessions that need you")}>{badge()}</span></Show>
         </div>
+        <Show when={openSessionRow() && canOpenFiles()}>
+          <button class="icon" data-open-files aria-label={t("Project files")} title={t("Project files")} onClick={() => openFiles({ v: "tree", path: "" })}><Icon name="folder" size={21} /></button>
+        </Show>
         <Show when={openSessionRow() && connected() && canSeeScreen()}>
           <button class="icon" data-see-screen aria-label={t("See the computer's screen")} title={t("See the computer's screen")} onClick={openScreenPicker}>
             <Icon name="monitor" size={21} />
@@ -363,6 +373,9 @@ export function App() {
             </button>
           )}
         </Show>
+        <Show when={canManage() ? openSessionRow() : undefined}>
+          {(s) => <button class="icon" data-session-menu aria-label={t("Session menu")} title={t("Session menu")} disabled={!connected()} onClick={() => sessionMenu(s())}><Icon name="dots" size={21} /></button>}
+        </Show>
         <Show when={paired() && lockShown().clear && !inSettings() && !openSessionRow() && !remoteScreen() && !takeover()}>
           <button class="gear" data-open-settings aria-label={t("Settings")} onClick={openSettings}><Icon name="gear" size={22} /></button>
         </Show>
@@ -370,7 +383,7 @@ export function App() {
       </header>
       <StateBanner />
       <SecurityBanner />
-      <main id="view" ref={view} onScroll={() => { if (onInbox()) listTop = view.scrollTop; }}>
+      <main id="view" ref={view} on:click={(e) => localTapped(e) || pathTapped(e)} onScroll={() => { if (onInbox()) listTop = view.scrollTop; }}>
         <Show when={paired()} fallback={<NotPaired />}>
           <Show when={lockShown().clear} fallback={<LockScreen />}>
             <Show when={!settings()} fallback={<SettingsView onClose={closeSettings} />}>
@@ -394,6 +407,8 @@ export function App() {
       <Show when={HOSTED && trustOpen()}><TrustSheet onClose={() => setTrustOpen(false)} /></Show>
       <RecheckSheet />
       <MergeSheet />
+      <Show when={open() && canType()}><SharedSheet /></Show>
+      <Show when={open()}><ManageSheet /><FilesView /><Show when={!filesOf()}><FileSheet /></Show></Show>
       <LockCover />
     </>
   );

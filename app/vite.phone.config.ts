@@ -38,7 +38,8 @@ function serviceWorker(): Plugin {
     name: "phone-service-worker",
     generateBundle(_, bundle) {
       const files = Object.keys(bundle).filter((f) => f !== "sw.js" && !f.endsWith(".map") && !NOT_SHELL.has(f)).map((f) => `/${f}`);
-      const shell = ["/", "/icon.svg", "/icon-192.png", ...files.filter((f) => f !== "/index.html")];
+      // The PDF reader is larger than all the rest: it is fetched with the first PDF, which takes the connection anyway.
+      const shell = ["/", "/icon.svg", "/icon-192.png", ...files.filter((f) => f !== "/index.html" && !/\/assets\/pdf[.-]/.test(f))];
       const version = createHash("sha256").update(shell.join("\n")).digest("hex").slice(0, 10);
       const sw = bundle["sw.js"];
       if (sw?.type !== "chunk") throw new Error("the service worker entry was not built");

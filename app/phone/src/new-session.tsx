@@ -3,6 +3,7 @@
 import { createSignal, For, onMount, Show } from "solid-js";
 import { t } from "./i18n";
 import type { NewOptions } from "./link";
+import { canManage } from "./manage-state";
 import { connected, loadNewOptions, sessions, startSession } from "./phone-state";
 import { notOfferedText, projectChoices } from "./start-session";
 import { store } from "./storage";
@@ -22,6 +23,7 @@ export function NewSessionSheet(props: { onClose: () => void }) {
   const [project, setProject] = createSignal("");
   const [kind, setKind] = createSignal("");
   const [busy, setBusy] = createSignal(false);
+  const [apart, setApart] = createSignal(false);
   const kept = store.json<Draft>(DRAFT_KEY, {});
   const [prompt, setPrompt] = createSignal(kept.prompt ?? "");
   const keep = () => (prompt() ? store.set(DRAFT_KEY, JSON.stringify({ project: project(), kind: kind(), prompt: prompt() } satisfies Draft)) : store.del(DRAFT_KEY));
@@ -42,7 +44,7 @@ export function NewSessionSheet(props: { onClose: () => void }) {
     if (busy() || !project() || !kind()) return;
     setBusy(true);
     setMessage(null);
-    const r = await startSession(project(), kind(), prompt());
+    const r = await startSession(project(), kind(), prompt(), apart());
     setBusy(false);
     if (!r.ok) return setMessage(r.message);
     store.del(DRAFT_KEY);
@@ -74,6 +76,9 @@ export function NewSessionSheet(props: { onClose: () => void }) {
               <label class="row-setting">{t("First prompt (optional)")}
                 <textarea class="field" data-new-prompt rows="3" value={prompt()} onInput={(e) => { setPrompt(e.currentTarget.value); keep(); }} />
               </label>
+              <Show when={canManage()}>
+                <label class="row-setting check"><input type="checkbox" data-new-worktree checked={apart()} onChange={(e) => setApart(e.currentTarget.checked)} />{t("In a new worktree: its own folder and branch, beside the project")}</label>
+              </Show>
               <p class="muted">{notOfferedText()}</p>
             </>
           )}

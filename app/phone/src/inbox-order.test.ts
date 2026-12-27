@@ -47,6 +47,9 @@ describe("inbox", () => {
     expect(labelOf(row({ title: "✳ Fix the login bug" }))).toBe("Fix the login bug");
     expect(labelOf(row({ title: "✳ Đăng nhập lỗi" })), "a title that starts with a letter outside ASCII keeps it").toBe("Đăng nhập lỗi");
     expect(labelOf(row({ title: "x".repeat(60), kind: "claude" }))).toBe("claude");
+    expect(labelOf(row({ title: "✳ Claude Code", task: "us-steel-tube" })), "a title that is only the agent's name").toBe("us-steel-tube");
+    expect(labelOf(row({ title: "✳ Fix the login bug", task: "us-steel-tube" }))).toBe("Fix the login bug");
+    expect(labelOf(row({ title: "✳ Claude Code" }))).toBe("Claude Code");
     expect(whereOf(row({ project_id: "p1" }), { p1: "Kelpie" })).toBe("Kelpie");
     expect(whereOf(row({ cwd: "C:\\Users\\me\\proj" }), {})).toBe("proj");
   });

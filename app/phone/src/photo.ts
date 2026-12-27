@@ -8,6 +8,9 @@ import { base64 } from "./voice";
 export const MAX_SIDE = 2000;
 const CHUNK = 192 * 1024;
 
+/** Any other file is sent as it is, up to this many bytes (daemon API 66). */
+export const MAX_FILE = 25 * 1024 * 1024;
+
 /** The size a picture of `w` × `h` is sent at. */
 export function fitSide(w: number, h: number, max = MAX_SIDE): { w: number; h: number } {
   const k = Math.min(1, max / Math.max(w, h, 1));
@@ -18,14 +21,14 @@ export function fitSide(w: number, h: number, max = MAX_SIDE): { w: number; h: n
 export const pathInText = (path: string): string => (/\s/.test(path) ? `"${path}"` : path);
 
 export interface PhotoPort {
-  chunk(pid: string, seq: number, data: string, last: boolean): Promise<Outcome>;
+  chunk(pid: string, seq: number, data: string, last: boolean, name?: string): Promise<Outcome>;
 }
 export type PhotoResult = { ok: true; path: string } | { ok: false; code: string; message?: string };
 
-export async function sendPhoto(port: PhotoPort, pid: string, bytes: Uint8Array, size = CHUNK): Promise<PhotoResult> {
+export async function sendPhoto(port: PhotoPort, pid: string, bytes: Uint8Array, size = CHUNK, name?: string): Promise<PhotoResult> {
   for (let seq = 0, at = 0; at < bytes.length; seq++, at += size) {
     const last = at + size >= bytes.length;
-    const r = await port.chunk(pid, seq, base64(bytes.subarray(at, at + size)), last);
+    const r = await port.chunk(pid, seq, base64(bytes.subarray(at, at + size)), last, name);
     if (r.t === "error") return { ok: false, code: r.code ?? "error", message: r.message };
     if (r.t !== "ack") return { ok: false, code: r.t };
     if (last && r.text) return { ok: true, path: r.text };

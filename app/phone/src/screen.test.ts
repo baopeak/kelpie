@@ -13,6 +13,7 @@ import {
   FrameTimes,
   reconcileCursor,
   canDecode,
+  canDecodeHevc,
   clampView,
   coalesce,
   codecString,
@@ -23,6 +24,8 @@ import {
   Gestures,
   hostOs,
   heldMods,
+  hevcChunk,
+  hevcSetupFor,
   keyLabel,
   keyOp,
   KEYS,
@@ -96,6 +99,15 @@ describe("the computer's media messages", () => {
     expect(withRects).toMatchObject({ key: true, unpaint: [{ x: 64, y: 128, w: 192, h: 64 }], srcW: 2560, srcH: 1440, codedW: 1280, codedH: 720 });
   });
 
+  it("reads which part of the screen a picture is, and that it is H.265", () => {
+    // The fixture of wire.rs (a_part_of_the_picture_says_which_and_h265_says_so).
+    const b = bytes(1, 1, 12, 1, 9, 0, 0, 0, 0xe8, 3, 0, 0, 100, 0, 50, 0, 60, 0, 40, 0, 1, 0, 2, 0, 3, 0, 4, 0, 10, 0, 6, 0, 60, 0, 40, 0, 0, 0, 0, 1, 2, 1);
+    const m = parseMedia(b);
+    expect(m).toMatchObject({ kind: "video", part: { x: 10, y: 6, w: 60, h: 40 }, hevc: true, unpaint: [{ x: 1, y: 2, w: 3, h: 4 }], srcW: 100, codedW: 60 });
+    expect(m?.kind === "video" && [...m.au]).toEqual([0, 0, 0, 1, 2, 1]);
+    expect(parseMedia(b.subarray(0, 36)), "a header alone").toBeNull();
+  });
+
   it("reads tiles and the cursor, and nothing that is not one", () => {
     const tile = parseMedia(bytes(1, 2, 1, 0, 5, 0, 0, 0, 77, 0, 0, 0, 0, 2, 0, 0, 0, 2, 0, 1, 0x89, 0x50));
     expect(tile).toMatchObject({ kind: "tile", format: "png", seq: 5, id: 77, rect: { x: 512, y: 0, w: 512, h: 256 } });
@@ -103,6 +115,28 @@ describe("the computer's media messages", () => {
     for (const bad of [bytes(0x7b, 0x22), bytes(1), bytes(1, 1, 0, 0, 1, 0, 0, 0), bytes(1, 9, 0, 0, 0, 0), bytes(1, 3, 0, 0), bytes(1, 2, 7, 0, ...new Array(20).fill(0))]) {
       expect(parseMedia(bad)).toBeNull();
     }
+  });
+});
+
+describe("H.265 made ready for WebCodecs", () => {
+  const vps = bytes(0x40, 1, 0x0c), pps = bytes(0x44, 1, 0xc1), idr = bytes(0x26, 1, 0xaf);
+  // Main, level 4 (120), with the emulation prevention an SPS has in its zero bytes.
+  const sps = bytes(0x42, 1, 1, 1, 0x60, 0, 0, 3, 0, 0xb0, 0, 0, 3, 0, 0, 3, 0, 0x78, 0xa0);
+  const au = bytes(0, 0, 0, 1, ...vps, 0, 0, 0, 1, ...sps, 0, 0, 0, 1, ...pps, 0, 0, 0, 1, ...idr);
+
+  it("builds the codec string, the hvcC description and chunks without the parameter sets", () => {
+    const s = hevcSetupFor(au, 768, 1152)!;
+    expect(s.codec).toBe("hvc1.1.6.L120.B0");
+    expect([...s.description.subarray(0, 23)]).toEqual([1, 1, 0x60, 0, 0, 0, 0xb0, 0, 0, 0, 0, 0, 0x78, 0xf0, 0, 0xfc, 0xfd, 0xf8, 0xf8, 0, 0, 0x0f, 3]);
+    expect([...s.description.subarray(23, 31)]).toEqual([0xa0, 0, 1, 0, 3, ...vps]);
+    expect([...hevcChunk(au)]).toEqual([0, 0, 0, 3, ...idr]);
+    expect(hevcSetupFor(bytes(0, 0, 0, 1, ...idr), 10, 10)).toBeNull();
+  });
+
+  it("is used only where the browser says it decodes it", async () => {
+    expect(await canDecodeHevc({})).toBe(false);
+    expect(await canDecodeHevc({ VideoDecoder: { isConfigSupported: async () => ({ supported: true }) } })).toBe(true);
+    expect(await canDecodeHevc({ VideoDecoder: { isConfigSupported: async () => Promise.reject(new Error("no")) } })).toBe(false);
   });
 });
 
@@ -439,6 +473,7 @@ function rig(replies: Partial<Record<"targets" | "start" | "stop" | "text" | "re
   const stopped: string[] = [];
   const kicks: number[] = [];
   let clip: Reply = { t: "offline" };
+  const looks: { rect: unknown; hevc: boolean }[] = [];
   const sharpened: { sc: string; rect: { x: number; y: number; w: number; h: number } }[] = [];
   const starts: { target: string; via: ViaId | null; recheck?: Record<string, unknown> }[] = [];
   const remembered: ViaId[] = [];
@@ -487,6 +522,7 @@ function rig(replies: Partial<Record<"targets" | "start" | "stop" | "text" | "re
     ack: (_sc, seq) => acks.push(seq),
     keyframe: () => keyframes.push(now),
     sharpen: (sc, rect) => sharpened.push({ sc, rect }),
+    view: (_sc, rect, hevc) => looks.push({ rect, hevc }),
     copied: async () => clip,
     kick: () => kicks.push(now),
     route: () => opts.route ?? "direct",
@@ -522,7 +558,7 @@ function rig(replies: Partial<Record<"targets" | "start" | "stop" | "text" | "re
     now = end;
   };
   const s = new ScreenSession(port, (x) => states.push(x));
-  return { setClip: (r: Reply) => void (clip = r), s, sent, acks, keyframes, resumed, texts, states, stopped, kicks, sharpened, starts, remembered, proofs, peers, vias, delivered, serverAsks, advance, now: () => now };
+  return { setClip: (r: Reply) => void (clip = r), s, sent, acks, keyframes, resumed, texts, states, stopped, kicks, sharpened, looks, starts, remembered, proofs, peers, vias, delivered, serverAsks, advance, now: () => now };
 }
 
 describe("one screen from the phone", () => {
@@ -873,6 +909,20 @@ describe("one screen from the phone", () => {
     expect(r.s.sharpen(null), "no picture shown: nothing").toBe(false);
     expect(r.s.sharpen(rect)).toBe(true);
     expect(r.sharpened).toEqual([{ sc: "sc1", rect }, { sc: "sc1", rect }]);
+  });
+
+  it("tells the computer the part shown once for each change, and nothing while all of it is shown in H.264", async () => {
+    const r = rig();
+    await r.s.openPicker();
+    await r.s.pick("m:1");
+    r.s.media();
+    r.s.look(null, false);
+    expect(r.looks).toEqual([]);
+    const rect = { x: 10, y: 20, w: 600, h: 400 };
+    r.s.look(rect, true);
+    r.s.look({ ...rect }, true);
+    r.s.look(null, false);
+    expect(r.looks).toEqual([{ rect, hevc: true }, { rect: null, hevc: false }]);
   });
 
   it("the computer's clipboard: its text, or why there is none, and nothing asked without a live picture", async () => {
@@ -1917,6 +1967,7 @@ describe("zoomed two-finger scroll and live target switching", () => {
       keyframe: () => {},
       resume: () => {},
       sharpen: () => {},
+      view: () => {},
       kick: () => {},
       route: () => "relay",
       hosted: () => false,

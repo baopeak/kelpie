@@ -424,7 +424,9 @@ input, textarea, select { font: inherit; color: var(--text); }
 .pane-content { flex: 1; position: relative; min-height: 0; }
 .term-wrap { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--terminal-bg, var(--term-bg)); }
 .term-stage { flex: 1; position: relative; min-height: 0; padding: 8px 8px 4px 12px; }
-.term-pinned-prompt { position: relative; flex: none; display: flex; align-items: center; gap: 6px; min-height: 30px; padding: 2px 8px; border-bottom: 1px solid var(--border); border-left: 3px solid var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--bg-elev)); font-size: 12px; z-index: 10; }
+/* No z-index: it would lie over the pane's frame (.pane::after) and break it at the sides; the list it opens has its own. No accent edge
+   either: beside the frame it reads as the focus ring of a pane that has no focus. */
+.term-pinned-prompt { position: relative; flex: none; display: flex; align-items: center; gap: 6px; min-height: 30px; padding: 2px 8px 2px 11px; border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--accent) 10%, var(--bg-elev)); font-size: 12px; }
 .term-pinned-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; border: 0; padding: 2px 4px; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; border-radius: 4px; }
 .term-pinned-main:hover { background: var(--bg-elev-2); }
 .term-pinned-glyph { color: var(--accent); font-weight: 700; flex: none; }
@@ -1072,7 +1074,12 @@ textarea.text-input { height: auto; min-height: 56px; padding: 6px 9px; line-hei
 .other-label { margin-top: 10px; }
 .session-text { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
 .session-text .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The number agents call a session by: quiet, and one width for one and two digits so that the names line up. */
+.session-row .handle { flex: none; min-width: 20px; font: 10.5px var(--font-mono); font-variant-numeric: tabular-nums; color: var(--text-faint); }
+.session-row.selected .handle, .session-row:hover .handle { color: var(--text-dim); }
 .session-row .model { font: 10px var(--font-mono); color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The person's words, not a code: the interface font fits more of them. */
+.session-row .model.doing { font: inherit; font-size: 11px; }
 .session-row .age { font-size: 10.5px; color: var(--text-faint); flex: none; min-width: 22px; text-align: right; }
 .mini-dot { position: absolute; right: 6px; top: 6px; width: 7px; height: 7px; border-radius: 50%; }
 .mini-dot.waiting { background: var(--waiting); }
@@ -2208,7 +2215,7 @@ span.sub-board-from { color: var(--text-dim); }
 .mp-pop-queue, .media-audio-queue { border-top: 1px solid var(--border); padding-top: 6px; width: 100%; }
 .mp-pop-qtitle { font-size: 10.5px; color: var(--text-faint); text-transform: uppercase; letter-spacing: .04em; margin-bottom: 4px; }
 .mp-pop-qlist { max-height: 140px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
-.mp-qrow { all: unset; padding: 3px 6px; border-radius: 5px; font-size: 11.5px; color: var(--text-dim); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mp-qrow { all: unset; flex: none; padding: 3px 6px; border-radius: 5px; font-size: 11.5px; color: var(--text-dim); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mp-qrow:hover { background: var(--bg-hover); color: var(--text); }
 .mp-qrow.on { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); font-weight: 500; }
 

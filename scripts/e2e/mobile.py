@@ -801,7 +801,7 @@ for n in (1, 2, 3):
     run.check("when the connection drops the page says it is reconnecting or the computer is offline", st_down in ("reconnecting", "computer_offline", "connecting"), str(st_down))
     run.check("what was on screen stays readable while disconnected", phone.js("return document.querySelector('.screen')?.textContent.length ?? 0") >= shown_before > 0)
     dead = phone.js("return {send: document.querySelector('.send .btn.primary')?.disabled, key: document.querySelector('.keys .key')?.disabled}")
-    run.check("typing and keys are disabled while disconnected", dead == {"send": True, "key": True}, str(dead))
+    run.check("text can be sent while disconnected, to wait, and keys cannot", dead == {"send": False, "key": True}, str(dead))
     # A chat that was not open before cannot be read without the computer: it says so, it does not load for ever.
     phone.js("document.querySelector('header .icon').click()")
     phone.wait("return !!document.querySelector('.row')", 5)

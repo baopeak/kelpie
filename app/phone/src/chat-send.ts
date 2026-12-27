@@ -8,6 +8,9 @@
 // was sent; Retry sends it again under the same `cid`, so the daemon never makes a second one), a refusal (the text
 // goes back into the box with the reason), and `lost` (the computer restarted: its queue is gone). The text of a
 // message is never dropped without the person being told.
+//
+// Written with no connection, a message waits here (`waiting`), past a reload too, and goes out by itself, in order, once the computer is back;
+// until then it can be put back in the box or let go. A terminal's text waits the same way (`terminal`).
 import { utf8Bytes as bytes } from "../../src/lib/platform";
 import type { ChatCommand } from "../../src/chat/chat-model";
 import type { QueueView } from "../../src/chat/chat-queue";
@@ -18,7 +21,7 @@ export const MAX_SEND_BYTES = 16 * 1024;
 /** A message the daemon wrote is shown as "sent" until its line reaches the log; if it never does it is let go after this. */
 export const SENT_LINGER_MS = 5000;
 
-export type PendingState = "sending" | "queued" | "sent" | "unknown" | "lost" | "cancelled";
+export type PendingState = "waiting" | "sending" | "queued" | "sent" | "unknown" | "lost" | "cancelled";
 
 export interface PendingSend {
   cid: string;
@@ -30,6 +33,10 @@ export interface PendingSend {
   /** Messages in front of it in the queue. */
   ahead?: number;
   at: number;
+  /** It waited for the connection: while it is sent, a copy is kept as one in doubt. */
+  waited?: boolean;
+  /** For `lost`: what the computer said, when it would not take a message that had waited. */
+  why?: { code: string; message: string };
   /** It needs a decision but this phone could not keep a copy (storage full, or over the cap): a reload would lose it. */
   unsaved?: boolean;
 }
@@ -64,6 +71,8 @@ export interface SenderDeps {
   /** Takes a waiting message out of the queue. */
   cancel(qid: string): Promise<"ok" | "too_late" | "failed">;
   connected(): boolean;
+  /** A terminal's: there is no queue there, so a text that was taken is done, and one that waited is not typed into a session after a restart. */
+  terminal?: boolean;
   now(): number;
   newCid(): string;
   /** Keeps what the person has to decide about (lost, unknown, cancelled) past a reload of the page; `[]`: nothing to keep.
@@ -73,12 +82,14 @@ export interface SenderDeps {
 
 /** The states the person has to act on: the message is not on its way any more, and only its text is left. */
 const KEPT: readonly PendingState[] = ["unknown", "lost", "cancelled"];
+const isKept = (p: PendingSend) => KEPT.includes(p.state) || p.state === "waiting";
 
 /** What a message on its way shows: its line, and which of Retry, Put back and Discard it offers. `unsaved`: say that only
  *  this page has its text, so it should be copied now. */
 export function chipView(p: PendingSend) {
   const kept = KEPT.includes(p.state);
-  return { state: p.state, warn: kept, retry: p.state === "unknown", putBack: p.state === "lost" || p.state === "cancelled", discard: kept, unsaved: kept && !!p.unsaved };
+  const waiting = p.state === "waiting";
+  return { state: p.state, warn: kept, retry: p.state === "unknown", putBack: p.state === "lost" || p.state === "cancelled" || waiting, discard: kept || waiting, unsaved: isKept(p) && !!p.unsaved };
 }
 
 /** A message as it is kept: without what only this page knows. */
@@ -97,7 +108,7 @@ export class ChatSender {
 
   /** `kept`: what an earlier page kept (see `SenderDeps.save`), shown again as it was. */
   constructor(private deps: SenderDeps, private kind: string, private commands: () => readonly ChatCommand[], kept: readonly PendingSend[] = []) {
-    this.list = kept.filter((p) => p && typeof p.cid === "string" && typeof p.text === "string" && KEPT.includes(p.state)).map(keptCopy);
+    this.list = kept.filter((p) => p && typeof p.cid === "string" && typeof p.text === "string" && isKept(p)).map(keptCopy);
   }
 
   get pending(): readonly PendingSend[] {
@@ -121,10 +132,10 @@ export class ChatSender {
   }
 
   private changed() {
-    const notKept = new Set(this.deps.save?.(this.list.filter((p) => KEPT.includes(p.state)).map(keptCopy)) ?? []);
+    const notKept = new Set(this.deps.save?.(this.list.flatMap((p) => (isKept(p) ? [keptCopy(p)] : p.waited && p.state === "sending" ? [{ ...keptCopy(p), state: "unknown" as const }] : []))) ?? []);
     // Flags only the messages whose "kept or not" changed: the others stay the same objects.
     this.list = this.list.map((p) => {
-      const unsaved = KEPT.includes(p.state) && notKept.has(p.cid);
+      const unsaved = isKept(p) && notKept.has(p.cid);
       return !!p.unsaved === unsaved ? p : unsaved ? { ...p, unsaved } : keptCopy(p);
     });
     for (const fn of this.listeners) fn();
@@ -149,11 +160,29 @@ export class ChatSender {
     if (this.latch) return { accepted: false, reason: "busy" };
     const refused = refuseLocally(this.kind, text, this.commands());
     if (refused) return { accepted: false, reason: refused };
-    if (!this.deps.connected()) return { accepted: false, reason: "offline" };
     const cid = this.deps.newCid();
+    // With others still waiting it takes its place behind them.
+    if (!this.deps.connected() || this.list.some((p) => p.state === "waiting")) {
+      this.list.push({ cid, text, state: "waiting", at: this.deps.now() });
+      this.changed();
+      void this.flush();
+      return { accepted: true, cid };
+    }
     this.list.push({ cid, text, state: "sending", at: this.deps.now() });
     this.changed();
     return this.deliver(cid, text);
+  }
+
+  /** Sends what waited for the connection, one after the other. Called whenever there may be one; it does nothing while there is none. */
+  async flush(): Promise<void> {
+    while (!this.latch && this.deps.connected()) {
+      const p = this.list.find((x) => x.state === "waiting");
+      if (!p) return;
+      this.patch(p.cid, { state: "sending", waited: true });
+      this.changed();
+      const r = await this.deliver(p.cid, p.text, "waiting");
+      if (!r.accepted && r.reason === "offline") return;
+    }
   }
 
   /** Sends a message whose fate is not known again, under the same `cid`: the daemon says what became of the first try. */
@@ -183,11 +212,13 @@ export class ChatSender {
     const at = this.deps.now();
     switch (outcome.result) {
       case "ok":
-        this.patch(cid, { state: outcome.state, qid: outcome.qid, ahead: outcome.ahead, at });
+        if (this.deps.terminal) this.remove(cid);
+        else this.patch(cid, { state: outcome.state, qid: outcome.qid, ahead: outcome.ahead, at });
         break;
       case "dup":
         // The first try got there: this is what became of it.
         if (outcome.state === "cancelled" || outcome.state === "dropped") {
+          if (before === "waiting") return this.turnedDown(cid, text, outcome.state, "");
           this.remove(cid);
           this.changed();
           return { accepted: false, reason: "refused", code: outcome.state, message: "", text };
@@ -195,15 +226,16 @@ export class ChatSender {
         this.patch(cid, { state: outcome.state, qid: outcome.qid, at });
         break;
       case "refused":
+        if (before === "waiting") return this.turnedDown(cid, text, outcome.code, outcome.message);
         this.remove(cid);
         this.changed();
         return { accepted: false, reason: "refused", code: outcome.code, message: outcome.message, text };
       case "offline":
         // A retry with no connection sent nothing: the message is as it was.
         if (before) this.patch(cid, { state: before });
-        else this.remove(cid);
+        else this.patch(cid, { state: "waiting" });
         this.changed();
-        return { accepted: false, reason: "offline" };
+        return before ? { accepted: false, reason: "offline" } : { accepted: true, cid };
       case "unknown":
         // A restart seen while the send was out already made it lost; that is the better word.
         this.patch(cid, p.state === "sending" ? { state: "unknown", at } : { at });
@@ -211,6 +243,13 @@ export class ChatSender {
     }
     this.changed();
     return { accepted: true, cid };
+  }
+
+  /** The computer would not take a message that had waited. The person may be writing the next one by now: it stays on its own row, with the reason. */
+  private turnedDown(cid: string, text: string, code: string, message: string): SendResult {
+    this.patch(cid, { state: "lost", why: { code, message } });
+    this.changed();
+    return { accepted: false, reason: "refused", code, message, text };
   }
 
   /** The daemon's queue as it stands (also the reply to following the chat again): messages of ours that it lists are queued,
@@ -268,7 +307,7 @@ export class ChatSender {
   /** The computer restarted: its queue, and every id in it, is gone. Nothing is sent again on its own (the message may or
    *  may not have gone out before); what was waiting stays on the screen as lost, with its text. */
   epochChanged() {
-    this.list = this.list.filter((p) => p.state !== "sent").map((p) => ({ ...p, state: "lost" as const }));
+    this.list = this.list.filter((p) => p.state !== "sent").map((p) => (p.state === "waiting" && !this.deps.terminal ? p : { ...p, state: "lost" as const }));
     this.changed();
   }
 

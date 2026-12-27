@@ -150,7 +150,7 @@ impl Conn {
         // Looking at what may be started changes nothing, and a start is noted by its handler (`session_new`), which knows the agent and the project.
         // A challenge for a merge changes nothing either, and a merge is noted by its own handler (`pr_merge`), from the thread that carries it out.
         // Speech is noted by its handler (`voice`), once per recording and by its length only.
-        if matches!(name, "new_options" | "new_session" | "pr_challenge" | "pr_merge" | "voice" | "photo") {
+        if matches!(name, "new_options" | "new_session" | "pr_challenge" | "pr_merge" | "voice" | "photo" | "files" | "manage") {
             return;
         }
         // The live keyboard sends each key as it is typed (API 65): one line a minute says so, not one a letter, which would push everything
@@ -192,6 +192,12 @@ impl Conn {
         }
         if name == "sc_rtc_servers" {
             return self.screen_servers(granted, req, tag);
+        }
+        if name == "files" {
+            return self.files(granted, req, tag);
+        }
+        if name == "manage" {
+            return self.manage(granted, req, tag);
         }
         // `git` and `gh` can take minutes: their answers come later, so that this connection goes on with heartbeats and the rest meanwhile.
         if matches!(name, "pr_get" | "pr_challenge" | "pr_merge") {
@@ -442,6 +448,8 @@ impl Conn {
         }
         self.verb_allowed(verb, granted, req)?;
         let enter = req["enter"].as_bool() == Some(true);
+        // The person chose what outlasts this one prompt ("always", "don't ask again") on a button that says so, or confirmed it.
+        let lasting = req["lasting"].as_bool() == Some(true);
         match verb {
             Verb::List => return Ok(self.publish(true)),
             Verb::Hb => {
@@ -544,7 +552,7 @@ impl Conn {
                     return Err(refuse("too_long", "too long"));
                 }
                 self.typing_allowed(&session, None)?;
-                if session.choice_lasts(text.trim()) {
+                if !lasting && session.choice_lasts(text.trim()) {
                     return Err(refuse("one_shot", ONE_SHOT));
                 }
                 if !session.is_alive() {
@@ -570,7 +578,7 @@ impl Conn {
                 self.daemon.mobile.views.boost(&id);
                 let bytes = req["key"].as_str().and_then(verbs::key_bytes).ok_or_else(|| refuse("bad_request", "unknown key"))?;
                 self.typing_allowed(&session, req["key"].as_str())?;
-                if req["key"].as_str().is_some_and(|k| session.choice_lasts(k)) {
+                if !lasting && req["key"].as_str().is_some_and(|k| session.choice_lasts(k)) {
                     return Err(refuse("one_shot", ONE_SHOT));
                 }
                 if !session.is_alive() {
@@ -585,8 +593,8 @@ impl Conn {
                     (None, Some(text)) if text.len() <= MAX_TYPED => Answer::Text(text),
                     _ => return Err(refuse("bad_request", "an answer is a key or text")),
                 };
-                // What is typed goes in as it is, so on a prompt with a lasting choice only its plain choices are let through.
-                if session.screen_prompt().is_some_and(|p| !p.plain_answer(req["key"].as_str(), req["text"].as_str())) {
+                // What is typed goes in as it is, so on a prompt with a lasting choice only its plain choices are let through, unless it was meant.
+                if !lasting && session.screen_prompt().is_some_and(|p| !p.plain_answer(req["key"].as_str(), req["text"].as_str())) {
                     return Err(refuse("one_shot", ONE_SHOT));
                 }
                 // A dangerous approval needs the passkey again, if the person asked for that. Esc is the one answer known to refuse: a key of a menu cannot be told apart, so any other asks.
@@ -708,7 +716,7 @@ impl Conn {
                 };
             }
             // Answered later, off this connection's loop, by `Conn::pr_verb`.
-            Verb::PrGet | Verb::PrChallenge | Verb::PrMerge | Verb::Voice => return Err(refuse("bad_request", "not here")),
+            Verb::PrGet | Verb::PrChallenge | Verb::PrMerge | Verb::Voice | Verb::Files | Verb::Manage => return Err(refuse("bad_request", "not here")),
             Verb::PushInfo => {
                 self.secure_transport()?;
                 let (daemon, device) = (self.daemon.clone(), self.device.clone());
@@ -818,7 +826,7 @@ impl Conn {
             Verb::LockTouch => self.daemon.mobile.lock_touch(&self.device, self.resume.as_deref()),
             // Carried out by the broker above.
             Verb::Panes | Verb::TkStart | Verb::TkInput | Verb::TkText | Verb::TkAck | Verb::TkStop | Verb::TkRebind => return Err(refuse("bad_request", "not here")),
-            Verb::Screens | Verb::ScStart | Verb::ScStop | Verb::ScAck | Verb::ScInput | Verb::ScText | Verb::ScKey | Verb::ScRebind | Verb::ScResume | Verb::ScSharpen | Verb::ScCopied | Verb::ScRtcOffer | Verb::ScRtcIce | Verb::ScVia | Verb::ScRtcServers => return Err(refuse("bad_request", "not here")),
+            Verb::Screens | Verb::ScStart | Verb::ScStop | Verb::ScAck | Verb::ScInput | Verb::ScText | Verb::ScKey | Verb::ScRebind | Verb::ScResume | Verb::ScSharpen | Verb::ScView | Verb::ScCopied | Verb::ScRtcOffer | Verb::ScRtcIce | Verb::ScVia | Verb::ScRtcServers => return Err(refuse("bad_request", "not here")),
             Verb::ChatAnswer => {
                 let (_, chat) = self.chat(req)?;
                 let request_id = req.get("request_id").filter(|r| r.is_string() || r.is_number()).ok_or_else(|| refuse("bad_request", "missing request_id"))?;
@@ -843,11 +851,11 @@ impl Conn {
                             tracing::info!("a held approval was not given: the phone may no longer answer");
                             return false;
                         }
-                        chat.answer(&request_id, &line, by).map_err(|e| tracing::info!("a held approval was not given: {e:?}")).is_ok()
+                        chat.answer_as(&request_id, &line, lasting, by).map_err(|e| tracing::info!("a held approval was not given: {e:?}")).is_ok()
                     });
                     return Ok(Some(json!({"type": "ack", "result": "ok"})));
                 }
-                chat.answer(request_id, line, by).map_err(|e| chat_answer_refusal(&self.device, e))?;
+                chat.answer_as(request_id, line, lasting, by).map_err(|e| chat_answer_refusal(&self.device, e))?;
                 return Ok(Some(json!({"type": "ack", "result": "ok"})));
             }
         }
@@ -886,7 +894,30 @@ impl Conn {
         let planned = self.still_planned(req, &checked)?;
         let (daemon, params, device, name) = (self.daemon.clone(), planned.create_params(), self.device.clone(), self.name.clone());
         let (kind, project) = (planned.agent.kind.clone(), planned.project.id.clone());
-        match tokio::task::spawn_blocking(move || daemon.create_for_phone(params, &device, &name, |id| planned.summary(id))).await {
+        let mut params = params;
+        let mut made = None;
+        if planned.worktree {
+            let (daemon, folder, hint) = (daemon.clone(), planned.project.path.clone(), planned.prompt.clone().unwrap_or_else(|| kind.clone()));
+            match tokio::task::spawn_blocking(move || daemon.worktree_for_phone(&folder, &hint)).await {
+                Ok(Ok(w)) => {
+                    params["cwd"] = json!(w.path);
+                    made = Some((planned.project.path.clone(), w));
+                }
+                failed => {
+                    self.daemon.mobile.refund_start(&self.device);
+                    let why = failed.map_or_else(|_| "that did not finish".into(), |r| r.err().map_or_else(String::new, |e| format!("{e:#}")));
+                    return Err(refuse("no_worktree", format!("No worktree could be made: {why}")));
+                }
+            }
+        }
+        let started = tokio::task::spawn_blocking(move || {
+            let r = daemon.create_for_phone(params, &device, &name, |id| planned.summary(id));
+            if let Some((folder, w)) = made.filter(|_| r.is_err()) {
+                crate::daemon::drop_phone_worktree(&folder, &w);
+            }
+            r
+        });
+        match started.await {
             Ok(Ok(info)) => Ok(json!({"type": "ack", "result": "ok", "id": info.spec.id})),
             failed => {
                 // The cause stays on this computer. The log gets the agent, the project and the system's error only: the error's text

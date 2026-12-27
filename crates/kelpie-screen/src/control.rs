@@ -210,6 +210,8 @@ pub struct Bandwidth {
     pub window: u32,
     /// The most this stream may send (`set_cap`).
     cap: u32,
+    /// The pixels encoded at the top rung (`Controller::set_part`).
+    pixels: u32,
     /// The rates frames were carried at (kbps), at least (`on_delivered`), and when the bitrate last climbed on them.
     proofs: VecDeque<(u64, u32)>,
     proof_step: Option<u64>,
@@ -280,6 +282,7 @@ impl Bandwidth {
             fps: RUNGS[0].fps,
             window: MIN_WINDOW,
             cap: MAX_KBPS,
+            pixels: TOP_WIDTH * TOP_LINES,
             proofs: VecDeque::new(),
             proof_step: None,
             sent: VecDeque::new(),
@@ -564,7 +567,9 @@ impl Bandwidth {
 
     /// The rung the bitrate affords: 1080p30 → 1080p15 → 1080p8 → 75 % at 8 → 67 % at 6 → half at 6 → a third at 5.
     pub fn rung(&self) -> usize {
-        match self.kbps {
+        // A small part of the picture (`region`) needs fewer bits for the same quality: its rate counts as what the whole picture would need.
+        let whole = u64::from(self.kbps) * u64::from(TOP_WIDTH * TOP_LINES) / u64::from(self.pixels.clamp(1, TOP_WIDTH * TOP_LINES));
+        match whole {
             k if k >= 1200 => 0,
             k if k >= 800 => 2,
             k if k >= 500 => 4,
@@ -837,6 +842,15 @@ impl Controller {
 
     pub fn set_source(&mut self, src: (u32, u32)) {
         self.src = src;
+    }
+
+    /// The encoded picture is only this large a part of the source (`region`), or all of it again: the ladder's sizes are of what is encoded.
+    pub fn set_part(&mut self, src: (u32, u32), part: Option<(u32, u32)>) {
+        self.src = part.unwrap_or(src);
+        self.bandwidth.pixels = part.map_or(TOP_WIDTH * TOP_LINES, |p| {
+            let (w, h) = fit(p, 100, 0, u32::MAX);
+            w * h
+        });
     }
 
     pub fn set_software(&mut self, on: bool) {

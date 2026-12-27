@@ -1,8 +1,8 @@
 use super::*;
 
 /// A task's new worktree.
-pub(super) struct TaskWorktree {
-    pub(super) path: String,
+pub(crate) struct TaskWorktree {
+    pub(crate) path: String,
     pub(super) branch: String,
     /// The branch the run folder was on: the worktree is forked from it.
     pub(super) base: Option<String>,

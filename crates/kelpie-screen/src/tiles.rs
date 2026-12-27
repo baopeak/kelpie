@@ -204,7 +204,7 @@ impl Grid {
 }
 
 /// Sharpen: while crisp text is off for a slow link, the phone may ask once in a while for the part it shows (`rect`, source pixels) to be
-/// sent crisp, within a budget of its own: a still picture's top-off passes, then its tiles of that part only.
+/// sent crisp, within a budget of its own: the tiles of that part only.
 #[derive(Debug, Default)]
 pub struct Sharpen {
     at: Option<u64>,
@@ -217,6 +217,8 @@ pub struct Sharpen {
 pub const SHARPEN_GAP_MS: u64 = 3000;
 /// What one Sharpen may send in tiles.
 pub const SHARPEN_BUDGET: usize = 256 * 1024;
+/// Cells that moved as the phone asked may come to rest this long after it, before a Sharpen with nothing left to send is over.
+pub const SHARPEN_SETTLE_MS: u64 = 1000;
 
 impl Sharpen {
     /// The phone asked at `now`. Nothing when crisp tiles go anyway (`crisp_on`), or within `SHARPEN_GAP_MS` of the last one. True when it starts.
@@ -238,6 +240,11 @@ impl Sharpen {
         }
         self.budget -= bytes;
         true
+    }
+
+    /// Whether what was moving as the phone asked has had its time to come to rest.
+    pub fn settled(&self, now: u64) -> bool {
+        self.at.is_none_or(|at| now.saturating_sub(at) >= SHARPEN_SETTLE_MS)
     }
 
     /// Every tile of the part has gone (or the picture changed under it).

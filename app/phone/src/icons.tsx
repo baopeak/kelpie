@@ -5,6 +5,8 @@ import type { JSX } from "solid-js";
 const PATHS: Record<string, () => JSX.Element> = {
   back: () => <path d="M15 18l-6-6 6-6" />,
   forward: () => <path d="M9 18l6-6-6-6" />,
+  minus: () => <path d="M5 12h14" />,
+  dots: () => <path d="M5 12h.01M12 12h.01M19 12h.01" />,
   plus: () => <path d="M12 5v14M5 12h14" />,
   close: () => <path d="M18 6L6 18M6 6l12 12" />,
   send: () => <path d="M12 19V5M6 11l6-6 6 6" />,
@@ -109,10 +111,13 @@ const PATHS: Record<string, () => JSX.Element> = {
   ),
   chevronDown: () => <path d="M6 9l6 6 6-6" />,
   chevronUp: () => <path d="M18 15l-6-6-6 6" />,
+  folder: () => <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />,
+  folderOpen: () => <path d="M3 18V7a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v1M3 18l2.6-7a1.5 1.5 0 0 1 1.4-1h13.5a1 1 0 0 1 .95 1.3L19.4 18a1.5 1.5 0 0 1-1.4 1H4a1 1 0 0 1-1-1z" />,
+  file: () => <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5" />,
   stop: () => <rect x="6" y="6" width="12" height="12" rx="2" />,
 };
 
-export type IconName = "back" | "forward" | "plus" | "close" | "gear" | "lock" | "monitor" | "globe" | "needs" | "working" | "done" | "idle" | "stopped" | "alert" | "offline" | "info" | "refresh" | "bolt" | "command" | "menu" | "keyboard" | "keyboardDown" | "chevronDown" | "chevronUp" | "stop" | "mic" | "history" | "paste" | "image" | "copy" | "edit" | "newline" | "send" | "mouse" | "fit" | "touch";
+export type IconName = "back" | "forward" | "minus" | "dots" | "plus" | "close" | "gear" | "lock" | "monitor" | "globe" | "needs" | "working" | "done" | "idle" | "stopped" | "alert" | "offline" | "info" | "refresh" | "bolt" | "command" | "menu" | "keyboard" | "keyboardDown" | "chevronDown" | "chevronUp" | "folder" | "folderOpen" | "file" | "stop" | "mic" | "history" | "paste" | "image" | "copy" | "edit" | "newline" | "send" | "mouse" | "fit" | "touch";
 
 export function Icon(props: { name: IconName; size?: number; class?: string }): JSX.Element {
   return (

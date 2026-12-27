@@ -7,6 +7,8 @@ import { groupByWorkspace, groupOf, groupSessions, labelOf, shownRows, whereOf, 
 import type { SessionRow } from "./link";
 import { alertsError, alertsState, canSeeScreen, canStartSessions, connected, discardNotSent, notSent, now, openScreenPicker, openSession, paintedFrom, projects, sessions, setTasksOpen, turnAlertsOn } from "./phone-state";
 import { Icon, type IconName } from "./icons";
+import { searchSessions } from "./manage";
+import { canManage, setManaged } from "./manage-state";
 import kip from "../../src/assets/brand/kip-peek.svg";
 import { alertsCardAway, INBOX_VIEWS, inboxView, order, showStopped, type InboxView } from "./prefs";
 import { waitedFor } from "../../src/lib/attention";
@@ -150,7 +152,10 @@ function AlertsCard() {
 }
 
 export function Inbox() {
-  const shown = createMemo(() => shownRows(sessions(), showStopped.get()));
+  // A search looks at the stopped ones too.
+  const [query, setQuery] = createSignal("");
+  const searching = () => query().trim() !== "";
+  const shown = createMemo(() => (searching() ? { rows: searchSessions(sessions(), projects(), query()), hidden: 0 } : shownRows(sessions(), showStopped.get())));
   // Agents at work move their sessions up the list all the time: not while a finger is on it, or it would land on another row.
   const [touched, setTouched] = createSignal(false);
   let settle: ReturnType<typeof setTimeout> | undefined;
@@ -181,7 +186,7 @@ export function Inbox() {
     </div>
   );
   const Sections = (p: { byWorkspace: boolean }) => (
-    <For each={drawn().sections.map((g) => g.key)} fallback={<Empty />}>
+    <For each={drawn().sections.map((g) => g.key)} fallback={searching() ? <p class="muted center">{t("No session goes with that.")}</p> : <Empty />}>
       {(key) => {
         const section = createMemo<Section>((was) => drawn().sections.find((g) => g.key === key) ?? was!);
         return (
@@ -209,6 +214,15 @@ export function Inbox() {
         <span class="grow">{t("Tasks")}</span>
         <Icon name="forward" size={18} class="chev" />
       </button>
+      <Show when={canManage()}>
+        <div class="entry-pair">
+          <button class="btn" data-open-autos disabled={!connected()} onClick={() => setManaged({ v: "autos" })}>{t("Automations")}</button>
+          <button class="btn" data-open-usage disabled={!connected()} onClick={() => setManaged({ v: "usage" })}>{t("Usage")}</button>
+        </div>
+      </Show>
+      <Show when={sessions().length > 5 || searching()}>
+        <input class="field inbox-search" type="search" data-inbox-search placeholder={t("Find a session")} aria-label={t("Find a session")} value={query()} onInput={(e) => setQuery(e.currentTarget.value)} autocapitalize="off" autocomplete="off" spellcheck={false} enterkeyhint="search" />
+      </Show>
       <div class="view-switch" role="group" aria-label={t("Inbox view")} data-inbox-view={inboxView.get()}>
         <For each={INBOX_VIEWS}>
           {(v) => <button classList={{ on: inboxView.get() === v }} data-view={v} aria-pressed={inboxView.get() === v} onClick={() => inboxView.set(v)}>{inboxViewName(v)}</button>}

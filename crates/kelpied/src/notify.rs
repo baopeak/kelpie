@@ -1292,20 +1292,23 @@ fn strip_glyph(title: &str) -> &str {
     }
 }
 
+/// A terminal title that says something: not empty, not just the agent's name or the program's path.
+pub fn telling_title<'a>(title: Option<&'a str>, kind: &str, kind_label: &str) -> Option<&'a str> {
+    let clean = strip_glyph(title?);
+    let same = clean.eq_ignore_ascii_case(kind) || clean.eq_ignore_ascii_case(kind_label);
+    let drive_path = clean.as_bytes().get(1..3) == Some(b":\\") && clean.as_bytes()[0].is_ascii_alphabetic();
+    (!clean.is_empty() && !same && clean.chars().count() < 48 && !drive_path && !clean.to_lowercase().ends_with(".exe")).then_some(clean)
+}
+
 /// Name of a session in a message: its own name, else the agent and what its title says.
 pub fn session_label(name: Option<&str>, title: Option<&str>, kind: &str, kind_label: &str, remote: Option<&str>) -> String {
     let base = match name.map(str::trim).filter(|n| !n.is_empty()) {
         Some(n) => n.to_string(),
-        None => {
-            let clean = title.map(strip_glyph).unwrap_or("");
-            let same = clean.eq_ignore_ascii_case(kind) || clean.eq_ignore_ascii_case(kind_label);
-            let drive_path = clean.as_bytes().get(1..3) == Some(b":\\") && clean.as_bytes()[0].is_ascii_alphabetic();
-            if !clean.is_empty() && !same && clean.chars().count() < 48 && !drive_path && !clean.to_lowercase().ends_with(".exe") {
-                if kind == "shell" { clean.to_string() } else { format!("{kind_label} · {clean}") }
-            } else {
-                kind_label.to_string()
-            }
-        }
+        None => match telling_title(title, kind, kind_label) {
+            Some(clean) if kind == "shell" => clean.to_string(),
+            Some(clean) => format!("{kind_label} · {clean}"),
+            None => kind_label.to_string(),
+        },
     };
     match remote {
         Some(dest) => format!("{base} @{dest}"),

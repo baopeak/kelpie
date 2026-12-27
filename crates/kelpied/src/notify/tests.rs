@@ -26,6 +26,7 @@ fn info(handle: u32, status: Status, failed: bool, alive: bool) -> SessionInfo {
         waiting_since: None,
         waits_for_window: false,
         last_prompt: None,
+        doing: None,
     }
 }
 

@@ -14,6 +14,8 @@ const KIND_TILE = 2;
 const KIND_CURSOR = 3;
 const FLAG_KEY = 1;
 const FLAG_UNPAINT_ALL = 2;
+const FLAG_PART = 4;
+const FLAG_HEVC = 8;
 const VIDEO_HEADER = 20;
 const TILE_HEADER = 20;
 
@@ -60,7 +62,7 @@ export interface Rect {
 }
 
 export type Media =
-  | { kind: "video"; key: boolean; unpaintAll: boolean; unpaint: Rect[]; seq: number; captureMs: number; srcW: number; srcH: number; codedW: number; codedH: number; au: Uint8Array }
+  | { kind: "video"; key: boolean; unpaintAll: boolean; unpaint: Rect[]; seq: number; captureMs: number; srcW: number; srcH: number; codedW: number; codedH: number; /** The part of the source this picture is; null: all of it. */ part: Rect | null; hevc: boolean; au: Uint8Array }
   | { kind: "tile"; format: "png" | "jpeg"; seq: number; id: number; rect: Rect; image: Uint8Array }
   | { kind: "cursor"; shape: number; visible: boolean; x: number; y: number };
 
@@ -73,10 +75,12 @@ export function parseMedia(b: Uint8Array): Media | null {
   switch (b[1]) {
     case KIND_VIDEO: {
       const n = b[3];
-      if (b.length <= VIDEO_HEADER + n * 8) return null;
+      const hasPart = (b[2] & FLAG_PART) !== 0;
+      const body = VIDEO_HEADER + (n + (hasPart ? 1 : 0)) * 8;
+      if (b.length <= body) return null;
       const unpaint: Rect[] = [];
       for (let i = 0; i < n; i++) unpaint.push(rect(VIDEO_HEADER + i * 8));
-      return { kind: "video", key: (b[2] & FLAG_KEY) !== 0, unpaintAll: (b[2] & FLAG_UNPAINT_ALL) !== 0, unpaint, seq: v.getUint32(4, true), captureMs: v.getUint32(8, true), srcW: u16(12), srcH: u16(14), codedW: u16(16), codedH: u16(18), au: b.subarray(VIDEO_HEADER + n * 8) };
+      return { kind: "video", key: (b[2] & FLAG_KEY) !== 0, unpaintAll: (b[2] & FLAG_UNPAINT_ALL) !== 0, unpaint, seq: v.getUint32(4, true), captureMs: v.getUint32(8, true), srcW: u16(12), srcH: u16(14), codedW: u16(16), codedH: u16(18), part: hasPart ? rect(VIDEO_HEADER + n * 8) : null, hevc: (b[2] & FLAG_HEVC) !== 0, au: b.subarray(body) };
     }
     case KIND_TILE:
       if (b.length <= TILE_HEADER || (b[2] !== 1 && b[2] !== 2)) return null;
@@ -151,7 +155,10 @@ export function sameSetup(a: DecoderSetup | null, b: DecoderSetup | null): boole
 
 /** An access unit as an `avc` chunk: each NAL unit with a 4-byte length, parameter sets and delimiters left out (they are in the description). */
 export function avcChunk(au: Uint8Array): Uint8Array {
-  const nals = nalUnits(au).filter((n) => ![7, 8, 9].includes(nalType(n)));
+  return lengthPrefixed(nalUnits(au).filter((n) => ![7, 8, 9].includes(nalType(n))));
+}
+
+function lengthPrefixed(nals: Uint8Array[]): Uint8Array {
   const out = new Uint8Array(nals.reduce((s, n) => s + 4 + n.length, 0));
   let o = 0;
   for (const n of nals) {
@@ -160,6 +167,67 @@ export function avcChunk(au: Uint8Array): Uint8Array {
     o += 4 + n.length;
   }
   return out;
+}
+
+// ---------- H.265 for WebCodecs ----------
+
+const hevcType = (n: Uint8Array) => (n.length ? (n[0] >> 1) & 0x3f : 0);
+const HEVC_SETS = [32, 33, 34];
+
+/** The first bytes of a NAL unit without its emulation prevention (the 3 of 0 0 3). */
+function unescaped(n: Uint8Array, len: number): Uint8Array {
+  const out: number[] = [];
+  for (let i = 0, zeros = 0; i < n.length && out.length < len; i++) {
+    if (zeros >= 2 && n[i] === 3) {
+      zeros = 0;
+      continue;
+    }
+    zeros = n[i] === 0 ? zeros + 1 : 0;
+    out.push(n[i]);
+  }
+  return Uint8Array.from(out);
+}
+
+/** `hvc1.…` (ISO 14496-15, annex E) from the 12 bytes of an SPS's general profile, tier and level. */
+export function hevcCodecString(ptl: Uint8Array): string {
+  const space = ["", "A", "B", "C"][ptl[0] >> 6];
+  // The compatibility flags, last bit first.
+  let compat = 0;
+  for (let i = 0; i < 32; i++) if (ptl[1 + (i >> 3)] & (0x80 >> (i & 7))) compat += 2 ** i;
+  let end = 11;
+  while (end > 5 && ptl[end - 1] === 0) end--;
+  const constraints = [...ptl.subarray(5, end)].map((b) => `.${b.toString(16).toUpperCase()}`).join("");
+  return `hvc1.${space}${ptl[0] & 0x1f}.${compat.toString(16).toUpperCase()}.${ptl[0] & 0x20 ? "H" : "L"}${ptl[11]}${constraints}`;
+}
+
+/** What a decoder needs for an H.265 keyframe's stream (an HEVCDecoderConfigurationRecord; the computer sends Main, 8 bits, 4:2:0), or null
+ *  without its three parameter sets. */
+export function hevcSetupFor(au: Uint8Array, codedW: number, codedH: number): DecoderSetup | null {
+  const nals = nalUnits(au);
+  const sets = HEVC_SETS.map((t) => nals.find((n) => hevcType(n) === t));
+  if (!sets.every((n) => n !== undefined)) return null;
+  // Two bytes of NAL header, one of the parameter set's id and layers, then the profile, tier and level.
+  const head = unescaped(sets[1]!, 15);
+  if (head.length < 15) return null;
+  const ptl = head.subarray(3, 15);
+  const layers = ((head[2] >> 1) & 7) + 1;
+  const out: number[] = [1, ...ptl, 0xf0, 0, 0xfc, 0xfd, 0xf8, 0xf8, 0, 0, (layers << 3) | ((head[2] & 1) << 2) | 3, 3];
+  sets.forEach((n, i) => out.push(0x80 | HEVC_SETS[i], 0, 1, n!.length >> 8, n!.length & 0xff, ...n!));
+  return { codec: hevcCodecString(ptl), description: Uint8Array.from(out), codedWidth: codedW, codedHeight: codedH };
+}
+
+/** An H.265 access unit as an `hvc1` chunk: each NAL unit with a 4-byte length, parameter sets and delimiters left out. */
+export const hevcChunk = (au: Uint8Array): Uint8Array => lengthPrefixed(nalUnits(au).filter((n) => ![...HEVC_SETS, 35].includes(hevcType(n))));
+
+/** Whether this browser says it decodes H.265 as the computer sends it. It may still fail (WebKit has said yes and failed): the view goes back to
+ *  H.264 at the first failure. */
+export async function canDecodeHevc(env: { VideoDecoder?: { isConfigSupported(c: unknown): Promise<{ supported?: boolean }> } }): Promise<boolean> {
+  try {
+    const r = await env.VideoDecoder?.isConfigSupported({ codec: "hvc1.1.6.L120.B0", codedWidth: 1920, codedHeight: 1080, optimizeForLatency: true, hardwareAcceleration: "prefer-hardware" });
+    return !!r?.supported;
+  } catch {
+    return false;
+  }
 }
 
 // ---------- paint-over tiles ----------
@@ -1234,6 +1302,8 @@ export interface ScreenPort {
   keyframe(sc: string): void;
   /** The crisp tiles of `rect` (source pixels) once, while crisp text is off for a slow connection. */
   sharpen(sc: string, rect: Rect): void;
+  /** The part shown now (null: all of it) and whether this phone decodes H.265: that part alone is sent, at the computer's own resolution. */
+  view(sc: string, rect: Rect | null, hevc: boolean): void;
   /** The text on the computer's clipboard. */
   copied(sc: string): Promise<Reply>;
   /** The connection is checked now, and made again when it is gone, leaving one being made to finish (`Link.nudge`). */
@@ -1471,6 +1541,8 @@ export class ScreenSession {
   private frozenAt = 0;
   private kickedAt = -Infinity;
   private sharpenedAt = -Infinity;
+  /** What `look` told the computer last. */
+  private looked = "";
   private ages: number[] = [];
   /** Peer to peer: the peer the computer moved the picture onto, one being opened, the way the person chose, when it last failed from here, and the
    *  order video comes in from both ways. */
@@ -1831,6 +1903,18 @@ export class ScreenSession {
     if (t0 == null) return;
     const age = this.port.serverNow() - (t0 + captureMs);
     if (Number.isFinite(age) && age >= 0 && this.ages.length < AGES_KEPT) this.ages.push(age);
+  }
+
+  /** The picture shown now is this part of the source (null: all of it), and this phone decodes H.265 or not. Told once for each change; a screen
+   *  just started shows all of it in H.264. */
+  look(rect: Rect | null, hevc: boolean) {
+    const sc = this.state?.sc;
+    if (!sc || !this.live()) return;
+    const all = `${sc} null false`;
+    const now = `${sc} ${JSON.stringify(rect)} ${hevc}`;
+    if (now === (this.looked.startsWith(`${sc} `) ? this.looked : all)) return;
+    this.looked = now;
+    this.port.view(sc, rect, hevc);
   }
 
   /** Sharpen: the part of the picture shown now (`rect`, source pixels) sent crisp once, at most every `SHARPEN_GAP_MS`, and only while

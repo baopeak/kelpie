@@ -1,6 +1,7 @@
 // An agent's message on the phone: paragraphs, lists and fenced code, as plain text nodes. Used by the chat and by a terminal's older messages.
 import { For } from "solid-js";
 import { Dynamic } from "solid-js/web";
+import { Linked } from "./linked";
 import { inlineParts, proseBlocks } from "./prose";
 
 /** Text with fenced code as code blocks; everything else as is, line breaks kept. Plain text nodes only: nothing is parsed into markup. */
@@ -24,7 +25,7 @@ function splitFences(text: string): { code: boolean; text: string }[] {
 
 /** A line of prose with its **bold** and `code`, each piece a text node. */
 function Inlines(props: { text: string }) {
-  return <For each={inlineParts(props.text)}>{(p) => (p.kind === "bold" ? <strong>{p.text}</strong> : p.kind === "code" ? <code>{p.text}</code> : <>{p.text}</>)}</For>;
+  return <For each={inlineParts(props.text)}>{(p) => (p.kind === "bold" ? <strong><Linked text={p.text} /></strong> : p.kind === "code" ? <code><Linked text={p.text} /></code> : <Linked text={p.text} />)}</For>;
 }
 
 export function Rich(props: { text: string }) {
@@ -32,7 +33,7 @@ export function Rich(props: { text: string }) {
     <For each={splitFences(props.text)}>
       {(b) =>
         b.code ? (
-          <pre class="code">{b.text}</pre>
+          <pre class="code"><Linked text={b.text} /></pre>
         ) : (
           <For each={proseBlocks(b.text)}>
             {(p) =>

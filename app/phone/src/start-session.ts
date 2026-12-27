@@ -8,13 +8,15 @@ export interface NewSessionRequest {
   project_id: string;
   kind: string;
   prompt?: string;
+  /** In a new Git worktree of the project (API 66). */
+  worktree?: true;
   cid: string;
 }
 
 /** The request for a start: the first prompt trimmed, and left out when there is none. */
-export function newSessionRequest(projectId: string, kind: string, prompt: string, cid: string): NewSessionRequest {
+export function newSessionRequest(projectId: string, kind: string, prompt: string, cid: string, worktree = false): NewSessionRequest {
   const first = prompt.trim();
-  return { project_id: projectId, kind, ...(first ? { prompt: first } : {}), cid };
+  return { project_id: projectId, kind, ...(first ? { prompt: first } : {}), ...(worktree ? { worktree: true as const } : {}), cid };
 }
 
 /** What the phone says while the computer has no launch catalogue: the daemon started and the app has not been opened since, or the app

@@ -445,7 +445,7 @@ async def main(d):
     typed = await phone.ask(type="input", id=m1["id"], text="hello", enter=True)
     check("typing a message is refused while the menu shows", typed["type"] == "error" and typed["code"] == "prompt", typed)
     lasting = await phone.ask(type="answer", id=m1["id"], waiting_since=since, text="2", enter=True)
-    check("a menu's choice that lasts (\"don't ask again\") is refused on a phone", lasting["type"] == "error" and lasting["code"] == "one_shot", lasting)
+    check("a menu's choice that lasts (\"don't ask again\") is refused unless the phone says it is meant", lasting["type"] == "error" and lasting["code"] == "one_shot", lasting)
     a1, a2 = await asyncio.gather(
         phone.ask(type="answer", id=m1["id"], waiting_since=since, text="1", enter=True),
         phone.ask(type="answer", id=m1["id"], waiting_since=since, text="1", enter=True),
@@ -518,7 +518,7 @@ async def main(d):
     desk = Watcher(c1["handle"])
     answer_line = '{"jsonrpc":"2.0","id":7,"result":{"outcome":{"outcome":"selected","optionId":"allow"}}}'
     lasting = await phone.ask(type="chat_answer", id=c1["id"], request_id=7, line=answer_line.replace('"allow"', '"always"'))
-    check("an answer that lasts is refused on a phone (one_shot), and the agent hears nothing", lasting["type"] == "error" and lasting["code"] == "one_shot" and not agent_log(), lasting)
+    check("an answer that lasts is refused unless it is meant (one_shot), and the agent hears nothing", lasting["type"] == "error" and lasting["code"] == "one_shot" and not agent_log(), lasting)
     r = await phone.ask(type="chat_answer", id=c1["id"], request_id=7, line=answer_line)
     check("the phone answers the permission", r["type"] == "ack", r)
     ps.wait_for(lambda: len(agent_log()) >= 1, 10)

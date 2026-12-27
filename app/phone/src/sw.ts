@@ -174,9 +174,32 @@ sw.addEventListener("pushsubscriptionchange", (e) => {
   e.waitUntil(caches.open(PUSH_FLAGS).then((c) => c.put(RESUBSCRIBE_MARK, new Response("1"))));
 });
 
+/** What Android's Share sheet gives the app (`share_target` in the manifest): kept for the page, which asks which session it is for (shared.ts,
+ *  which has these names too). A new one takes the place of one nobody picked a session for. It never goes to the network from here. */
+const SHARED = "kelpie-shared";
+const SHARED_FILES = 20;
+
+async function takeShared(req: Request): Promise<Response> {
+  try {
+    const form = await req.formData();
+    const text = ["title", "text", "url"].map((k) => form.get(k)).filter((v): v is string => typeof v === "string" && !!v.trim());
+    const files = form.getAll("files").filter((f): f is File => typeof f !== "string").slice(0, SHARED_FILES);
+    await caches.delete(SHARED);
+    const cache = await caches.open(SHARED);
+    await Promise.all(files.map((f, i) => cache.put(`/shared/${i}`, new Response(f))));
+    // A browser's title is often in the text already.
+    const said = text.filter((s, i) => !text.some((o, j) => j !== i && (o.includes(s) && (o !== s || j < i)))).join("\n");
+    await cache.put("/shared/meta", new Response(JSON.stringify({ text: said, files: files.map((f, i) => ({ at: `/shared/${i}`, name: f.name, type: f.type })) })));
+  } catch {
+    /* No room, or a form that cannot be read: the app opens without it. */
+  }
+  return Response.redirect("/?shared=1", 303);
+}
+
 sw.addEventListener("fetch", (e) => {
   const req = e.request;
   const url = new URL(req.url);
+  if (req.method === "POST" && url.origin === sw.location.origin && url.pathname === "/share") return e.respondWith(takeShared(req));
   if (req.method !== "GET" || url.origin !== sw.location.origin) return;
   // Not ours to keep: the reachability probe (it must see the network), the socket, what the origin says it serves.
   if (url.pathname === "/link" || url.pathname === "/manifest.webmanifest" || url.pathname === "/version.json") return;

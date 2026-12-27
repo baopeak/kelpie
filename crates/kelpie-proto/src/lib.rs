@@ -177,7 +177,12 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// punctuation keys (`Slash`, `Backquote`…). The phone's list also says what a sub-session last `reported`, and `screen.cap` carries `new_way`.
 /// Also at 65: the phone's `photo {id, op: chunk}` (needs `write`): a picture for an agent, kept on this computer, answered with its path.
 /// Also at 65: the phone's `sc_copied {sc}` (needs `control`): the text on this computer's clipboard, while the phone shows its screen.
-pub const API_LEVEL: u32 = 65;
+/// 66: the phone's `sc_view {sc, rect, hevc}` (needs `control`): the part of the screen it shows while zoomed in, which alone is then encoded at the
+/// source's resolution, and whether it decodes H.265; passed to the app as `screen.view`. A video message then may carry the part (flag 4) and be
+/// H.265 (flag 8). An older daemon refuses it, so the phone sends it only at 66.
+/// Also at 66: the phone's `files {id, op}` (needs `write`): the files and the Git repository of the session's project, to read and to change; the ops are
+/// in `mobile/files.rs`. And `lasting: true` with the phone's `input`, `key`, `answer` and `chat_answer`: a choice that outlasts its prompt is meant.
+pub const API_LEVEL: u32 = 66;
 /// Raised by a release that fixes a security problem in the daemon. Updates keep the previous
 /// daemon running with its sessions; an app whose level is higher keeps asking the user to switch
 /// (it never stops sessions by itself). Daemons that predate it report none: level 1.

@@ -136,7 +136,12 @@ pub struct TopOff {
     active: bool,
     passes: u32,
     next_at: u64,
+    /// Since when it has been going on, however often the picture changed meanwhile.
+    since: Option<u64>,
 }
+
+/// Crisp tiles wait at most this long for the top-off: while something on the screen moves (a spinner), it never ends.
+pub const TOP_OFF_HOLDS_MS: u64 = 1500;
 
 impl TopOff {
     /// CRD's top-off interval: `max(interval × 1.1, interval + 2 ms)`.
@@ -152,6 +157,7 @@ impl TopOff {
             return;
         }
         self.active = qp.is_none_or(|q| q > TOP_OFF_QP);
+        self.since = if self.active { self.since.or(Some(now)) } else { None };
         self.passes = 0;
         self.next_at = now + Self::gap_ms(interval_ms);
     }
@@ -165,26 +171,26 @@ impl TopOff {
         self.active
     }
 
+    /// Whether the crisp tiles wait for it still.
+    pub fn holds(&self, now: u64) -> bool {
+        self.active && self.since.is_none_or(|at| now.saturating_sub(at) < TOP_OFF_HOLDS_MS)
+    }
+
     /// A pass came out: `bytes` long, at `qp` when the encoder says.
     pub fn passed(&mut self, now: u64, interval_ms: f64, bytes: usize, qp: Option<u32>) {
         self.passes += 1;
         let converged = qp.is_some_and(|q| q <= TOP_OFF_QP) || bytes <= TOP_OFF_DONE_BYTES;
         if converged || self.passes >= TOP_OFF_MAX {
             self.active = false;
+            self.since = None;
         }
         self.next_at = now + Self::gap_ms(interval_ms);
-    }
-
-    /// Asked for at once (Sharpen): passes from now on, as for a new picture.
-    pub fn again(&mut self, now: u64) {
-        self.active = true;
-        self.passes = 0;
-        self.next_at = now;
     }
 
     /// Nothing to refine any longer (a keyframe owed, the stream paused, a new size).
     pub fn stop(&mut self) {
         self.active = false;
+        self.since = None;
     }
 }
 

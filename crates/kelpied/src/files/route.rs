@@ -277,6 +277,18 @@ pub async fn run_on(exe: &std::path::Path, a: &str, command: &str, timeout: Dura
     Ok((out.status.code(), text))
 }
 
+/// Runs `script` with the host's `sh`; exit code, stdout and stderr, each as it came. 255 is ssh itself, which failed.
+pub async fn script_on(exe: &std::path::Path, dest: &str, script: &str, timeout: Duration) -> FsResult<(Option<i32>, Vec<u8>, String)> {
+    let mut cmd = ssh_tool(exe, dest, "ssh");
+    cmd.args(outer_args(&kelpie_proto::ssh::config_path(), dest)).arg(format!("sh -c {}", q(script)));
+    let out = tokio::time::timeout(timeout, cmd.output()).await.map_err(|_| FsError::new(ErrKind::Connection, format!("{dest} did not answer in time")))?.map_err(FsError::from)?;
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    if out.status.code() == Some(255) {
+        return Err(FsError::new(ErrKind::Connection, format!("ssh {dest}: {}", if said.trim().is_empty() { "the connection failed" } else { said.trim() })));
+    }
+    Ok((out.status.code(), out.stdout, said))
+}
+
 /// Stops a copier on A, only while that process id is still an `sftp` (a reused id is left alone).
 pub fn kill_command(pid: u32) -> String {
     format!("sh -c {} kelpie {pid}", q(KILL))

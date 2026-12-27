@@ -838,7 +838,10 @@ pub fn session_rows(list: &[Value], me: &str, scope: &str) -> Result<Vec<Value>,
         .into_iter()
         .map(|s| {
             let parent = s["parent"].as_str().and_then(|p| list.iter().copied().find(|x| x["id"].as_str() == Some(p))).map(|p| p["handle"].clone());
-            let name = Some(str_of(s, "name")).filter(|n| !n.is_empty()).unwrap_or(str_of(s, "title"));
+            // As the row in Kelpie's window says it: a title that is only the agent's name gives way to what the session was asked to do.
+            let kind_label = crate::agents::preset_for(str_of(s, "kind")).map_or(str_of(s, "kind"), |p| p.label);
+            let task = Some(str_of(s, "task")).filter(|t| !t.is_empty() && crate::notify::telling_title(s["title"].as_str(), str_of(s, "kind"), kind_label).is_none());
+            let name = Some(str_of(s, "name")).filter(|n| !n.is_empty()).or(task).unwrap_or(str_of(s, "title"));
             json!({
                 "handle": s["handle"], "id": s["id"], "name": name, "agent": s["kind"], "project_folder": s["cwd"],
                 "status": if s["switching"].as_bool() == Some(true) { json!("switching") } else { s["status"].clone() }, "parent": parent.unwrap_or(Value::Null),

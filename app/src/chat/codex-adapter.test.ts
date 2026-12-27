@@ -423,3 +423,18 @@ describe("a subagent call", () => {
     expect(h.items()).toEqual([]);
   });
 });
+
+describe("a setting a phone picked", () => {
+  it("shows at once, asks nothing of Codex, and goes with this window's next turn", () => {
+    const h = harness();
+    const a = createCodexAdapter(h.ctx);
+    openThread(a);
+    const before = h.written.length;
+    a.picked!("model", "gpt-x", "low");
+    a.picked!("mode", "full-access");
+    expect(h.state.settings.find((s) => s.id === "mode")?.value).toBe("full-access");
+    expect(h.written).toHaveLength(before);
+    a.send("hi");
+    expect(h.written.at(-1).params).toMatchObject({ model: "gpt-x", effort: "low", approvalPolicy: "never", sandboxPolicy: { type: "dangerFullAccess" } });
+  });
+});

@@ -41,6 +41,7 @@ import { setCovering } from "../lib/overlays";
 import { allViews, setFileLinkOpener, setFileLinkProber, setLinkOpener } from "../lib/terminal-host";
 import { openChatFile, openStandaloneLocalFile } from "./chat-open-file";
 import { quickPeekTarget } from "../lib/quick-peek-state";
+import { stopAudioWithItsTab } from "../lib/audio-tab";
 import { sessionFiles } from "./path-menu";
 import { resolvePaths } from "../lib/path-resolve";
 import { isLocalUrl, openBrowser } from "../lib/browser";
@@ -60,6 +61,7 @@ import { CHECKPOINT_API } from "../lib/checkpoint-api";
 import { initNotifySync } from "../lib/notify-sync";
 import { initLimits } from "../lib/limits";
 import { initTakeover } from "../lib/takeover";
+import { initPhoneAsk } from "../lib/phone-ask";
 import { initAgentBrowser } from "../lib/agent-browser";
 import { initScreen } from "../lib/screen";
 import { agentPresets } from "../lib/agents";
@@ -100,6 +102,7 @@ function syncDaemonTheme() {
 
 export function App() {
   createEffect(syncDaemonTheme);
+  stopAudioWithItsTab(() => store.state, () => !!quickPeekTarget());
   startUpdater();
   initNotifySync();
   initLimits();
@@ -200,6 +203,7 @@ export function App() {
   onMount(() => {
     initRuns();
     initTakeover();
+    initPhoneAsk();
     initAgentBrowser();
     initScreen();
     initSessionUsage();

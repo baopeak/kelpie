@@ -1406,6 +1406,10 @@ impl ChatSession {
         for line in &lines {
             if let Ok(v) = serde_json::from_str::<Value>(line) {
                 g.conv.learn_written(dialect, &v);
+                if let Some((skips, bypass)) = permission_skip(dialect, &v) {
+                    g.perm_skip = skips;
+                    g.perm_bypass = bypass;
+                }
                 if let Written::Turn { req: r } = turns::written(dialect, &v) {
                     if !turn_line {
                         g.steers.started(&v);
@@ -2047,6 +2051,27 @@ impl ChatSession {
         }
     }
 
+    /// Changes what a chat runs with, as the window's own pickers do (`setSetting` in the adapters): `model`, `effort`, `mode`, or what an ACP
+    /// agent offers. The agent's answer is in the log, so everyone who follows the chat sees the change, or why there is none. Codex takes it with
+    /// its next turn and answers nothing: a line of ours in the log tells the window, whose turns then carry it as well.
+    pub fn choose(&self, setting: &str, value: &str, legacy: bool, effort: Option<&str>) -> Result<()> {
+        let line = {
+            let mut g = self.inner.lock();
+            anyhow::ensure!(g.alive, "this chat has ended");
+            if g.dialect == Dialect::Codex {
+                anyhow::ensure!(g.conv.pick(setting, value, effort), "no such setting");
+                self.append(&mut g, json!({"type": "kelpie_setting", "setting": setting, "value": value, "effort": effort}).to_string());
+                return Ok(());
+            }
+            g.built += 1;
+            anyhow::ensure!(g.conv.ready(g.dialect), "the agent is still starting");
+            turns::setting_line(g.dialect, &g.conv, setting, value, legacy, g.built)
+        };
+        let line = line.ok_or_else(|| anyhow::anyhow!("no such setting"))?;
+        self.input(format!("{line}\n").into_bytes());
+        Ok(())
+    }
+
     /// Writes raw bytes (normally one JSON line) to the agent's stdin. A line that answers a
     /// request already answered (from the desktop or a phone) is dropped: the first answer wins,
     /// and everyone attached is told which answer that was. The answers that counted go in the log.
@@ -2072,6 +2097,11 @@ impl ChatSession {
     /// answer in the agent's dialect (see `exact_answer`) and the request one the agent made and
     /// nobody has answered. What reaches the agent is the line parsed and written again.
     pub fn answer(&self, request_id: &Value, line: &str, by: By) -> Result<(), NotAnswered> {
+        self.answer_as(request_id, line, false, by)
+    }
+
+    /// The same; `lasting`: also one that makes a rule beyond this request ("allow for session"), which the person chose as such.
+    pub fn answer_as(&self, request_id: &Value, line: &str, lasting: bool, by: By) -> Result<(), NotAnswered> {
         let Some((key, clean)) = exact_answer(line.trim(), request_id) else { return Err(NotAnswered::NotAnAnswer) };
         let mut g = self.inner.lock();
         if let Some(resolution) = g.answered.get(&key) {
@@ -2080,7 +2110,7 @@ impl ChatSession {
         let Some(pending) = g.pending.get(&key) else {
             return Err(NotAnswered::NotAnAnswer);
         };
-        if !answer_is_one_shot(&pending.method, &pending.once, &clean) {
+        if !lasting && !answer_is_one_shot(&pending.method, &pending.once, &clean) {
             return Err(NotAnswered::Lasting);
         }
         let who = Self::resolve(&mut g, self.handle, &self.spec.lock().id, key, request_id.clone(), by);
@@ -2210,6 +2240,7 @@ impl ChatSession {
             waiting_since: g.waiting_since,
             waits_for_window: g.q.items.front().is_some_and(|e| e.waiting_window),
             last_prompt: None,
+            doing: None,
         }
     }
 

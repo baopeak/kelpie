@@ -10,7 +10,9 @@ export const DEFAULT_HOSTED_ORIGIN = "https://kelpie-link-relay.baopeak.workers.
 const CSP_DIRECTIVES: readonly (readonly [string, string])[] = [
   ["default-src", "'self'"],
   ["connect-src", "'self'"],
-  ["img-src", "'self' data:"],
+  // A project's pictures, films and sounds, opened from the computer over the link and shown from this page's memory.
+  ["img-src", "'self' data: blob:"],
+  ["media-src", "'self' blob:"],
   ["style-src", "'self'"],
   ["script-src", "'self'"],
   ["frame-ancestors", "'none'"],

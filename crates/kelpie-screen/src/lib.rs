@@ -14,6 +14,8 @@
 //! - `pace`: when to take a picture (a constant-rate timer, one in flight, a boost after input), the top-off of a still one, the large-frame
 //!   guard and when the encoder hears a new bitrate.
 //! - `tiles`: which 64×64 cells changed, and which still ones get a crisp tile painted over the video.
+//! - `region`: the part of the picture that is encoded alone, at the source's resolution, while the phone is zoomed in.
+//! - `hevc`: H.265 made ready for a phone that decodes it.
 //! - `sps`: the SPS rewrite that tells a decoder no frame is reordered, and the codec string.
 //! - `wire`: the helper's stdout frames and the media messages the phone reads.
 //! - `input`: the closed set of input a phone may send, the keys, the stop hotkey.
@@ -51,8 +53,10 @@ mod tests {
 pub mod control;
 pub mod cpu_convert;
 pub mod geom;
+pub mod hevc;
 pub mod input;
 pub mod pace;
+pub mod region;
 pub mod sps;
 pub mod states;
 pub mod targets;

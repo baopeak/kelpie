@@ -371,6 +371,21 @@ impl Daemon {
         }
     }
 
+    /// Turns one automation on or off, as the editor's switch does. A command keeps the approval it has, and gets none here.
+    pub(super) fn enable_automation(self: &Arc<Self>, id: &str, on: bool) -> Result<()> {
+        let saved = {
+            let mut store = self.automations.lock();
+            let mut a = store.list.iter().find(|a| a.id == id).cloned().ok_or_else(|| anyhow!("no automation {id}"))?;
+            a.enabled = on;
+            store.upsert(a)?
+        };
+        if saved.trigger.as_ref().is_some_and(|t| t.event == EventKind::Commit) {
+            self.watch_head(&saved.cwd);
+        }
+        self.broadcast("automation.changed", json!({}));
+        Ok(())
+    }
+
     /// Where a commit automation's folder is now, so its next commit is seen (on its own thread).
     fn watch_head(self: &Arc<Self>, root: &str) {
         let (me, root) = (self.clone(), root.to_string());

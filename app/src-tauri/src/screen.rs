@@ -401,6 +401,7 @@ pub fn provider_message(app: &AppHandle, msg: Value) {
         "screen.flow" => send(&h, json!({"cmd": "flow", "sc": sc, "acked": params["acked"], "dropped_through": params["dropped_through"], "rtt_ms": params["rtt_ms"], "level": params["level"], "lost_tiles": params["lost_tiles"], "raw": params["raw"], "wire": params["wire"], "link_full_ms": params["link_full_ms"], "win": params["win"]})),
         "screen.keyframe" => send(&h, json!({"cmd": "keyframe", "sc": sc})),
         "screen.sharpen" => send(&h, json!({"cmd": "sharpen", "sc": sc, "rect": params["rect"]})),
+        "screen.view" => send(&h, json!({"cmd": "view", "sc": sc, "rect": params["rect"], "hevc": params["hevc"]})),
         "screen.pause" => {
             let take = sc.as_str().is_some_and(|sc| app.state::<Screens>().viewers.lock().get_mut(sc).is_none_or(|v| newer(&mut v.pause_v, params["v"].as_u64())));
             if take {

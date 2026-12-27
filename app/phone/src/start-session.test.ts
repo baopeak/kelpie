@@ -8,6 +8,7 @@ describe("starting a session from the phone", () => {
   it("asks for the project, the agent and a trimmed first prompt, leaving a blank one out, under one cid", () => {
     expect(newSessionRequest("p1", "claude", "  fix the build \n", "c1")).toEqual({ project_id: "p1", kind: "claude", prompt: "fix the build", cid: "c1" });
     expect(newSessionRequest("p1", "codex", "   ", "c2")).toEqual({ project_id: "p1", kind: "codex", cid: "c2" });
+    expect(newSessionRequest("p1", "codex", "", "c3", true)).toEqual({ project_id: "p1", kind: "codex", worktree: true, cid: "c3" });
   });
 
   it("opens the session the computer started, also when the start was asked for before", () => {

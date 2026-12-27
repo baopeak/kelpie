@@ -40,7 +40,11 @@ pub mod tailscale;
 mod translate;
 pub(crate) mod turn;
 mod verbs;
+mod far_files;
+mod files;
+mod manage;
 mod photo;
+mod preview;
 mod voice;
 mod webauthn;
 
@@ -439,6 +443,10 @@ pub struct Mobile {
     voice_rate: Mutex<HashMap<String, SendBucket>>,
     /// How fast each device has been sending pictures (`photo`).
     photo_rate: Mutex<HashMap<String, SendBucket>>,
+    /// The projects' files, for phones (`files`).
+    files: files::FileMemory,
+    /// Pages of this computer's own programs, open on phones (`preview`).
+    previews: preview::Previews,
     /// The desktop's Noise static key, once read from (or made in) the credential store.
     link_key: Mutex<Option<kelpie_link::Keypair>>,
     mac_key: Mutex<Option<[u8; 32]>>,
@@ -693,6 +701,8 @@ impl Mobile {
             send_rate: Mutex::new(HashMap::new()),
             voice_rate: Mutex::new(HashMap::new()),
             photo_rate: Mutex::new(HashMap::new()),
+            files: files::FileMemory::default(),
+            previews: Default::default(),
             link_key: Mutex::new(None),
             mac_key: Mutex::new(None),
             replies: Mutex::new(HashMap::new()),
@@ -2009,6 +2019,7 @@ fn on_event(event: Result<DeviceEvent, broadcast::error::RecvError>, device: &st
 /// why an answer is stale. An answer's result is `stale` (somebody else answered it, or it
 /// moved on: `answered_by` and `at` say who and when), `dup` (this device answered it already)
 /// or `refused`.
+#[cfg_attr(test, derive(Debug))]
 struct Refusal {
     code: &'static str,
     reason: Option<&'static str>,
@@ -2054,8 +2065,9 @@ fn chat_decision(line: &str) -> String {
     word.and_then(Value::as_str).unwrap_or("answer").chars().take(40).collect()
 }
 
-/// A rule that outlasts this one answer is the computer's to make: a phone's approvals are one-shot.
-const ONE_SHOT: &str = "A choice that lasts (\"always\", \"don't ask again\", \"for this session\") can only be made on the computer. Answer this one time here.";
+/// A rule that outlasts this one answer is made only by a request that says so (`lasting: true`, API 66): the person chose a button that names it, or
+/// confirmed it. Anything else that would make one (a typed `2`, a page from before) is refused with this.
+const ONE_SHOT: &str = "A choice that lasts (\"always\", \"don't ask again\", \"for this session\") needs to be confirmed as one. Answer this one time here, or update the phone app.";
 
 #[cfg(test)]
 mod tests;

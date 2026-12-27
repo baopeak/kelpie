@@ -1,5 +1,5 @@
 // Persistent global background audio engine decoupled from tab/project mounts.
-// Switching tabs, switching projects, or closing the audio tab never interrupts playback.
+// Switching tabs or projects never interrupts playback; closing the tab it was opened from stops it (see `audio-tab.ts`).
 import { createRoot, createSignal } from "solid-js";
 import { openStream } from "./file-stream";
 import * as ipc from "./ipc";
@@ -19,6 +19,8 @@ export interface AudioTrack {
 
 export interface AudioState {
   track: AudioTrack | null;
+  /** The file whose tab started playback. Moving through the folder playlist changes `track`, not this. */
+  source: { project: Project; path: string } | null;
   queue: string[];
   playing: boolean;
   loading: boolean;
@@ -66,6 +68,7 @@ type StreamHandle = { url: string; size: number; mime: string; close: () => void
 function createAudioPlayer() {
   const [state, setState] = createSignal<AudioState>({
     track: null,
+    source: null,
     queue: [],
     playing: false,
     loading: false,
@@ -104,18 +107,10 @@ function createAudioPlayer() {
       patch({ currentTime: el.currentTime });
     });
     el.addEventListener("ended", () => {
-      const s = state();
-      if (s.loop) {
+      if (state().loop) {
         el.currentTime = 0;
         void el.play().catch(() => {});
         return;
-      }
-      if (s.track) {
-        const next = nextTrackPath(s.queue, s.track.path, 1);
-        if (next && next !== s.track.path) {
-          void loadTrack(s.track.project, next, { autoplay: true });
-          return;
-        }
       }
       patch({ playing: false });
     });
@@ -173,10 +168,11 @@ function createAudioPlayer() {
   async function loadTrack(
     project: Project,
     path: string,
-    opts: { autoplay?: boolean; startTime?: number } = {},
+    opts: { autoplay?: boolean; startTime?: number; keepSource?: boolean } = {},
   ) {
     const cur = state();
-    const sameTrack = cur.track?.project.id === project.id && cur.track?.path === path;
+    const sameTrack = cur.track?.project.id === project.id && cur.track.project.path === project.path && cur.track.path === path;
+    if (!opts.keepSource) patch({ source: { project, path } });
     if (sameTrack && audio && stream) {
       if (opts.startTime != null && Number.isFinite(opts.startTime)) audio.currentTime = opts.startTime;
       if (opts.autoplay) void audio.play().catch(() => {});
@@ -276,6 +272,12 @@ function createAudioPlayer() {
     patch({ loop });
   }
 
+  /** Plays a file of the folder playlist, still on behalf of the tab that started playback. */
+  function playFromQueue(path: string) {
+    const track = state().track;
+    if (track) void loadTrack(track.project, path, { autoplay: true, keepSource: true });
+  }
+
   function prevTrack() {
     const s = state();
     if (!s.track) return;
@@ -284,14 +286,14 @@ function createAudioPlayer() {
       return;
     }
     const prev = nextTrackPath(s.queue, s.track.path, -1);
-    if (prev) void loadTrack(s.track.project, prev, { autoplay: true });
+    if (prev) playFromQueue(prev);
   }
 
   function nextTrack() {
     const s = state();
     if (!s.track) return;
     const next = nextTrackPath(s.queue, s.track.path, 1);
-    if (next) void loadTrack(s.track.project, next, { autoplay: true });
+    if (next) playFromQueue(next);
   }
 
   function stopAudio() {
@@ -302,7 +304,7 @@ function createAudioPlayer() {
       audio.load();
     }
     closeStream();
-    patch({ track: null, queue: [], playing: false, loading: false, error: "", currentTime: 0, duration: 0 });
+    patch({ track: null, source: null, queue: [], playing: false, loading: false, error: "", currentTime: 0, duration: 0 });
     syncMediaSession();
   }
 
@@ -315,6 +317,7 @@ function createAudioPlayer() {
     toggleMute,
     setRate,
     toggleLoop,
+    playFromQueue,
     prevTrack,
     nextTrack,
     stopAudio,

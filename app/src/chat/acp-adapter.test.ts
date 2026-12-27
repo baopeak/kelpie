@@ -312,3 +312,20 @@ describe("createAcpAdapter", () => {
     expect(h.written.at(-1)).toMatchObject({ method: "session/prompt", params: { sessionId: "s-1" } });
   });
 });
+
+describe("a setting a phone changed", () => {
+  it("is read out of the request's id, whose answer says nothing, live or replayed", () => {
+    for (const replaying of [false, true]) {
+      const h = harness(replaying);
+      const a = createAcpAdapter(h.ctx);
+      a.start();
+      a.onMessage({ jsonrpc: "2.0", id: "kelpie-init", result: { agentCapabilities: {} } }, "");
+      a.onMessage({ jsonrpc: "2.0", id: "kelpie-session", result: { sessionId: "s-1", modes: { currentModeId: "ask", availableModes: [{ id: "ask", name: "Ask" }, { id: "a:b", name: "All" }] }, models: { currentModelId: "m1", availableModels: [{ modelId: "m1", name: "One" }, { modelId: "m2", name: "Two" }] } } }, "");
+      expect(h.state.settings.map((s) => [s.id, s.legacy])).toEqual(expect.arrayContaining([["mode", true], ["model", true]]));
+      a.onMessage({ jsonrpc: "2.0", id: "kelpie-config-mode:d3:a:b", result: null }, "");
+      a.onMessage({ jsonrpc: "2.0", id: "kelpie-config-model:d4:m2", result: {} }, "");
+      a.onMessage({ jsonrpc: "2.0", id: "kelpie-config-mode:d5:ask", error: { code: 1, message: "no" } }, "");
+      expect(Object.fromEntries(h.state.settings.map((s) => [s.id, s.value]))).toMatchObject({ mode: "a:b", model: "m2" });
+    }
+  });
+});

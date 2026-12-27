@@ -32,7 +32,7 @@ export class NoticeBoard {
   }
 }
 
-export const lastingText = () => t("A choice that lasts (\"always\", \"don't ask again\") can only be made on the computer.");
+export const lastingText = () => t("A choice that lasts (\"always\", \"don't ask again\") can only be made on the computer until Kelpie there is updated.");
 
 /** A refusal in the person's words. The daemon's are English; its refusal of a choice that lasts has a translated line here. */
 export const refusalText = (o: { code?: string; message: string }) => (o.code === "one_shot" ? lastingText() : o.message);

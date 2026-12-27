@@ -4,6 +4,7 @@ import * as ipc from "../ipc";
 import { t } from "../i18n";
 import { allPanes, findPane, moveGutter, removePane, replacePane } from "../layout";
 import { uid } from "../platform";
+import { paneAfterClose, tabAfterClose } from "../recent-focus";
 import { disposeView } from "../terminal-host";
 import { presetFor } from "../agents";
 import { SettingsSection } from "../settings-catalog";
@@ -195,12 +196,13 @@ export function createLayoutFamily(ctx: StoreCtx) {
     ctx.deps.update((st) => {
       const w = st.workspaces[projectId];
       if (!root) {
+        const index = w.tabs.findIndex((t) => t.id === tabId);
         w.tabs = w.tabs.filter((t) => t.id !== tabId);
-        if (w.activeTab === tabId) w.activeTab = w.tabs[w.tabs.length - 1]?.id ?? null;
+        if (w.activeTab === tabId) w.activeTab = tabAfterClose(w.tabs, index);
       } else {
         const t = w.tabs.find((x) => x.id === tabId)!;
         t.root = root;
-        if (t.focus === paneId) t.focus = allPanes(root)[0].id;
+        if (t.focus === paneId) t.focus = paneAfterClose(tabId, allPanes(root));
       }
     });
   }

@@ -77,8 +77,12 @@ their name and shortcut when you hover them.
 3. **Sidebar**: every project with its branch (`*` = uncommitted changes, ↑↓ ahead/behind) and
    its sessions in the order they are on screen — tabs left to right, and in each tab left pane
    before right, top before bottom — and the rest after, oldest first (the row of the session on
-   screen is marked): status dot, task title, model and time since the
-   last activity. Badges show
+   screen is marked): status dot, the session's number (`#7`), its title, what you last asked of it and time since the
+   last activity. The number is the one agents use for each other's sessions, so "session #7" in a reply is that row; *Jump to session / project* (Ctrl+Shift+K, ⌘K) finds it too.
+   Numbers are given again when Kelpie's daemon restarts. The title is your own name for the session, else the one its agent gives it. Claude
+   Code gives none to a conversation that starts with some commands, such as `/goal`: the title is then taken from your first prompt, and when
+   several sessions of a project were sent the same brief, from what differs in it, such as the folder each works in. The second line starts
+   with the model or the account where the project's agents differ in it; before the first prompt it shows both. Badges show
    sessions that need you (amber), are working (blue) or finished unread (green). The chevron
    folds a project (a folded repository shows how many worktrees it has); the toolbar filters
    (all / running / needs you) and sorts (manual / recent). In the manual order, drag a project row
@@ -899,7 +903,7 @@ the app state is made.
 
 Besides the editor and markdown preview, Kelpie opens a wide range of files directly in the viewer. CSV and TSV files open as a sortable, filterable table; PDFs open in a built-in viewer; Jupyter notebooks show their cells and outputs; Mermaid diagrams (`.mmd` files and ```` ```mermaid ```` blocks in markdown) render inline; subtitle files (`.srt`, `.vtt`, `.ass`) open as a searchable cue table with transcript copy; JSON and JSONC files offer an interactive tree view beside source; JSONL and NDJSON files open as a filterable table with row inspection; `.log` and `.out` files render ANSI colors with level filters (`ERROR`, `WARN`, `INFO`, `DEBUG`); `.html` and `.htm` files offer a strictly sandboxed preview; font files (`.ttf`, `.otf`, `.woff`, `.woff2`) render customizable specimens; archives (`.zip`, `.tar`, `.tar.gz`, `.tgz`, `.jar`, `.apk`, `.epub`) show their internal tree with text-entry preview; `.xlsx` workbooks show sheet tabs and rows; `.docx` documents render headings, paragraphs, lists and tables; `.sqlite`/`.db` files inspect the database header and browse read-only tables when `sqlite3` is installed; and unknown local binaries open in a chunked Hex and ASCII inspector instead of a dead end.
 
-Video (mp4, m4v, webm, mov, mkv) and audio (mp3, wav, m4a, aac, ogg, opus, flac) stream directly from disk. Video adds playback speed, loop, frame-stepping (`,` and `.` while paused), Picture-in-Picture, automatic sibling `.srt`/`.vtt` subtitles, and a **Background Audio** handoff. Audio plays through Kelpie's persistent background engine so music or voiceovers keep playing across tab switches, project switches, and even after closing the audio tab, with a compact mini-player in the status bar (seek, volume, speed, loop, folder playlist, OS media keys, and `Alt+Shift+P` to toggle play/pause). A format the system cannot play says so and offers to open the file with its default app; media of a project on an SSH host cannot play yet.
+Video (mp4, m4v, webm, mov, mkv) and audio (mp3, wav, m4a, aac, ogg, opus, flac) stream directly from disk. Video adds playback speed, loop, frame-stepping (`,` and `.` while paused), Picture-in-Picture, automatic sibling `.srt`/`.vtt` subtitles, and a **Background Audio** handoff. Audio keeps playing when you switch to another tab or project, and it stops when you close the tab it was opened from (or Quick Peek), including when another file takes over that tab's preview. Playback also stops at the end of a file; the next one in the folder plays only when you choose it. While audio is loaded, there is a compact mini-player in the status bar (seek, volume, speed, loop, folder playlist, OS media keys, and `Alt+Shift+P` to toggle play/pause). A format the system cannot play says so and offers to open the file with its default app; media of a project on an SSH host cannot play yet.
 
 Opening files from the Explorer, **Go to File**, or terminal/chat links reuses a single italic **Preview tab** so inspecting build outputs never piles up dozens of tabs; double-clicking the tab or editing the file pins it. For zero-tab inspection, press **Space** in the file tree, `Ctrl+Enter` (`⌘+Enter` on macOS) in **Go to File**, `Alt+Click` on a terminal/chat path link, or **Quick Peek** in a context menu to open an ephemeral overlay with `←`/`→` sibling navigation that returns focus straight to your terminal when you press `Esc`.
 
@@ -1986,6 +1990,22 @@ If Face ID was reset or you moved to a new phone, press *Reset this phone's lock
 
 **A project's pull request on the phone.** A session's view shows one line for its project's branch: *Pull request #12: can merge*, or *cannot merge* with the reason (a draft, conflicts, required checks that failed or are still running, something GitHub still wants, or that it is already merged), and under it the repository and the title. It is read when the view opens, and again with the button at the line's right; nothing refreshes it on its own. The line is GitHub's own word: Kelpie asks the `gh` you have signed in on this computer (`gh auth login`), and only the checks your branch protection requires count against it. If GitHub has not finished working it out, or `gh` is missing or signed out, the line says that it could not read the pull request, and never that it can be merged. Only a `github.com` project is read, and projects on other computers (SSH) show no line. The computer's Kelpie must have heard about the project from its window since it started, so open Kelpie on the computer once after a restart, and until then the phone says so.
 
+*In a new worktree*, in the same sheet, starts the agent in a new folder with a branch of its own, made from the project's last commit and put in `<project>-worktrees` beside it. What you have not committed, and files Git ignores such as `.env`, are not in it. Closing the session leaves the worktree and its branch in place.
+
+**Managing sessions from the phone.** On a phone that may type, the **⋯** at the top of an open session has what the session's menu on the computer has. You can rename the session, stop it and start it again (an agent goes on with its conversation), or close it, which takes it off the list on the computer too. *Turns and undo* lists the turns that changed files. Open a turn to see its files and their lines, and undo it once the agent is idle. A file that something else changed after the turn is left alone unless you choose *Undo all, also what changed since*. The list is there only while the computer keeps turns (see the turn checkpoints in Settings). *Programs and local pages* lists what the session started, with the memory each program uses and the ports it listens on. You can stop a program, or tap its port to open its page.
+
+**Opening a local page on the phone.** An address such as `http://localhost:5173` in a terminal or a chat, and a port under *Programs and local pages*, opens in the phone's own browser. The computer passes the page on at an address of its own, and only the phone that asked gets in. The page's live connection works too, so a development server still reloads it after a change. This works over Tailscale and on the same network, but not through the relay, which carries no web pages. On the same network without a certificate the page is not encrypted on its way, and the phone tells you so. A page that calls another port of `localhost` by its full address does not find it, because on the phone that address means the phone itself. The computer closes the way in after 30 minutes without use. *Open in Kelpie on the computer* opens the page in a tab there instead while the window is open, and a phone that may control browser panes can then use it from where you are.
+
+For a chat, the same menu starts with what its agent lets you set, such as the model, the effort and the mode, and shows what each is set to now. Claude Code and the agents that speak ACP change at once, while Codex takes the choice with your next message. Choosing a mode that skips the permission questions asks you first. In a terminal session, use the agent's own command, such as `/model`.
+
+In the inbox, *Automations* shows each automation with its next and last run, and lets you run one now, turn it on or off, or pause them all. An automation whose command nobody has approved on the computer does not run. *Usage* shows the tokens and the estimated cost Kelpie counted for each agent and project, and when an agent that reached its limit can go on. Below that are your accounts with how much of each plan is left and when it starts again, as Kelpie last read it on the computer. You can choose the account for new sessions there. In the menu of a session, *Account* moves that session to another account, and its conversation goes on there.
+
+**Going on with a chat, and forking it.** A chat that was stopped has *Resume*, which starts it again with its conversation. *Fork the conversation* starts a second session that knows everything said so far, in the same folder or in a new worktree, and leaves the first one as it is. Kelpie's window does this work, and the accounts are kept there too, so all of these need the window open on the computer. The phone says so when it is closed.
+
+**Finding a session.** Once there are more than five sessions, *Find a session* looks through their names, agents and projects, with or without accents.
+
+In the reply box, type `/` to list the agent's commands. A chat lists the ones its agent offers; for Claude Code and Codex in a terminal, Kelpie lists the common ones, such as `/model`, `/compact` and `/resume`, and the menu they open is answered with the key bar.
+
 **Merging a pull request from the phone.** While the line says *can merge*, a phone that has control (the same as taking over a browser pane: this computer's own HTTPS address through Tailscale, with the app lock on and unlocked) shows *Merge* beside it; a phone that cannot merge shows the reason there instead (control not allowed, not on the computer's HTTPS address, app lock off, passkey not set up or not unlocked). Pressing *Merge* shows what you are about to merge: the repository, the pull request, the first seven characters of its head commit and how (*Squash and merge* unless you choose *Create a merge commit* or *Rebase and merge*). *Continue* asks the computer for a challenge. The computer reads the pull request itself (the repository from the project's `origin`, and the number, head commit and title from `gh`), and the next sheet shows what it read and the one line your passkey will sign: the host, the repository, the pull request, the full head commit and the method. If the pull request or head commit it read is not the one you were shown (a push since then, or another pull request), or the line describes anything else, the phone signs nothing. *Merge with passkey* then asks for Face ID or your fingerprint, and the result is shown on the sheet, GitHub's own words when it refuses. When GitHub took the merge but the pull request is not merged yet (a merge queue), the sheet says so and does not call it merged. The passkey covers that one merge only, for a minute, and once.
 
 The computer does not take the phone's word for what is merged: it reads the pull request again first and refuses unless it is the repository and the pull request you confirmed, still open and not a draft, still at the head commit you were shown (a push since then means *look again*), with the list of required checks read and every one of them passed (if `gh` cannot read that list, the line says it cannot tell and nothing is merged) and GitHub's merge state allowing it. Then it runs `gh pr merge` with `--match-head-commit`, so GitHub refuses too if the branch moved in between. It never passes `--admin`, so branch protection holds for the phone as it does for anyone else, and it deletes no branch, removes no worktree and stops no session. A phone paired without a passkey, over the relay or on the hosted app cannot merge, and neither can one whose project the computer's window has not told the daemon about since it started (open Kelpie on the computer once after a restart). Every attempt that got as far as the passkey is a *pr_merge* line in *What phones did*, with the repository, the pull request, the head commit, the method, the phone and what came of it. A program in a session runs as you with the same `gh` sign-in, so it can merge a pull request without Kelpie: the passkey protects the phone's way to it, not the repository from your own agents.
@@ -2002,7 +2022,42 @@ conversation Kelpie knows; for anything else the phone says that there is no old
 completion with Tab, and shortcuts such as Ctrl+R; Ctrl+C still asks first unless you turned that off. The picture button sends a photo or a
 screenshot to the agent: the phone scales it down, the computer keeps it in Kelpie's data folder for 14 days, and its path goes into the reply box, where you
 can add your words before you send it. The button is not there for a phone that may only read, and a session on another machine refuses the picture,
-because that machine cannot open the file. Both need the same version of Kelpie on the computer or a newer one.
+because that machine cannot open the file. The same button also takes any other file of up to 25 MB, such as a log or a PDF, which is sent as it is. All of this
+needs the same version of Kelpie on the computer or a newer one.
+
+**Opening the project's files.** On a phone that may type, file paths in a terminal session or a chat are underlined, and a tap opens the file on the phone.
+A path followed by a line number opens at that line. The path may be relative to the session's folder or to the project, and it may have lost its beginning; if
+several files end the same way, the phone lists them and you choose. A folder opens the project's tree. The folder button at the top of a session opens the same tree, where you
+can also search by name or by any part of a path, and each part of the path shown above a file leads to its folder.
+The phone shows code with line numbers, Markdown, pictures, PDFs, and the video and sound formats its browser can play; pinch to enlarge a picture or a PDF. *Share* hands
+the file to another app, and *Put in the message* adds its path to the reply box. Web addresses in a session open in the phone's browser.
+
+The *Changes* tab lists what differs from the last commit, and a tap shows the file's changed lines. Tap a line there, or in a file, to write a comment on it. When you
+are done, *Put … comments in the message* adds all of them to the reply box with their file and line, so you can check the text before you send it to the agent. *Ask the agent to commit*, in the **⋯** menu, writes
+that request in the box in the same way. You can also type `@` and part of a file's name in the reply box to pick its path, and select a piece of the conversation and tap *Quote in the message*.
+
+**Changing files.** A phone that may type can change files as the computer can. *Edit* above a text file opens it for writing, and *Save* writes it back with the line endings it had.
+If the file changed on the computer in the meantime, the phone says so and asks whether to save over it. An unsaved edit is still there when you look at another file and come back, but not after the
+phone app is closed or reloaded. The **⋯** beside a file or a folder renames, moves or deletes it, and in a folder it also makes a new file or folder and uploads files from the phone. Deleted files go to the
+computer's trash. The phone edits UTF-8 text of up to 700 KB.
+
+**Committing.** In the *Changes* tab, **+** and **−** stage and unstage a file, and a tap on a file also offers *Discard*, which asks first. Write a message and tap *Commit*; when nothing is staged the button
+reads *Commit all* and stages everything first. *Push* and *Pull* appear when the branch is ahead of or behind its remote, and *Publish the branch* when it has none. The **⋯** menu amends the last commit, fetches,
+switches or makes a branch and force pushes (`--force-with-lease`). Your own Git hooks and commit signing apply, and what Git answers is shown. Git cannot ask you anything from there, so a push that needs a
+password, or a signing key that asks for its passphrase in a terminal, has to be set up on the computer first.
+
+The phone can open any file your account on the computer can, including `.env` files, private keys and files outside the project: *Folder above* leaves the project, and a full path can be typed in the search box.
+Only network paths are refused. A phone that may type is therefore worth as much as your keyboard, so keep its app lock on and unpair it when you lose it. A phone that may only read gets none of
+this. A file may be up to 200 MB, and only the first 2 MB of a long text are shown. For a session over SSH, *Files* and *Changes* show the files and the repository of that machine, and the phone can edit, stage and
+commit there in the same way. That machine has no trash, so deleting there is for good, and the phone says so before you confirm. *What phones did* records each file that was opened or
+changed and each Git action.
+
+**Writing without a connection.** When the phone has lost the computer, you can still write and press *Send*. The message waits above the reply box, on the phone, and goes out once, in order, when the
+connection is back, even if you closed the app in between. Until then you can take it back into the box. A message that could now mean something else, for example because the session is asking a question or
+has ended, stays there and tells you why, and you decide whether to send it. Keys, answers and *Stop* are never kept for later.
+
+**Sharing to Kelpie on Android.** Once the phone app is installed from Chrome, Kelpie is in Android's Share sheet for files, links and text. Choose the session, and the file is
+sent to the computer while its path and the text go into the reply box, where you can add your words first. Safari on an iPhone offers web apps no such place.
 
 **When a session needs you.** A sub-session that reported it needs you or is blocked is listed under *Needs you* on the phone as it is on the desktop. If alerts
 are off on the phone, the list says so and offers to turn them on; *Not now* puts that away.
@@ -2020,10 +2075,9 @@ and keys (Enter, Esc, Ctrl+C, arrows, y / n, 1–3). A browser connected over pl
 can only read, because someone on the network could swap the page; with the app lock off, one on a
 Tailscale address can type. The list and the screen
 update as soon as something changes. A reply typed while a menu or permission prompt is waiting is
-refused (answer with the keys instead). The phone offers no button for a choice that lasts ("always",
-"don't ask again"); a device allowed to type can still reach one with the arrow keys, Shift+Tab or a
-command, so allow typing only on phones you would trust at your keyboard. Recognising such a choice is best
-effort: a new agent's wording may still get a button, or an ordinary option lose one. Unpairing a device
+refused (answer with the keys instead). A choice that lasts ("always",
+"don't ask again", "allow for session") has its button on the phone too, and takes effect as it does on the computer,
+so allow typing only on phones you would trust at your keyboard. Unpairing a device
 disconnects it at once.
 
 A session in chat view opens as a chat on the phone: the conversation, its tool rows and its approval
@@ -2097,7 +2151,7 @@ Text that a password manager on Windows marks as secret is not sent. The phone's
 the screen and open that session. In the menu the phone says how it is going (`720p · 15 fps · reduced: computer busy`), and a
 second line the way it connects, the round trip, the data rate, the frames a second, the size and how old the picture is (`Tailscale · 85 ms round trip ·
 1200 kbps · 30 fps · 1080p · 120 ms old`); tap the first line for more, and *Copy measurements* under it copies those numbers (sizes, timings and
-the kind of connection, never what the picture shows) to paste into a note or a bug report. When text stands still it is sent once more as a sharp picture (*Crisp text* in
+the kind of connection, never what the picture shows) to paste into a note or a bug report. From a Windows computer, zooming in also makes the picture sharper: a moment after you stop, the computer sends only the part you see, at its own resolution. When text stands still it is sent once more as a sharp picture (*Crisp text* in
 Settings → Mobile → Advanced, on by default; it uses more data, so it turns itself off while the connection is slow, mobile data included, and the phone says
 *crisp text off: slow connection*). Then *Sharpen* sends the part you see sharp once, when you need to read it. On a fast connection the picture may use up to 8 Mbps while it moves (4 Mbps through TURN), and next to nothing while it stands still, which is worth knowing on a mobile data plan. On a slow connection the picture gets fewer
 frames first, then smaller, down to about 360p at 5 frames a second (a window stays at least 540 lines tall).

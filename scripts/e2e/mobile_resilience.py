@@ -403,7 +403,7 @@ async def main(d):
     alice = await connect(BASE, alice_token, menu)
     w = await alice.wait(lambda m: m["type"] == "screen" and m["id"] == menu and m["prompt"] and m["waiting_since"], 30)
     since = w["waiting_since"]
-    # One time: "2" here is "Yes, and don't ask again", which only the computer may choose (`one_shot`).
+    # One time: "2" here is "Yes, and don't ask again", which needs `lasting` said with it (`one_shot`).
     first = await alice.ask(type="answer", id=menu, waiting_since=since, text="1")
     bob = await connect(BASE, bob_token, menu)
     second = await bob.ask(type="answer", id=menu, waiting_since=since, text="1")

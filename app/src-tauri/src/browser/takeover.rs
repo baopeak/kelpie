@@ -204,6 +204,12 @@ pub fn on_message(app: &AppHandle, msg: Value) {
                     reply(app, preq, Err("the window is not ready".into()));
                 }
             }
+            // Accounts, resuming a chat and forking are the interface's own code (`phone-ask.ts`), which answers too.
+            "phone.ask" => {
+                if app.emit_to("main", "phone-ask", json!({"preq": preq, "params": params})).is_err() {
+                    reply(app, preq, Err("the window is not ready".into()));
+                }
+            }
             // Behind the input that came before it, never ahead.
             "browser.takeover_text" => {
                 let item = Queued::Text { text: params["text"].as_str().unwrap_or_default().to_string(), window: params["w"].as_u64().unwrap_or(0), st: params["st"].as_u64().unwrap_or(0), preq };

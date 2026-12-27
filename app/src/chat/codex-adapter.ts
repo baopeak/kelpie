@@ -125,7 +125,7 @@ export function createCodexAdapter(ctx: AdapterContext): Adapter {
     request(`kelpie-turn-${++seq}-${Date.now()}~${picks}`, "turn/start", { threadId, input, ...overrides });
   }
 
-  /** Replay only: the picks a turn was started with (see `startTurn`). */
+  /** Replay, or a watcher (the picks are another window's): the picks a turn was started with (see `startTurn`). */
   function restorePicks(id: string) {
     const tail = id.split("~")[1];
     if (!tail) return;
@@ -150,7 +150,7 @@ export function createCodexAdapter(ctx: AdapterContext): Adapter {
     const visible = models.filter((m) => !m.hidden || m.id === model || m.model === model);
     const options = [
       ...[...unlisted].filter((x) => !models.some((m) => (m.model ?? m.id) === x)).map((x) => ({ value: x, label: x })),
-      ...visible.map((m) => ({ value: m.model ?? m.id, label: m.displayName ?? m.id, description: m.description })),
+      ...visible.map((m) => ({ value: m.model ?? m.id, label: m.displayName ?? m.id, description: m.description, effort: m.defaultReasoningEffort })),
     ];
     if (models.length) {
       putSetting(ctx, { id: "model", label: t("Model"), value: model, options });
@@ -400,7 +400,7 @@ export function createCodexAdapter(ctx: AdapterContext): Adapter {
               if (!runCommand(text, typed)) startTurn(text, images);
             }
           }
-        } else if (ctx.replaying() && String(m.id).startsWith("kelpie-turn-")) {
+        } else if ((ctx.replaying() || ctx.namesOnly) && String(m.id).startsWith("kelpie-turn-")) {
           restorePicks(String(m.id));
         }
         return;
@@ -525,6 +525,18 @@ export function createCodexAdapter(ctx: AdapterContext): Adapter {
         Object.assign(overrides, preset(value));
       }
       setSettingValue(ctx, id, value);
+    },
+    picked(id, value, given) {
+      if (id === "model") {
+        setModel(value);
+        if (given) effort = overrides.effort = given;
+      } else if (id === "effort") effort = overrides.effort = value;
+      else if (id === "mode" && MODES[value]) {
+        mode = value;
+        modePicked = true;
+        Object.assign(overrides, preset(value));
+      } else return;
+      refreshSettings();
     },
     // The TUI's file picker inserts the bare path.
     mention: (path) => path,

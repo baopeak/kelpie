@@ -70,6 +70,7 @@ mod sub_guide;
 mod sub_stats;
 mod subs;
 mod takeover;
+mod task_label;
 mod user_presence;
 mod usage_ledger;
 mod vt;

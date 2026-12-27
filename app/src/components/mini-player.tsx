@@ -179,7 +179,7 @@ export function MiniPlayer() {
                             type="button"
                             class={`mp-qrow${active() ? " on" : ""}`}
                             title={p}
-                            onClick={() => void audioPlayer.loadTrack(tr().project, p, { autoplay: true })}
+                            onClick={() => audioPlayer.playFromQueue(p)}
                           >
                             <span>{basename(p)}</span>
                           </button>

@@ -1,7 +1,7 @@
 // The reply box: a native textarea (so the phone's own keyboard, input methods and dictation work
 // untouched), Enter that sends but never mid-composition, Shift+Enter for a new line, history, and a
-// confirmation before a long paste. A draft is kept per session on the phone, also while offline: nothing
-// is queued, and nothing is sent unless the connection is up.
+// confirmation before a long paste. A draft is kept per session on the phone, also while offline; what is sent
+// with no connection waits on the phone, where it can be seen and taken back, and goes out once the computer is there again (chat-send.ts).
 //
 // A chat has its own box (`ChatComposer`): a message to an agent is prose, often long and in a language that is
 // typed through an input method, so Enter is a new line and the Send button sends (Ctrl/Cmd+Enter from a hardware
@@ -12,13 +12,15 @@ import { ctrlArmed, ctrlKey, pressKey, setCtrlArmed, setKeysAfter } from "./key-
 import { KeyboardSwitch } from "./keyboard-switch";
 import { LiveKeyboard, type LiveHandle } from "./live-field";
 import { LIVE_KEYS_API, LiveQueue, terminalKey, type LiveOp } from "./live-keys";
-import { cancelQueued, chat, chatPending, connected, daemonApi, discardChat, resumeChat, retryChat, screen, sendChat, sendText, stopChat, stopping, takeChat, setStopping, sendKey, typeLive } from "./phone-state";
+import { cancelQueued, chat, chatPending, connected, daemonApi, discardChat, resumeChat, retryChat, screen, sessions, sendChat, sendText, stopChat, stopping, takeChat, setStopping, sendKey, typeLive } from "./phone-state";
 import { chipView, type PendingSend, type SendResult as ChatSendResult } from "./chat-send";
+import { commandsFor } from "./manage";
 import { history } from "./history";
 import { insertChip } from "./compose";
 import { QuickChips } from "./quick-chips";
 import { MicButton } from "./mic-button";
 import { PhotoButton } from "./photo-button";
+import { AtHits, QuotePill, SlashHits, takeInserts } from "./file-extras";
 import { chipTapSends, confirmCtrlC, terminalKeyboard, type Keyboard } from "./prefs";
 import { keyResultText } from "./notice";
 import { keepFocusOnPointerDown } from "./screen-page-guard";
@@ -81,9 +83,18 @@ export function Composer(props: {
       props.setNotice(check.reason === "too_long" ? t("That is too long to send in one go ({n} characters at most).", { n: MAX_SEND_CHARS }) : null);
       return;
     }
-    if (!connected()) return props.setNotice(t("Offline: your draft is kept. Send it when the connection is back."));
-    // On a password prompt the text is not remembered for ↑ either.
+    // On a password prompt the text is not remembered for ↑ either, nor kept to be sent later.
     const secret = looksLikePasswordPrompt(screen().rows);
+    if (!connected()) {
+      if (secret) return props.setNotice(t("Offline: your draft is kept. Send it when the connection is back."));
+      const kept = await sendChat(check.text);
+      if (!kept.accepted) return;
+      history.sent(check.text);
+      if (chip === undefined) box.value = unsentRest(box.value, check.text);
+      saveDraft();
+      grow();
+      return;
+    }
     // Enter again, or the button, while this one is on its way: nothing.
     setSending(true);
     props.setNotice(null);
@@ -217,6 +228,7 @@ export function Composer(props: {
     liveQueue().push(ops);
     liveField?.pressed(ops);
   };
+  takeInserts(() => props.id, insert, isLive);
   const switchKeyboard = (k: Keyboard) => {
     const wasUp = document.activeElement === box || !!document.activeElement?.closest("[data-live-field]");
     terminalKeyboard.set(k);
@@ -226,8 +238,10 @@ export function Composer(props: {
     else box.focus({ preventScroll: true });
   };
 
+  const later = () => chatPending().some((p) => p.state !== "queued");
   return (
     <div class="send">
+      <Show when={later()}><div class="chips"><PendingChips putBack={(text) => { box.value = box.value.trim() ? `${text}\n${box.value}` : text; saveDraft(); grow(); }} setNotice={props.setNotice} /></div></Show>
       <Show when={props.showQuickChips !== false}>
         <QuickChips
           onInsert={insert}
@@ -251,19 +265,22 @@ export function Composer(props: {
           <button class="btn primary" onClick={acceptPaste}>{t("Paste")}</button>
         </div>
       </Show>
+      <Show when={!isLive()}><AtHits id={props.id} box={() => box} changed={() => { history.edited(); saveDraft(); grow(); }} /></Show>
+      <Show when={!isLive()}><SlashHits commands={() => commandsFor(sessions().find((s) => s.id === props.id)?.kind ?? "", null)} box={() => box} changed={() => { history.edited(); saveDraft(); grow(); }} /></Show>
+      <Show when={!isLive()}><QuotePill onQuote={putChip} /></Show>
       <div class="send-row" classList={{ live: isLive(), two: !isLive() && daemonApi() >= LIVE_KEYS_API }}>
         <Show when={daemonApi() >= LIVE_KEYS_API}><KeyboardSwitch value={isLive() ? "live" : "compose"} onChange={switchKeyboard} /></Show>
         <LiveKeyboard send={(ops) => { props.setNotice(null); liveQueue().push(ops); }} mods={() => (ctrlArmed() ? ["ctrl"] : [])} modsUsed={() => setCtrlArmed(false)} os="windows" hidden={looksLikePasswordPrompt(screen().rows)} disabled={!connected()} handle={(h) => { liveField = h; }} />
         <textarea
           ref={box} class="field" rows="1" enterkeyhint="send" autocapitalize="off" autocomplete="off" spellcheck={false}
-          placeholder={connected() ? t("Type a reply…") : t("Offline: your draft is kept")}
+          placeholder={connected() ? t("Type a reply…") : t("Offline: sent when connected")}
           onKeyDown={onKeyDown} onBeforeInput={onBeforeInput} onPaste={onPaste}
           onCompositionStart={() => guard.compositionStart()} onCompositionEnd={() => guard.compositionEnd()}
           onInput={() => { history.edited(); props.setNotice(null); saveDraft(); grow(); }}
         />
         <PhotoButton id={props.id} onPath={putChip} setNote={props.setNotice} />
         <MicButton onText={insert} setNote={props.setNotice} />
-        <button class="btn primary" disabled={sending() || !connected()} onClick={() => void submit(force())}>{force() ? t("Send anyway") : t("Send")}</button>
+        <button class="btn primary" disabled={sending()} onClick={() => void submit(force())}>{force() ? t("Send anyway") : t("Send")}</button>
       </div>
       <Show when={props.notice}><div class="notice" role="status">{props.notice}</div></Show>
     </div>
@@ -276,6 +293,8 @@ function refusalText(code: string | undefined, message?: string): string {
     case "rate_limited": return t("Sending too fast: wait a moment, then send again.");
     case "queue_full": return t("Too many messages are waiting for this chat. Wait for some to go out.");
     case "too_long": return t("That is too long to send in one go.");
+    case "prompt": return t("A prompt is waiting on this session: answer it first.");
+    case "not_entered": return t("Not sent: something else happened on the session first. The text is on the prompt line: press Enter to send it.");
     case "exited": return t("Open this chat on the desktop to resume it.");
     case "switching": return t("This chat is being moved to a terminal.");
     case "command_needs_desktop": return t("This command runs only on the computer. Use Kelpie there.");
@@ -293,11 +312,12 @@ function refusalText(code: string | undefined, message?: string): string {
 /** The line a message of ours on its way shows under the conversation. */
 function stateText(p: PendingSend): string {
   switch (p.state) {
+    case "waiting": return t("Waiting for the connection");
     case "sending": return t("Sending…");
     case "queued": return p.ahead ? t("Queued ({n} ahead)", { n: p.ahead }) : t("Queued");
     case "sent": return t("Sent");
     case "unknown": return t("Not sure it was sent");
-    case "lost": return t("Kelpie restarted: this was not sent");
+    case "lost": return p.why ? refusalText(p.why.code, p.why.message) : t("Kelpie restarted: this was not sent");
     case "cancelled": return p.cancelledOn === "desktop" ? t("Cancelled on desktop") : t("Cancelled on phone");
   }
 }
@@ -397,6 +417,7 @@ export function ChatComposer(props: { id: string; alive: boolean }) {
     grow();
     if (wasFocused || chip === "@" || chip.endsWith(" ")) box.focus({ preventScroll: true });
   };
+  takeInserts(() => props.id, putChip);
   /** Puts a message's text back in the box, ahead of what is there. */
   const putBack = (text: string) => {
     box.value = box.value.trim() ? `${text}\n${box.value}` : text;
@@ -492,6 +513,9 @@ export function ChatComposer(props: { id: string; alive: boolean }) {
         </div>
       </Show>
       <div class="send">
+        <AtHits id={props.id} box={() => box} changed={() => { saveDraft(); grow(); }} />
+        <SlashHits commands={() => commandsFor("", chat()?.state.commands ?? [])} box={() => box} changed={() => { saveDraft(); grow(); }} />
+        <Show when={props.alive}><QuotePill onQuote={putChip} /></Show>
         <QuickChips onInsert={putChip} onSend={(chip) => void submit(chip)} disabled={!props.alive} sendDisabled={sending() || !connected()} />
         <div class="send-row">
           {/* While the agent works, Stop sits with the box: one tap, without a bar of its own over the conversation. */}
@@ -500,13 +524,13 @@ export function ChatComposer(props: { id: string; alive: boolean }) {
           </Show>
           <textarea
             ref={box} class="field" rows="1" enterkeyhint="enter" autocapitalize="sentences" autocomplete="off" spellcheck={true} disabled={!props.alive}
-            placeholder={connected() ? t("Message the agent…") : t("Offline: your draft is kept")}
+            placeholder={connected() ? t("Message the agent…") : t("Offline: sent when connected")}
             onKeyDown={onKeyDown} onCompositionStart={() => guard.compositionStart()} onCompositionEnd={() => guard.compositionEnd()}
             onInput={() => { setNotice(null); saveDraft(); grow(); }}
           />
           <PhotoButton id={props.id} onPath={putChip} setNote={setNotice} disabled={!props.alive} />
           <MicButton onText={putChip} setNote={setNotice} disabled={!props.alive} />
-          <button class="btn primary" disabled={sending() || !connected() || !props.alive} onClick={() => void submit()}>{t("Send")}</button>
+          <button class="btn primary" disabled={sending() || !props.alive} onClick={() => void submit()}>{t("Send")}</button>
         </div>
         <Show when={notice()}><div class="notice" role="status">{notice()}</div></Show>
       </div>

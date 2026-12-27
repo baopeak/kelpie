@@ -39,6 +39,76 @@ pub struct Conversation {
     pub turn: Option<String>,
     /// The ACP session a `session/load` asked for: its answer carries no id of its own.
     loading: Option<String>,
+    /// The Codex thread's sandbox as it was reported (network access, extra writable roots).
+    sandbox: Option<Value>,
+    /// Codex: what a phone chose (`pick`), sent with the next turn; Codex keeps it for the thread from then on.
+    picks: serde_json::Map<String, Value>,
+}
+
+/// The setting `setting` of a chat as one line to its agent, as the window's adapters write it (`setSetting`); the ids are the window's too, which
+/// read a value back out of some. `legacy`: an ACP agent from before config options. `None`: there is no such setting, or no conversation yet.
+pub fn setting_line(dialect: Dialect, conv: &Conversation, setting: &str, value: &str, legacy: bool, n: u64) -> Option<Value> {
+    let named = |s: &str, max: usize| !s.is_empty() && s.len() <= max && !s.chars().any(char::is_control);
+    if !named(setting, 60) || !named(value, 200) {
+        return None;
+    }
+    if dialect == Dialect::Acp {
+        let session = conv.session.as_deref()?;
+        let (id, method, params) = match (legacy, setting) {
+            (false, _) => (format!("kelpie-config-d{n}"), "session/set_config_option", json!({"sessionId": session, "configId": setting, "value": value})),
+            (true, "mode") => (format!("kelpie-config-mode:d{n}:{value}"), "session/set_mode", json!({"sessionId": session, "modeId": value})),
+            (true, "model") => (format!("kelpie-config-model:d{n}:{value}"), "session/set_model", json!({"sessionId": session, "modelId": value})),
+            _ => return None,
+        };
+        return Some(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
+    }
+    let plain = value.chars().all(|c| c.is_ascii_alphanumeric() || "-_.[]/@:".contains(c));
+    if dialect != Dialect::Claude || !plain {
+        return None;
+    }
+    let (id, request) = match setting {
+        "model" => (format!("kelpie-req-d{n}"), json!({"subtype": "set_model", "model": value})),
+        "effort" if !value.contains(':') => (format!("kelpie-effort:{value}:d{n}"), json!({"subtype": "apply_flag_settings", "settings": {"effortLevel": value}})),
+        "mode" if ["default", "acceptEdits", "plan", "auto", "bypassPermissions"].contains(&value) => (format!("kelpie-mode:{value}:d{n}"), json!({"subtype": "set_permission_mode", "mode": value})),
+        _ => return None,
+    };
+    Some(json!({"type": "control_request", "request_id": id, "request": request}))
+}
+
+impl Conversation {
+    /// Codex takes a model, an effort or a mode with a turn (`codex-adapter.ts`, `overrides`): kept until the next one. False: no such setting.
+    /// `effort`: the one a new model starts with, since Codex would go on with the last, which the model may not have.
+    pub fn pick(&mut self, setting: &str, value: &str, effort: Option<&str>) -> bool {
+        let plain = |v: &str| !v.is_empty() && v.len() <= 120 && v.chars().all(|c| c.is_ascii_alphanumeric() || "-_.[]/@:".contains(c));
+        if !plain(value) {
+            return false;
+        }
+        match setting {
+            "model" => {
+                self.picks.insert("model".into(), json!(value));
+                self.picks.remove("effort");
+                if let Some(e) = effort.filter(|e| plain(e)) {
+                    self.picks.insert("effort".into(), json!(e));
+                }
+            }
+            "effort" => {
+                self.picks.insert("effort".into(), json!(value));
+            }
+            "mode" => {
+                let (approval, kind) = match value {
+                    "read-only" => ("on-request", "readOnly"),
+                    "auto" => ("on-request", "workspaceWrite"),
+                    "full-access" => ("never", "dangerFullAccess"),
+                    _ => return false,
+                };
+                let own = self.sandbox.clone().filter(|s| s["type"] == kind);
+                self.picks.insert("approvalPolicy".into(), json!(approval));
+                self.picks.insert("sandboxPolicy".into(), own.unwrap_or_else(|| json!({"type": kind})));
+            }
+            _ => return false,
+        }
+        true
+    }
 }
 
 impl Conversation {
@@ -51,6 +121,7 @@ impl Conversation {
                     if let Some(id) = v.pointer("/result/thread/id").and_then(Value::as_str) {
                         self.thread = Some(id.to_string());
                         self.turn = None;
+                        self.sandbox = v.pointer("/result/sandbox").cloned().or(self.sandbox.take());
                     }
                 }
                 match v.get("method").and_then(Value::as_str) {
@@ -81,6 +152,10 @@ impl Conversation {
     /// Learns from a line written to the agent (by the desktop, or by this daemon): a request that
     /// opens another conversation makes the old id wrong until the answer comes.
     pub fn learn_written(&mut self, dialect: Dialect, v: &Value) {
+        if dialect == Dialect::Codex && v["method"] == "turn/start" {
+            // Whoever built it: this daemon with the picks, or the window, which heard of them from the log (`kelpie_setting`).
+            self.picks.clear();
+        }
         match (dialect, v.get("method").and_then(Value::as_str)) {
             (Dialect::Codex, Some("thread/start" | "thread/resume")) => {
                 self.thread = None;
@@ -114,15 +189,16 @@ impl Conversation {
     }
 }
 
-/// The line that starts a turn with `text` (plain text, no pictures, no overrides). `n` and `ms`
+/// The line that starts a turn with `text` (plain text, no pictures; for Codex with what a phone picked). `n` and `ms`
 /// make the request id unique; `None` when the conversation is not known yet.
 pub fn user_turn(dialect: Dialect, conv: &Conversation, text: &str, n: u64, ms: u64) -> Option<String> {
     let line = match dialect {
         Dialect::Claude => json!({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": text}]}}),
-        Dialect::Codex => json!({
-            "id": format!("kelpie-turn-d{n}-{ms}"), "method": "turn/start",
-            "params": {"threadId": conv.thread.as_deref()?, "input": [{"type": "text", "text": text, "text_elements": []}]},
-        }),
+        Dialect::Codex => {
+            let mut params = json!({"threadId": conv.thread.as_deref()?, "input": [{"type": "text", "text": text, "text_elements": []}]});
+            params.as_object_mut()?.extend(conv.picks.clone());
+            json!({"id": format!("kelpie-turn-d{n}-{ms}"), "method": "turn/start", "params": params})
+        }
         Dialect::Acp => json!({
             "jsonrpc": "2.0", "id": format!("kelpie-prompt-d{n}-{ms}"), "method": "session/prompt",
             "params": {"sessionId": conv.session.as_deref()?, "prompt": [{"type": "text", "text": text}]},
@@ -222,7 +298,7 @@ mod tests {
     }
 
     fn conv() -> Conversation {
-        Conversation { thread: Some("T1".into()), session: Some("S1".into()), turn: Some("TURN1".into()), loading: None }
+        Conversation { thread: Some("T1".into()), session: Some("S1".into()), turn: Some("TURN1".into()), ..Conversation::default() }
     }
 
     #[test]
@@ -316,5 +392,38 @@ mod tests {
         }
         assert!(!needs_desktop(Dialect::Claude, "/compact"), "the Claude CLI runs its own commands");
         assert!(plain("hello") && !plain("/x") && !plain("  !x"));
+    }
+
+    #[test]
+    fn a_setting_is_one_line_of_the_windows_own_kind() {
+        let conv = Conversation { session: Some("s1".into()), ..Conversation::default() };
+        let line = |d, s, v, legacy| setting_line(d, &conv, s, v, legacy, 3);
+        let claude = |s, v| line(Dialect::Claude, s, v, false).map(|l| (l["request_id"].as_str().unwrap().to_string(), l["request"].clone()));
+        assert_eq!(claude("mode", "plan"), Some(("kelpie-mode:plan:d3".into(), json!({"subtype": "set_permission_mode", "mode": "plan"}))));
+        assert_eq!(claude("effort", "high"), Some(("kelpie-effort:high:d3".into(), json!({"subtype": "apply_flag_settings", "settings": {"effortLevel": "high"}}))));
+        assert_eq!(claude("model", "opus[1m]"), Some(("kelpie-req-d3".into(), json!({"subtype": "set_model", "model": "opus[1m]"}))));
+        for (s, v) in [("mode", "dontAsk"), ("model", ""), ("model", "a\nb"), ("effort", "a:b"), ("hooks", "x")] {
+            assert!(claude(s, v).is_none(), "{s} {v:?}");
+        }
+        let acp = line(Dialect::Acp, "thought_level", "very high", false).unwrap();
+        assert_eq!((acp["method"].as_str(), &acp["params"]), (Some("session/set_config_option"), &json!({"sessionId": "s1", "configId": "thought_level", "value": "very high"})));
+        assert_eq!(line(Dialect::Acp, "mode", "plan", true).unwrap()["params"], json!({"sessionId": "s1", "modeId": "plan"}));
+        assert!(line(Dialect::Acp, "other", "x", true).is_none() && line(Dialect::Acp, "a", "b\n{}", false).is_none());
+        assert!(setting_line(Dialect::Acp, &Conversation::default(), "mode", "plan", false, 1).is_none(), "no session yet");
+    }
+
+    #[test]
+    fn codex_gets_what_was_picked_with_the_next_turn_and_only_that_one() {
+        let mut conv = Conversation::default();
+        conv.learn_agent_line(Dialect::Codex, &json!({"id": "kelpie-thread", "result": {"thread": {"id": "t"}, "sandbox": {"type": "workspaceWrite", "networkAccess": true}}}));
+        assert!(conv.pick("model", "gpt-x", Some("medium")) && conv.pick("mode", "auto", None));
+        assert!(!conv.pick("mode", "root", None) && !conv.pick("hooks", "x", None) && !conv.pick("model", "a b", None));
+        let turn: Value = serde_json::from_str(&user_turn(Dialect::Codex, &conv, "hi", 1, 2).unwrap()).unwrap();
+        let p = &turn["params"];
+        assert_eq!((p["model"].as_str(), p["effort"].as_str(), p["approvalPolicy"].as_str()), (Some("gpt-x"), Some("medium"), Some("on-request")));
+        assert_eq!(p["sandboxPolicy"], json!({"type": "workspaceWrite", "networkAccess": true}), "the thread's own sandbox is kept");
+        conv.learn_written(Dialect::Codex, &turn);
+        let next: Value = serde_json::from_str(&user_turn(Dialect::Codex, &conv, "hi", 1, 2).unwrap()).unwrap();
+        assert!(next["params"].get("model").is_none());
     }
 }

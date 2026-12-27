@@ -94,6 +94,10 @@ pub struct SessionSpec {
     /// A temporary read-only side-question session of `parent`; hidden from session lists and never resumed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub side: bool,
+    /// What the session was asked to do, in a few words of the person's first prompt (`task_label`): its name in lists while neither
+    /// the person nor the agent gave it one. Belongs to the conversation in `agent_session_id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<String>,
 }
 
 /// The conversation a fork was copied from: its Kelpie session, the agent-side conversation id
@@ -173,6 +177,9 @@ pub struct SessionInfo {
     /// Preview of the last prompt submitted to this session (e.g. from a paired phone), used by the desktop Pinned Prompt Strip.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_prompt: Option<PromptPreview>,
+    /// The person's latest prompt to the agent in a few words, as its hooks told it: what the session is on now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub doing: Option<String>,
 }
 
 /// Short summary of a user prompt submitted to a terminal session.
@@ -448,6 +455,9 @@ struct Inner {
     /// `last_activity` as of the last broadcast; output alone re-broadcasts at most every 30 s.
     broadcast_activity: u64,
     last_prompt: Option<PromptPreview>,
+    doing: Option<String>,
+    /// The person's first prompt of this conversation, once a hook led to it: labels of sessions with the same brief are told apart by it.
+    first_prompt: Option<String>,
     /// A first prompt typed once the program has started and gone quiet (agents that take no
     /// prompt argument, automations, hand-offs).
     pending_prompt: Option<PendingPrompt>,
@@ -554,6 +564,8 @@ impl Session {
                 last_activity: 0,
                 broadcast_activity: 0,
                 last_prompt: None,
+                doing: None,
+                first_prompt: None,
                 pending_prompt: None,
                 last_output: None,
                 interrupted: false,
@@ -1579,7 +1591,41 @@ impl Session {
             waiting_since: g.waiting_since,
             waits_for_window: false,
             last_prompt: g.last_prompt.clone(),
+            doing: g.doing.clone(),
         }
+    }
+
+    /// The person's first prompt of the conversation, when known.
+    pub fn first_prompt(&self) -> Option<String> {
+        self.inner.lock().first_prompt.clone()
+    }
+
+    /// Another conversation runs here now: what is known of the last one's prompts goes.
+    pub fn forget_prompts(&self) {
+        self.spec.lock().task = None;
+        let mut g = self.inner.lock();
+        (g.doing, g.first_prompt) = (None, None);
+    }
+
+    /// Takes the person's prompts from a hook of the agent: `prompt` is the one just sent, `file` the conversation on this computer.
+    /// True when the first prompt became known.
+    pub fn learn_prompts(&self, prompt: Option<&str>, file: Option<&std::path::Path>) -> bool {
+        use crate::task_label::{first_prompt, last_prompt, short, words_of};
+        let (knows_first, knows_doing) = { let g = self.inner.lock(); (g.first_prompt.is_some(), g.doing.is_some()) };
+        let labelled = self.spec.lock().task.is_some();
+        let sent = prompt.and_then(words_of);
+        // Read without the lock: the terminal's output waits for it. A prompt just sent is the first only where no file can tell.
+        let first = if knows_first { None } else { file.and_then(first_prompt).or_else(|| sent.clone().filter(|_| !labelled)) };
+        let latest = sent.or_else(|| if knows_doing { None } else { file.and_then(last_prompt) });
+        let mut g = self.inner.lock();
+        if let Some(latest) = latest {
+            g.doing = Some(short(&latest));
+        }
+        let learned = first.is_some();
+        if learned {
+            g.first_prompt = first;
+        }
+        learned
     }
 
     /// Records the latest user prompt submitted to this session (truncated safely on char boundaries to 160 chars).

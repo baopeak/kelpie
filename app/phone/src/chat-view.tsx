@@ -7,9 +7,13 @@ import { describeTool } from "../../src/chat/tool-view";
 import { CommandBlock } from "./command-block";
 import { Follower } from "./follow";
 import { Rich } from "./rich";
+import { Linked } from "./linked";
 import { t } from "./i18n";
 import { ChatComposer, PendingChips } from "./composer";
-import { canType, chat, chatPending, connected, device, openId, requestInfoFor } from "./phone-state";
+import { lastingText } from "./notice";
+import { canManage } from "./manage-state";
+import { resumeEnded } from "./manage-sheets";
+import { canLast, canType, chat, chatPending, connected, device, openId, requestInfoFor } from "./phone-state";
 import type { SessionRow } from "./link";
 
 type Permission = Extract<ChatItem, { kind: "permission" }>;
@@ -26,12 +30,12 @@ function ToolRow(props: { item: Tool }) {
   return (
     <details class="tool" data-status={props.item.status}>
       <summary>
-        <span class="tverb">{v().verb}</span> <span class="ttarget">{v().target}</span>
+        <span class="tverb">{v().verb}</span> <span class="ttarget"><Linked text={v().target ?? ""} /></span>
         <Show when={v().detail}><span class="tdetail"> · {v().detail}</span></Show>
         <Show when={props.item.status === "error"}><span class="terr"> ✕</span></Show>
       </summary>
       <Show when={v().command}><pre class="code">{v().command}</pre></Show>
-      <Show when={props.item.output}><pre class="code out">{props.item.output!.length > 1500 ? `${props.item.output!.slice(0, 1500)}…` : props.item.output}</pre></Show>
+      <Show when={props.item.output}><pre class="code out"><Linked text={props.item.output!.length > 1500 ? `${props.item.output!.slice(0, 1500)}…` : props.item.output!} /></pre></Show>
     </details>
   );
 }
@@ -100,7 +104,7 @@ function PermissionCard(props: { item: Permission }) {
           <textarea class="field" rows="2" placeholder={t("Tell the agent what to do instead (sent with Deny)…")} value={message()} disabled={!enabled()} onInput={(e) => setMessage(e.currentTarget.value)} />
         </Show>
         <div class="actions">
-          <For each={p().options.filter((o) => !o.lasting)}>
+          <For each={p().options.filter((o) => canLast() || !o.lasting)}>
             {(o) => (
               <Show when={!p().retry}>
                 <button class="btn" classList={{ primary: o.tone === "allow" && !p().ask?.length, danger: o.tone === "deny" }} disabled={!enabled() || (o.tone !== "deny" && !seen())} onClick={() => answer(o)}>
@@ -109,7 +113,7 @@ function PermissionCard(props: { item: Permission }) {
               </Show>
             )}
           </For>
-          <Show when={p().options.some((o) => o.lasting)}><div class="muted" data-lasting-hidden>{t("A choice that lasts (\"always\", \"don't ask again\") can only be made on the computer.")}</div></Show>
+          <Show when={!canLast() && p().options.some((o) => o.lasting)}><div class="muted" data-lasting-hidden>{lastingText()}</div></Show>
           <Show when={p().retry}>
             <button class="btn primary" disabled={!enabled()} onClick={() => ctrl().retryAnswer(p().id)}>{t("Send again: {answer}", { answer: p().retry! })}</button>
           </Show>
@@ -144,16 +148,25 @@ function Row(props: { item: ChatItem }) {
 }
 
 /** No box: the chat is not running (after a restart every chat comes back stopped) or this device may only read. What this phone
- *  sent and was not sent stays on screen with its text, above the hint to open the chat on the desktop. */
+ *  sent and was not sent stays on screen with its text, above the way to start the chat again. */
 function NotRunning(props: { alive: boolean }) {
   const [notice, setNotice] = createSignal<string | null>(null);
+  const [busy, setBusy] = createSignal(false);
+  const resume = async () => {
+    setBusy(true);
+    setNotice(await resumeEnded(openId()!));
+    setBusy(false);
+  };
   return (
     <>
       <Show when={chatPending().some((p) => p.state !== "queued")}>
         <div class="chips kept-chips"><PendingChips setNotice={setNotice} /></div>
       </Show>
       <div class="readonly">
-        {!props.alive ? t("This chat is not running. Open it on the desktop to resume it.") : t("This device can only read.")}
+        <span>{!props.alive ? t("This chat is not running.") : t("This device can only read.")}</span>
+        <Show when={!props.alive && canManage()}>
+          <button class="btn primary" data-resume-chat disabled={!connected() || busy()} onClick={() => void resume()}>{busy() ? t("Resuming…") : t("Resume")}</button>
+        </Show>
         <Show when={notice()}><div class="notice" role="status">{notice()}</div></Show>
       </div>
     </>

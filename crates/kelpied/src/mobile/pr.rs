@@ -126,7 +126,7 @@ fn method_of(req: &Value) -> Result<&'static str, Refusal> {
 }
 
 /// An error reply for `r`, to the request tagged `tag`.
-fn refusal_reply(tag: &Option<Value>, r: Refusal) -> Value {
+pub(super) fn refusal_reply(tag: &Option<Value>, r: Refusal) -> Value {
     let mut reply = json!({"type": "error", "req": tag, "code": r.code, "reason": r.reason, "message": r.message});
     if let Some(busy) = r.busy {
         reply["busy"] = busy;

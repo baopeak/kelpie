@@ -134,3 +134,8 @@ export { answering, setAnswering };
 
 /** Daemon API level that gives a phone the text from before a terminal's screen (the phone's `history`). Below it the phone offers none. */
 export const HISTORY_API = 64;
+/** Daemon API level that encodes only the part of the screen a zoomed phone shows (`sc_view`), and H.265 for a phone that decodes it. Below it the
+ *  phone only enlarges the whole picture. */
+export const SCREEN_VIEW_API = 66;
+/** Daemon API level that gives a phone the files of a session's project (`files`), and takes any file from it for the agent (`photo` with a name). */
+export const FILES_API = 66;

@@ -28,7 +28,7 @@ fn proc_json(p: &Proc, ports: &HashMap<u32, Vec<&Listener>>, orphan: bool) -> Va
 /// `node` for a JS wrapper, or an agent launcher spawning its own worker binary), the launched agent binary itself.
 /// Ports held by these processes are internal to the agent (such as Antigravity's local HTTPS/HTTP language server),
 /// never a web server the agent started for the user.
-fn own_pids(target: &Target, scan: &TreeScan) -> HashSet<u32> {
+pub(super) fn own_pids(target: &Target, scan: &TreeScan) -> HashSet<u32> {
     let Some(root) = scan.root.as_ref() else { return HashSet::new() };
     let mut own = HashSet::from([root.pid]);
     let Some(agent) = target.agent.as_deref() else { return own };
@@ -182,7 +182,7 @@ impl Daemon {
         }))
     }
 
-    fn stop_processes(&self, target: &Target, request: Option<&KillRequest>) -> Result<KillReport, String> {
+    pub(super) fn stop_processes(&self, target: &Target, request: Option<&KillRequest>) -> Result<KillReport, String> {
         match request {
             Some(req) => self.procs.kill(target, req, GRACE),
             None => Ok(self.procs.kill_children(target, GRACE)),

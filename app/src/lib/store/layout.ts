@@ -2,6 +2,7 @@ import type { StoreCtx, PaneTarget } from "./context";
 import { createMemo } from "solid-js";
 import * as ipc from "../ipc";
 import { t } from "../i18n";
+import { paneAfterClose } from "../recent-focus";
 import { allPanes, autoGrid, buildGrid, cellCount, equalize, findPane, fromTemplate, gridCellNames, insertBeside, leaf, movePane, removePane, replacePane, splitPane, swapPanes, templateLeaves, toTemplate, type GridSpec, type Side } from "../layout";
 import { uid } from "../platform";
 import { peekView, setInputFanout } from "../terminal-host";
@@ -425,7 +426,7 @@ export function createLayout(ctx: StoreCtx) {
       else {
         const t = w.tabs.find((x) => x.id === fromTabId)!;
         t.root = rest;
-        if (t.focus === paneId) t.focus = allPanes(rest)[0].id;
+        if (t.focus === paneId) t.focus = paneAfterClose(fromTabId, allPanes(rest));
       }
     });
     if (!dest) {

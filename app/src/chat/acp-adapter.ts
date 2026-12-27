@@ -147,12 +147,12 @@ export function createAcpAdapter(ctx: AdapterContext): Adapter {
     if (modes && Array.isArray(modes.availableModes) && !ctx.state.settings.some((x) => x.id === modeOption)) {
       legacy.add("mode");
       modeOption = "mode";
-      putSetting(ctx, { id: "mode", label: t("Mode"), value: modes.currentModeId ?? null, options: modes.availableModes.map((m: any) => ({ value: m.id, label: m.name ?? m.id, description: m.description })) });
+      putSetting(ctx, { id: "mode", legacy: true, label: t("Mode"), value: modes.currentModeId ?? null, options: modes.availableModes.map((m: any) => ({ value: m.id, label: m.name ?? m.id, description: m.description })) });
     }
     const models = result?.models;
     if (models && Array.isArray(models.availableModels) && !ctx.state.settings.some((x) => x.id === "model")) {
       legacy.add("model");
-      putSetting(ctx, { id: "model", label: t("Model"), value: models.currentModelId ?? null, options: models.availableModels.map((m: any) => ({ value: m.modelId, label: m.name ?? m.modelId, description: m.description })) });
+      putSetting(ctx, { id: "model", legacy: true, label: t("Model"), value: models.currentModelId ?? null, options: models.availableModels.map((m: any) => ({ value: m.modelId, label: m.name ?? m.modelId, description: m.description })) });
       ctx.setModel(models.currentModelId ?? null);
     }
   }
@@ -340,6 +340,11 @@ export function createAcpAdapter(ctx: AdapterContext): Adapter {
               prompt(next.text, next.images);
             }
           }
+        } else if (/^kelpie-config-(mode|model):/.test(String(m.id))) {
+          // Asked for by a phone, whose agent answers with nothing: what it asked for travels in the id.
+          const [, id, value] = /^kelpie-config-(mode|model):[^:]*:([\s\S]*)$/.exec(String(m.id)) ?? [];
+          if (id) setSettingValue(ctx, id, value);
+          if (id === "model") ctx.setModel(value);
         } else if (Array.isArray(m.result?.configOptions)) {
           applyConfig(m.result.configOptions);
         } else if (m.result && "stopReason" in m.result) {

@@ -118,7 +118,7 @@ fn rig() -> Rig {
 fn video(seq: u32, key: bool, size: usize) -> Vec<u8> {
     let mut au = vec![0, 0, 0, 1, if key { 0x65 } else { 0x41 }];
     au.resize(size.max(5), 0x11);
-    wire::video(&Video { key, seq, capture_ms: 0, src: (1200, 800), coded: (1200, 800), unpaint: vec![], unpaint_all: false }, &au)
+    wire::video(&Video { key, seq, capture_ms: 0, src: (1200, 800), coded: (1200, 800), unpaint: vec![], unpaint_all: false, part: None, hevc: false }, &au)
 }
 
 fn tile(seq: u32) -> Vec<u8> {
@@ -777,6 +777,20 @@ async fn sharpen_goes_to_the_helper_at_most_every_three_seconds_and_needs_a_part
     assert_eq!(told[0]["rect"], rect);
     for bad in [json!({"x": 0, "y": 0, "w": 0, "h": 4}), json!({"x": 0, "y": 0, "w": 70000, "h": 4}), json!(null)] {
         assert_eq!(r.verb("sc_sharpen", json!({"sc": sc, "rect": bad})).await.unwrap_err().code, "bad_request");
+    }
+}
+
+#[tokio::test]
+async fn the_part_the_phone_shows_goes_to_the_helper_and_none_is_the_whole_picture() {
+    let r = rig();
+    let sc = r.start().await;
+    let rect = json!({"x": 10, "y": 0, "w": 600, "h": 400});
+    r.verb("sc_view", json!({"sc": sc, "rect": rect, "hevc": true})).await.unwrap();
+    r.verb("sc_view", json!({"sc": sc, "rect": null})).await.unwrap();
+    let told = r.told_now("screen.view").await;
+    assert_eq!(told.iter().map(|t| (t["rect"].clone(), t["hevc"].clone())).collect::<Vec<_>>(), [(rect, json!(true)), (json!(null), json!(false))]);
+    for bad in [json!({"x": 0, "y": 0, "w": 0, "h": 4}), json!({"x": 0, "y": 0, "w": 70000, "h": 4}), json!("all")] {
+        assert_eq!(r.verb("sc_view", json!({"sc": sc, "rect": bad})).await.unwrap_err().code, "bad_request");
     }
 }
 

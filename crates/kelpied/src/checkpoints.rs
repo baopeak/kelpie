@@ -40,6 +40,8 @@ pub const KEEP: usize = 50;
 const PATHS_CAP: usize = 400;
 /// Files listed in one diff.
 const DIFF_CAP: usize = 2000;
+/// The most of one file's difference in a turn that is read, in bytes.
+const TURN_DIFF_CAP: usize = 384 * 1024;
 /// A snapshot slower than this counts against the repository.
 const SLOW: Duration = Duration::from_secs(1);
 /// Slow snapshots in a row that switch a repository off.
@@ -364,7 +366,7 @@ fn run(mut cmd: Command, input: Option<Vec<u8>>) -> Result<Output> {
     Ok(out)
 }
 
-fn git_raw(dir: &Path, index: Option<&Path>, args: &[&str], input: Option<Vec<u8>>) -> Result<Vec<u8>> {
+pub(crate) fn git_raw(dir: &Path, index: Option<&Path>, args: &[&str], input: Option<Vec<u8>>) -> Result<Vec<u8>> {
     let mut cmd = command(dir, index);
     cmd.args(args);
     let out = run(cmd, input)?;
@@ -1170,6 +1172,17 @@ impl Checkpoints {
         let total = files.len();
         files.truncate(DIFF_CAP);
         Ok(json!({"files": files, "total": total, "base_n": rec.base_n}))
+    }
+
+    /// What one turn changed in one file, as a unified difference, and whether it was cut short.
+    pub fn file_diff(&self, sid: &str, n: u32, path: &str) -> Result<(String, bool)> {
+        safe_rel(path)?;
+        let (rec, log) = self.record(sid, n)?;
+        let base = rec.base.clone().ok_or_else(|| anyhow!("checkpoint {n} starts the history: nothing to compare with"))?;
+        let repo = self.repo_for(&log)?;
+        let out = git_raw(&repo.top, None, &["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", &base, &rec.commit, "--", path], None)?;
+        let cut = out.len() > TURN_DIFF_CAP;
+        Ok((String::from_utf8_lossy(&out[..out.len().min(TURN_DIFF_CAP)]).into_owned(), cut))
     }
 
     /// One file as it was at snapshot `n` (`before`: at the snapshot that turn was measured from).

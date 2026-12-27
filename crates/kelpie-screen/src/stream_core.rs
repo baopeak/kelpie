@@ -22,7 +22,9 @@ use serde_json::{json, Value};
 
 use crate::control::{Controller, Event, Flight, Params, Stats, MAX_KBPS, MIN_KBPS};
 use crate::geom::{self, Rect};
+use crate::hevc;
 use crate::pace::{self, BigFrame, Dip, EncoderRate, Pacer, ReencodeGate, TopOff, BIG_FRAME_PERCENT};
+use crate::region;
 use crate::sps;
 use crate::states::{input_policy, InputPolicy, Observed, State, Tracker};
 use crate::tile_image;
@@ -43,6 +45,10 @@ const DEVICE_CHECK_AFTER: u32 = 20;
 const TILE_SHARE: f64 = 0.5;
 const TILE_BURST: f64 = 256.0 * 1024.0;
 const TILE_CELLS_AT_ONCE: usize = 32;
+/// What a Sharpen may send at once, before the tiles' pace holds it (bytes).
+const SHARPEN_FIRST: f64 = 32.0 * 1024.0;
+/// The most a cell takes as a lossless tile (a byte a pixel, `tile_image::encode`), with the image's own header.
+const SHARPEN_CELL_BYTES: f64 = 64.0 * 64.0 + 256.0;
 
 /// Wall-clock milliseconds, the clock the daemon stamps input with.
 pub fn wall_ms() -> u64 {
@@ -62,6 +68,8 @@ pub enum Cmd {
     Keyframe,
     /// The part of the picture the phone shows, sent crisp once (`tiles::Sharpen`).
     Sharpen(Rect),
+    /// The part of the picture the phone shows (None: all of it), encoded alone while it is zoomed in (`region`), and whether it decodes H.265.
+    View { shown: Option<Rect>, hevc: bool },
     Pause(bool),
     ResumeLoad,
     /// The most the stream may send from now on (kbps; None: no more than any stream): the way changed (the relay WebSocket is held to a rate,
@@ -81,9 +89,13 @@ pub enum Parsed {
 }
 
 impl Cmd {
-    /// The loop's own commands (`flow`, `sharpen`, `keyframe`, `pause`, `resume_load`, `cap`); `stop`, `input` and `text` belong to the host.
+    /// The loop's own commands (`flow`, `sharpen`, `view`, `keyframe`, `pause`, `resume_load`, `cap`); `stop`, `input` and `text` belong to the host.
     pub fn parse(cmd: &str, req: &Value) -> Parsed {
         let n = |k: &str| req[k].as_u64().unwrap_or(0);
+        let part = || {
+            let v = |k: &str| req["rect"][k].as_u64().filter(|v| *v <= u64::from(u16::MAX)).map(|v| v as i32);
+            Some(Rect::new(v("x")?, v("y")?, v("w")?, v("h")?))
+        };
         Parsed::Cmd(match cmd {
             "flow" => Cmd::Flow {
                 acked: n("acked") as u32,
@@ -96,14 +108,11 @@ impl Cmd {
                 link_full_ms: n("link_full_ms").min(3_600_000),
                 win: req["win"].as_bool() == Some(true),
             },
-            "sharpen" => {
-                let rect = &req["rect"];
-                let v = |k: &str| rect[k].as_u64().filter(|v| *v <= u64::from(u16::MAX)).map(|v| v as i32);
-                match (v("x"), v("y"), v("w"), v("h")) {
-                    (Some(x), Some(y), Some(w), Some(h)) => Cmd::Sharpen(Rect::new(x, y, w, h)),
-                    _ => return Parsed::Nothing,
-                }
-            }
+            "sharpen" => match part() {
+                Some(r) => Cmd::Sharpen(r),
+                None => return Parsed::Nothing,
+            },
+            "view" => Cmd::View { shown: part(), hevc: req["hevc"].as_bool() == Some(true) },
             "keyframe" => Cmd::Keyframe,
             "pause" => Cmd::Pause(req["paused"].as_bool() == Some(true)),
             "resume_load" => Cmd::ResumeLoad,
@@ -223,6 +232,19 @@ pub trait Backend {
     fn resize(&mut self, src: (u32, u32), params: &Params, hardware: bool) -> Result<(), String>;
     /// A new software encoder for `params`, the converter as it is.
     fn software_encoder(&mut self, params: &Params) -> Result<(), String>;
+    /// Encodes only this part of the picture from now on (None: all of it); `resize` follows when the encoded size changes. False for a
+    /// backend that cannot: the whole picture goes on.
+    fn set_part(&mut self, _part: Option<Rect>) -> bool {
+        false
+    }
+    /// H.265 from the next `resize` on, or H.264 again. True when that changes the encoder (a backend without H.265 stays as it is).
+    fn set_hevc(&mut self, _on: bool) -> bool {
+        false
+    }
+    /// The encoder open now makes H.265.
+    fn hevc(&self) -> bool {
+        false
+    }
     fn encoder_info(&self) -> EncoderInfo;
     fn hardware(&self) -> bool;
     /// Frames the encoder holds.
@@ -262,6 +284,8 @@ struct InEncoder {
     pass: bool,
     /// The pixels its picture changed (all of it for a keyframe): a small change does not start a top-off.
     area: u64,
+    /// The part of the source it shows.
+    part: Option<Rect>,
 }
 
 /// Runs a stream to its end, which it says (`ended`) before it returns. The backend has its encoder open for `ctl.params()`, its border and
@@ -278,7 +302,7 @@ pub fn run<B: Backend>(cfg: Config, mut ctl: Controller, backend: &mut B, cmds: 
     let mut params: Params = ctl.params();
     let delay = test_delay();
     let info = backend.encoder_info();
-    let mut ps = sps::Params::default();
+    let (mut ps, mut ps265) = (sps::Params::default(), hevc::Params::default());
     if let Some(h) = &info.sequence_header {
         ps.seed(h);
     }
@@ -305,6 +329,10 @@ pub fn run<B: Backend>(cfg: Config, mut ctl: Controller, backend: &mut B, cmds: 
     let mut dip = Dip::default();
     let mut in_encoder: VecDeque<InEncoder> = VecDeque::new();
     let mut link_paused = false;
+    // What the phone shows and decodes, as it said last (looked at every `VIEW_GAP_MS`), the part encoded for it, and whether the still
+    // picture is owed to the phone again because that changed.
+    let mut view: Option<(Option<Rect>, bool)> = None;
+    let (mut view_at, mut part, mut reframe, mut reopen) = (None::<u64>, None::<Rect>, false, false);
     let (mut unpaint, mut unpaint_all) = (Vec::<Rect>::new(), false);
     let (mut tile_id, mut tile_tokens, mut tile_at) = (0u32, TILE_BURST, now_ms());
     let (mut last_look, mut last_desktop, mut last_cursor) = (Instant::now() - LOOK_EVERY, Instant::now(), Instant::now());
@@ -369,11 +397,12 @@ pub fn run<B: Backend>(cfg: Config, mut ctl: Controller, backend: &mut B, cmds: 
                 // which has no CPU for them.
                 Ok(Cmd::Sharpen(r)) => {
                     if grid.is_some() && ctl.level() < 3 && sharpen.ask(r, ctl.crisp_ok(flight.inflight(), now), now) {
-                        top_off.again(now);
-                        // Paced as tiles are, at their share of the video's rate: no burst ahead of the video on the slow link it is for.
-                        tile_tokens = tile_tokens.min(f64::from(params.kbps) * 1000.0 / 8.0 * TILE_SHARE);
+                        // A first part at once, the rest paced as tiles are, at their share of the video's rate: no long burst ahead of the
+                        // video on the slow link it is for.
+                        tile_tokens = tile_tokens.min(SHARPEN_FIRST);
                     }
                 }
+                Ok(Cmd::View { shown, hevc }) => view = Some((shown, hevc)),
                 Ok(Cmd::Pause(p)) => {
                     link_paused = p;
                     top_off.stop();
@@ -455,15 +484,30 @@ pub fn run<B: Backend>(cfg: Config, mut ctl: Controller, backend: &mut B, cmds: 
             window_told = Some(link_window);
             emit(&out, json!({"event": "window", "sc": sc, "frames": link_window.0, "bytes": link_window.1}));
         }
+        if view.is_some() && view_at.is_none_or(|at| now.saturating_sub(at) >= region::VIEW_GAP_MS) {
+            let (shown, hevc) = view.take().unwrap_or_default();
+            view_at = Some(now);
+            reopen |= backend.set_hevc(hevc);
+            let want = shown.and_then(|r| region::part(r, src, part));
+            if want != part && backend.set_part(want) {
+                part = want;
+                ctl.set_part(src, part.map(|p| (p.w as u32, p.h as u32)));
+                reframe = true;
+            }
+        }
         // What the ladder says now: a new size is a new converter and encoder; a new bitrate is set live, when it is worth a reconfiguration
         // (`pace::EncoderRate`), and not while a big frame's dip holds.
         let next = ctl.params();
-        if (next.w, next.h) != (params.w, params.h) {
+        if std::mem::take(&mut reopen) || (next.w, next.h) != (params.w, params.h) {
             if backend.resize(src, &next, !ctl.software()).is_err() {
                 break 'stream "encoder_failed".to_string();
             }
             if let Some(h) = &backend.encoder_info().sequence_header {
-                ps.seed(h);
+                if backend.hevc() {
+                    ps265.seed(h);
+                } else {
+                    ps.seed(h);
+                }
             }
             in_encoder.clear();
             pacer.clear();
@@ -498,9 +542,11 @@ pub fn run<B: Backend>(cfg: Config, mut ctl: Controller, backend: &mut B, cmds: 
         // Room for a frame on the link, nothing gating a keyframe, a picture that may move: then the pacer says when.
         let ready = !link_paused && !flight.gated() && tracker.state().picture_moves() && ctl.may_encode(flight.inflight(), flight.inflight_bytes(), None);
         let may = ready && due == Some(0);
-        let top_off_due = may && top_off.due(now) && (ctl.crisp_ok(flight.inflight(), now) || sharpen.rect.is_some()) && last_picture.is_some();
+        let top_off_due = may && top_off.due(now) && ctl.crisp_ok(flight.inflight(), now) && last_picture.is_some();
         // A keyframe owed on a still window: the last picture again, at most once a second (`pace::ReencodeGate`).
-        let reencode_due = may && flight.wants_key() && last_picture.is_some() && reencode.ready(now);
+        // Or another part of it to show, or a new encoder: at once (no more often than `VIEW_GAP_MS`).
+        let reframe_due = may && reframe && last_picture.is_some();
+        let reencode_due = reframe_due || (may && flight.wants_key() && last_picture.is_some() && reencode.ready(now));
         // While a frame is in the encoder the loop comes back within a few milliseconds to take it, so that its time is the encoder's own;
         // once due it waits for the next change (a still picture gives nothing until then), but not past a top-off pass that is due.
         let wait_ms = if pacer.pending() {
@@ -525,7 +571,11 @@ pub fn run<B: Backend>(cfg: Config, mut ctl: Controller, backend: &mut B, cmds: 
                     if size != src {
                         // Resized: everything that depends on the size again.
                         src = size;
-                        ctl.set_source(src);
+                        // The phone says again what it shows of the new picture.
+                        if part.take().is_some() {
+                            backend.set_part(None);
+                        }
+                        ctl.set_part(src, None);
                         grid = cfg.tiles.then(|| Grid::new(src.0, src.1, now));
                         unpaint_all = true;
                         params = ctl.params();
@@ -572,7 +622,10 @@ pub fn run<B: Backend>(cfg: Config, mut ctl: Controller, backend: &mut B, cmds: 
             None => (None, None, false),
         };
         if let Some(pic) = picture {
-            let mut area = u64::from(src.0) * u64::from(src.1);
+            let whole = part.map_or(u64::from(src.0) * u64::from(src.1), |p| p.w as u64 * p.h as u64);
+            let mut area = whole;
+            // Another part is a new picture to the encoder, whatever changed on the screen.
+            let moved = std::mem::take(&mut reframe);
             if !pass {
                 if let Some(g) = &mut grid {
                     if backend.readback(&pic, src, dirty.as_deref()) {
@@ -584,6 +637,7 @@ pub fn run<B: Backend>(cfg: Config, mut ctl: Controller, backend: &mut B, cmds: 
                     area = pace::area(rects);
                 }
             }
+            let area = if moved { whole } else { area.min(whole) };
             let converting = Instant::now();
             let converted = backend.convert(&pic);
             if converted.is_err() {
@@ -598,7 +652,7 @@ pub fn run<B: Backend>(cfg: Config, mut ctl: Controller, backend: &mut B, cmds: 
                 // it is out. A keyframe and a top-off pass are what they are.
                 // A keyframe is the whole picture: guarded too, so that no media message takes most of the link for long (a reply waits for at
                 // most the one being written).
-                let area = if key { u64::from(src.0) * u64::from(src.1) } else { area };
+                let area = if key { whole } else { area };
                 // On a slow link (the lowest rungs) a keyframe always takes the dip, so that it stays small.
                 if !pass && !dip.active() && (big.check(area, params.kbps, interval) || ctl.key_dip(key)) {
                     backend.set_bitrate((params.kbps * BIG_FRAME_PERCENT / 100).max(MIN_KBPS));
@@ -613,7 +667,7 @@ pub fn run<B: Backend>(cfg: Config, mut ctl: Controller, backend: &mut B, cmds: 
                         }
                         pacer.started(now);
                         flight.encoded(key, now);
-                        in_encoder.push_back(InEncoder { time, began, captured: now, convert_ms, pass, area });
+                        in_encoder.push_back(InEncoder { time, began, captured: now, convert_ms, pass, area, part });
                         while in_encoder.len() > 8 {
                             if let Some(gone) = in_encoder.pop_front() {
                                 if let Some(back) = dip.left(gone.time) {
@@ -662,14 +716,15 @@ pub fn run<B: Backend>(cfg: Config, mut ctl: Controller, backend: &mut B, cmds: 
                             break;
                         }
                     }
-                    let Some(au) = ps.fix(&e.data) else {
+                    let h265 = backend.hevc();
+                    let Some(au) = (if h265 { ps265.fix(&e.data) } else { ps.fix(&e.data) }) else {
                         // Not sendable: what follows would refer to it. A keyframe, through the gate (at most one a second).
                         flight.ask_key(now);
                         continue;
                     };
-                    let key = e.key || sps::is_keyframe(&au);
+                    let key = e.key || if h265 { hevc::is_keyframe(&au) } else { sps::is_keyframe(&au) };
                     let captured = entry.as_ref().map_or(now, |f| f.captured);
-                    let v = Video { key, seq: flight.seq() + 1, capture_ms: captured as u32, src: (src.0 as u16, src.1 as u16), coded: (params.w as u16, params.h as u16), unpaint: std::mem::take(&mut unpaint), unpaint_all: std::mem::take(&mut unpaint_all) };
+                    let v = Video { key, seq: flight.seq() + 1, capture_ms: captured as u32, src: (src.0 as u16, src.1 as u16), coded: (params.w as u16, params.h as u16), unpaint: std::mem::take(&mut unpaint), unpaint_all: std::mem::take(&mut unpaint_all), part: entry.as_ref().map_or(part, |f| f.part), hevc: h265 };
                     let msg = wire::video(&v, &au);
                     if msg.len() > wire::MAX_MEDIA {
                         // Too large for one message: not sent. Its unpaint goes with the next frame, less bitrate, and a keyframe.
@@ -704,12 +759,14 @@ pub fn run<B: Backend>(cfg: Config, mut ctl: Controller, backend: &mut B, cmds: 
             tile_tokens = (tile_tokens + rate_bytes * now.saturating_sub(tile_at) as f64 / 1000.0).min(TILE_BURST);
             tile_at = now;
             let (px, stride) = backend.pixels();
-            let tiles_may = flight.seq() > 0 && !flight.wants_key() && !top_off.active() && !link_paused && stride > 0 && g.size() == src;
-            // Sharpen: the part the phone shows, once its top-off is done, within its own budget whatever the link says of crisp tiles, and
-            // at the tiles' share of the rate.
+            let tiles_may = flight.seq() > 0 && !flight.wants_key() && !link_paused && stride > 0 && g.size() == src;
+            // Sharpen: the still cells of the part the phone shows, within its own budget whatever the link says of crisp tiles, and at the
+            // tiles' share of the rate. It does not wait for the top-off, which never ends while anything on the screen moves (a spinner), and
+            // takes only as many cells as there is room for now: waiting for a large tile's worth takes seconds on the slow link it is for.
             if tiles_may && sharpen.rect.is_some() {
-                let parts = if tile_tokens > 32_768.0 { g.due_within(now, TILE_CELLS_AT_ONCE, sharpen.rect) } else { Vec::new() };
-                if parts.is_empty() && tile_tokens > 32_768.0 {
+                let cells = ((tile_tokens / SHARPEN_CELL_BYTES) as usize).min(TILE_CELLS_AT_ONCE);
+                let parts = if cells > 0 { g.due_within(now, cells, sharpen.rect) } else { Vec::new() };
+                if parts.is_empty() && cells > 0 && sharpen.settled(now) {
                     sharpen.done();
                 }
                 for r in parts {
@@ -724,8 +781,9 @@ pub fn run<B: Backend>(cfg: Config, mut ctl: Controller, backend: &mut B, cmds: 
                 }
             }
             // Off by itself while the link is slow or was just cut (`Controller::crisp_ok`): the video needs the room.
-            else if tiles_may && ctl.crisp_ok(flight.inflight(), now) && tile_tokens > 32_768.0 && g.any_due(now) {
-                for r in g.due(now, TILE_CELLS_AT_ONCE) {
+            // While the phone is zoomed in, only the part it gets: the rest is not seen.
+            else if tiles_may && !top_off.holds(now) && ctl.crisp_ok(flight.inflight(), now) && tile_tokens > 32_768.0 && g.any_due(now) {
+                for r in g.due_within(now, TILE_CELLS_AT_ONCE, part) {
                     match tile_image::encode(px, stride, r) {
                         Some((format, image)) if (image.len() as f64) <= tile_tokens => {
                             tile_id = tile_id.wrapping_add(1);
@@ -775,7 +833,7 @@ mod tests {
     use super::*;
     use crate::wire::{Deframer, Out, KIND_TILE, KIND_VIDEO, MEDIA};
 
-    const SIZE: u32 = 128;
+    const SIZE: u32 = 256;
 
     /// What a test tells the fake machine to do, and what it saw done.
     struct Script {
@@ -786,14 +844,23 @@ mod tests {
         hotkey: bool,
         end: Option<&'static str>,
         panic_on_encode: bool,
+        /// The quantizer the encoder says. The best there is, unless a test says otherwise: a still picture is not topped off then, so that
+        /// only the tiles under test follow.
+        qp: Option<u32>,
+        /// Something moves without end in the picture's lower half (a spinner, a log), in every picture captured.
+        moving: bool,
         encodes: Vec<(i64, bool)>,
+        /// The screen's size, both ways; larger than `SIZE` only without tiles (`pixels` stays `SIZE`).
+        size: u32,
+        /// The encoder sizes it was opened at again.
+        resized: Vec<(u32, u32)>,
         finished: u32,
         dropped: bool,
     }
 
     impl Script {
         fn new() -> Script {
-            Script { pixels: vec![128; (SIZE * SIZE * 4) as usize], hold: false, hotkey: false, end: None, panic_on_encode: false, encodes: Vec::new(), finished: 0, dropped: false }
+            Script { pixels: vec![128; (SIZE * SIZE * 4) as usize], hold: false, hotkey: false, end: None, panic_on_encode: false, qp: Some(8), moving: false, encodes: Vec::new(), size: SIZE, resized: Vec::new(), finished: 0, dropped: false }
         }
     }
 
@@ -873,15 +940,23 @@ mod tests {
         }
         fn publish(&mut self, _: Rect, _: (u32, u32), _: InputPolicy, _: bool) {}
         fn grab(&mut self, wait_ms: u64) -> Grab<u64> {
-            if let Some(why) = self.script.lock().unwrap().end {
-                return Grab::End(why);
-            }
+            let size = {
+                let s = self.script.lock().unwrap();
+                if let Some(why) = s.end {
+                    return Grab::End(why);
+                }
+                s.size
+            };
             std::thread::sleep(Duration::from_millis(wait_ms.min(2)));
             self.pictures += 1;
-            Grab::Frame { picture: self.pictures, size: (SIZE, SIZE), dirty: None, first_full: None }
+            Grab::Frame { picture: self.pictures, size: (size, size), dirty: None, first_full: None }
         }
-        fn resize(&mut self, _: (u32, u32), _: &Params, _: bool) -> Result<(), String> {
+        fn resize(&mut self, _: (u32, u32), p: &Params, _: bool) -> Result<(), String> {
+            self.script.lock().unwrap().resized.push((p.w, p.h));
             Ok(())
+        }
+        fn set_part(&mut self, _: Option<Rect>) -> bool {
+            true
         }
         fn software_encoder(&mut self, _: &Params) -> Result<(), String> {
             Ok(())
@@ -906,17 +981,16 @@ mod tests {
             Ok(())
         }
         fn encode(&mut self, _: &(), time: i64, key: bool) -> Result<bool, String> {
-            let (boom, hold) = {
+            let (boom, hold, qp) = {
                 let mut s = self.script.lock().unwrap();
                 s.encodes.push((time, key));
-                (s.panic_on_encode, s.hold)
+                (s.panic_on_encode, s.hold, s.qp)
             };
             if boom {
                 panic!("the encoder fell over");
             }
             if !hold {
-                // A quantizer at the best there is: a still picture is not topped off, so that only the tiles under test follow.
-                self.ready.push(Encoded { data: access_unit(key), key, time, qp: Some(8) });
+                self.ready.push(Encoded { data: access_unit(key), key, time, qp });
             }
             Ok(true)
         }
@@ -924,7 +998,12 @@ mod tests {
             Ok(std::mem::take(&mut self.ready))
         }
         fn readback(&mut self, _: &u64, _: (u32, u32), _: Option<&[Rect]>) -> bool {
-            self.buf.clone_from(&self.script.lock().unwrap().pixels);
+            let s = self.script.lock().unwrap();
+            self.buf.clone_from(&s.pixels);
+            if s.moving {
+                let half = self.buf.len() / 2;
+                self.buf[half..].fill(self.pictures as u8);
+            }
             true
         }
         fn pixels(&self) -> (&[u8], usize) {
@@ -940,7 +1019,7 @@ mod tests {
 
     #[derive(Clone, Debug, PartialEq)]
     enum Seen {
-        Video { key: bool, seq: u32, unpaint: Vec<Rect>, unpaint_all: bool, at: Duration },
+        Video { key: bool, seq: u32, unpaint: Vec<Rect>, unpaint_all: bool, part: Option<Rect>, at: Duration },
         Tile { rect: Rect },
         Cursor,
         Event(Value),
@@ -988,6 +1067,11 @@ mod tests {
 
     impl Run {
         fn start(tiles: bool, script: Script) -> Run {
+            Run::start_at(tiles, None, script)
+        }
+
+        fn start_at(tiles: bool, max_kbps: Option<u32>, script: Script) -> Run {
+            let size = script.size;
             let script = Arc::new(Mutex::new(script));
             let (cmds, cmd_rx) = channel();
             let (out, out_rx) = sync_channel(4096);
@@ -998,7 +1082,7 @@ mod tests {
                 // As the host runs one: a stream that panics is said to have ended, and the machine is let go of.
                 crate::guarded(
                     || {
-                        let cfg = Config { sc: "sc1".into(), window: false, src: (SIZE, SIZE), rect: Rect::new(0, 0, SIZE as i32, SIZE as i32), level: 0, tiles, max_kbps: None, title: "Screen 1".into(), exe: String::new() };
+                        let cfg = Config { sc: "sc1".into(), window: false, src: (size, size), rect: Rect::new(0, 0, size as i32, size as i32), level: 0, tiles, max_kbps, title: "Screen 1".into(), exe: String::new() };
                         let ctl = controller(&cfg);
                         let mut fake = Fake { script: fake_script, pictures: 0, ready: Vec::new(), buf: Vec::new() };
                         run(cfg, ctl, &mut fake, cmd_rx, out, started_tx);
@@ -1032,7 +1116,7 @@ mod tests {
                             if self.ack {
                                 self.send(Run::flow(seq));
                             }
-                            Some(Seen::Video { key: media[2] & wire::FLAG_KEY != 0, seq, unpaint, unpaint_all: media[2] & wire::FLAG_UNPAINT_ALL != 0, at: self.began.elapsed() })
+                            Some(Seen::Video { key: media[2] & wire::FLAG_KEY != 0, seq, unpaint, unpaint_all: media[2] & wire::FLAG_UNPAINT_ALL != 0, part: (media[2] & wire::FLAG_PART != 0).then(|| rect_at(&media, 20 + n * 8)), at: self.began.elapsed() })
                         }
                         KIND_TILE => Some(Seen::Tile { rect: rect_at(&media, 12) }),
                         _ => Some(Seen::Cursor),
@@ -1117,7 +1201,7 @@ mod tests {
     #[test]
     fn a_stream_says_how_it_started_and_its_first_frame_is_a_keyframe() {
         let mut run = Run::start(false, Script::new());
-        assert_eq!((run.started["kind"].as_str(), run.started["w"].as_u64(), run.started["encoder"].as_str(), run.started["encoder_name"].as_str()), (Some("monitor"), Some(128), Some("hw"), Some("fake")));
+        assert_eq!((run.started["kind"].as_str(), run.started["w"].as_u64(), run.started["encoder"].as_str(), run.started["encoder_name"].as_str()), (Some("monitor"), Some(u64::from(SIZE)), Some("hw"), Some("fake")));
         let seen = run.until(3000, |s| videos(s).len() >= 4);
         assert_eq!(seen[0].event(), Some("encoder"), "the encoder is told before any frame");
         let keys: Vec<bool> = videos(&seen).iter().map(|v| matches!(v, Seen::Video { key: true, .. })).collect();
@@ -1187,6 +1271,52 @@ mod tests {
         let seen = run.until(3000, |s| s.iter().any(|v| matches!(v, Seen::Video { unpaint, .. } if !unpaint.is_empty())));
         let Some(Seen::Video { unpaint, unpaint_all, .. }) = seen.iter().find(|v| matches!(v, Seen::Video { unpaint, .. } if !unpaint.is_empty())) else { panic!("the changed cell was never unpainted") };
         assert_eq!((unpaint.as_slice(), *unpaint_all), (&[Rect::new(0, 0, 64, 64)][..], false), "only the cell that changed");
+    }
+
+    /// Sharpen on the slowest link, where no crisp tile goes by itself: the still part asked for comes at once.
+    fn sharpened(script: Script) {
+        let mut run = Run::start_at(true, Some(crate::control::MIN_KBPS), script);
+        assert!(!run.pump(1000).iter().any(Seen::is_tile), "no crisp tile by itself on a slow link");
+        let part = Rect::new(0, 0, SIZE as i32, SIZE as i32 / 2);
+        run.send(Cmd::Sharpen(part));
+        let seen = run.until(1500, |s| s.iter().any(Seen::is_tile));
+        let Some(Seen::Tile { rect }) = seen.iter().find(|s| s.is_tile()) else { panic!("nothing was sharpened") };
+        assert!(rect.x >= part.x && rect.y >= part.y && rect.right() <= part.right() && rect.bottom() <= part.bottom(), "only the part asked for: {rect:?}");
+    }
+
+    #[test]
+    fn sharpen_answers_at_once_on_the_slowest_link() {
+        sharpened(Script::new());
+    }
+
+    #[test]
+    fn sharpen_does_not_wait_for_a_picture_that_never_stands_still() {
+        sharpened(Script { qp: None, moving: true, ..Script::new() });
+    }
+
+    #[test]
+    fn a_zoomed_phone_gets_the_part_it_shows_at_the_source_s_resolution_and_then_all_of_it_again() {
+        let mut run = Run::start(false, Script { size: 2048, ..Script::new() });
+        run.until(3000, |s| videos(s).len() >= 2);
+        let part_of = |s: &Seen| if let Seen::Video { part, .. } = s { *part } else { None };
+        run.send(Cmd::View { shown: Some(Rect::new(200, 200, 600, 900)), hevc: false });
+        let seen = run.until(3000, |s| s.iter().any(|v| part_of(v).is_some()));
+        let first = seen.iter().find(|v| part_of(v).is_some()).expect("a part");
+        assert_eq!(part_of(first).map(|p| (p.w, p.h)), Some((768, 1152)));
+        assert!(matches!(first, Seen::Video { key: true, .. }), "a new size starts with a keyframe");
+        assert_eq!(run.script.lock().unwrap().resized.last(), Some(&(720, 1080)), "1080 lines of it, not of the whole screen");
+        // Slid along: another part, the same encoder, and no keyframe.
+        let opened = run.script.lock().unwrap().resized.len();
+        run.pump(300);
+        run.send(Cmd::View { shown: Some(Rect::new(1000, 200, 600, 900)), hevc: false });
+        let seen = run.until(3000, |s| s.iter().any(|v| part_of(v).is_some_and(|p| p.x > 800)));
+        let moved = seen.iter().find(|v| part_of(v).is_some_and(|p| p.x > 800)).expect("it moved");
+        assert!(matches!(moved, Seen::Video { key: false, .. }));
+        assert_eq!(run.script.lock().unwrap().resized.len(), opened);
+        run.pump(300);
+        run.send(Cmd::View { shown: None, hevc: false });
+        let seen = run.until(3000, |s| s.iter().any(|v| v.is_video() && part_of(v).is_none()));
+        assert!(seen.iter().any(|v| v.is_video() && part_of(v).is_none()), "all of it again");
     }
 
     #[test]

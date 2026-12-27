@@ -115,17 +115,57 @@ describe("sending to a chat from the phone", () => {
     expect(r.sent).toHaveLength(1);
   });
 
-  it("keeps the draft when offline, and sends nothing", async () => {
+  it("holds what is written offline, and sends it in order under its own cid once the computer is back", async () => {
     const r = rig();
     r.setOnline(false);
-    expect(await r.sender.send("hello")).toEqual({ accepted: false, reason: "offline" });
+    expect(await r.sender.send("one")).toEqual({ accepted: true, cid: "cid-1" });
+    await r.sender.send("two");
+    await r.sender.flush();
     expect(r.sent).toEqual([]);
-    expect(r.sender.pending).toEqual([]);
-    // Offline at the reply: nothing was sent either.
+    expect(r.sender.pending.map((p) => [p.text, p.state])).toEqual([["one", "waiting"], ["two", "waiting"]]);
+    // A restart of the computer meanwhile changes nothing: they never went out.
+    r.sender.epochChanged();
     r.setOnline(true);
+    // The connection goes again before the first gets out: it waits on, and so does what is written now, behind the others.
     r.reply(async () => ({ result: "offline" }));
-    expect(await r.sender.send("hello")).toEqual({ accepted: false, reason: "offline" });
-    expect(r.sender.pending).toEqual([]);
+    await r.sender.send("three");
+    expect(r.sender.pending.map((p) => p.state)).toEqual(["waiting", "waiting", "waiting"]);
+    r.reply(async () => ({ result: "ok", qid: "q", state: "queued", ahead: 0 }));
+    r.sent.length = 0;
+    await r.sender.flush();
+    expect(r.sent.map((s) => [s.cid, s.text])).toEqual([["cid-1", "one"], ["cid-2", "two"], ["cid-3", "three"]]);
+  });
+
+  it("keeps a message that waited on its row when the computer will not take it, and it can be taken back before", async () => {
+    const r = rig();
+    r.setOnline(false);
+    await r.sender.send("one");
+    await r.sender.send("two");
+    expect(chipView(r.sender.pending[0])).toMatchObject({ warn: false, retry: false, putBack: true, discard: true });
+    expect(await r.sender.take("cid-2")).toBe("two");
+    r.setOnline(true);
+    r.reply(async () => ({ result: "refused", code: "exited", message: "ended" }));
+    await r.sender.flush();
+    expect(r.sender.pending).toMatchObject([{ text: "one", state: "lost", why: { code: "exited" } }]);
+  });
+
+  it("keeps a copy of what waited while it is being sent, as one in doubt", async () => {
+    let online = false;
+    const copies: PendingSend[][] = [];
+    const make = (terminal: boolean) => new ChatSender({
+      send: async () => ({ result: "ok", qid: "", state: "sent", ahead: 0 }), cancel: async () => "ok", connected: () => online, now: () => 1, newCid: () => "c", save: (k) => void copies.push([...k]), terminal,
+    }, "claude", () => []);
+    const term = make(true);
+    await term.send("ls");
+    online = true;
+    await term.flush();
+    expect(copies.map((k) => k.map((p) => p.state))).toEqual([["waiting"], ["unknown"], []]);
+    // A terminal has no queue: taken is done.
+    expect(term.pending).toEqual([]);
+    online = false;
+    await term.send("ls");
+    term.epochChanged();
+    expect(term.pending[0].state).toBe("lost");
   });
 
   it("refuses at once what the daemon would refuse, and what only the computer can run", async () => {

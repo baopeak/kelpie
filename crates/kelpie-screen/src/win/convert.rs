@@ -16,27 +16,48 @@ use windows::Win32::Media::MediaFoundation::IMFMediaBuffer;
 use super::d3d::{Device, Readback};
 use super::encode_mf::memory_buffer;
 use crate::cpu_convert::Scaler;
+use crate::geom::Rect;
+
+/// The part of a `src` picture that is encoded: all of it unless the phone is zoomed in (`crate::region`).
+fn part_of(part: Option<Rect>, src: (u32, u32)) -> Rect {
+    let whole = Rect::new(0, 0, src.0 as i32, src.1 as i32);
+    part.and_then(|p| p.intersect(whole)).unwrap_or(whole)
+}
 
 /// Outputs in the ring: the hardware encoder holds at most two frames (`encode_mf`).
 const RING: usize = 3;
 
 pub enum Converter {
     Gpu(Gpu),
-    Cpu(Scaler),
+    /// The scaler of the part, the picture's size, and where the part is.
+    Cpu(Scaler, (u32, u32), Rect),
 }
 
 impl Converter {
     /// On the GPU, or on the CPU when `cpu` (a device without video support, or a video processor that could not be made).
-    pub fn new(d: &Device, src: (u32, u32), out: (u32, u32), fps: u32, cpu: bool) -> Result<Converter> {
-        if cpu {
-            Ok(Converter::Cpu(Scaler::new(src, out)))
-        } else {
-            Gpu::new(d, src, out, fps).map(Converter::Gpu)
+    /// `part`: only this much of the picture, at the encoder's size.
+    pub fn new(d: &Device, src: (u32, u32), part: Option<Rect>, out: (u32, u32), fps: u32, cpu: bool) -> Result<Converter> {
+        let mut c = if cpu { Converter::Cpu(Scaler::new(src, out), src, part_of(None, src)) } else { Converter::Gpu(Gpu::new(d, src, out, fps)?) };
+        c.set_part(part);
+        Ok(c)
+    }
+
+    /// Another part of the same picture, at the same encoded size.
+    pub fn set_part(&mut self, part: Option<Rect>) {
+        match self {
+            Converter::Gpu(g) => g.set_part(part_of(part, g.src)),
+            Converter::Cpu(scaler, src, at) => {
+                let part = part_of(part, *src);
+                if scaler.src != (part.w as u32, part.h as u32) {
+                    *scaler = Scaler::new((part.w as u32, part.h as u32), scaler.out);
+                }
+                *at = part;
+            }
         }
     }
 
     pub fn cpu(&self) -> bool {
-        matches!(self, Converter::Cpu(_))
+        matches!(self, Converter::Cpu(..))
     }
 
     /// `input` (BGRA, `src`) for the encoder. On the CPU the picture comes through `readback` (the tiles' staging texture), read here unless
@@ -44,11 +65,12 @@ impl Converter {
     pub fn convert(&mut self, d: &Device, readback: &mut Readback, read_whole: bool, input: &ID3D11Texture2D) -> Result<Frame> {
         match self {
             Converter::Gpu(c) => c.convert(input).map(Frame::Texture),
-            Converter::Cpu(scaler) => {
+            Converter::Cpu(scaler, src, at) => {
                 if !read_whole {
-                    readback.read(d, input, scaler.src.0, scaler.src.1)?;
+                    readback.read(d, input, src.0, src.1)?;
                 }
-                let (px, stride) = (&readback.buf, readback.stride);
+                let stride = readback.stride;
+                let px = readback.buf.get(at.y as usize * stride + at.x as usize * 4..).unwrap_or_default();
                 memory_buffer(scaler.out_len(), |nv12| scaler.convert(px, stride, nv12)).map(Frame::Memory)
             }
         }
@@ -110,6 +132,11 @@ impl Gpu {
             outputs.push((tex, view.ok_or_else(windows::core::Error::empty)?));
         }
         Ok(Gpu { vdev, vctx, enumerator, processor, outputs, inputs: Vec::new(), next: 0, src, out })
+    }
+
+    fn set_part(&mut self, part: Rect) {
+        let r = RECT { left: part.x, top: part.y, right: part.right(), bottom: part.bottom() };
+        unsafe { self.vctx.VideoProcessorSetStreamSourceRect(&self.processor, 0, true, Some(&r)) };
     }
 
     fn input_view(&mut self, tex: &ID3D11Texture2D) -> Result<ID3D11VideoProcessorInputView> {

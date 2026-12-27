@@ -152,6 +152,8 @@ pub struct Planned {
     pub agent: Agent,
     /// The first prompt, cleaned as anything typed into an agent is; `None` when there is none.
     pub prompt: Option<String>,
+    /// In a new Git worktree of the project instead of its folder.
+    pub worktree: bool,
 }
 
 impl Planned {
@@ -190,7 +192,7 @@ pub fn plan(c: Result<&Catalogue, Missing>, req: &Value) -> Result<Planned, (&'s
     if prompt.as_ref().is_some_and(|p| p.chars().count() > crate::subs::MAX_TASK) {
         return Err(("too_long", format!("The first prompt is too long (at most {} characters).", crate::subs::MAX_TASK)));
     }
-    Ok(Planned { project: project.clone(), agent: agent.clone(), prompt })
+    Ok(Planned { project: project.clone(), agent: agent.clone(), prompt, worktree: req["worktree"] == true })
 }
 
 #[cfg(test)]

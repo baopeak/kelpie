@@ -10,7 +10,7 @@ import { createEffect, createSignal, For, onCleanup, onMount, Show } from "solid
 import { Portal } from "solid-js/web";
 import { deviceOrientation, FAB_IDLE_MS, FabFinger, fabFaded, fabFromPoint, fabPlace, fabSnap, keepFabPos, keptFabPos, type FabPos, type Orientation } from "./screen-fab";
 import { Icon, type IconName } from "./icons";
-import { afterKey, avcChunk, Backlog, canDecode, clampView, decoderWedged, fedSince, detailsText, echoAt, echoPoint, fitView, FrameTimes, followHostCursor, Gestures, heldMods, keepInView, keyLabel, keyOp, keysFor, LONG_PRESS_MS, mergeMods, modChar, modLabel, modsFor, Overlay, parseMedia, pickerHint, qualityText, remoteText, sameSetup, setupFor, shortcutHint, shortcutsFor, tapMod, toClient, visibleRect, type CursorEcho, type DecoderSetup, type Feel, type Frame, type GestureOut, type Mod, type ModState, type ScOp, type Shortcut, type TargetRow, type View } from "./screen";
+import { afterKey, avcChunk, Backlog, canDecode, canDecodeHevc, clampView, decoderWedged, fedSince, detailsText, echoAt, echoPoint, fitView, FrameTimes, followHostCursor, Gestures, hevcChunk, hevcSetupFor, heldMods, keepInView, keyLabel, keyOp, keysFor, LONG_PRESS_MS, mergeMods, modChar, modLabel, modsFor, Overlay, parseMedia, pickerHint, qualityText, remoteText, sameSetup, setupFor, shortcutHint, shortcutsFor, tapMod, toClient, visibleRect, type CursorEcho, type DecoderSetup, type Feel, type Frame, type GestureOut, type Mod, type ModState, type Rect, type ScOp, type Shortcut, type TargetRow, type View } from "./screen";
 import { holdPageStill, keepFocusOnPointerDown, watchKeyboardState, type KeyboardViewportState } from "./screen-page-guard";
 import { screenBarOpen, screenGesturesSeen, screenKeyboard, screenMouseBar, screenZoomScroll, type Keyboard } from "./prefs";
 import { KeyboardSwitch } from "./keyboard-switch";
@@ -286,6 +286,16 @@ function Live() {
   let decoder: VideoDecoder | null = null;
   let setup: DecoderSetup | null = null;
   let latest: VideoFrame | null = null;
+  // The part of the source `latest` is (null: all of it), and what was shown before it, under it: a view moved past the part sent shows that
+  // (older, less sharp) until the computer's next part, never black.
+  let latestPart: Rect | null = null;
+  const under = document.createElement("canvas");
+  let underDrawn = false;
+  // Whether this phone decodes H.265: asked once, and no more after a decoder of it failed.
+  let hevc = false;
+  let hevcSetup = false;
+  let lookTimer: ReturnType<typeof setTimeout> | undefined;
+  let lookedZoom = 1;
   let skipToKey = true;
   // For a wedged decoder (`decoderWedged`): the first frame given to it since its last picture, and when its last picture came out.
   let fedAt: number | null = null;
@@ -298,7 +308,7 @@ function Live() {
   let src = { w: 0, h: 0 };
   let cursor = { shape: 0, visible: false, x: 0, y: 0 };
   const [cursorShape, setCursorShape] = createSignal(0);
-  const pending = new Map<number, { unpaint: { x: number; y: number; w: number; h: number }[]; unpaintAll: boolean; srcW: number; srcH: number; captureMs: number }>();
+  const pending = new Map<number, { unpaint: { x: number; y: number; w: number; h: number }[]; unpaintAll: boolean; srcW: number; srcH: number; captureMs: number; part: Rect | null }>();
   const overlay = new Overlay<ImageBitmap>((b) => b.close());
   let shownSeq = 0;
   let drawFrame = 0;
@@ -336,6 +346,33 @@ function Live() {
     setCursorShape(cursor.shape);
   };
 
+  /** Keeps `latest` under what comes next: it is another part, or from another decoder. */
+  const keepUnder = () => {
+    const g = latest && src.w ? under.getContext("2d", { alpha: false }) : null;
+    if (!g || !latest) return;
+    const k = Math.min(1, 1920 / src.w);
+    const w = Math.round(src.w * k), h = Math.round(src.h * k);
+    if (under.width !== w || under.height !== h) {
+      under.width = w;
+      under.height = h;
+    }
+    const p = latestPart ?? { x: 0, y: 0, w: src.w, h: src.h };
+    g.drawImage(latest, p.x * k, p.y * k, p.w * k, p.h * k);
+    underDrawn = true;
+  };
+  /** The computer is told what part is shown, so that it sends that part alone at its own resolution: a moment after a change, and after a
+   *  pinch only once the zoom rests (each new size is a new encoder and decoder). */
+  const tellLook = () => {
+    lookTimer = undefined;
+    const v = view();
+    if (v.zoom !== lookedZoom) {
+      lookedZoom = v.zoom;
+      lookTimer = setTimeout(tellLook, 200);
+      return;
+    }
+    if (src.w) remoteScreens.look(v.zoom > 1 ? visibleRect(frame().el, src.w, src.h, v) : null, hevc);
+  };
+
   /** The picture and its crisp tiles, drawn again whole: for a new picture or tile, a new view or size (never for the cursor). */
   const draw = () => {
     if (drawFrame) cancelAnimationFrame(drawFrame);
@@ -355,7 +392,13 @@ function Live() {
     const at = toClient(0, 0, el, src.w, src.h, v);
     const far = toClient(src.w, src.h, el, src.w, src.h, v);
     ctx.imageSmoothingQuality = "high";
-    if (latest) ctx.drawImage(latest, at.x, at.y, far.x - at.x, far.y - at.y);
+    if (underDrawn && (latestPart || !latest)) ctx.drawImage(under, at.x, at.y, far.x - at.x, far.y - at.y);
+    if (latest) {
+      const p = latestPart ?? { x: 0, y: 0, w: src.w, h: src.h };
+      const a = toClient(p.x, p.y, el, src.w, src.h, v);
+      const b = toClient(p.x + p.w, p.y + p.h, el, src.w, src.h, v);
+      ctx.drawImage(latest, a.x, a.y, b.x - a.x, b.y - a.y);
+    }
     for (const tile of overlay.drawable(shownSeq)) {
       const a = toClient(tile.rect.x, tile.rect.y, el, src.w, src.h, v);
       const b = toClient(tile.rect.x + tile.rect.w, tile.rect.y + tile.rect.h, el, src.w, src.h, v);
@@ -364,14 +407,17 @@ function Live() {
     // The view or the picture's size may have changed: the cursor goes with the picture.
     placeCursor();
     drawLoupe();
+    lookTimer ??= setTimeout(tellLook, 200);
   };
   /** One whole drawing at the next animation frame, however many things asked for it (a picture drawn meanwhile takes it). */
   const redraw = () => {
     drawFrame ||= requestAnimationFrame(draw);
   };
 
-  const configure = (next: DecoderSetup) => {
+  const configure = (next: DecoderSetup, h265: boolean) => {
     decoder?.close();
+    keepUnder();
+    hevcSetup = h265;
     latest?.close();
     latest = null;
     setup = next;
@@ -383,15 +429,19 @@ function Live() {
         const out = performance.now();
         outputAt = out;
         wedges = 0;
-        latest?.close();
-        latest = f;
         const p = pending.get(seq);
         pending.delete(seq);
+        const part = p?.part ?? null;
+        if (latest && JSON.stringify(part) !== JSON.stringify(latestPart)) keepUnder();
+        latest?.close();
+        latest = f;
+        latestPart = part;
         if (p) {
           remoteScreens.presented(p.captureMs);
           overlay.onFrame({ seq, ...p });
           if (p.srcW !== src.w || p.srcH !== src.h) {
             src = { w: p.srcW, h: p.srcH };
+            underDrawn = false;
             setView(fitView(src.w, src.h));
           }
         }
@@ -413,6 +463,12 @@ function Live() {
   /** A decoder that failed, or wedged, is made again from the next keyframe. The frames it held are acknowledged, so the computer never
    *  waits for them (it stops sending while they are unanswered), and their unpaints still apply. */
   const remake = () => {
+    // Safari has said it decodes H.265 and then failed: H.264 from here on.
+    if (hevcSetup && hevc) {
+      hevc = false;
+      wedges = 0;
+      tellLook();
+    }
     setup = null;
     skipToKey = true;
     fedAt = outputAt = null;
@@ -455,8 +511,8 @@ function Live() {
     }
     times.arrival(m.seq, performance.now());
     if (m.key) {
-      const next = setupFor(m.au, m.codedW, m.codedH);
-      if (next && (!sameSetup(next, setup) || !decoder || decoder.state !== "configured")) configure(next);
+      const next = (m.hevc ? hevcSetupFor : setupFor)(m.au, m.codedW, m.codedH);
+      if (next && (!sameSetup(next, setup) || !decoder || decoder.state !== "configured")) configure(next, m.hevc);
       skipToKey = false;
     }
     // A frame that is not decoded is still acknowledged (the computer must not wait for it), and its unpaint still applies, so that no crisp tile
@@ -476,15 +532,19 @@ function Live() {
       times.backlogSkips++;
       return skip();
     }
-    pending.set(m.seq, { unpaint: m.unpaint, unpaintAll: m.unpaintAll, srcW: m.srcW, srcH: m.srcH, captureMs: m.captureMs });
+    pending.set(m.seq, { unpaint: m.unpaint, unpaintAll: m.unpaintAll, srcW: m.srcW, srcH: m.srcH, captureMs: m.captureMs, part: m.part });
     if (pending.size > 30) pending.delete(pending.keys().next().value!);
     times.decoding(m.seq, performance.now());
     fedAt = fedSince(fedAt, outputAt, performance.now());
-    decoder.decode(new EncodedVideoChunk({ type: m.key ? "key" : "delta", timestamp: m.seq, data: avcChunk(m.au) }));
+    decoder.decode(new EncodedVideoChunk({ type: m.key ? "key" : "delta", timestamp: m.seq, data: (m.hevc ? hevcChunk : avcChunk)(m.au) }));
   };
 
   onMount(() => {
     onScreenMedia(onMedia);
+    void canDecodeHevc(window as unknown as Parameters<typeof canDecodeHevc>[0]).then((ok) => {
+      hevc = ok;
+      if (latest) redraw();
+    });
     // The box changes size with the window, the keyboard and the lines around it (a status, the way's choice): the picture and the cursor
     // follow, and a zoomed view keeps a cursor that was in it in it (where the person is typing, near enough). A view moved away from the
     // cursor on purpose stays where it is: the lines under the picture change height as their figures change.
@@ -530,6 +590,7 @@ function Live() {
     drawFrame = 0;
     if (panFrame) cancelAnimationFrame(panFrame);
     panFrame = 0;
+    clearTimeout(lookTimer);
     clearTimeout(holdTimer);
     clearTimeout(fadeTimer);
     letGo();
@@ -626,6 +687,7 @@ function Live() {
       overlay.clear();
       backlog.reset();
       shownSeq = 0;
+      underDrawn = false;
       setView({ zoom: 1, cx: 0, cy: 0 });
       redraw();
     }

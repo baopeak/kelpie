@@ -48,8 +48,14 @@ export const needsSessions = (rows: readonly SessionRow[]): SessionRow[] => rows
 /** How many sessions need the person now (the badge). */
 export const needsCount = (rows: readonly SessionRow[]) => rows.filter((s) => groupOf(s) === "needs").length;
 
-/** What a session is called: its name, else a short title, else its kind. */
-export const labelOf = (s: SessionRow): string => s.name || (s.title && s.title.length < 48 ? s.title.replace(/^[^\p{L}\p{N}(]+\s*/u, "") : "") || s.kind;
+/** What a session is called: its name, else a short title, else what it was asked to do, else its kind. A title that is only the
+ *  agent's name or its program's path tells nothing. */
+export function labelOf(s: SessionRow): string {
+  if (s.name) return s.name;
+  const title = s.title && s.title.length < 48 ? s.title.replace(/^[^\p{L}\p{N}(]+\s*/u, "") : "";
+  const tells = title && !/^(claude( code)?|codex)$/i.test(title) && !/^[a-z]:\\|\.exe$/i.test(title);
+  return (tells ? title : s.task) || title || s.kind;
+}
 
 /** Where a session runs, for the inbox's sections: its project when the computer named it, else the last folder of its working
  *  directory, else nothing (the inbox says "Other folders"). `key` tells the sections apart. */

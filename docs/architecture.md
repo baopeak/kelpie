@@ -508,7 +508,7 @@ Turning access off is therefore not how to cut a phone off: `mobile.enable` stay
 - **Verb table** (`mobile/verbs.rs`, closed; least permission each): `list`, `hb`, `ack`, `sub`, `unsub`, `history` (API 64), `chat_sub`, and
   `push_info`, `push_sub`, `push_unsub`, `push_prefs`, `push_test` (refused `insecure` where `transport_cap` would not let a page type), and
   `lock_challenge`, `lock_enrol`, `lock_unlock`, `lock_now`, `lock_touch`, `lock_ask`, `lock_ask_cancel` (API 61), `pr_get` (API 49) need
-  *read*; `input`, `key`, `answer`, `chat_answer`, `chat_send`, `chat_cancel`, `chat_stop`, `chat_resume`, `new_options`, `new_session`, `boost {id, boost: 30m|1h|2h|turn|off, replace?}` (API 52) need *write*; `pr_challenge`, `pr_merge` (API 49) need *control*, as a pane's takeover and the screen do (see "Merging a pull request" below);
+  *read*; `input`, `key`, `answer`, `chat_answer`, `chat_send`, `chat_cancel`, `chat_stop`, `chat_resume`, `new_options`, `new_session`, `files` (API 66), `manage` (API 66), `boost {id, boost: 30m|1h|2h|turn|off, replace?}` (API 52) need *write*; `pr_challenge`, `pr_merge` (API 49) need *control*, as a pane's takeover and the screen do (see "Merging a pull request" below);
   anything else is `unknown_verb`. The
   permission is read from the device's record on every message, so a revoked or downgraded device is
   cut off at once, and the lock is checked before anything else (see "App lock"). A request may carry `req` (echoed in its `ack` or `error {code, reason?, message}`)
@@ -525,6 +525,28 @@ Turning access off is therefore not how to cut a phone off: `mobile.enable` stay
   Backspaces and text, so input methods that rewrite a word work. `input` with `live: true` carries a letter or a few (at most 64 bytes); the audit
   log gets one line a minute for them (what is typed on the screen is never in it), and no hash of a text under 16 bytes, which would give the letter away. One request is under way at a time, and
   keys (`key`, `sc_input`) go on the same link as the text, never peer to peer, so that their order holds.
+- **A start in a worktree** (`new_session {worktree: true}`, API 66): the daemon makes the worktree as for a sub-session (`create_worktree`, branch `kelpie/phone-<prompt>-<tag>`) after the start was checked, and takes it back when the session does not start.
+- **Managing sessions** (`mobile/manage.rs` for who may, `daemon/manage.rs` for what is done, API 66): `manage {op, id?}` with `rename`, `stop`, `restart`, `close`, `setting` (a chat's model, effort or mode: Claude's control request, ACP's own method, or for Codex a logged `kelpie_setting` line that its next `turn/start` carries), `turns`, `turn`, `turn_diff`, `undo`, `procs`,
+  `kill`, `open_page` for one session, and `usage`, `autos`, `auto_run`, `auto_enable`, `autos_pause` for the computer. It needs *write* and goes through the code the window's own calls use, so their guards hold: a process is
+  stopped by its identity, an undo names its files and asks (`applied: false`) about those that changed since, and a command nobody approved in the app does not run. An automation's environment, folder and command are never
+  sent. `accounts`, `account_use`, `account_switch`, `chat_resume` and `fork` belong to the window, which keeps the accounts and builds a chat's command: the daemon asks the app that provides `browser` (`phone.ask`, 60 s) and
+  `lib/phone-ask.ts` answers with the window's own functions. Every op that changes something is audited (`manage`); the work is done off the connection's task and answered on the bulk lane.
+- **A local page on the phone** (`mobile/preview.rs`, `manage {op: preview, port}`): a listener of its own per phone and port, on the addresses the phone server has and with its certificate, so the page has another origin than the
+  phone app and reaches none of its storage. The link carries a secret (`/__kelpie/<secret>/<path>`) that is traded for an HttpOnly cookie, and nothing is passed on without that cookie. `Host`, `Origin`, `Referer` and the program's redirects are rewritten to
+  and from `localhost:<port>`, which development servers check; a WebSocket passes through. It connects to loopback only. At most 8 are open, and each ends after 30 minutes without use, when the phone loses *write*, or when phone access stops. Over the relay the answer is `no_way`.
+- **Messages with no connection** (`app/phone/src/chat-send.ts`): a message sent while the link is down is kept on the phone as `waiting` and sent by the same `cid` once the session is live again, so the daemon takes it once. One that the
+  session would now take for something else is held with its reason.
+- **Android's Share sheet**: the manifest's `share_target` posts to `/share`, which the service worker takes itself (it never reaches the network) and keeps in the cache `kelpie-shared` until a session is chosen.
+- **Another machine's files** (`mobile/far_files.rs`): the same `files` verb over the session's own SSH host, with the desktop's SFTP pool for files and its Git scripts over `ssh` for the repository. There is no trash, so a delete needs `forever: true`.
+- **A project's files** (`mobile/files.rs`, API 66): `files {id, op}` with `list`, `find`, `resolve`, `read`, `write`, `create`, `rename`, `delete`, `import`, and for Git `changes`, `diff`, `stage`, `unstage`,
+  `discard`, `commit`, `remote`, `branches`, `switch`. All of it needs *write*, and *write* gives all of it: a phone that types has a shell. The root is the session's Git top level, or its folder; paths inside it are told
+  relative to it, any other whole. There is no list of secret names and no wall around the project (the person is responsible for the phone); network and device paths are refused, since opening one signs in to its host.
+  A file comes in pieces of at most 384 KB on the bulk lane, each asked for by the phone, and is refused as `changed` when its time moved between two of them. `write` carries the time of the file that was read, is refused as `changed`
+  when it differs (unless `force`), and replaces the file atomically (`kelpie_proto::durable`). The phone edits only strict UTF-8 and puts back each line's own ending (`withEndings`). `delete` and the untracked files of a
+  `discard` go to the system's trash. The first piece of each file read and every change are audited (`file`). The disk is read off the connection's task. Looking runs git without hooks, external diffs or text
+  conversion (`checkpoints::git_raw`); acting (`run_git`) runs it as the window does, with the person's hooks and signing, no prompt and a time limit (a commit 10 minutes, the network 3).
+  Pictures, films and sounds are shown from `blob:` addresses, which the page's policy allows for `img-src` and `media-src` only; pdf.js is a chunk of its own that
+  the service worker does not keep in advance. `photo` with a `name` takes any file for the agent (25 MB) and keeps it beside the pictures under `file-<uuid>-<name>`.
 - **The computer's clipboard** (API 65): `sc_copied {sc}` needs `control` and the phone's own live screen; the app reads the clipboard's text once (`screen.copied`), the daemon cuts
   it to 20,000 characters, and nothing of it is logged. A clipboard marked `ExcludeClipboardContentFromMonitorProcessing` (Windows) is refused. The phone copies it on a second tap, since a
   browser gives its clipboard only to a tap.
@@ -715,17 +737,18 @@ record (another tab) is told to forget a pairing that stands. A close frame that
   #<n> head <sha> (<method>) by <device name>: merged`, `: accepted, not merged yet (<state>)` or `: refused: <why>` (also when the phone lost its
   standing after the passkey), under the device's id; a refused passkey is already a `lock_refused` line. A merge needs the project in the launch
   catalogue (the window must have told the daemon about it since the daemon started), and the worktree and the sessions stay where they are.
-- **One-shot approvals**: a phone's answer holds for this one request. For a chat the daemon keeps a list of the answer shapes
+- **Lasting approvals**: a phone's answer holds for this one request unless the request says `lasting: true` (API 66), which the phone app sends with every key, text and answer, since its buttons name what
+  they choose. What follows is what is refused without it: a phone app from before, or another client. For a chat the daemon keeps a list of the answer shapes
   known to be one-shot for each kind of request (`chat::answer_is_one_shot`: Claude's allow or deny, Codex's `accept`, `decline`,
   `cancel` or a permission grant for this `turn`, ACP's `allow_once` and `reject_once`, a form's answers) and refuses anything else as
-  `one_shot`, so a new field or decision word of an agent is the computer's until it is known. A terminal menu's lasting choice is
+  `one_shot`. A terminal menu's lasting choice is
   refused by key, by the item's letter or exact text (`Prompt::lasting`, from the whole label in `choices.rs`, wrapped lines included),
   and while one is on screen `answer` takes only `esc`, a listed key that does not last, or Enter on a marker known to be on one (`Prompt::plain_answer`).
   The lines above a menu count too: the yes of `Always allow this tool?` or of a question of trust lasts. A question that names
   permission is one on its own; a tool's line, going on with something, or an action in a plainly asked question (not one whose choices
   carry descriptions) need a word of consent as well. There, whatever is not plainly once or no counts as
   lasting; on any other question only the words that last do, so an agent's own `Yes` / `No` question stays answerable. The phone
-  hides those options. This is a convenience on what a person sees, not a boundary, and recognition is best effort (a table of real labels pins it, `choices::real_labels`): a term in a description with no word that lasts, a scope named only in the question (`Allow this for this project?`), a wrap at a capital, or a new agent's wording can still leave a button. **Residual:** a phone
+  hides those options when the computer is older than API 66, and otherwise marks a terminal's lasting key whose label it cannot read. This is a convenience on what a person sees, not a boundary, and recognition is best effort (a table of real labels pins it, `choices::real_labels`): a term in a description with no word that lasts, a scope named only in the question (`Allow this for this project?`), a wrap at a capital, or a new agent's wording can still leave a button. **Residual:** a phone
   with *write* can still type in a terminal, so it could reach such a choice with arrow keys and Enter, press `shift-tab` (one key
   that changes Claude Code's permission mode for the session), or run `/permissions`.
   Typing is a shell; the daemon does not try to judge it.
@@ -1362,14 +1385,24 @@ phone ◀══ peer to peer (DTLS/SCTP over UDP): "m" media chunks (0x02…) ·
   round trip's recent and ten-second floors, how long the link's window was full, the helper's own count in flight).
   `KELPIE_SCREEN_TEST_ENCODE_DELAY_MS` adds encode time to drive the ladder without a GPU.
 - **Crisp text** (`tiles.rs`, `tile_image.rs`): the picture read back is hashed in 64×64 cells; cells still for 300 ms are sent once more as tiles of up to
-  8×4 cells, PNG, or JPEG q90 where PNG would be over a byte a pixel, at the source's size, within a byte budget of the video's rate (burst 256 KiB), once the top-off of the video has ended. A video
+  8×4 cells, PNG, or JPEG q90 where PNG would be over a byte a pixel, at the source's size, within a byte budget of the video's rate (burst 256 KiB), once the top-off of the video has ended or has gone on for 1.5 s (something that keeps moving never lets it end); while the phone is zoomed in, only the part it shows. A video
   frame carries the rectangles of painted cells that changed, and the phone drops those tiles as it draws that frame, or as it skips it. A dropped video frame
   makes the helper paint every still cell again (`lost_tiles`, then unpaint-all), a frame not sent puts its unpaint back on the next one, and the phone refuses
   a tile whose region a later frame changed while its image was still being decoded. Tiles take at most half the video's rate. Off with *Crisp text* in Settings
   (on by default), and off by itself while the link is slow: under 1 Mbps, lagging, or within 10 s of a bitrate cut, and at L3 (`Controller::crisp_ok`).
   It is measured, so cellular counts like any slow link (an iPhone page cannot tell cellular from Wi-Fi); `sc_stats.crisp` says so (`false`). While it is
   off for the link the phone offers **Sharpen** (`sc_sharpen {sc, rect}`, the part it shows in source pixels; once in 3 s, by the phone, the daemon and the
-  helper): the helper tops off the still picture once and sends the tiles of that part only, within 256 KiB of its own and at the tiles' share of the rate, not at a machine at L3 (`tiles::Sharpen`).
+  helper): the helper sends the tiles of that part's still cells only, the first 32 KiB at once and the rest at the tiles' share of the rate, within 256 KiB of its own, without waiting for the top-off (which never ends while anything on the screen moves), not at a machine at L3 (`tiles::Sharpen`).
+- **Zoomed in: that part alone** (`region.rs`, Windows): zooming the 1080-line picture only enlarges its pixels, so the phone says which part it shows
+  (`sc_view {sc, rect, hevc}`, API 66: 200 ms after a change, and after a pinch once the zoom rests; `rect: null` for all of it) and the helper encodes that
+  part alone, at the source's own resolution (still at most 1080 lines). The part has 10% of room on each side, sides in steps of 128 pixels and at least
+  640×384; it stays while what is shown is inside it, moves with the same encoder and no keyframe when the view slides, and is the whole picture again from
+  70% of its area. The ladder counts its pixels: a part a third as large holds a rung at a third of the rate. A video message then carries the part's
+  rectangle (flag 4); tiles, unpaints, the cursor and input stay in the whole source's pixels. The phone draws the part over the last picture it had, so a view
+  moved past it shows an older, softer picture until the next part, not black. The Mac's helper still sends the whole picture.
+- **H.265** (`hevc.rs`, Windows): with `hevc: true` the helper opens the adapter's hardware H.265 encoder (Main, 8 bits) if it has one and says so in each
+  video message (flag 8); there is no software one, and H.264 goes on wherever it does not open. The phone asks `isConfigSupported` first, and since
+  Safari has answered yes and then failed to decode, the first decoder error or wedge sends `hevc: false`, which brings H.264 back with a keyframe.
 - **States, never a silent freeze** (`states.rs`): four looks a second at the input desktop (`OpenInputDesktop`: the secure desktop of UAC and the lock screen
   cannot be opened from the user's session), the session's lock (`WTSSessionInfoEx`), the integrity level of the window in front or of the target, and the
   target window (closed, minimized); a change held for two looks is told (`sc_state`), a lock or a secure desktop at once. What input may do follows: nothing on a

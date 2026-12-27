@@ -23,6 +23,7 @@ import { readPage, type OlderPage, type OlderRequest } from "./older";
 import { emptyView, ScreenSync, type Prompt, type ScreenFrame, type ScreenView } from "./screen-sync";
 import { forgetHistory } from "./history";
 import { VOICE_API, type VoicePort } from "./voice";
+import { dropShared, lookForShared } from "./shared";
 import { discardKept, forgetGoneChats, goneChats, loadKept, saveKept, type GoneChat } from "./kept-messages";
 import { browserReloadEnv, ShellReload, SHELL_CHANGED } from "./shell-reload";
 import { labelOf } from "./inbox-order";
@@ -38,7 +39,7 @@ import { Alerts, browserAlerts, readAlertLink, type AlertsState } from "./push";
 import { locale, t } from "./i18n";
 import { TakeoverSession, type FrameMeta, type TakeoverState } from "./takeover";
 import { ScreenSession, type ScreenState } from "./screen";
-import { HISTORY_API, LOCK_ASK_API, NEW_SESSION_API, PR_API, SCREEN_API, SCREEN_FLOW_API, SCREEN_P2P_API, SCREEN_REMOTE_API, SCREEN_TURN_API, TAKEOVER_API } from "../../src/lib/attention";
+import { FILES_API, HISTORY_API, LOCK_ASK_API, NEW_SESSION_API, PR_API, SCREEN_API, SCREEN_FLOW_API, SCREEN_P2P_API, SCREEN_REMOTE_API, SCREEN_TURN_API, SCREEN_VIEW_API, TAKEOVER_API } from "../../src/lib/attention";
 import { challengeOutcome, DEFAULT_METHOD, mergeBlockWords, mergeOutcome, mergeRequestId, mergeRequestOf, type MergeMethod, type MergeRequest } from "./merge";
 import { pullViewAfterLoad, type PullInfo, type PullView } from "./pull-line";
 import { ScreenPeer, type OfferReply } from "./screen-rtc";
@@ -98,9 +99,13 @@ export const voicePort: VoicePort = {
   chunk: (vid, seq, pcm, last) => link.voiceChunk(vid, seq, pcm, last),
   cancel: (vid) => link.voiceCancel(vid),
 };
+/** The computer takes a choice that lasts ("always") from this phone (API 66). */
+export const canLast = () => daemonApi() >= FILES_API;
 /** This phone may send a picture to an agent (`photo`, the same level as the live keyboard). */
+/** The machine session `id` runs on over SSH; `undefined` for one on the computer itself. */
+export const hostOf = (id: string) => sessions().find((s) => s.id === id)?.host ?? undefined;
 export const canSendPhotos = () => canType() && daemonApi() >= LIVE_KEYS_API;
-export const photoPort = (id: string): PhotoPort => ({ chunk: (pid, seq, data, last) => link.photoChunk(id, pid, seq, data, last) });
+export const photoPort = (id: string): PhotoPort => ({ chunk: (pid, seq, data, last, name) => link.photoChunk(id, pid, seq, data, last, name) });
 /** The computer's feature level, from its last hello. */
 export const [daemonApi, setDaemonApi] = createSignal(0);
 /** This phone may take over the computer's browser panes here (a device given control, on this computer's HTTPS address, unlocked). */
@@ -321,6 +326,8 @@ const link = new Link(browserEnv(), () => {
       if (open) setScreen(syncs.get(open)?.view ?? emptyView());
     });
     forgetGoneChats(h.sessions.map((s) => s.id));
+    // What an earlier page left waiting has a sender again, whatever session is open.
+    for (const s of h.sessions) if (loadKept(s.id).some((p) => p.state === "waiting")) senderFor(s.id, s.kind, !s.chat);
     refreshNotSent();
     persistList();
     void alerts.recheck(h.push);
@@ -452,6 +459,9 @@ const remoteScreens = new ScreenSession({
   ack: (sc, seq) => link.scAck(sc, seq),
   keyframe: (sc) => link.scKey(sc),
   sharpen: (sc, rect) => link.scSharpen(sc, rect),
+  view: (sc, rect, hevc) => {
+    if (daemonApi() >= SCREEN_VIEW_API) link.scView(sc, rect, hevc);
+  },
   copied: (sc) => link.scCopied(sc),
   kick: () => link.nudge(),
   route: () => route(),
@@ -627,6 +637,7 @@ export function openSession(id: string, push = true) {
       if (c && openId() === id && !syncs.get(id)?.view.rows.length) setScreen({ ...emptyView(), rows: c.rows, styles: c.styles ?? [], title: c.title });
     });
   }
+  watchSender(id, row?.kind ?? "", true);
   link.follow(id, "term");
 }
 
@@ -657,13 +668,19 @@ async function openChat(row: SessionRow) {
   link.follow(id, "chat");
 }
 
-/** The sender of chat `id`, made when the phone first looks at it; the views read its messages through `chatPending`. */
-function watchSender(id: string, kind: string) {
+/** The sender of a session, made when the phone first looks at it, or when something waits to go to it. */
+function senderFor(id: string, kind: string, terminal: boolean): ChatSender {
   let sender = senders.get(id);
   if (!sender) {
     sender = new ChatSender(
       {
-        send: async (cid, text) => sendOutcome(await link.chatSend(id, cid, text)),
+        terminal,
+        send: async (cid, text) => {
+          if (!terminal) return sendOutcome(await link.chatSend(id, cid, text));
+          const r = await sendText(id, text);
+          if (r.ok) return r.entered ? { result: "ok", qid: "", state: "sent", ahead: 0 } : { result: "refused", code: "not_entered", message: "" };
+          return r.reason === "offline" || r.reason === "unknown" ? { result: r.reason } : { result: "refused", code: r.reason, message: r.message ?? "" };
+        },
         cancel: async (qid) => {
           const o = await link.chatCancel(id, qid);
           return o.t === "ack" ? "ok" : o.t === "error" && o.code === "too_late" ? "too_late" : "failed";
@@ -677,13 +694,25 @@ function watchSender(id: string, kind: string) {
           return saveKept(id, kept, row ? labelOf(row) : undefined);
         },
       },
-      kind,
+      // A terminal takes any text: Claude's rules refuse only what its chat lists.
+      terminal ? "claude" : kind,
       () => chats.controller(id)?.state.commands ?? [],
       loadKept(id),
     );
     senders.set(id, sender);
   }
-  const shown = sender;
+  return sender;
+}
+
+/** Sends what waited for the connection. Unlocking and coming back come here too: it is looked at every second. */
+function flushWaiting() {
+  if (!connected() || !lock.clear() || !canType()) return;
+  for (const s of senders.values()) void s.flush();
+}
+
+/** The views read the open session's messages through `chatPending`. */
+function watchSender(id: string, kind: string, terminal = false) {
+  const shown = senderFor(id, kind, terminal);
   setChatPending(shown.pending);
   unwatchSender?.();
   unwatchSender = shown.subscribe(() => setChatPending(shown.pending));
@@ -836,8 +865,8 @@ export async function approveBoardTask(id: string): Promise<{ ok: boolean; messa
 
 /** Starts `kind` in project `projectId` with the computer's settings for it and an optional first prompt, and opens the new session. Nothing is
  *  kept to send later: offline, it says so. */
-export async function startSession(projectId: string, kind: string, prompt: string): Promise<StartResult> {
-  const req = newSessionRequest(projectId, kind, prompt, newCid());
+export async function startSession(projectId: string, kind: string, prompt: string, worktree = false): Promise<StartResult> {
+  const req = newSessionRequest(projectId, kind, prompt, newCid(), worktree);
   const r = startOutcome(await sendStart(() => link.newSession(req), (ms) => new Promise((done) => setTimeout(done, ms))));
   if (r.ok) openSession(r.id);
   return r;
@@ -939,7 +968,7 @@ export async function answerPrompt(id: string, waitingSince: number | null, prom
   return link.answer(id, waitingSince, body, a.enter, proof);
 }
 
-/** Sends `text` to the open chat. */
+/** Keeps `text` for the open session, or sends it: a chat's message, or a terminal's text written with no connection. */
 export async function sendChat(text: string): Promise<ChatSendResult> {
   const id = openId();
   const sender = id ? senders.get(id) : undefined;
@@ -1077,6 +1106,7 @@ export function discardNotSent(chat: string, cid: string) {
 
 /** Nothing typed on this phone outlives its pairing: the messages on their way (and their kept copies, wiped with the drafts). */
 function forgetSenders() {
+  void dropShared();
   setNotSent([]);
   unwatchSender?.();
   unwatchSender = undefined;
@@ -1166,9 +1196,11 @@ export function startApp() {
     if (asleepSince !== null) slept(asleepSince);
     recompute();
     lock.tick();
+    flushWaiting();
     for (const s of senders.values()) s.prune();
   };
   setInterval(tick, 1000);
+  void lookForShared();
   navigator.serviceWorker?.addEventListener("message", (e: MessageEvent) => {
     if (e.data?.type === "kelpie-open" && typeof e.data.navigate === "string") openFromAlert(e.data.navigate);
     if (e.data?.type === SHELL_CHANGED) shellReload.shellChanged();
