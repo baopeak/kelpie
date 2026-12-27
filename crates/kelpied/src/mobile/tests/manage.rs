@@ -57,6 +57,7 @@ async fn a_turn_is_taken_back_from_a_phone_and_a_later_change_is_asked_about() {
     let dir = r.daemon.data_dir.join("proj");
     std::fs::create_dir_all(&dir).unwrap();
     git(&dir, &["init", "-q"]);
+    git(&dir, &["config", "core.autocrlf", "false"]);
     std::fs::write(dir.join("a.txt"), "one\n").unwrap();
     std::fs::write(dir.join("b.txt"), "one\n").unwrap();
     git(&dir, &["add", "."]);
