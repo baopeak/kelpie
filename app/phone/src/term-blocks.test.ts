@@ -138,4 +138,13 @@ describe("parseTerminalScreen on real Coding CLI layouts", () => {
     expect(parsed.tuiDraft).toBeNull();
     expect(parsed.blocks.length).toBeGreaterThan(0);
   });
+
+  it("says the agent's mode, and that its view was scrolled up on the computer", () => {
+    const at = (...tail: string[]) => parseTerminalScreen(["● Done", ...tail], [], { kind: "claude" });
+    expect(at("  ⏵⏵ bypass permissions on (shift+tab to cycle)").mode).toBe("bypass");
+    expect(at("  ⏵⏵ accept edits on (shift+tab to cycle)").mode).toBe("edits");
+    expect(at("  ⏸ plan mode on (shift+tab to cycle)").mode).toBe("plan");
+    expect(at("  ? for shortcuts").mode).toBeNull();
+    expect(at("  2 new messages (ctrl+end) ↓").hints).toContain("ctrl-end");
+  });
 });

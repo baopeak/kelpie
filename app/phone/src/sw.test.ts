@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ShellReload, watchWorker, type ReloadEnv } from "./shell-reload";
+import { LOOK_GAP_MS, lookForNew, ShellReload, watchWorker, type ReloadEnv } from "./shell-reload";
 
 const ORIGIN = "https://desk.tail1234.ts.net:8443";
 const KEPT = "the kept shell";
@@ -379,6 +379,28 @@ describe("a page a new version's worker took over", () => {
     expect(p.env.reloads).toBe(1);
     p.reload.visible();
     expect(p.env.reloads).toBe(1);
+  });
+
+  it("says that a new version is ready, but not for the first worker", () => {
+    let changed = () => {};
+    let said = 0;
+    watchWorker({ controller: null, addEventListener: (_type, listener) => void (changed = listener) }, page(null).reload, () => void said++);
+    changed();
+    expect(said).toBe(0);
+    changed();
+    expect(said).toBe(1);
+  });
+
+  it("looks for a new version when the person comes back, not each time", () => {
+    let clock = 0;
+    let looks = 0;
+    const back = lookForNew(() => void looks++, () => clock);
+    back();
+    expect(looks).toBe(0);
+    clock = LOOK_GAP_MS;
+    back();
+    back();
+    expect(looks).toBe(1);
   });
 
   it("does not reload for the first worker taking a page that had none", () => {

@@ -45,6 +45,8 @@ PIXEL_UA = "Mozilla/5.0 (Linux; Android 15; Pixel 7) AppleWebKit/537.36 (KHTML, 
 DEVICES = {
     # iPhone 15: 390×844 CSS pixels at 3×; the keyboard with its suggestion bar takes about 336 of them.
     "iphone": {"viewport": {"width": 390, "height": 844}, "device_scale_factor": 3, "user_agent": IPHONE_UA, "keyboard": 336},
+    # iPhone 15 Pro Max: 430×932 at 3×.
+    "promax": {"viewport": {"width": 430, "height": 932}, "device_scale_factor": 3, "user_agent": IPHONE_UA, "keyboard": 346},
     # Pixel 7: 412×915 at 2.625; Gboard about 300.
     "pixel": {"viewport": {"width": 412, "height": 915}, "device_scale_factor": 2.625, "user_agent": PIXEL_UA, "keyboard": 300},
 }
@@ -373,10 +375,10 @@ def tour(d, phone, device_id):
         phone.wait(".screen, [data-terminal]")
         time.sleep(1.0)
         phone.shot("11-terminal")
-        phone.keyboard_up(".composer textarea")
+        phone.keyboard_up(".send-row > textarea")
         page.keyboard.type(NAMES["typed"])
         phone.shot("12-terminal-keyboard", themes=("dark",))
-        page.fill(".composer textarea", "")
+        page.fill(".send-row > textarea", "")
         phone.keyboard_down()
     step(phone, "terminal", terminal)
 

@@ -6,6 +6,7 @@ const PATHS: Record<string, () => JSX.Element> = {
   back: () => <path d="M15 18l-6-6 6-6" />,
   forward: () => <path d="M9 18l6-6-6-6" />,
   minus: () => <path d="M5 12h14" />,
+  search: () => <path d="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM16 16l5 5" />,
   dots: () => <path d="M5 12h.01M12 12h.01M19 12h.01" />,
   plus: () => <path d="M12 5v14M5 12h14" />,
   close: () => <path d="M18 6L6 18M6 6l12 12" />,
@@ -117,7 +118,7 @@ const PATHS: Record<string, () => JSX.Element> = {
   stop: () => <rect x="6" y="6" width="12" height="12" rx="2" />,
 };
 
-export type IconName = "back" | "forward" | "minus" | "dots" | "plus" | "close" | "gear" | "lock" | "monitor" | "globe" | "needs" | "working" | "done" | "idle" | "stopped" | "alert" | "offline" | "info" | "refresh" | "bolt" | "command" | "menu" | "keyboard" | "keyboardDown" | "chevronDown" | "chevronUp" | "folder" | "folderOpen" | "file" | "stop" | "mic" | "history" | "paste" | "image" | "copy" | "edit" | "newline" | "send" | "mouse" | "fit" | "touch";
+export type IconName = "back" | "forward" | "minus" | "search" | "dots" | "plus" | "close" | "gear" | "lock" | "monitor" | "globe" | "needs" | "working" | "done" | "idle" | "stopped" | "alert" | "offline" | "info" | "refresh" | "bolt" | "command" | "menu" | "keyboard" | "keyboardDown" | "chevronDown" | "chevronUp" | "folder" | "folderOpen" | "file" | "stop" | "mic" | "history" | "paste" | "image" | "copy" | "edit" | "newline" | "send" | "mouse" | "fit" | "touch";
 
 export function Icon(props: { name: IconName; size?: number; class?: string }): JSX.Element {
   return (

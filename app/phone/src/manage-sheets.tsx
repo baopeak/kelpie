@@ -10,7 +10,7 @@ import { openLocal } from "./local-page";
 import type { SessionRow } from "./link";
 import { leftOf, pageUrl, tokensText, undoable, type Accounts, type Auto, type PlanAccount, type PlanWindow, type Proc, type Spent, type Turn, type TurnPlan, type Usage } from "./manage";
 import { askManage, managed, setManaged } from "./manage-state";
-import { canTakeOver, chat, closeSession, connected, now, openId, openSession, openTakeoverPicker, over, projects, sessions } from "./phone-state";
+import { canBoost, canSeeScreen, canTakeOver, chat, closeSession, connected, now, openId, openScreenPicker, openSession, openTakeoverPicker, over, projects, sessions, toggleBoost } from "./phone-state";
 
 const said = (r: FilesAnswer<unknown>) => (r.ok ? null : whyText(r.code, r.message));
 
@@ -73,6 +73,8 @@ function forkAsk(s: SessionRow, where: "here" | "worktree") {
 /** The menu of a session: its name, its life, and what it did. */
 export function sessionMenu(s: SessionRow) {
   const acts: Act[] = [
+    ...(canSeeScreen() ? [{ id: "session-screen", label: t("See the computer's screen"), run: openScreenPicker }] : []),
+    ...(s.alive && canBoost() ? [{ id: "session-boost", label: s.boosted ? t("End boost") : t("Boost for 1 hour"), run: () => void toggleBoost(s.id) }] : []),
     ...(ACCOUNT_KINDS.includes(s.kind) ? [{ id: "session-account", label: t("Account and what is left"), run: () => setManaged({ v: "account", id: s.id }) }] : []),
     ...(FORKS.includes(s.kind) ? [
       { id: "session-fork", label: t("Fork here"), run: () => forkAsk(s, "here") },

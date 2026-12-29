@@ -1,6 +1,6 @@
 // A terminal session on the phone: either raw monospace rows (`mode="raw"`, for shells and full-screen TUIs) or
 // structured coding-agent blocks (`mode="smart"`, separating user input, tool calls, tables, unsent desktop TUI drafts
-// and compacting the TUI footer into one expandable strip). Follows the bottom while the reader is there. Once they move up, or while a
+// and compacting the TUI footer into the bar at the top). Follows the bottom while the reader is there. Once they move up, or while a
 // finger is on it, the text stands still however fast the agent writes, older text can be brought in above it, and a floating
 // jump-to-bottom / previous-prompt pill goes back to what is live. Pinch zoom.
 import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, onMount, Show, Switch, untrack } from "solid-js";
@@ -61,7 +61,9 @@ function appendLine(parent: Node, text: string, runs: Run[] | null) {
 }
 
 /** Appends styled spans for one line into a DOM node. */
-function appendStyled(parent: Node, text: string, runs: Run[] | null) {
+function appendStyled(parent: Node, was: string, runs: Run[] | null) {
+  // Claude's bullet: an iPhone draws this character as a picture, large and white, whatever its colour is.
+  const text = was.replaceAll("\u23fa", "\u25cf");
   if (!runs?.length) {
     parent.appendChild(document.createTextNode(text));
     return;
@@ -403,19 +405,18 @@ export function TerminalText(props: {
             <button type="button" role="tab" classList={{ on: isSmart() }} aria-selected={isSmart()} data-term-mode="smart" onClick={() => props.onModeChange?.("smart")}>{t("Reader")}</button>
             <button type="button" role="tab" classList={{ on: !isSmart() }} aria-selected={!isSmart()} data-term-mode="raw" onClick={() => props.onModeChange?.("raw")}>{t("Raw")}</button>
           </div>
-          <Show when={isSmart() && props.parsed?.activity}>
-            {(act) => (
-              <div class="term-activity-chip" role="status" data-term-activity>
-                <span class="term-activity-text">{act().text}</span>
-                <Show when={props.canType && act().interruptHint && props.onInterrupt}>
-                  <button type="button" class="term-mini-btn danger" data-term-interrupt onClick={() => props.onInterrupt?.(act().interruptHint!)}>
-                    {act().interruptHint === "esc2" ? t("Stop (Esc×2)") : t("Stop (Esc)")}
-                  </button>
-                </Show>
-              </div>
+          <Show when={isSmart() && props.parsed?.footer}>
+            {(foot) => (
+              <button type="button" class="term-footer-toggle" data-term-footer aria-expanded={footerOpen()} onClick={() => setFooterOpen(!footerOpen())}>
+                <span class="term-footer-summary">{foot().summary}</span>
+                <Icon name={footerOpen() ? "chevronUp" : "chevronDown"} size={16} />
+              </button>
             )}
           </Show>
         </div>
+        <Show when={isSmart() && footerOpen() && props.parsed?.footer}>
+          {(foot) => <div class="term-footer-raw"><For each={foot().rawLines}>{(l) => <div class="term-footer-line"><StyledText line={l} /></div>}</For></div>}
+        </Show>
       </Show>
       <div
         ref={scroller}
@@ -464,17 +465,14 @@ export function TerminalText(props: {
             </Show>
         </Show>
       </div>
-      <Show when={isSmart() && props.parsed?.footer}>
-        {(foot) => (
-          <div class="term-footer" classList={{ open: footerOpen() }} data-term-footer>
-            <button type="button" class="term-footer-toggle" aria-expanded={footerOpen()} onClick={() => setFooterOpen(!footerOpen())}>
-              <span class="term-footer-summary">{foot().summary}</span>
-              <Icon name={footerOpen() ? "chevronUp" : "chevronDown"} size={16} />
-            </button>
-            <Show when={footerOpen()}>
-              <div class="term-footer-raw">
-                <For each={foot().rawLines}>{(l) => <div class="term-footer-line"><StyledText line={l} /></div>}</For>
-              </div>
+      <Show when={isSmart() && props.parsed?.activity}>
+        {(act) => (
+          <div class="term-activity-chip" role="status" data-term-activity>
+            <span class="term-activity-text">{act().text}</span>
+            <Show when={props.canType && act().interruptHint && props.onInterrupt}>
+              <button type="button" class="term-mini-btn danger" data-term-interrupt onClick={() => props.onInterrupt?.(act().interruptHint!)}>
+                {act().interruptHint === "esc2" ? t("Stop (Esc×2)") : t("Stop (Esc)")}
+              </button>
             </Show>
           </div>
         )}

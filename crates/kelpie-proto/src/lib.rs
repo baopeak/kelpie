@@ -182,7 +182,9 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// H.265 (flag 8). An older daemon refuses it, so the phone sends it only at 66.
 /// Also at 66: the phone's `files {id, op}` (needs `write`): the files and the Git repository of the session's project, to read and to change; the ops are
 /// in `mobile/files.rs`. And `lasting: true` with the phone's `input`, `key`, `answer` and `chat_answer`: a choice that outlasts its prompt is meant.
-pub const API_LEVEL: u32 = 66;
+/// 67: the phone's `key` knows `ctrl-home` and `ctrl-end`, which take a full-screen agent to its first and its last message. An older daemon refuses
+/// them, so the phone offers the way to the last message only at 67.
+pub const API_LEVEL: u32 = 67;
 /// Raised by a release that fixes a security problem in the daemon. Updates keep the previous
 /// daemon running with its sessions; an app whose level is higher keeps asking the user to switch
 /// (it never stops sessions by itself). Daemons that predate it report none: level 1.

@@ -484,10 +484,10 @@ for n in (1, 2, 3):
     handle2 = info2["handle"]
     time.sleep(2.5)
     daemon(d, "session.input", {"handle": handle2, "data": f'python "{menu}"\r'})
-    # Back to the inbox: the session that needs you is first in its workspace.
+    # Back to the inbox: the session that needs you says so where it is, by name among the others, and the bar above the list counts it.
     phone.js("history.back()")
-    needs = phone.wait("const rows = [...document.querySelectorAll('section[data-workspace] .row')]; return rows[0]?.textContent.includes('phone-menu') && rows[0]?.querySelector('.sub')?.textContent.includes('Needs you')", 20)
-    run.check("the inbox puts the session that needs you first in its workspace", bool(needs), phone.js("return [...document.querySelectorAll('.group')].map(g => g.textContent).join('|')"))
+    needs = phone.wait("const names = [...document.querySelectorAll('section[data-workspace] .row')].map((r) => r.querySelector('.name').textContent); const row = [...document.querySelectorAll('.row')].find((r) => r.textContent.includes('phone-menu')); return row?.querySelector('.sub')?.textContent.includes('Needs you') && document.querySelector('[data-news-needs]')?.dataset.newsNeeds === '1' && names.join() === [...names].sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })).join()", 20)
+    run.check("the inbox says which session needs you where it is, and counts it above the list", bool(needs), phone.js("return [...document.querySelectorAll('.group')].map(g => g.textContent).join('|')"))
     run.check("the page title counts the sessions that need you", bool(phone.wait("return document.title.startsWith('(1)')", 5)), phone.js("return document.title"))
     phone.shot(os.path.join(shots, "06-phone-inbox.png"))
     phone.wait("const r = [...document.querySelectorAll('.row')].find(r => r.textContent.includes('phone-menu')); if (!r) return null; r.click(); return true", 10)

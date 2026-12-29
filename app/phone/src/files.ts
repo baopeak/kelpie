@@ -83,6 +83,20 @@ function cut(text: string, paths: boolean): Seg[] {
   return out;
 }
 
+/** The files `lines` name, the last named first, each once, at most `max`. */
+export function namedFiles(lines: readonly string[], max = 12): { path: string; line?: number }[] {
+  const out = new Map<string, { path: string; line?: number }>();
+  for (let i = lines.length - 1; i >= 0 && out.size < max; i--) {
+    for (const s of [...(segments(lines[i], true) ?? [])].reverse()) {
+      // A folder has no ending; the tree is where those are.
+      if (!s.path || !extOf(s.path)) continue;
+      const key = s.path.replace(/\\/g, "/").toLowerCase();
+      if (!out.has(key)) out.set(key, { path: s.path, line: s.line });
+    }
+  }
+  return [...out.values()].slice(0, max);
+}
+
 /** Colour runs (`[length, …]`) of `text.slice(from, to)`. */
 export function sliceRuns<R extends readonly [number, ...unknown[]]>(runs: readonly R[], from: number, to: number): R[] {
   const out: R[] = [];

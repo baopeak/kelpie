@@ -11,7 +11,7 @@ import { PullLine } from "./pull-line-view";
 import { TerminalText } from "./terminal-text";
 import { isAgentTerminalKind, parseTerminalScreen } from "./term-blocks";
 import { compactActionBar, termView } from "./prefs";
-import { groupOf, labelOf } from "./inbox-order";
+import { labelOf, needsSessions } from "./inbox-order";
 import { canReadOlder, canType, connected, dataState, device, dismissNotice, lastLiveAt, loadOlder, notice as sessionNotice, now, openSession, paintedFrom, screen, sessions, stateBannerShown } from "./phone-state";
 import { Icon } from "./icons";
 import { keepFocusOnPointerDown } from "./screen-page-guard";
@@ -29,7 +29,7 @@ function AgeChip() {
 
 /** Alert pill when another live session needs the person while they are viewing this one: 1 tap jumps straight there. */
 function OtherWaitingPill(props: { currentId: string }) {
-  const other = createMemo(() => sessions().find((x) => x.id !== props.currentId && x.alive && groupOf(x) === "needs"));
+  const other = createMemo(() => needsSessions(sessions()).find((x) => x.id !== props.currentId));
   return (
     <Show when={other()}>
       {(s) => (
@@ -124,6 +124,7 @@ export function SessionView(props: { id: string }) {
                     id={props.id}
                     onResult={setNotice}
                     hints={parsed()?.hints}
+                    mode={parsed() && (parsed()!.mode || parsed()!.hints.includes("shift-tab") || (s().kind === "claude" && !waiting())) ? { now: parsed()!.mode } : undefined}
                     onInterrupt={sendInterrupt}
                     switchLabel={compactActionBar.get() ? t("Quick") : undefined}
                     onSwitch={compactActionBar.get() ? () => setActionDeck("chips") : undefined}

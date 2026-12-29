@@ -139,3 +139,5 @@ export const HISTORY_API = 64;
 export const SCREEN_VIEW_API = 66;
 /** Daemon API level that gives a phone the files of a session's project (`files`), and takes any file from it for the agent (`photo` with a name). */
 export const FILES_API = 66;
+/** Daemon API level whose phone `key` knows `ctrl-end` (a full-screen agent's last message). */
+export const LAST_MESSAGE_API = 67;

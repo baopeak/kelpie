@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { groupByWorkspace, groupOf, groupSessions, labelOf, needsCount, shownRows, whereOf, workspaceOf } from "./inbox-order";
+import { groupByWorkspace, newsRows, groupOf, groupSessions, labelOf, needsCount, shownRows, whereOf, workspaceOf } from "./inbox-order";
 import type { SessionRow } from "./link";
 
 const row = (over: Partial<SessionRow>): SessionRow => ({
@@ -54,7 +54,7 @@ describe("inbox", () => {
     expect(whereOf(row({ cwd: "C:\\Users\\me\\proj" }), {})).toBe("proj");
   });
 
-  it("orders by name A–Z in the phone's language, while needs-you keeps the longest wait first", () => {
+  it("orders by name A–Z in the phone's language, those that need you too", () => {
     const rows = [
       row({ id: "zeta", name: "Zeta", last_activity: 9 }),
       row({ id: "alpha", name: "alpha", last_activity: 1 }),
@@ -65,7 +65,7 @@ describe("inbox", () => {
       row({ id: "early", name: "Z early wait", status: "waiting", waiting_since: 100 }),
     ];
     const groups = groupSessions(rows, "name", "vi-VN");
-    expect(groups.find((g) => g.key === "needs")!.rows.map((r) => r.id)).toEqual(["early", "late"]);
+    expect(groups.find((g) => g.key === "needs")!.rows.map((r) => r.id)).toEqual(["late", "early"]);
     // In Vietnamese "Đ" comes after "D" and before "E"; numbers count as numbers.
     expect(groups.find((g) => g.key === "idle")!.rows.map((r) => r.id)).toEqual(["alpha", "build2", "build10", "dang", "zeta"]);
     expect(groupSessions(rows, "recent").find((g) => g.key === "idle")!.rows[0].id).toBe("zeta");
@@ -113,7 +113,36 @@ describe("the inbox by workspace", () => {
       row({ id: "needs", project_id: "p1", status: "waiting" }),
     ];
     expect(groupByWorkspace(rows, projects)[0].rows.map((r) => r.id)).toEqual(["needs", "working", "done", "idle-b", "idle-a", "stopped"]);
-    expect(groupByWorkspace(rows, projects, "name", "en-US")[0].rows.map((r) => r.id)).toEqual(["needs", "working", "done", "idle-a", "idle-b", "stopped"]);
+  });
+
+  it("by name, moves nothing when sessions work, wait, finish, stop or are retitled", () => {
+    const before = [
+      row({ id: "s1", name: "beta", project_id: "p2", last_activity: 1 }),
+      row({ id: "s2", name: "alpha", project_id: "p2", last_activity: 2 }),
+      row({ id: "s3", title: "✳ Fix the login", project_id: "p1", last_activity: 3 }),
+      row({ id: "s4", title: "✳ Write docs", project_id: "p1", last_activity: 4 }),
+      row({ id: "s6", kind: "claude", title: null, project_id: "p1" }),
+      row({ id: "s5", kind: "claude", title: null, project_id: "p1" }),
+      row({ id: "s7", name: "loose", cwd: "" }),
+    ];
+    const places = (rows: SessionRow[]) => groupByWorkspace(rows, projects, "name", "en-US").map((w) => [w.name, w.rows.map((r) => r.id)]);
+    const was = places(before);
+    expect(was).toEqual([["Kelpie", ["s5", "s6", "s3", "s4"]], ["Website", ["s2", "s1"]], [null, ["s7"]]]);
+    const after = [...before].reverse().map((s) => ({ ...s }));
+    const of = (id: string) => after.find((s) => s.id === id)!;
+    Object.assign(of("s1"), { status: "waiting", waiting_since: 5, last_activity: 900 });
+    Object.assign(of("s2"), { alive: false });
+    Object.assign(of("s4"), { title: "✳ Another task altogether", status: "working", last_activity: 999 });
+    Object.assign(of("s5"), { unread: true, title: "Zebra" });
+    expect(places(after)).toEqual(was);
+    // A name the person gives is where it goes.
+    Object.assign(of("s4"), { name: "aaa" });
+    expect(places(after)[0]).toEqual(["Kelpie", ["s4", "s5", "s6", "s3"]]);
+  });
+
+  it("narrows to what needs the person, or has just finished", () => {
+    const rows = [row({ id: "w", status: "waiting" }), row({ id: "d", unread: true }), row({ id: "i" })];
+    expect([newsRows(rows, "needs"), newsRows(rows, "done"), newsRows(rows, null)].map((l) => l.map((r) => r.id))).toEqual([["w"], ["d"], ["w", "d", "i"]]);
   });
 
   it("drops a section whose sessions are all hidden", () => {

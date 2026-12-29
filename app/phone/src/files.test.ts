@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { atWord, crumbs, decodeText, editable, fetchFile, fromHere, isWhole, kindOf, notesText, parseDiff, quoted, saveFile, segments, sliceRuns, withEndings, within, type AskFiles } from "./files";
+import { atWord, crumbs, decodeText, editable, fetchFile, fromHere, isWhole, kindOf, namedFiles, notesText, parseDiff, quoted, saveFile, segments, sliceRuns, withEndings, within, type AskFiles } from "./files";
 import { highlight } from "./highlight";
 
 describe("what can be tapped", () => {
@@ -125,5 +125,13 @@ describe("words for the agent", () => {
     expect(atWord("me@example.com", 14)).toBeNull();
     expect(atWord("@a", 2)).toBeNull();
     expect(quoted("a\n\nb ")).toBe("> a\n>\n> b\n\n");
+  });
+});
+
+describe("the files a session named", () => {
+  it("come last named first, each once, without folders and addresses", () => {
+    const lines = ["Read src/a.ts and src/b.ts:12", "see https://example.com/x.html and src/lib/", "● Update(src\\a.ts)"];
+    expect(namedFiles(lines)).toEqual([{ path: "src\\a.ts", line: undefined }, { path: "src/b.ts", line: 12 }]);
+    expect(namedFiles(lines, 1)).toHaveLength(1);
   });
 });

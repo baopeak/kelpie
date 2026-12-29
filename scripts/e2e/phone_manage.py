@@ -147,6 +147,7 @@ def main():
                 page.click(f"[data-act='{act}']")
 
             shot("1-inbox")
+            page.click("[data-inbox-find]")
             page.fill("[data-inbox-search]", "may chu")
             check("a session is found without its marks", page.locator(".row[data-id]").count() == 1, page.locator(".row[data-id]").count())
             page.click(".row[data-id]")

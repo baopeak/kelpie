@@ -23,6 +23,15 @@ describe("proseBlocks", () => {
     expect(blocks.filter((b) => b.kind === "list").map((b) => b.kind === "list" && [b.start, b.items.length])).toEqual([[1, 1], [2, 2], [7, 1]]);
   });
 
+  it("reads headings and tables, and leaves bars that are no table", () => {
+    expect(proseBlocks("## What changed\n| File | Why |\n|---|:-:|\n| `a|b` | one \\| two |\n| c |\nAfter")).toEqual([
+      { kind: "head", level: 2, text: "What changed" },
+      { kind: "table", head: ["File", "Why"], rows: [["`a|b`", "one | two"], ["c", ""]] },
+      { kind: "para", text: "After" },
+    ]);
+    expect(proseBlocks("run a | b\n#hash\n---")).toEqual([{ kind: "para", text: "run a | b\n#hash\n---" }]);
+  });
+
   it("leaves text with no list as it is", () => {
     expect(proseBlocks("Just a reply.")).toEqual([{ kind: "para", text: "Just a reply." }]);
   });

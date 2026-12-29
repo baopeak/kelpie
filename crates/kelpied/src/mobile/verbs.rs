@@ -259,7 +259,8 @@ impl Verb {
 }
 
 /// Bytes for a named key (the phone's quick keys): the keys a terminal program reads, and
-/// `ctrl-<letter>` / `ctrl+<letter>` for any letter; `alt-<letter or digit>`, `alt-enter`, `delete`, the words' arrows and F1-F12 from API 65 on.
+/// `ctrl-<letter>` / `ctrl+<letter>` for any letter; `alt-<letter or digit>`, `alt-enter`, `delete`, the words' arrows and F1-F12 from API 65 on, `ctrl-home`
+/// and `ctrl-end` (a full-screen agent's first and last message) from API 67.
 pub fn key_bytes(key: &str) -> Option<Vec<u8>> {
     if let Some(rest) = key.strip_prefix("alt-") {
         return match rest.as_bytes() {
@@ -271,6 +272,8 @@ pub fn key_bytes(key: &str) -> Option<Vec<u8>> {
     match key {
         "ctrl-left" => return Some(b"\x1b[1;5D".to_vec()),
         "ctrl-right" => return Some(b"\x1b[1;5C".to_vec()),
+        "ctrl-home" => return Some(b"\x1b[1;5H".to_vec()),
+        "ctrl-end" => return Some(b"\x1b[1;5F".to_vec()),
         _ => {}
     }
     if let Some(letter) = key.strip_prefix("ctrl-").or_else(|| key.strip_prefix("ctrl+")) {
@@ -379,8 +382,9 @@ mod tests {
         assert_eq!(key_bytes("shift-tab"), Some(b"\x1b[Z".to_vec()));
         assert_eq!(key_bytes("pgup"), Some(b"\x1b[5~".to_vec()));
         assert_eq!(key_bytes("backspace"), Some(vec![0x7f]));
+        assert_eq!(key_bytes("ctrl-end"), Some(b"\x1b[1;5F".to_vec()));
         assert_eq!((key_bytes("alt-B"), key_bytes("alt-enter"), key_bytes("alt-xx")), (Some(b"\x1bb".to_vec()), Some(b"\x1b\r".to_vec()), None));
-        for name in ["pgdn", "home", "end", "left", "right", "space", "up", "down", "tab", "esc", "enter", "y", "n", "1", "2", "3", "delete", "f1", "f12", "ctrl-left", "ctrl-right"] {
+        for name in ["pgdn", "home", "end", "left", "right", "space", "up", "down", "tab", "esc", "enter", "y", "n", "1", "2", "3", "delete", "f1", "f12", "ctrl-left", "ctrl-right", "ctrl-home"] {
             assert!(key_bytes(name).is_some(), "{name}");
         }
         for bad in ["rm -rf", "ctrl-", "ctrl-1", "ctrl-cc", "ctrl-é", "f13", ""] {

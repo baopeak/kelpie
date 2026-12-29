@@ -1,13 +1,15 @@
 // The keys a phone keyboard lacks. Ctrl is sticky for one key: arm it, then tap one of the quick Ctrl
 // chord pills (no soft keyboard needed) or type a letter in the reply box to send Ctrl+that letter.
-// Contextual pills advertised by the running agent TUI (Esc×2 interrupt, Ctrl+O expand, Shift+Tab mode)
+// Contextual pills advertised by the running agent TUI (Esc×2 interrupt, Ctrl+O details, the mode it is in)
 // surface automatically at the start of the row for 1-tap control.
 import { createSignal, For, onCleanup, Show } from "solid-js";
 import { keyResultText } from "./notice";
 import { holdToRepeat } from "./press-repeat";
-import { connected, sendKey } from "./phone-state";
+import { connected, daemonApi, sendKey } from "./phone-state";
+import { ModeSheet, modeName } from "./mode-sheet";
+import { LAST_MESSAGE_API } from "../../src/lib/attention";
 import { confirmCtrlC, keyBar, shownKeys, type KeyId } from "./prefs";
-import type { TuiHint } from "./term-blocks";
+import type { AgentMode, TuiHint } from "./term-blocks";
 import { msg, t } from "./i18n";
 
 const [ctrlArmed, setCtrlArmed] = createSignal(false);
@@ -66,6 +68,8 @@ export function KeyBar(props: {
   id: string;
   onResult: (message: string | null) => void;
   hints?: TuiHint[];
+  /** The agent has modes (how much it does without asking): the one it is in. */
+  mode?: { now: AgentMode };
   onInterrupt?: (hint: "esc2" | "esc") => void;
   /** Optional switcher button placed at the start of the row when compact 1-row deck is active. */
   switchLabel?: string;
@@ -77,6 +81,7 @@ export function KeyBar(props: {
     setAskingCtrlC(null);
     setCtrlArmed(false);
   });
+  const [choosing, setChoosing] = createSignal(false);
   const press = (key: string) => {
     setCtrlArmed(false);
     pressKey(props.id, key, props.onResult);
@@ -95,6 +100,9 @@ export function KeyBar(props: {
           <button type="button" class="btn" data-ctrl-c-cancel onClick={() => setAskingCtrlC(null)}>{t("Cancel")}</button>
           <button type="button" class="btn primary" data-ctrl-c-send disabled={!connected()} onClick={send}>{t("Send")}</button>
         </div>
+      </Show>
+      <Show when={choosing() && props.mode}>
+        <ModeSheet now={props.mode!.now} next={() => press("shift-tab")} onClose={() => setChoosing(false)} />
       </Show>
       <div class="keys" role="toolbar" aria-label={t("Keys")}>
         <Show when={props.onSwitch && props.switchLabel}>
@@ -129,20 +137,27 @@ export function KeyBar(props: {
             </For>
           }
         >
+          <Show when={hints().includes("ctrl-end") && daemonApi() >= LAST_MESSAGE_API}>
+            <button type="button" class="key ctx" data-hint-key="ctrl-end" disabled={!connected()} onPointerDown={(e) => e.preventDefault()} onClick={() => press("ctrl-end")}>
+              {t("To the newest message")}
+            </button>
+          </Show>
           <Show when={hints().includes("esc2")}>
             <button type="button" class="key ctx danger" data-hint-key="esc2" disabled={!connected()} onPointerDown={(e) => e.preventDefault()} onClick={() => props.onInterrupt ? props.onInterrupt("esc2") : press("esc")}>
               {t("Esc×2")}
             </button>
           </Show>
           <Show when={hints().includes("ctrl-o")}>
-            <button type="button" class="key ctx" data-hint-key="ctrl-o" disabled={!connected()} onPointerDown={(e) => e.preventDefault()} onClick={() => press("ctrl-o")}>
-              {t("Expand ⌃O")}
+            <button type="button" class="key ctx" data-hint-key="ctrl-o" title={t("Shows or folds what the agent's tools said (Ctrl+O)")} disabled={!connected()} onPointerDown={(e) => e.preventDefault()} onClick={() => press("ctrl-o")}>
+              {t("Details")}
             </button>
           </Show>
-          <Show when={hints().includes("shift-tab")}>
-            <button type="button" class="key ctx" data-hint-key="shift-tab" disabled={!connected()} onPointerDown={(e) => e.preventDefault()} onClick={() => press("shift-tab")}>
-              {t("Mode ⇧Tab")}
-            </button>
+          <Show when={props.mode}>
+            {(m) => (
+              <button type="button" class="key ctx" classList={{ caution: m().now === "bypass" }} data-hint-key="shift-tab" disabled={!connected()} onPointerDown={(e) => e.preventDefault()} onClick={() => setChoosing(true)}>
+                {t("Mode: {mode}", { mode: modeName(m().now) })}
+              </button>
+            )}
           </Show>
           <For each={shownKeys(keyBar.get())}>
             {(k) => (

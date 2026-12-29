@@ -84,13 +84,30 @@ export interface WorkerContainer {
 }
 
 /** A new version's worker took this page over: the page is still the old version's, so it loads again at the next foreground, as for a changed
- *  shell. The first worker taking a page that had none (just installed) is no new version. */
-export function watchWorker(container: WorkerContainer, reload: ShellReload): void {
+ *  shell; `ready` lets the page say so meanwhile. The first worker taking a page that had none (just installed) is no new version. */
+export function watchWorker(container: WorkerContainer, reload: ShellReload, ready: () => void = () => {}): void {
   let had = !!container.controller;
   container.addEventListener("controllerchange", () => {
-    if (had) reload.shellChanged();
+    if (had) {
+      reload.shellChanged();
+      ready();
+    }
     had = true;
   });
+}
+
+/** How often the app looks for a new version, at most. */
+export const LOOK_GAP_MS = 10 * 60 * 1000;
+
+/** Looks for a new version each time the person comes back, at most every `LOOK_GAP_MS`. A browser looks by itself only when the page loads, and an
+ *  installed app can stay loaded for days. */
+export function lookForNew(look: () => void, now: () => number = Date.now): () => void {
+  let last = now();
+  return () => {
+    if (now() - last < LOOK_GAP_MS) return;
+    last = now();
+    look();
+  };
 }
 
 /** The page's own: this tab's `sessionStorage`, which outlives a reload and nothing more. */

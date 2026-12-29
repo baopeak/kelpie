@@ -1,11 +1,11 @@
 import { render } from "solid-js/web";
 import { createEffect } from "solid-js";
-import { App } from "./app";
+import { App, setNewVersion } from "./app";
 import { locale } from "./i18n";
 import { watchInstall } from "./install-guide";
 import { needsCount } from "./inbox-order";
 import { lockShown, paired, sessions, shellReload, startApp } from "./phone-state";
-import { watchWorker } from "./shell-reload";
+import { lookForNew, watchWorker } from "./shell-reload";
 import { applyTheme } from "./theme";
 import { applyDisplay } from "./prefs";
 import "./phone.css";
@@ -36,6 +36,9 @@ startApp();
 // browsers refuse a service worker on plain http, where the page simply loads from the computer each time.
 // A new version's worker taking this page over reloads it at the next foreground.
 if (window.isSecureContext && "serviceWorker" in navigator) {
-  watchWorker(navigator.serviceWorker, shellReload);
-  navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {});
+  watchWorker(navigator.serviceWorker, shellReload, () => setNewVersion(true));
+  void navigator.serviceWorker.register("/sw.js", { scope: "/" }).then((reg) => {
+    const look = lookForNew(() => void reg.update().catch(() => {}));
+    document.addEventListener("visibilitychange", () => !document.hidden && look());
+  }, () => {});
 }

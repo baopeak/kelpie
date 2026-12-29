@@ -3,13 +3,13 @@ import { createEffect, createMemo, createResource, createSignal, For, Index, laz
 import { askDiscard, ChangesView } from "./changes-view";
 import { FileSheet, pathMenu, type TreePort } from "./file-sheets";
 import { canReply, NoteBox, NotesBar, Trouble } from "./file-notes";
-import { crumbs, decodeText, editable, fetchFile, extOf, fromHere, isWhole, kindOf, MAX_EDIT, mimeOf, nameOf, parseDiff, saveFile, sizeText, withEndings, within, type Entry, type Fetched, type Note } from "./files";
+import { crumbs, decodeText, namedFiles, editable, fetchFile, extOf, fromHere, isWhole, kindOf, MAX_EDIT, mimeOf, nameOf, parseDiff, saveFile, sizeText, withEndings, within, type Entry, type Fetched, type Note } from "./files";
 import { askFiles, closeFiles, depth, editKey, edits, filesBack, filesOf, goTo, insertIntoReply, pathTapped, place, setEdits, setTrees, trees, turnInto, type Draft, type Place, type Tree } from "./files-state";
 import { whyText } from "./files-why";
 import { highlight, type Tok } from "./highlight";
 import { Icon } from "./icons";
 import { t } from "./i18n";
-import { connected } from "./phone-state";
+import { chat, connected, openId, screen } from "./phone-state";
 import { pathInText } from "./photo";
 import { Rich } from "./rich";
 import { store } from "./storage";
@@ -353,6 +353,7 @@ function TreeView(props: { id: string; path: string }) {
         <input class="field" type="search" data-files-search placeholder={t("Find a file by name or part of its path")} autocapitalize="off" autocomplete="off" spellcheck={false} value={q()} onInput={(e) => setQ(e.currentTarget.value)} />
         <button class="icon" data-tree-add aria-label={t("Add files here")} onClick={() => pathMenu(port, top, true, true)}><Icon name="plus" size={22} /></button>
       </div>
+      <Show when={!top && !q().trim()}><NamedHere id={props.id} /></Show>
       <Show when={said()}><p class="files-note" role="status" data-tree-note>{said()}</p></Show>
       <div class="files-body" ref={host} data-files-tree={top}>
         <Show when={error()}>{(e) => <Trouble code={e().code} message={e().message} retry={() => void start()} />}</Show>
@@ -373,6 +374,22 @@ function TreeView(props: { id: string; path: string }) {
         </Show>
       </div>
     </>
+  );
+}
+
+/** The files the open session's own text names, the last named first: most often the ones wanted. As they were when the files opened. */
+function NamedHere(props: { id: string }) {
+  const said = () => (chat()?.state.items ?? []).flatMap((i) => ("text" in i && typeof i.text === "string" ? i.text.split("\n") : []));
+  const refs = openId() === props.id ? namedFiles([...said(), ...screen().rows]) : [];
+  return (
+    <Show when={refs.length}>
+      <div class="named" role="group" aria-label={t("Files this session named")}>
+        <span class="named-title">{t("Files this session named")}</span>
+        <div class="named-row">
+          <For each={refs}>{(r) => <button type="button" class="quick-chip" data-named-file={r.path} title={r.path} onClick={() => goTo({ v: "find", path: r.path, line: r.line })}>{nameOf(fromHere(r.path))}</button>}</For>
+        </div>
+      </div>
+    </Show>
   );
 }
 

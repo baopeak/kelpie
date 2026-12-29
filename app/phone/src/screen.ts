@@ -1595,7 +1595,7 @@ export class ScreenSession {
       const p2pFailed = this.p2pFailedNow();
       const via = chooseVia(pathRows(paths, relay, this.side(p2pFailed), this.t), this.port.remembered());
       this.patch({ targets: r.targets ?? [], paths, relay, via, p2pFailed, os: hostOs(r.os) });
-    } else this.patch({ targets: [], message: r.t === "error" ? r.message : this.t("Not connected.") });
+    } else this.patch({ targets: [], message: r.t === "error" ? (r.code === "no_app" ? this.t("Open Kelpie on the computer to see its screen.") : r.message) : this.t("Not connected.") });
   }
 
   /** What this phone knows of its own ways (`pathRows`). */

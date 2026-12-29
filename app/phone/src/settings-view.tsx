@@ -229,13 +229,13 @@ function InboxSection() {
           <For each={INBOX_VIEWS}>{(v) => <option value={v}>{inboxViewName(v)}</option>}</For>
         </select>
       </label>
-      <label class="row-setting" data-setting="inbox-order">{t("Order inside a group")}
+      <label class="row-setting" data-setting="inbox-order">{t("Order of sessions")}
         <select class="field" value={order.get()} onChange={(e) => order.set(e.currentTarget.value as InboxOrder)}>
-          <option value="recent">{t("Recent activity")}</option>
-          <option value="name">{t("Name A–Z")}</option>
+          <option value="name">{t("Name A–Z, each stays in its place")}</option>
+          <option value="recent">{t("Recent activity, sessions move")}</option>
         </select>
       </label>
-      <p class="muted">{t("Sessions that need you always come first, the longest wait first.")}</p>
+      <p class="muted">{order.get() === "name" ? t("What is new shows on the session's row and above the list. No session changes places.") : t("Sessions that need you come first, the longest wait first.")}</p>
       <label class="row-check" data-setting="show-stopped">
         <input type="checkbox" checked={showStopped.get()} onChange={(e) => showStopped.set(e.currentTarget.checked)} />
         <span>{t("Show stopped sessions")}<span class="muted block">{t("Off: the inbox leaves them out and says how many it hides.")}</span></span>

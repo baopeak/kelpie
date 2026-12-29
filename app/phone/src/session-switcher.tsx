@@ -1,23 +1,18 @@
 // Thumb-zone bottom sheet for 1-tap switching between live sessions without reaching the top-left Back button.
 import { createMemo, For, Show } from "solid-js";
 import { Icon } from "./icons";
-import { t } from "./i18n";
+import { intlLocale, t } from "./i18n";
 import { STATE_WORDS } from "./inbox";
-import { groupOf, labelOf, whereOf, type GroupKey } from "./inbox-order";
+import { groupByWorkspace, groupOf, labelOf, whereOf, type GroupKey } from "./inbox-order";
 import { canTakeOver, connected, openId, openSession, openTakeoverPicker, projects, sessions } from "./phone-state";
 import type { SessionRow } from "./link";
+import { order } from "./prefs";
 
-const PRIORITY: Record<GroupKey, number> = { needs: 0, working: 1, done: 2, idle: 3, stopped: 4 };
 const DOT_CLASS: Record<GroupKey, string> = { needs: "waiting", working: "working", done: "done", idle: "idle", stopped: "exited" };
 
 export function SessionSwitcher(props: { onClose: () => void }) {
-  const sorted = () =>
-    [...sessions()].sort((a, b) => {
-      const pa = PRIORITY[groupOf(a)];
-      const pb = PRIORITY[groupOf(b)];
-      if (pa !== pb) return pa - pb;
-      return (b.last_activity ?? 0) - (a.last_activity ?? 0);
-    });
+  // As the inbox by workspace lists them: the same place in both.
+  const sorted = () => groupByWorkspace(sessions(), projects(), order.get(), intlLocale()).flatMap((w) => w.rows);
   // In the order they had when this opened, new ones last: rows that swap places while agents work would be tapped by mistake.
   const ids = createMemo<string[]>((was) => {
     const now = sorted().map((s) => s.id);
@@ -53,6 +48,7 @@ export function SessionSwitcher(props: { onClose: () => void }) {
                     <span class="name">{labelOf(s())}</span>
                     <span class="sub">{[t(STATE_WORDS[g()]), s().kind, whereOf(s(), projects())].filter(Boolean).join(" · ")}</span>
                   </span>
+                  <Show when={g() === "done"}><span class="badge new">{t("new")}</span></Show>
                   <Show when={active()}><span class="switcher-cur">{t("Open")}</span></Show>
                 </button>
               );

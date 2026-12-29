@@ -2,7 +2,7 @@
 import { createEffect, createRoot, createSignal } from "solid-js";
 import { FILES_API } from "../../src/lib/attention";
 import { filesAnswer, type AskFiles, type Entry, type Note } from "./files";
-import { canType, daemonApi, link, openId, over, sessions } from "./phone-state";
+import { canType, daemonApi, link, openId, openSession, over, sessions } from "./phone-state";
 
 export type Place =
   | { v: "tree"; /** Shown open down to here. */ path: string }
@@ -16,6 +16,8 @@ export type Place =
 export const canOpenFiles = () => canType() && daemonApi() >= FILES_API;
 
 const [filesOf, setFilesOf] = createSignal<string | null>(null);
+/** The session that was open under the files (null: the inbox). */
+let under: string | null = null;
 const [pile, setPile] = createSignal<Place[]>([]);
 export { filesOf };
 export const place = () => pile()[pile().length - 1] as Place | undefined;
@@ -39,6 +41,7 @@ export const askFiles = (id: string): AskFiles => async (body) => filesAnswer(aw
 export function openFiles(at: Place, id = openId()) {
   if (!id || !canOpenFiles()) return;
   if (filesOf() !== id) setPile([]);
+  if (!filesOf()) under = openId();
   setFilesOf(id);
   setPile((p) => [...p, at]);
 }
@@ -68,12 +71,14 @@ export function pathTapped(e: MouseEvent) {
 export function insertIntoReply(id: string, text: string, withNotes?: Note[]) {
   setInsertAsked({ id, text, notes: withNotes });
   closeFiles();
+  // From the inbox: the box it goes to is that session's.
+  if (openId() !== id) openSession(id);
 }
 
 createRoot(() => {
   // Another session, or none: its files go with it.
   createEffect(() => {
-    if (filesOf() && (filesOf() !== openId() || !sessions().some((s) => s.id === filesOf()))) closeFiles();
+    if (filesOf() && (openId() !== under || !sessions().some((s) => s.id === filesOf()))) closeFiles();
   });
   // Back takes one place at a time: each has its turn in the history (back-stack.ts).
   let held: (() => void)[] = [];

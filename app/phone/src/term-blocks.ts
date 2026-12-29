@@ -9,7 +9,9 @@ export interface StyledLine {
   runs: Run[] | null;
 }
 
-export type TuiHint = "esc2" | "esc" | "ctrl-o" | "shift-tab";
+export type TuiHint = "esc2" | "esc" | "ctrl-o" | "shift-tab" | "ctrl-end";
+/** How much the agent does without asking, as its status line says; null when it says nothing (it then asks). */
+export type AgentMode = "bypass" | "plan" | "edits" | "auto" | null;
 
 export type TermBlock =
   | { kind: "user"; lines: StyledLine[]; source: "echo" | "right_pill" | "sent" }
@@ -25,6 +27,7 @@ export interface ParsedTerminal {
   tuiDraft: { text: string; hasImages: boolean } | null;
   footer: { summary: string; rawLines: StyledLine[] } | null;
   hints: TuiHint[];
+  mode: AgentMode;
 }
 
 export interface ParseContext {
@@ -124,7 +127,17 @@ function detectHints(lines: StyledLine[]): TuiHint[] {
   else if (/\besc\b.{0,14}\b(?:to\s+)?(?:interrupt|cancel|stop)\b/i.test(joined)) hints.push("esc");
   if (/ctrl\+o\b/i.test(joined)) hints.push("ctrl-o");
   if (/shift\+tab\b/i.test(joined)) hints.push("shift-tab");
+  // The agent's own view was scrolled up on the computer: the screen stands at older text.
+  if (/\(ctrl\+end\)/i.test(joined)) hints.push("ctrl-end");
   return hints;
+}
+
+function modeOf(lines: StyledLine[]): AgentMode {
+  const said = lines.map((l) => l.text).join("\n");
+  if (/bypass permissions on|\byolo mode\b/i.test(said)) return "bypass";
+  if (/plan mode on/i.test(said)) return "plan";
+  if (/accept edits on/i.test(said)) return "edits";
+  return /auto mode on/i.test(said) ? "auto" : null;
 }
 
 /** Builds a concise one-line summary from multi-line Claude/Devin/Codex TUI status footers. */
@@ -268,7 +281,7 @@ export function parseTerminalScreen(rows: string[], styles: (Run[] | null)[] = [
 
   const body = activityIdx >= 0 && activityIdx < end ? all.slice(0, end).filter((_, idx) => idx !== activityIdx) : all.slice(0, end);
   const blocks = segmentBody(body, ctx.recentSent ?? []);
-  return { blocks, activity, tuiDraft, footer, hints };
+  return { blocks, activity, tuiDraft, footer, hints, mode: modeOf(all.slice(-8)) };
 }
 
 function matchesSent(text: string, recentSent: string[]): boolean {

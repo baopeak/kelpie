@@ -94,9 +94,9 @@ export const inboxView = choice<InboxView>("kelpie-inbox-view", INBOX_VIEWS, "wo
 /** Stopped sessions are listed; off, the inbox leaves them out and says how many. */
 export const showStopped = flag("kelpie-show-stopped", true);
 
-/** The order inside a group of the inbox (sessions that need the person always put the longest wait first). */
-export const INBOX_ORDERS: readonly InboxOrder[] = ["recent", "name"];
-export const order = choice<InboxOrder>("kelpie-inbox-order", INBOX_ORDERS, "recent");
+/** The order of the inbox. By name is the usual one: a session stays where it is, and only its row says what is new. */
+export const INBOX_ORDERS: readonly InboxOrder[] = ["name", "recent"];
+export const order = choice<InboxOrder>("kelpie-inbox-order", INBOX_ORDERS, "name");
 
 /** The way the screen connected last, kept per pairing (the key holds the pairing's device id): preselected the next time. */
 export const rememberedVia = (pairingId: string): ViaId | null => readVia(store.get(viaKey(pairingId)));

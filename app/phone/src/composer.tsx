@@ -517,8 +517,8 @@ export function ChatComposer(props: { id: string; alive: boolean }) {
         <SlashHits commands={() => commandsFor("", chat()?.state.commands ?? [])} box={() => box} changed={() => { saveDraft(); grow(); }} />
         <Show when={props.alive}><QuotePill onQuote={putChip} /></Show>
         <QuickChips onInsert={putChip} onSend={(chip) => void submit(chip)} disabled={!props.alive} sendDisabled={sending() || !connected()} />
-        <div class="send-row">
-          {/* While the agent works, Stop sits with the box: one tap, without a bar of its own over the conversation. */}
+        <div class="send-row two">
+          {/* The box has the whole width, the buttons a row under it. While the agent works, Stop is the first of them. */}
           <Show when={busy()}>
             <button class="btn danger stop" disabled={!connected() || stopping()} onClick={stopChat}>{stopping() ? t("Stopping…") : t("Stop")}</button>
           </Show>

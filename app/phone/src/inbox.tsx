@@ -3,9 +3,10 @@
 import { createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 import { endedAgo } from "./conn-text";
 import { intlLocale, msg, t } from "./i18n";
-import { groupByWorkspace, groupOf, groupSessions, labelOf, shownRows, whereOf, type GroupKey } from "./inbox-order";
+import { groupByWorkspace, groupOf, groupSessions, labelOf, newsRows, shownRows, whereOf, type GroupKey, type News } from "./inbox-order";
 import type { SessionRow } from "./link";
 import { alertsError, alertsState, canSeeScreen, canStartSessions, connected, discardNotSent, notSent, now, openScreenPicker, openSession, paintedFrom, projects, sessions, setTasksOpen, turnAlertsOn } from "./phone-state";
+import { canOpenFiles, openFiles } from "./files-state";
 import { Icon, type IconName } from "./icons";
 import { searchSessions } from "./manage";
 import { canManage, setManaged } from "./manage-state";
@@ -99,7 +100,7 @@ function SessionItem(props: { s: SessionRow; byWorkspace: boolean }) {
     ].filter(Boolean).join(" · ");
   };
   return (
-    <div class="row" data-id={props.s.id} role="button" tabIndex={0} onClick={() => openSession(props.s.id)} onKeyDown={(e) => e.key === "Enter" && openSession(props.s.id)}>
+    <div class="row" classList={{ "has-news": group() === "needs" || group() === "done" }} data-id={props.s.id} role="button" tabIndex={0} onClick={() => openSession(props.s.id)} onKeyDown={(e) => e.key === "Enter" && openSession(props.s.id)}>
       <span class={`dot ${STATE_LOOK[group()].cls}`} title={t(STATE_WORDS[group()])}><Icon name={STATE_LOOK[group()].icon} size={20} /></span>
       <div class="main">
         <div class="name">{labelOf(props.s)}</div>
@@ -107,7 +108,8 @@ function SessionItem(props: { s: SessionRow; byWorkspace: boolean }) {
       </div>
       <span class="trail">
         <Show when={group() === "needs" && props.s.waiting_since}><span class="waited">{waitedFor(props.s.waiting_since!, now())}</span></Show>
-        <Show when={props.s.unread && group() !== "needs"}><span class="badge new">{t("new")}</span></Show>
+        {/* One at work says new things all the time: "new" is for one that has finished, as the bar above the list counts them. */}
+        <Show when={group() === "done"}><span class="badge new">{t("new")}</span></Show>
         <Icon name="forward" size={18} class="chev" />
       </span>
     </div>
@@ -143,9 +145,9 @@ function AlertsCard() {
           <p>{why()}</p>
           <div class="actions">
             <Show when={state() !== "blocked" && state() !== "install_first"}><button type="button" class="btn primary" data-alerts-card-on disabled={state() === "asking"} onClick={() => void turnAlertsOn()}>{state() === "asking" ? t("Asking…") : t("Turn on alerts")}</button></Show>
-            <button type="button" class="btn" data-alerts-card-away onClick={() => alertsCardAway.set(true)}>{t("Not now")}</button>
           </div>
         </div>
+        <button type="button" class="icon" data-alerts-card-away aria-label={t("Not now")} onClick={() => alertsCardAway.set(true)}><Icon name="close" size={20} /></button>
       </div>
     </Show>
   );
@@ -155,7 +157,11 @@ export function Inbox() {
   // A search looks at the stopped ones too.
   const [query, setQuery] = createSignal("");
   const searching = () => query().trim() !== "";
-  const shown = createMemo(() => (searching() ? { rows: searchSessions(sessions(), projects(), query()), hidden: 0 } : shownRows(sessions(), showStopped.get())));
+  /** Only the sessions with news of one kind, while the person looks at those. */
+  const [news, setNews] = createSignal<News | null>(null);
+  const counts = createMemo(() => ({ needs: newsRows(sessions(), "needs").length, done: newsRows(sessions(), "done").length }));
+  const [finding, setFinding] = createSignal(false);
+  const shown = createMemo(() => (news() ? { rows: newsRows(sessions(), news()), hidden: 0 } : searching() ? { rows: searchSessions(sessions(), projects(), query()), hidden: 0 } : shownRows(sessions(), showStopped.get())));
   // Agents at work move their sessions up the list all the time: not while a finger is on it, or it would land on another row.
   const [touched, setTouched] = createSignal(false);
   let settle: ReturnType<typeof setTimeout> | undefined;
@@ -172,8 +178,10 @@ export function Inbox() {
       ? groupByWorkspace(shown().rows, projects(), order.get(), intlLocale()).map((w) => ({ key: w.key, name: w.name ?? t("Other folders"), ...ids(w.rows) }))
       : groupSessions(shown().rows, order.get(), intlLocale()).map((g) => ({ key: g.key, name: t(STATE_WORDS[g.key]), ...ids(g.rows) }));
   });
-  const drawn = createMemo<{ byWorkspace: boolean; sections: Section[] }>((was) => (touched() && was && was.byWorkspace === byWorkspace() ? was : { byWorkspace: byWorkspace(), sections: current() }));
+  const drawn = createMemo<{ byWorkspace: boolean; news: News | null; sections: Section[] }>((was) => (touched() && was && was.byWorkspace === byWorkspace() && was.news === news() ? was : { byWorkspace: byWorkspace(), news: news(), sections: current() }));
   const rows = createMemo(() => new Map(sessions().map((s) => [s.id, s])));
+  /** The files of a workspace, through one of its sessions (one that runs, when there is one). */
+  const browse = (ids: string[]) => openFiles({ v: "tree", path: "" }, ids.find((id) => rows().get(id)?.alive) ?? ids[0]);
   const Rows = (p: { section: Section; byWorkspace: boolean }) => (
     <div class="rows">
       <For each={p.section.ids}>
@@ -186,12 +194,17 @@ export function Inbox() {
     </div>
   );
   const Sections = (p: { byWorkspace: boolean }) => (
-    <For each={drawn().sections.map((g) => g.key)} fallback={searching() ? <p class="muted center">{t("No session goes with that.")}</p> : <Empty />}>
+    <For each={drawn().sections.map((g) => g.key)} fallback={news() ? <p class="muted center">{t("Nothing new here now.")}</p> : searching() ? <p class="muted center">{t("No session goes with that.")}</p> : <Empty />}>
       {(key) => {
         const section = createMemo<Section>((was) => drawn().sections.find((g) => g.key === key) ?? was!);
         return (
           <section class={p.byWorkspace ? "workspace" : undefined} data-group={p.byWorkspace ? undefined : key} data-workspace={p.byWorkspace ? key : undefined}>
-            <div class="group">{section().name} <span class="count">{section().count}</span></div>
+            <div class="group">
+              <span class="group-name">{section().name}</span> <span class="count">{section().count}</span>
+              <Show when={p.byWorkspace && canOpenFiles()}>
+                <button type="button" class="group-files" data-workspace-files={key} disabled={!connected()} onClick={() => browse(section().ids)}><Icon name="folder" size={18} />{t("Files")}</button>
+              </Show>
+            </div>
             <Rows section={section()} byWorkspace={p.byWorkspace} />
           </section>
         );
@@ -201,33 +214,36 @@ export function Inbox() {
   return (
     <div class="inbox" classList={{ painted: paintedFrom() !== null }} onTouchStart={finger} onTouchEnd={finger} onTouchCancel={finger}>
       <AlertsCard />
-      {/* The computer's screen is reached from here too, not only from a session (a dialog may have nothing to do with one). */}
-      <Show when={canSeeScreen()}>
-        <button class="entry" data-see-screen disabled={!connected()} onClick={openScreenPicker}>
-          <span class="entry-icon"><Icon name="monitor" size={20} /></span>
-          <span class="grow">{t("See the computer's screen")}</span>
-          <Icon name="forward" size={18} class="chev" />
-        </button>
+      {/* One row of ways elsewhere, so that the sessions start near the top. */}
+      <div class="ways">
+        <Show when={canSeeScreen()}>
+          <button class="way" data-see-screen disabled={!connected()} onClick={openScreenPicker}><Icon name="monitor" size={20} /><span>{t("Screen")}</span></button>
+        </Show>
+        <button class="way" data-open-tasks disabled={!connected()} onClick={() => setTasksOpen(true)}><Icon name="done" size={20} /><span>{t("Tasks")}</span></button>
+        <Show when={canManage()}>
+          <button class="way" data-open-autos disabled={!connected()} onClick={() => setManaged({ v: "autos" })}><Icon name="refresh" size={20} /><span>{t("Automations")}</span></button>
+          <button class="way" data-open-usage disabled={!connected()} onClick={() => setManaged({ v: "usage" })}><Icon name="working" size={20} /><span>{t("Usage")}</span></button>
+        </Show>
+      </div>
+      <div class="view-row">
+        <div class="view-switch" role="group" aria-label={t("Inbox view")} data-inbox-view={inboxView.get()}>
+          <For each={INBOX_VIEWS}>
+            {(v) => <button classList={{ on: inboxView.get() === v }} data-view={v} aria-pressed={inboxView.get() === v} onClick={() => inboxView.set(v)}>{inboxViewName(v)}</button>}
+          </For>
+        </div>
+        <button class="icon" data-inbox-find aria-label={t("Find a session")} aria-expanded={finding()} onClick={() => { setQuery(""); setNews(null); setFinding(!finding()); }}><Icon name={finding() ? "close" : "search"} size={21} /></button>
+      </div>
+      <Show when={finding()}>
+        <input class="field inbox-search" type="search" data-inbox-search ref={(el) => queueMicrotask(() => el.focus())} placeholder={t("Find a session")} aria-label={t("Find a session")} value={query()} onInput={(e) => setQuery(e.currentTarget.value)} autocapitalize="off" autocomplete="off" spellcheck={false} enterkeyhint="search" />
       </Show>
-      <button class="entry" data-open-tasks disabled={!connected()} onClick={() => setTasksOpen(true)}>
-        <span class="entry-icon"><Icon name="done" size={20} /></span>
-        <span class="grow">{t("Tasks")}</span>
-        <Icon name="forward" size={18} class="chev" />
-      </button>
-      <Show when={canManage()}>
-        <div class="entry-pair">
-          <button class="btn" data-open-autos disabled={!connected()} onClick={() => setManaged({ v: "autos" })}>{t("Automations")}</button>
-          <button class="btn" data-open-usage disabled={!connected()} onClick={() => setManaged({ v: "usage" })}>{t("Usage")}</button>
+      {/* What is new, always in the same place and in sight as the list scrolls: the rows themselves stay where they are. */}
+      <Show when={sessions().length && !finding()}>
+        <div class="news" role="group" aria-label={t("What is new")} data-news={news() ?? "all"}>
+          <button type="button" classList={{ on: !news() }} aria-pressed={!news()} data-news-all onClick={() => setNews(null)}>{t("All")}</button>
+          <button type="button" class="for-you" classList={{ on: news() === "needs", some: counts().needs > 0 }} aria-pressed={news() === "needs"} data-news-needs={counts().needs} onClick={() => setNews(news() === "needs" ? null : "needs")}>{t("Needs you")} <b>{counts().needs}</b></button>
+          <button type="button" class="finished" classList={{ on: news() === "done", some: counts().done > 0 }} aria-pressed={news() === "done"} data-news-done={counts().done} onClick={() => setNews(news() === "done" ? null : "done")}>{t("Just finished")} <b>{counts().done}</b></button>
         </div>
       </Show>
-      <Show when={sessions().length > 5 || searching()}>
-        <input class="field inbox-search" type="search" data-inbox-search placeholder={t("Find a session")} aria-label={t("Find a session")} value={query()} onInput={(e) => setQuery(e.currentTarget.value)} autocapitalize="off" autocomplete="off" spellcheck={false} enterkeyhint="search" />
-      </Show>
-      <div class="view-switch" role="group" aria-label={t("Inbox view")} data-inbox-view={inboxView.get()}>
-        <For each={INBOX_VIEWS}>
-          {(v) => <button classList={{ on: inboxView.get() === v }} data-view={v} aria-pressed={inboxView.get() === v} onClick={() => inboxView.set(v)}>{inboxViewName(v)}</button>}
-        </For>
-      </div>
       <Show when={drawn().byWorkspace} fallback={<Sections byWorkspace={false} />}>
         <Sections byWorkspace />
       </Show>

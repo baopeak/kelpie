@@ -42,10 +42,10 @@ describe("the defaults", () => {
     expect(shownKeys(keyBar.get())).toEqual([...KEY_IDS]);
   });
 
-  it("the inbox by workspace, stopped sessions shown, the most recent first", () => {
+  it("the inbox by workspace, stopped sessions shown, by name", () => {
     expect(inboxView.get()).toBe("workspace");
     expect(showStopped.get()).toBe(true);
-    expect(order.get()).toBe("recent");
+    expect(order.get()).toBe("name");
   });
 });
 

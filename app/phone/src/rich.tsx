@@ -1,4 +1,4 @@
-// An agent's message on the phone: paragraphs, lists and fenced code, as plain text nodes. Used by the chat and by a terminal's older messages.
+// An agent's message on the phone: paragraphs, headings, tables, lists and fenced code, as plain text nodes. Used by the chat and by a terminal's older messages.
 import { For } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import { Linked } from "./linked";
@@ -39,6 +39,10 @@ export function Rich(props: { text: string }) {
             {(p) =>
               p.kind === "para" ? (
                 <p class="prose"><Inlines text={p.text} /></p>
+              ) : p.kind === "head" ? (
+                <p class="prose md-head" classList={{ top: p.level < 3 }} role="heading" aria-level={p.level}><Inlines text={p.text} /></p>
+              ) : p.kind === "table" ? (
+                <div class="md-table prose"><table><thead><tr><For each={p.head}>{(c) => <th><Inlines text={c} /></th>}</For></tr></thead><tbody><For each={p.rows}>{(r) => <tr><For each={r}>{(c) => <td><Inlines text={c} /></td>}</For></tr>}</For></tbody></table></div>
               ) : (
                 <Dynamic component={p.ordered ? "ol" : "ul"} class="md-list" start={p.ordered && p.start !== 1 ? p.start : undefined}><For each={p.items}>{(item) => <li><Inlines text={item} /></li>}</For></Dynamic>
               )

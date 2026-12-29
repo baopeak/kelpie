@@ -15,19 +15,34 @@ export function groupOf(s: SessionRow): GroupKey {
 
 const GROUP_ORDER: GroupKey[] = ["needs", "working", "done", "idle", "stopped"];
 
-/** How sessions are ordered inside a group: the most recent activity first, or by name A–Z. */
+/** How sessions are ordered: by name A–Z, where a session keeps its place whatever it does, or by what happened last. */
 export type InboxOrder = "recent" | "name";
 
-/** Needs-you sessions: the longest wait first, unknown start last, whatever the order. Everything else: the most recent activity
- *  first, or by name in the alphabetical order of `locale` (the phone's language), the most recent first among equal names. */
+/** The name each session is placed by. An agent retitles its session as it works, which would move it in an A–Z list: a session is placed by what
+ *  it was called when this page first saw it, until the person names it. */
+const placedBy = new Map<string, string>();
+function placeName(s: SessionRow): string {
+  if (s.name) {
+    placedBy.set(s.id, s.name);
+    return s.name;
+  }
+  let name = placedBy.get(s.id);
+  if (name === undefined) placedBy.set(s.id, (name = labelOf(s)));
+  return name;
+}
+
+/** By name in the alphabetical order of `locale` (the phone's language); equal names by id, so that nothing a session does moves it. */
+function byName(locale?: string): (a: SessionRow, b: SessionRow) => number {
+  const collator = new Intl.Collator(locale, { numeric: true });
+  return (a, b) => collator.compare(placeName(a), placeName(b)) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+}
+
+/** By name, or the most recent activity first with the longest wait first among those that need the person (unknown start last). */
 function compare(group: GroupKey, order: InboxOrder = "recent", locale?: string): (a: SessionRow, b: SessionRow) => number {
+  if (order === "name") return byName(locale);
   const recent = (a: SessionRow, b: SessionRow) => b.last_activity - a.last_activity;
   if (group === "needs") {
     return (a, b) => (a.waiting_since ?? Number.MAX_SAFE_INTEGER) - (b.waiting_since ?? Number.MAX_SAFE_INTEGER) || recent(a, b);
-  }
-  if (order === "name") {
-    const collator = new Intl.Collator(locale, { numeric: true });
-    return (a, b) => collator.compare(labelOf(a), labelOf(b)) || recent(a, b);
   }
   return recent;
 }
@@ -44,6 +59,10 @@ export function shownRows(rows: readonly SessionRow[], showStopped: boolean): { 
 
 /** The sessions that need the person now, the longest wait first. */
 export const needsSessions = (rows: readonly SessionRow[]): SessionRow[] => rows.filter((s) => groupOf(s) === "needs").sort(compare("needs"));
+
+/** What the list can be narrowed to: the sessions with news of one kind. */
+export type News = "needs" | "done";
+export const newsRows = (rows: readonly SessionRow[], news: News | null): SessionRow[] => (news ? rows.filter((s) => groupOf(s) === news) : [...rows]);
 
 /** How many sessions need the person now (the badge). */
 export const needsCount = (rows: readonly SessionRow[]) => rows.filter((s) => groupOf(s) === "needs").length;
@@ -74,8 +93,8 @@ export interface Workspace {
   rows: SessionRow[];
 }
 
-/** One section per workspace: those with a session that needs the person first, then the most recently active. Inside one, the
- *  sessions that need the person, then working, done, idle and stopped, each kind in the chosen order. */
+/** One section per workspace. By name: sections and their sessions A–Z ("Other folders" last), whatever the sessions do. By activity: those with a
+ *  session that needs the person first, then the most recently active; inside one, needs you, working, done, idle, stopped. */
 export function groupByWorkspace(rows: readonly SessionRow[], projects: Record<string, string>, order: InboxOrder = "recent", locale?: string): Workspace[] {
   const byKey = new Map<string, Workspace>();
   for (const s of rows) {
@@ -83,6 +102,12 @@ export function groupByWorkspace(rows: readonly SessionRow[], projects: Record<s
     const section: Workspace = byKey.get(w.key) ?? { ...w, rows: [] };
     section.rows.push(s);
     byKey.set(w.key, section);
+  }
+  if (order === "name") {
+    const collator = new Intl.Collator(locale, { numeric: true });
+    return [...byKey.values()]
+      .map((w) => ({ ...w, rows: [...w.rows].sort(byName(locale)) }))
+      .sort((a, b) => (a.name === null ? 1 : 0) - (b.name === null ? 1 : 0) || collator.compare(a.name ?? "", b.name ?? "") || (a.key < b.key ? -1 : 1));
   }
   const sections = [...byKey.values()].map((w) => ({ ...w, rows: groupSessions(w.rows, order, locale).flatMap((g) => g.rows) }));
   const needs = (w: Workspace) => (w.rows.some((s) => groupOf(s) === "needs") ? 1 : 0);

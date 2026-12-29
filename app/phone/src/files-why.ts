@@ -12,6 +12,9 @@ export function whyText(code: string, message?: string): string {
     case "exists": return t("There is something by that name already.");
     case "project": return t("This is the project's own folder, which cannot be deleted from here.");
     case "no_git": return t("This project is not in a Git repository, or Git could not say what changed.");
-    default: return message || t("That did not work.");
+    default:
+      // What only the window on the computer can answer (provider.rs says these two).
+      if (message === "the Kelpie app is not open on the computer" || message === "the Kelpie app went away") return t("Kelpie's window is closed on the computer. Open it there, then try again.");
+      return message || t("That did not work.");
   }
 }
