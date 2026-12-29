@@ -1204,8 +1204,10 @@ anything.
 
 **The shared board.** A parent and its children also share one small memory-only board. Agents post
 short notes there and can claim the paths they are editing; claims are advisory, not locks. When a
-post overlaps another live session's claim, the answer says so. The board appears read-only under the
-family's sub-session strip once it has posts: who wrote each note, when, the text and the paths. It
+post overlaps another live session's claim, the answer says so. Once the board has posts, the family's
+sub-session strip shows a **Board** button with their number. The board stays closed until you click it,
+so it takes no room from the session; it then opens read-only under the strip, newest note first: who
+wrote each note, when, the text and the paths. A second click closes it. It
 forgets nothing on disk because there is nothing on disk: closing the parent or the last child drops
 it, and a daemon restart starts empty. Notes on the board are not from you and cannot approve
 anything.

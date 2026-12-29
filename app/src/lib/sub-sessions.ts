@@ -320,3 +320,11 @@ export function parseSubMax(value: string): number | null {
 export const [foldedParents, setFoldedParents] = createStore<Record<string, true | undefined>>({});
 
 export const toggleParentFold = (id: string) => setFoldedParents(id, foldedParents[id] ? undefined : true);
+
+// ---------- which shared boards are open ----------
+
+/** Leads whose shared board is shown under the sub-session strip (this window only; every board starts closed, so that the notes the
+ *  agents leave each other take no room from the session). */
+export const [openBoards, setOpenBoards] = createStore<Record<string, true | undefined>>({});
+
+export const toggleBoard = (leadId: string) => setOpenBoards(leadId, openBoards[leadId] ? undefined : true);

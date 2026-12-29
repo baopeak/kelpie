@@ -6,7 +6,7 @@ import { store, sessionLabel } from "../lib/store";
 import { onEvent, subBoard } from "../lib/ipc";
 import { relTimeShort } from "../lib/platform";
 import { msg, t } from "../lib/i18n";
-import { ancestorsOf, boardLeadOf, familyOf, familyRoot, type FamilyMember } from "../lib/sub-sessions";
+import { ancestorsOf, boardLeadOf, familyOf, familyRoot, openBoards, toggleBoard, type FamilyMember } from "../lib/sub-sessions";
 import { pulseSession } from "../lib/reveal-pulse";
 import { closeFinishedSubSessions, finishedOf } from "../lib/sub-session-actions";
 import { KindGlyph } from "./icons";
@@ -107,6 +107,8 @@ export function SubSessionsBar(props: { sessionId: string; projectId: string; ta
     if (id && m.event === "sub.board_changed" && m.params?.lead_id === id) void loadBoard(id);
   });
   onCleanup(() => void unBoard.then((un) => un()));
+  const boardOpen = () => boardPosts().length > 0 && !!openBoards[boardLead() ?? ""];
+  const newestFirst = createMemo(() => [...boardPosts()].reverse());
   const senderLabel = (post: SubBoardPost) => {
     const s = store.sessions[post.from_id];
     return s ? sessionLabel(s) : post.from_label;
@@ -142,6 +144,12 @@ export function SubSessionsBar(props: { sessionId: string; projectId: string; ta
             <span class="sub-crumb-tag">{t("sub-session")}</span>
           </nav>
         </Show>
+        {/* First: the pane's floating tools cover the strip's right end. */}
+        <Show when={boardPosts().length}>
+          <button class="sub-board-toggle" classList={{ active: boardOpen() }} aria-expanded={boardOpen()} title={t("Notes the agents of this family left each other")} onClick={() => toggleBoard(boardLead()!)}>
+            {t("Board")}<span class="sub-chip-report">{boardPosts().length}</span>
+          </button>
+        </Show>
         <div class="sub-chips" role="tablist">
           <For each={shown()}>{(m) => <Chip m={m} active={m.s.id === props.sessionId} onPick={() => pick(m.s.id)} />}</For>
           <Show when={rest().length}>
@@ -152,10 +160,9 @@ export function SubSessionsBar(props: { sessionId: string; projectId: string; ta
           <button class="link-btn sub-close" title={t("Close the sub-sessions that are done or have exited")} onClick={() => void closeFinishedSubSessions(root()!, true)}>{t("Close finished")}</button>
         </Show>
       </div>
-      <Show when={boardPosts().length}>
+      <Show when={boardOpen()}>
         <section class="sub-board" aria-label={t("Shared board")}>
-          <div class="sub-board-title">{t("Board")}</div>
-          <For each={boardPosts()}>
+          <For each={newestFirst()}>
             {(post) => (
               <article class="sub-board-post">
                 <header class="sub-board-head">

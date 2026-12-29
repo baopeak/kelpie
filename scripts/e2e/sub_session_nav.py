@@ -16,7 +16,7 @@ first, the unrelated session outside it; the parent's row lines up with the unre
 children indent, under a tree line that starts below the parent's dot; each click shows the clicked session (pane, tab title, active chip, breadcrumb for a
 child), marks its row and only its row, pulses its row and pane, and leaves the keyboard in its terminal; showing a child never
 reorders the sidebar; a chip and the breadcrumb's link do the same; a folded parent shows its count and stands in for its hidden
-child on screen. The rows follow the screen (tabs left to right): activity, status, a report and a new sub-session move no row; a
+child on screen. The shared board is a button on the strip, closed until clicked. The rows follow the screen (tabs left to right): activity, status, a report and a new sub-session move no row; a
 tab dragged before the family's brings its session up, and a session whose tab closes goes below those on screen.
 
 `--before`: the same clicks and screenshots (prefixed `before-`) against whatever the dev server serves, for a comparison with
@@ -343,6 +343,25 @@ def scenario(run, d):
     check("folded: the parent stands in for its child on screen", parent_row and parent_row["holds"], parent_row)
     w.js("const b = document.querySelector('.project[data-project=\"' + arguments[0] + '\"]').closest('.project-block'); b.querySelector('.session-row .sub-chev').click()", pid)
     check("unfolded: the children come back, in order", until(lambda: order() == want_order, 5), order())
+
+    # The family's shared board: a button on the strip; its notes take no room until it is clicked.
+    if not BEFORE:
+        w.js(f"{S}.revealSession(arguments[0])", parent["id"])
+        until(lambda: view()["session"] == parent["id"], 10)
+        term_height = lambda: w.js("return document.querySelector('.tab-content .term-wrap').getBoundingClientRect().height")  # noqa: E731
+        toggle = lambda: w.js("return document.querySelector('.tab-content .sub-board-toggle')")  # noqa: E731
+        notes = lambda: w.js("return [...document.querySelectorAll('.tab-content .sub-board-text')].map(e => e.textContent)")  # noqa: E731
+        full = term_height()
+        session_conn(one["id"]).call("sub.board_post", {"text": "first note", "paths": ["src/a.rs"]})
+        session_conn(two["id"]).call("sub.board_post", {"text": "second note"})
+        check("board: the strip offers it with the number of notes", until(lambda: toggle() and w.js("return document.querySelector('.sub-board-toggle .sub-chip-report').textContent") == "2", 10))
+        check("board: closed at first, and the terminal keeps its height", notes() == [] and abs(term_height() - full) <= 1, (notes(), full, term_height()))
+        run.shot(f"{PREFIX}-08-board-closed")
+        click_element(toggle())
+        check("board: a click opens it, newest note first", until(lambda: notes() == ["second note", "first note"], 5), notes())
+        run.shot(f"{PREFIX}-08-board-open")
+        click_element(toggle())
+        check("board: a second click gives the room back", until(lambda: notes() == [] and abs(term_height() - full) <= 1, 5), (notes(), full, term_height()))
 
     # Nothing a session does moves a row: activity, status, a report, a new sub-session. Only the layout does: a tab dragged, a tab
     # closed. The order is sampled all along; every sample must be the one the screen gives at that moment.
