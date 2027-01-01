@@ -688,7 +688,7 @@ textarea.text-input { height: auto; min-height: 56px; padding: 6px 9px; line-hei
 .statusbar .quota-chips { display: flex; align-items: center; gap: 4px; flex: none; }
 /* The mark fills more of its tile here: at the status bar's size the usual margin leaves it too small to tell apart. */
 .quota-chip .kind-glyph.logo svg { width: 78%; height: 78%; }
-.quota-pct { min-width: 4ch; text-align: right; }
+.quota-pct { min-width: 4ch; text-align: right; white-space: nowrap; }
 .quota-reset { color: var(--text-faint); }
 /* A chip's window rows: two thin lines stacked in the 28px chip, their columns aligned, numbers in fixed widths. */
 .quota-rows { display: grid; grid-template-columns: auto 44px auto auto; align-items: center; column-gap: 4px; row-gap: 2px; font-size: 11px; line-height: 11px; letter-spacing: -.01em; }

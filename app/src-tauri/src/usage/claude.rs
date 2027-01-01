@@ -63,6 +63,10 @@ fn dir_lock(key: &str) -> parking_lot::MutexGuard<'static, ()> {
 }
 
 pub fn usage(agent: &ureq::Agent, data_dir: &Path, config_dir: &Path, now_ms: u64, manual: bool) -> ProviderUsage {
+    ProviderUsage { subscription: profile(config_dir).and_then(|p| subscription_of(&p)), ..read_usage(agent, data_dir, config_dir, now_ms, manual) }
+}
+
+fn read_usage(agent: &ureq::Agent, data_dir: &Path, config_dir: &Path, now_ms: u64, manual: bool) -> ProviderUsage {
     let key = claude_limits::account_key(config_dir);
     let status_usage = status_line_usage(data_dir, config_dir, now_ms);
     let plan = plan(config_dir).or_else(|| status_usage.as_ref().and_then(|u| u.plan.clone()));
@@ -151,7 +155,7 @@ fn finalize_oauth_usage(body: &Value, plan: Option<String>, now_ms: u64) -> Prov
     if windows.is_empty() {
         return ProviderUsage { plan, updated_at: Some(now_ms), ..ProviderUsage::failed("no limits in Claude's answer") };
     }
-    ProviderUsage { windows, plan, updated_at: Some(now_ms), error: None }
+    ProviderUsage { updated_at: Some(now_ms), ..ProviderUsage::of(windows, plan) }
 }
 
 fn pick_fresher(api: ProviderUsage, status: Option<ProviderUsage>) -> ProviderUsage {
@@ -377,7 +381,7 @@ fn status_line_usage(data_dir: &Path, config_dir: &Path, now_ms: u64) -> Option<
     if windows.is_empty() {
         return None;
     }
-    Some(ProviderUsage { windows, plan, updated_at: Some(record.at), error: None })
+    Some(ProviderUsage { updated_at: Some(record.at), ..ProviderUsage::of(windows, plan) })
 }
 
 /// The kept status-line windows that have not reset since.
@@ -405,11 +409,23 @@ fn windows(limits: &Value, now_ms: u64) -> Vec<UsageWindow> {
         .collect()
 }
 
-/// "Max 5x", "Pro", "Team": the plan Claude Code's profile names. `.claude.json` sits in the config home when
-/// `CLAUDE_CONFIG_DIR` is set, else in the home folder.
-fn plan(config_dir: &Path) -> Option<String> {
+/// Who is signed in, as Claude Code keeps it. `.claude.json` sits in the config home when `CLAUDE_CONFIG_DIR` is set,
+/// else in the home folder.
+fn profile(config_dir: &Path) -> Option<Value> {
     let profile = read_json_file(&config_dir.join(".claude.json")).or_else(|| (config_dir == home().join(".claude")).then(|| read_json_file(&home().join(".claude.json"))).flatten())?;
-    plan_of(&profile["oauthAccount"])
+    Some(profile["oauthAccount"].clone())
+}
+
+/// "Max 5x", "Pro", "Team": the plan Claude Code's profile names.
+fn plan(config_dir: &Path) -> Option<String> {
+    plan_of(&profile(config_dir)?)
+}
+
+/// One name for every sign-in to the same subscription (a person in an organization), without saying who it is.
+fn subscription_of(account: &Value) -> Option<String> {
+    let id = |key: &str| account[key].as_str().filter(|s| !s.is_empty());
+    let (person, organization) = (id("accountUuid")?, id("organizationUuid")?);
+    Some(claude_limits::account_key(Path::new(&format!("{person}|{organization}"))))
 }
 
 fn plan_of(account: &Value) -> Option<String> {
@@ -427,6 +443,16 @@ fn plan_of(account: &Value) -> Option<String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn one_subscription_whatever_the_sign_in() {
+        let of = |person: &str, organization: &str| subscription_of(&json!({"accountUuid": person, "organizationUuid": organization, "emailAddress": "a@example.test"}));
+        assert_eq!(of("p1", "o1"), of("p1", "o1"));
+        assert_ne!(of("p1", "o1"), of("p1", "o2"), "one person's two organizations have their own limits");
+        assert_ne!(of("p1", "o1"), of("p2", "o1"));
+        assert!(!of("p1", "o1").unwrap().contains("p1"));
+        assert_eq!(of("p1", ""), None);
+    }
 
     #[test]
     fn shows_the_reported_windows_until_they_reset() {

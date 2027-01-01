@@ -97,6 +97,10 @@ const quiet = (e: string | null | undefined) => notSignedIn(e) || (!!e && e.star
 
 function shown(fresh: ProviderUsage | null, cached: CachedQuota | null): Shown | null {
   // A reported source says when its numbers were current.
+  // The account rows are read on their own: whichever reading is newer is the one both show.
+  if (fresh?.windows.length && fresh.updated_at && cached?.windows.length && !cached.expired && cached.subscription === (fresh.subscription ?? undefined) && cached.at > fresh.updated_at) {
+    return { ...fresh, windows: cached.windows, updated_at: cached.at, at: cached.at };
+  }
   if (fresh?.windows.length) return fresh.updated_at ? { ...fresh, at: fresh.updated_at } : fresh;
   const usable = cached && Date.now() - cached.at < QUOTA_CACHE_MAX_AGE;
   if (usable && (!fresh || (fresh.error && !quiet(fresh.error)))) {
@@ -149,6 +153,9 @@ function windowName(w: UsageWindow) {
   return w.model ? `${base} · ${w.model}` : base;
 }
 
+/** What is left of a window now, as the account menus say it; all of it once the window has started again. */
+const leftPercent = (w: UsageWindow) => (w.resets_at != null && w.resets_at <= now() ? 100 : Math.max(0, 100 - Math.round(w.used_percent)));
+
 /** Everything the bar knows about one agent. */
 interface Entry {
   kind: string;
@@ -172,14 +179,14 @@ const levelOf = (e: Entry): QuotaLevel => {
 };
 const spendText = (s: AgentSpend) => (s.usd > 0 ? formatCost(s.usd, false) : t("{n} tokens", { n: formatTokens(s.tokens) }));
 
-/** A bar that fills with the share used, with a mark where even spending would stand now; the mark turns amber when the
- *  window is spent faster than that. */
+/** A bar of what is left, as the number beside it says, with a mark where even spending would stand now; the mark turns
+ *  amber when the window is spent faster than that. */
 function PaceBar(props: { window: UsageWindow; class: string }) {
   const pace = () => evenPace(props.window, now());
   return (
     <span class={`${props.class}${aheadOfPace(props.window, now()) ? " ahead" : ""}`}>
-      <span class="fill" style={{ width: `${Math.min(100, Math.max(0, props.window.used_percent))}%` }} />
-      <Show when={pace() != null}><span class="pace" style={{ left: `${pace()}%` }} /></Show>
+      <span class="fill" style={{ width: `${leftPercent(props.window)}%` }} />
+      <Show when={pace() != null}><span class="pace" style={{ left: `${100 - pace()!}%` }} /></Show>
     </span>
   );
 }
@@ -207,12 +214,12 @@ function LevelMark(props: { level: QuotaLevel }) {
 
 const LEVEL_WORD: Record<QuotaLevel, string> = { ok: "", warn: msg("nearly used up"), critical: msg("used up or almost") };
 
-/** One row of a chip, for a screen reader: "5-hour window: 34% used, resets in 2 h 10 min". */
+/** One row of a chip, for a screen reader: "5-hour window: 66% left, resets in 2 h 10 min". */
 function rowSpoken(w: UsageWindow): string {
-  const percent = `${Math.round(w.used_percent)}%`;
+  const percent = `${leftPercent(w)}%`;
   const base = w.resets_at && w.resets_at > now()
-    ? t("{window}: {percent} used, resets in {time}", { window: windowName(w), percent, time: formatTimeLeft(w.resets_at - now()) })
-    : t("{window}: {percent} used", { window: windowName(w), percent });
+    ? t("{window}: {percent} left, resets in {time}", { window: windowName(w), percent, time: formatTimeLeft(w.resets_at - now()) })
+    : t("{window}: {percent} left", { window: windowName(w), percent });
   return aheadOfPace(w, now()) ? `${base} (${t("faster than even pace")})` : base;
 }
 
@@ -261,7 +268,7 @@ function Chip(props: { entry: Entry; onOpen: (kind: string, pin: boolean) => voi
               <span class={`quota-line ${quotaLevel(w.used_percent)}`}>
                 <span class="quota-line-label">{rowLabel(w.label)}</span>
                 <PaceBar window={w} class="quota-mini" />
-                <span class="quota-pct">{Math.round(w.used_percent)}%</span>
+                <span class="quota-pct">{leftPercent(w)}%</span>
                 <span class="quota-reset">{remainText(w.resets_at)}</span>
               </span>
             )}
@@ -299,11 +306,11 @@ function AgentCard(props: { entry: Entry; fetchedAt: number | null; onClose: () 
             <div class={`quota-row ${level()}`}>
               <span class="quota-row-name">{windowName(w)}</span>
               <PaceBar window={w} class="quota-bar" />
-              <span class="quota-row-pct"><LevelMark level={level()} />{Math.round(w.used_percent)}%</span>
+              <span class="quota-row-pct"><LevelMark level={level()} />{t("{pct}% left", { pct: leftPercent(w) })}</span>
               <span class="quota-row-notes">
                 <Show when={resetText(w.resets_at)}>{(r) => <span class="quota-row-reset">{r()}</span>}</Show>
                 <Show when={evenPace(w, now()) != null}>
-                  <span class="quota-row-pace">{t("Even pace now: {pace} · you: {used}", { pace: `${Math.round(evenPace(w, now())!)}%`, used: `${Math.round(w.used_percent)}%` })}</span>
+                  <span class="quota-row-pace">{t("Even pace now: {pace} left · you: {left} left", { pace: `${100 - Math.round(evenPace(w, now())!)}%`, left: `${leftPercent(w)}%` })}</span>
                 </Show>
                 <Show when={aheadText(w)}>{(a) => <span class="quota-row-ahead">{a()}</span>}</Show>
               </span>
@@ -421,12 +428,12 @@ function CardAccounts(props: { agent: AccountAgent; onClose: () => void }) {
                       <span class="quota-account-windows">
                         <For each={winRows()}>
                           {(w) => {
-                            const left = () => (w.resets_at != null && w.resets_at <= now() ? 100 : Math.max(0, Math.min(100, Math.round(100 - w.used_percent))));
+                            const left = () => t("{pct}% left", { pct: leftPercent(w) });
                             return (
-                              <span class={`quota-line ${quotaLevel(w.used_percent)}`} title={`${windowName(w)}: ${left()}%`}>
+                              <span class={`quota-line ${quotaLevel(w.used_percent)}`} title={`${windowName(w)}: ${left()}`}>
                                 <span class="quota-line-label">{rowLabel(w.label)}</span>
                                 <PaceBar window={w} class="quota-mini" />
-                                <span class="quota-pct">{left()}%</span>
+                                <span class="quota-pct">{left()}</span>
                                 <span class="quota-reset">{remainText(w.resets_at)}</span>
                               </span>
                             );
@@ -609,7 +616,7 @@ export function UsageMeters(props: { compact?: boolean } = {}) {
       .then((r) => {
         for (const [p, u] of Object.entries(r)) {
           if (u?.windows.length) {
-            setCachedQuota(p, accountKey(p), { windows: u.windows, at: u.updated_at ?? Date.now(), plan: u.plan });
+            setCachedQuota(p, accountKey(p), { windows: u.windows, at: u.updated_at ?? Date.now(), plan: u.plan, subscription: u.subscription ?? undefined });
           } else if (u?.error && (u.error.startsWith("not signed in") || u.error.startsWith("sign-in expired"))) {
             markQuotaExpired(p, accountKey(p), u.error);
           }
@@ -718,14 +725,12 @@ export function UsageMeters(props: { compact?: boolean } = {}) {
 
   const compactSummary = createMemo(() => {
     const list = chips();
-    let maxPct = -1;
+    let least: number | null = null;
     for (const e of list) {
-      for (const w of e.usage?.windows ?? []) {
-        if (w.used_percent > maxPct) maxPct = w.used_percent;
-      }
+      for (const w of e.usage?.windows ?? []) least = Math.min(least ?? 100, leftPercent(w));
     }
     const lvl = worstLevel(list.map(levelOf));
-    return { count: list.length, maxPct: maxPct >= 0 ? Math.round(maxPct) : null, level: lvl };
+    return { count: list.length, least, level: lvl };
   });
 
   return (
@@ -740,7 +745,7 @@ export function UsageMeters(props: { compact?: boolean } = {}) {
             onClick={(ev) => { ev.stopPropagation(); openFor(chips().map((e) => e.kind), true); }}
           >
             <Icon name="clock" size={13} />
-            <span>{compactSummary().maxPct != null ? t("Quota {pct}%", { pct: compactSummary().maxPct! }) : t("Quota")}</span>
+            <span>{compactSummary().least != null ? t("Quota: {pct}% left", { pct: compactSummary().least! }) : t("Quota")}</span>
             <LevelMark level={compactSummary().level} />
           </button>
         }

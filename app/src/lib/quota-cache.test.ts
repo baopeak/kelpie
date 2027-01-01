@@ -52,6 +52,37 @@ describe("cachedRemaining", () => {
   });
 });
 
+describe("setCachedQuota", () => {
+  it("keeps the newer reading when an older one arrives later", () => {
+    clearCachedQuota("claude", "two-readers");
+    setCachedQuota("claude", "two-readers", snap(96, NOW + 3600_000, NOW));
+    setCachedQuota("claude", "two-readers", snap(90, NOW + 3600_000, NOW - 240_000));
+    expect(getCachedQuota("claude", "two-readers")?.windows[0].used_percent).toBe(96);
+    setCachedQuota("claude", "two-readers", snap(97, NOW + 3600_000, NOW + 1000));
+    expect(getCachedQuota("claude", "two-readers")?.windows[0].used_percent).toBe(97);
+    clearCachedQuota("claude", "two-readers");
+  });
+
+  it("gives every sign-in to one subscription the newest reading, and no other account", () => {
+    const of = (used: number, at: number, subscription?: string) => ({ ...snap(used, NOW + 3600_000, at), subscription });
+    const used = (id: string | null) => getCachedQuota("claude", id)?.windows[0].used_percent;
+    setCachedQuota("claude", null, of(95, NOW, "s1"));
+    setCachedQuota("claude", "other", of(20, NOW, "s2"));
+    setCachedQuota("claude", "same", of(96, NOW + 1000, "s1"));
+    expect([used(null), used("same"), used("other")]).toEqual([96, 96, 20]);
+    setCachedQuota("claude", null, of(94, NOW - 1000, "s1"));
+    expect([used(null), used("same")]).toEqual([96, 96]);
+    // Signed in to another subscription since: its own reading counts, though the last one was newer.
+    setCachedQuota("claude", "same", of(5, NOW, "s3"));
+    expect([used(null), used("same")]).toEqual([96, 5]);
+    // A dead sign-in stays dead.
+    markQuotaExpired("claude", "other", "sign-in expired");
+    setCachedQuota("claude", null, of(30, NOW + 2000, "s2"));
+    expect(getCachedQuota("claude", "other")?.expired).toBe(true);
+    for (const id of [null, "same", "other"]) clearCachedQuota("claude", id);
+  });
+});
+
 describe("rankAccountsByQuota", () => {
   it("orders highest remaining quota first, known before unknown, preserving ties", () => {
     const ranked = rankAccountsByQuota(

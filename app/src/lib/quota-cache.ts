@@ -11,6 +11,8 @@ export interface CachedQuota {
   windows: UsageWindow[];
   at: number;
   plan?: string | null;
+  /** Accounts with the same one are sign-ins to one subscription (see `ProviderUsage`). */
+  subscription?: string;
   /** Set when the last quota check confirmed this account is signed out or its token expired. */
   expired?: boolean;
   error?: string | null;
@@ -49,8 +51,20 @@ export function getCachedQuota(agent: string, accountId?: string | null): Cached
   return cache[quotaCacheKey(agent, accountId)] ?? null;
 }
 
+/** Keeps an account's reading. Two readers fill this (the meter and the account refresh), so the later answer may carry
+ *  the older numbers: the newer reading stays. Sign-ins to one subscription share their limits, and so their reading. */
 export function setCachedQuota(agent: string, accountId: string | null | undefined, entry: CachedQuota) {
-  cache[quotaCacheKey(agent, accountId)] = { ...entry, expired: false, error: null };
+  const key = quotaCacheKey(agent, accountId);
+  const usable = (c: CachedQuota | undefined): c is CachedQuota => !!c && !c.expired && !!c.windows?.length && c.at <= Date.now();
+  const siblings = entry.subscription
+    ? Object.keys(cache).filter((k) => k !== key && (k === agent || k.startsWith(`${agent}:`)) && !cache[k]?.expired && cache[k]?.subscription === entry.subscription)
+    : [];
+  let newest = entry;
+  for (const k of [key, ...siblings]) {
+    const c = cache[k];
+    if (usable(c) && c.subscription === entry.subscription && c.at > newest.at) newest = c;
+  }
+  for (const k of [key, ...siblings]) cache[k] = { ...newest, plan: (k === key ? entry.plan : cache[k]?.plan) ?? newest.plan, expired: false, error: null };
   saveRaw(cache);
   setVersion((n) => n + 1);
 }

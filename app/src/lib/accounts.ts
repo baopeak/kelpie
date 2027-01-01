@@ -911,7 +911,7 @@ export { quotaRefreshing };
 
 function applyAccountUsageResult(agent: QuotaAccountAgent, accountId: string | null, u: ProviderUsage | null | undefined) {
   if (u?.windows?.length) {
-    setCachedQuota(agent, accountId, { windows: u.windows, at: u.updated_at ?? Date.now(), plan: u.plan });
+    setCachedQuota(agent, accountId, { windows: u.windows, at: u.updated_at ?? Date.now(), plan: u.plan, subscription: u.subscription ?? undefined });
   } else if (u?.error && (u.error.startsWith("not signed in") || u.error.startsWith("sign-in expired"))) {
     markQuotaExpired(agent, accountId, u.error);
   }

@@ -22,7 +22,7 @@
   "Float": "Thả nổi",
   "Dock": "Ghim đáy",
   "Agent usage (collapsed while CLI status line is visible; click for details)": "Hạn mức agent (thu gọn khi CLI đang hiện thanh trạng thái riêng; bấm để xem chi tiết)",
-  "Quota {pct}%": "Hạn mức {pct}%",
+  "Quota: {pct}% left": "Hạn mức: còn {pct}%",
   "Quota": "Hạn mức",
   "{name} is working. Reload it to refresh auth anyway?": "{name} đang chạy. Vẫn tải lại để làm mới đăng nhập?",
   "Could not reload {agent}: {error}": "Không thể tải lại {agent}: {error}",

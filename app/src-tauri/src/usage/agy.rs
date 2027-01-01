@@ -112,7 +112,7 @@ pub fn usage(agent: &ureq::Agent, account_id: Option<&str>, manual: bool) -> Pro
                     });
                 }
                 if !windows.is_empty() {
-                    let u = ProviderUsage { windows, plan, updated_at: Some(now), error: None };
+                    let u = ProviderUsage { updated_at: Some(now), ..ProviderUsage::of(windows, plan) };
                     store_cache(&key, u.clone());
                     return u;
                 }

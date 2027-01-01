@@ -459,6 +459,8 @@ export interface ProviderUsage {
   /** When the numbers were current (ms), for a source that reports them rather than being asked (Claude Code's status
    *  line, Antigravity's CLI run at most every 15 minutes). */
   updated_at?: number | null;
+  /** The same for every sign-in to one subscription (Claude): two accounts with it have the same limits. */
+  subscription?: string | null;
 }
 
 /** `usage_fetch`: Claude and Codex always; other agents whose provider says its limits (gemini, agy, devin, copilot, cursor,

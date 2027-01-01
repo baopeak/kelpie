@@ -56,6 +56,9 @@ pub struct ProviderUsage {
     /// (Claude Code's status line, a throttled `agy usage`).
     #[serde(skip_serializing_if = "Option::is_none")]
     updated_at: Option<u64>,
+    /// The same for every sign-in to one subscription, when the source knows it: their limits are one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    subscription: Option<String>,
 }
 
 impl ProviderUsage {
