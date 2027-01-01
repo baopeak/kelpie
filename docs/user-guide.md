@@ -250,7 +250,7 @@ icon come two thin rows: the plan's shortest window on top (normally the 5-hour 
 bar, the percent left and the time until that window resets (`2h10`, `4d21h`, `45m`). An agent with a single window
 shows one row; per-model limits stay in the card. A thin mark on each bar shows the even pace: where usage would
 stand now if the window were spent evenly until its reset. The bar shows what is left too, so one that ends short of
-the mark is being spent faster than that, and at 10 points or more the mark turns amber. With 20 % or less left a row
+the mark is being spent faster than that, and at 10 points or more the bar and its mark turn amber. With 20 % or less left a row
 turns amber and the chip gets a triangle; with 5 % or less it turns red with an octagon, and at 0 % a notice says so. Hover or click a chip for
 its card: every window as a bar with its pace mark and reset time, what would be left at an even pace next to what you have ("Even pace
 now: 54% left · you: 66% left"), and for a window spent faster than even pace how long before the reset it would run out

@@ -6,6 +6,7 @@
   "{n}d": "{n} ngày",
   "{n}w": "{n} tuần",
   "{n} min": "{n} phút",
+  "{d} days {h} h": "{d} ngày {h} giờ",
   "{h} h {m} min": "{h} giờ {m} phút",
   "{n} h": "{n} giờ",
   "{n} days": "{n} ngày",

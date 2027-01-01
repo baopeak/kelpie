@@ -179,7 +179,7 @@ const levelOf = (e: Entry): QuotaLevel => {
 };
 const spendText = (s: AgentSpend) => (s.usd > 0 ? formatCost(s.usd, false) : t("{n} tokens", { n: formatTokens(s.tokens) }));
 
-/** A bar of what is left, as the number beside it says, with a mark where even spending would stand now; the mark turns
+/** A bar of what is left, as the number beside it says, with a mark where even spending would stand now; both turn
  *  amber when the window is spent faster than that. */
 function PaceBar(props: { window: UsageWindow; class: string }) {
   const pace = () => evenPace(props.window, now());

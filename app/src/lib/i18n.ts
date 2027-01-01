@@ -83,11 +83,13 @@ export function formatRelative(ms: number, now = Date.now()): string {
   return rtf.format(Math.round(d / 86_400_000), "day");
 }
 
-/** Time until `ms`, coarse: "3 h 20 min" / "3 giờ 20 phút". */
+/** Time until `ms`: "3 h 20 min" / "3 giờ 20 phút", from two days on "5 days 15 h". Never rounded up to a whole day: the same
+ *  reset stands beside it as `5d15h`. */
 export function formatTimeLeft(ms: number): string {
   const m = Math.max(0, Math.round(ms / 60_000));
   if (m < 60) return t("{n} min", { n: m });
   const h = Math.floor(m / 60);
   if (h < 48) return m % 60 ? t("{h} h {m} min", { h, m: m % 60 }) : t("{n} h", { n: h });
-  return t("{n} days", { n: Math.round(h / 24) });
+  const d = Math.floor(h / 24);
+  return h % 24 ? t("{d} days {h} h", { d, h: h % 24 }) : t("{n} days", { n: d });
 }
