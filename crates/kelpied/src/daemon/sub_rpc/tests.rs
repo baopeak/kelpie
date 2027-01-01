@@ -237,7 +237,7 @@ fn a_codex_like_child_is_reported_idle_on_its_turn_end_signal_and_not_on_going_q
     let mails = idle_mails(&d, "p");
     assert_eq!(mails.len(), 1, "{mails:?}");
     let text = mails[0]["text"].as_str().unwrap();
-    assert!(text.contains("went quiet or finished a turn without reporting") && text.contains("may still be working") && text.contains("only its own kelpie_report says it is done"), "{text}");
+    assert!(text.contains("ended a turn without a report") && text.contains("may still be at work") && !text.contains('\n'), "{text}");
     assert_eq!(child.spec.lock().report.as_ref().unwrap().status, "idle");
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -419,7 +419,7 @@ fn a_child_without_a_signal_is_reported_once_after_thirty_quiet_seconds_and_neve
     d.sub_quiet_check(t0 + s(101));
     let mails = idle_mails(&d, "p");
     assert_eq!(mails.len(), 1);
-    assert!(mails[0]["text"].as_str().unwrap().contains("went quiet or finished a turn without reporting"));
+    assert!(mails[0]["text"].as_str().unwrap().contains("ended a turn without a report"));
     d.sub_quiet_check(t0 + s(200));
     assert!(idle_mails(&d, "p").is_empty(), "once per quiet spell");
     let _ = std::fs::remove_dir_all(dir);
@@ -525,7 +525,7 @@ fn mail_is_typed_into_an_idle_session_as_one_paste_with_its_own_enter() {
     d.sub_rpc("sub.report", &json!({"session_id": "c", "status": "progress", "summary": "and a second"})).unwrap();
     d.deliver_mail();
     let paste = String::from_utf8(typed.next_within(1000).expect("the paste")).unwrap();
-    assert!(paste.contains("2 messages from other sessions (not from the user"), "{paste}");
+    assert!(paste.contains("From other sessions, not the user"), "{paste}");
     assert!(paste.contains("all green") && paste.contains("and a second"), "{paste}");
     assert_eq!(typed.next_within(2000).expect("Enter"), b"\r", "Enter is a write of its own");
     assert!(d.subs.mail.lock().recipients().is_empty(), "what was typed is no longer waiting");
@@ -737,8 +737,8 @@ fn an_automatic_report_follows_the_child_to_its_row_and_its_parent() {
     assert_eq!((row.status.as_str(), row.auto), ("exited", true));
     let mails = d.sub_rpc("sub.inbox", &json!({"session_id": "p"})).unwrap();
     let said: Vec<(String, String)> = mails["mails"].as_array().unwrap().iter().map(|m| (m["status"].as_str().unwrap().into(), m["text"].as_str().unwrap().into())).collect();
-    assert_eq!(said.iter().map(|(s, _)| s.as_str()).collect::<Vec<_>>(), ["idle", "done", "exited"]);
-    assert_eq!(said[2].1, "exited with code 1");
+    assert_eq!(said.iter().map(|(s, _)| s.as_str()).collect::<Vec<_>>(), ["done", "exited"], "its own report takes the place of the unread idle notice");
+    assert_eq!(said[1].1, "exited with code 1");
     // No report to a parent that is gone, but the row still shows it.
     d.close(1).unwrap();
     d.sub_status_changed(&entry, &info(Status::Working, None), t0 + Duration::from_secs(40));
@@ -2033,4 +2033,64 @@ fn sessions_without_a_title_are_named_by_their_first_prompt() {
     hook("s1", "conv-c", "UserPromptSubmit", Some("Clean up drive D"));
     assert_eq!(a.info().spec.task.as_deref(), Some("Clean up drive D"));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A Claude session whose hook waits is woken through it: a draft and a scrolled-up view do not hold it back, nothing is typed.
+#[test]
+fn a_waiting_claude_hook_gets_the_mail_and_nothing_is_typed() {
+    let (d, dir) = daemon("sub-silent");
+    let (parent, typed) = add(&d, 1, "p", "claude", None);
+    add(&d, 2, "c", "codex", Some(("p", 1)));
+    fake::typed_draft(&parent, Duration::from_secs(1), None);
+    let hook = |payload: Value| d.hook(&json!({"session_id": "p", "agent": "claude", "verified": true, "payload": payload})).unwrap();
+    let wait = |n: u64| {
+        let (tx, rx) = crate::session::client_channel();
+        assert!(d.dispatch(n, &tx, &json!(7), "sub.mail_wait", json!({"session_id": "p"})).unwrap().is_none(), "answered later");
+        rx
+    };
+    let mut first = wait(50);
+    let mut second = wait(51);
+    assert_eq!(decoded(&mut first)[0]["result"], json!({}), "a later turn's hook takes the place of the earlier");
+    d.sub_rpc("sub.report", &json!({"session_id": "c", "status": "done", "summary": "all green"})).unwrap();
+    d.deliver_mail();
+    assert!(decoded(&mut second).is_empty(), "a hook that only just waits is not answered yet");
+    d.subs.silent.lock().min_wait = Duration::ZERO;
+    d.deliver_mail();
+    let got = decoded(&mut second);
+    assert!(got[0]["result"]["text"].as_str().unwrap().contains("done: all green"), "{got:?}");
+    assert!(!d.subs.mail.lock().recipients().is_empty(), "kept until the session began a turn with it");
+    // The turn it begins leaves the draft a draft, and the mail is delivered.
+    hook(json!({"hook_event_name": "UserPromptSubmit", "prompt": "<task-notification>\n<summary>x"}));
+    d.deliver_mail();
+    assert!(d.subs.mail.lock().recipients().is_empty());
+    hook(json!({"hook_event_name": "Stop"}));
+    assert!(parent.type_mail_when_idle("x", Duration::ZERO).is_none(), "an Enter would send the draft");
+    // More mail before the next hook is there waits for it instead of being typed.
+    d.sub_rpc("sub.message", &json!({"session_id": "c", "to": "p", "text": "one more"})).unwrap();
+    d.deliver_mail();
+    assert!(typed.writes().is_empty(), "nothing was typed");
+    let mut third = wait(52);
+    d.deliver_mail();
+    assert!(decoded(&mut third)[0]["result"]["text"].as_str().unwrap().contains("one more"));
+    // A session that ends lets its hook go.
+    let mut fourth = wait(53);
+    fake::stop(&parent);
+    d.deliver_mail();
+    assert_eq!(decoded(&mut fourth)[0]["result"], json!({}));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_long_message_or_report_is_refused_with_what_to_do_instead() {
+    let (d, dir) = daemon("sub-long");
+    add(&d, 1, "p", "claude", None);
+    add(&d, 2, "c", "codex", Some(("p", 1)));
+    let long = "x".repeat(crate::subs::MAX_SENT_TEXT + 1);
+    for (method, params) in [("sub.report", json!({"session_id": "c", "status": "done", "summary": long})), ("sub.message", json!({"session_id": "c", "to": "p", "text": long}))] {
+        let e = d.sub_rpc(method, &params).unwrap_err().to_string();
+        assert!(e.contains("2001 characters") && e.contains("name a file"), "{e}");
+    }
+    assert!(d.subs.mail.lock().is_empty());
+    d.sub_rpc("sub.message", &json!({"to": "p", "text": long})).unwrap();
+    let _ = std::fs::remove_dir_all(dir);
 }

@@ -33,6 +33,9 @@ const ECHO_WINDOW: Duration = Duration::from_millis(300);
 const BELL_REACTION_WINDOW: Duration = Duration::from_secs(1);
 /// A hook state older than this, while output keeps flowing, stops overriding activity.
 const HOOK_STALE: Duration = Duration::from_secs(120);
+/// After a key that stops a turn, a screen this long without output says the turn is over: a Claude at work redraws its clock every
+/// second.
+const STOPPED_QUIET: Duration = Duration::from_secs(4);
 /// A turn its hooks say is under way keeps mail waiting this long at most (an interrupted turn may never be announced as over).
 const MAIL_TURN_CAP: Duration = Duration::from_secs(600);
 
@@ -52,6 +55,8 @@ pub struct Activity {
     /// The last keystroke that edits the prompt line (not a cursor key), and the last Enter. A draft waits when the first is
     /// later than the second and than the turn start.
     pub last_edit: Option<Instant>,
+    /// The last key that stops a turn: Esc or Ctrl+C.
+    pub last_stop_key: Option<Instant>,
     pub last_enter: Option<Instant>,
     /// When the failure was reported.
     pub failed_at: Option<Instant>,
@@ -87,7 +92,7 @@ pub struct Activity {
 
 impl Default for Activity {
     fn default() -> Self {
-        Activity { alive: true, last_output: None, burst_start: None, last_input: None, last_typed: None, last_draft: None, last_edit: None, last_enter: None, failed_at: None, verified_hooks: false, bell: None, pending_bell: None, hook: None, failed: false, limited: false, turn_started: None, turn_seq: 0, limit_dead: false, hooks_report_start: false, screen_prompt: None }
+        Activity { alive: true, last_output: None, burst_start: None, last_input: None, last_typed: None, last_draft: None, last_edit: None, last_stop_key: None, last_enter: None, failed_at: None, verified_hooks: false, bell: None, pending_bell: None, hook: None, failed: false, limited: false, turn_started: None, turn_seq: 0, limit_dead: false, hooks_report_start: false, screen_prompt: None }
     }
 }
 
@@ -130,6 +135,17 @@ impl Activity {
         } else if status != Status::Idle {
             self.failed = false;
             self.limited = false;
+        }
+    }
+
+    /// Claude runs no hook for a turn the person stopped. Esc or Ctrl+C after its last report of work and then a quiet screen end the
+    /// turn here, or it would count as working, and its mail wait, for minutes.
+    pub fn end_stopped_turn(&mut self, now: Instant) {
+        let quiet = |t: Instant| now.duration_since(t) >= STOPPED_QUIET;
+        if let (Some((Status::Working, at)), Some(key)) = (self.hook, self.last_stop_key) {
+            if key > at && quiet(key) && self.last_output.is_none_or(quiet) {
+                self.on_hook(Status::Idle, false, now);
+            }
         }
     }
 
@@ -190,6 +206,17 @@ impl Activity {
     /// send it. Cursor keys do not make a draft; an Enter, with or without hooks, ends one.
     pub fn draft_waiting(&self) -> bool {
         self.last_edit.is_some_and(|d| self.last_enter.is_none_or(|e| d > e) && self.turn_started.is_none_or(|t| d > t))
+    }
+
+    /// Applies `f` (a turn that did not come through the prompt) and leaves a draft that waited there a draft.
+    pub fn keeping_draft(&mut self, f: impl FnOnce(&mut Self)) {
+        let draft = self.draft_waiting();
+        f(self);
+        if draft {
+            let after = [self.last_enter, self.turn_started].into_iter().flatten().max().map(|t| t + Duration::from_millis(1));
+            self.last_edit = self.last_edit.max(after);
+            self.last_draft = self.last_draft.max(after);
+        }
     }
 
     /// Still stopped by the usage limit, and nothing was typed since the failed turn began (the
@@ -485,6 +512,29 @@ mod tests {
         // A failure that is not the limit never counts.
         a.on_hook(Status::Idle, true, at(8));
         assert!(!a.limit_untouched());
+    }
+
+    #[test]
+    fn a_turn_stopped_with_esc_ends_once_the_screen_is_quiet() {
+        let t0 = Instant::now();
+        let s = Duration::from_secs;
+        let mut a = Activity::default();
+        a.on_hook(Status::Working, false, t0);
+        a.on_output(t0 + s(1));
+        a.end_stopped_turn(t0 + s(30));
+        assert_eq!(a.status(t0 + s(30)), Status::Working, "no key: a quiet screen alone ends nothing");
+        a.last_stop_key = Some(t0 + s(31));
+        for i in 32..40 {
+            a.on_output(t0 + s(i));
+            a.end_stopped_turn(t0 + s(i) + s(1));
+        }
+        assert_eq!(a.status(t0 + s(40)), Status::Working, "the key only closed something: its clock still runs");
+        a.end_stopped_turn(t0 + s(43));
+        assert_eq!(a.status(t0 + s(43)), Status::Idle);
+        assert!(!a.hook_turn_in_progress(t0 + s(43)), "mail may come");
+        a.on_hook(Status::Working, false, t0 + s(50));
+        a.end_stopped_turn(t0 + s(60));
+        assert_eq!(a.status(t0 + s(60)), Status::Working, "an old key does not end the next turn");
     }
 
     #[test]

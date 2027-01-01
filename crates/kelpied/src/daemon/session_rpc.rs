@@ -806,7 +806,9 @@ impl Daemon {
         self.resource_hook(session_id, agent, event, &payload, &project);
         if let Some(status) = hook_event_status(agent, event, &payload) {
             let payload_limited = crate::status::hook_payload_limited(agent, event, &payload);
-            session.set_hook_status(status, hook_event_failed(event) || payload_limited);
+            // Claude announces a turn that a background message began like a prompt, with the notice as its text.
+            let woken = event == "UserPromptSubmit" && payload.get("prompt").and_then(Value::as_str).is_some_and(|p| p.trim_start().starts_with("<task-notification>"));
+            session.set_hook_status_by(status, hook_event_failed(event) || payload_limited, woken);
             if hook_event_limited(event, &payload) || payload_limited {
                 session.set_limited();
                 if session.info().limited {

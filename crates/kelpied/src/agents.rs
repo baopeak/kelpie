@@ -629,6 +629,9 @@ pub fn claude_args_pick_conversation(args: &[String]) -> bool {
     })
 }
 
+/// How long Claude's mail hook may wait (a week): an idle session is written to whenever something comes.
+const CLAUDE_MAIL_TIMEOUT_S: u32 = 604_800;
+
 /// Claude Code merges `--settings` hooks with the user's own settings, so we never touch
 /// `~/.claude/settings.json`. One command handles every event (name comes in the payload).
 ///
@@ -660,6 +663,17 @@ fn write_claude_hook_settings(hook_exe: &Path, data_dir: &Path, allow_kelpie_too
     }
     if let Some(pre) = hooks.get_mut("PreToolUse").and_then(|v| v.as_array_mut()) {
         pre.push(gate);
+    }
+    if allow_kelpie_tools {
+        // Mail from other sessions, in the background (`asyncRewake`): the hook waits for it and wakes the session with it, so
+        // nothing is typed into the prompt. Every start of a turn and its end has one wait anew; the daemon lets the older go.
+        // In the sub-session variants only: nobody writes to a session while sub-sessions are off.
+        let mail = serde_json::json!({ "hooks": [{ "type": "command", "command": format!("\"{exe}\" hook claude-mail"), "async": true, "asyncRewake": true, "timeout": CLAUDE_MAIL_TIMEOUT_S }] });
+        for event in ["SessionStart", "UserPromptSubmit", "Stop", "StopFailure"] {
+            if let Some(list) = hooks.get_mut(event).and_then(|v| v.as_array_mut()) {
+                list.push(mail.clone());
+            }
+        }
     }
     let mut settings = serde_json::json!({ "hooks": hooks, "statusLine": claude_status_line(&exe) });
     let name = if allow_kelpie_tools {
@@ -697,6 +711,26 @@ pub fn kelpie_allow_rules(bypass: bool) -> Vec<String> {
         return vec![KELPIE_MCP_RULE.to_string()];
     }
     crate::mcp::TOOL_NAMES.into_iter().chain(crate::mcp::browser::read_names()).chain(crate::mcp::window::read_names()).map(|name| format!("{KELPIE_MCP_RULE}__{name}")).collect()
+}
+
+/// Antigravity's settings for one session (`--settings`, never saved by it): the person's own permission rules from `theirs` and,
+/// on top, Kelpie's tools that need no second question ([`kelpie_allow_rules`] says which, for Claude). Every rule of theirs is
+/// in the file, as Antigravity may take the key whole; a deny or ask rule of theirs wins over an allow. None when their settings
+/// cannot be read as JSON: nothing is then passed.
+pub(crate) fn write_agy_settings(theirs: &Path, data_dir: &Path) -> Option<PathBuf> {
+    let mut permissions = match std::fs::read(theirs) {
+        Ok(text) => serde_json::from_slice::<serde_json::Value>(&text).ok()?.get("permissions").cloned().unwrap_or_else(|| serde_json::json!({})),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::json!({}),
+        Err(_) => return None,
+    };
+    let allow = permissions.as_object_mut()?.entry("allow").or_insert_with(|| serde_json::json!([])).as_array_mut()?;
+    for rule in kelpie_allow_rules(false) {
+        let rule = serde_json::json!(format!("mcp(kelpie/{})", rule.strip_prefix(KELPIE_MCP_RULE)?.trim_start_matches('_')));
+        if !allow.contains(&rule) {
+            allow.push(rule);
+        }
+    }
+    write_if_changed(&data_dir.join("agy-settings.json"), &serde_json::to_vec_pretty(&serde_json::json!({ "permissions": permissions })).ok()?).ok()
 }
 
 /// Claude Code's MCP configuration with Kelpie's sub-session server. No `env` block: Claude passes its own environment
@@ -867,6 +901,15 @@ fn resolve(argv: &[String]) -> Result<Vec<String>> {
     Ok(argv.to_vec())
 }
 
+/// The command line that runs an agent's program in the background (`mail_channel`), found as its sessions are. A batch file
+/// that is not npm's shim is refused: `cmd` would read symbols in an argument.
+pub(crate) fn background_command(argv: Vec<String>) -> Result<Vec<String>> {
+    let argv = wrap_for_platform(argv)?;
+    #[cfg(windows)]
+    anyhow::ensure!(!argv.get(1).is_some_and(|a| a == "/d"), "the agent is started by a batch file");
+    Ok(argv)
+}
+
 /// Recognises the standard npm `cmd-shim` output:
 /// `"%_prog%"  "%dp0%\node_modules\pkg\bin\cli.js" %*`
 #[cfg(windows)]
@@ -902,6 +945,26 @@ pub fn which(program: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn antigravity_keeps_the_persons_rules_beside_kelpies_tools() {
+        let dir = std::env::temp_dir().join(format!("kelpie-agy-settings-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let theirs = dir.join("settings.json");
+        let read = |p: PathBuf| serde_json::from_slice::<serde_json::Value>(&std::fs::read(p).unwrap()).unwrap();
+        std::fs::write(&theirs, r#"{"model":"x","permissions":{"allow":["command(git)"],"deny":["command(rm)"]}}"#).unwrap();
+        let out = read(write_agy_settings(&theirs, &dir).unwrap());
+        let allow = out["permissions"]["allow"].as_array().unwrap();
+        assert_eq!(allow[0], "command(git)");
+        assert!(allow.contains(&serde_json::json!("mcp(kelpie/kelpie_message)")), "{allow:?}");
+        assert!(!allow.iter().any(|r| r.as_str().unwrap().contains("browser_eval") || r.as_str().unwrap().contains('*')), "acting on a page still asks: {allow:?}");
+        assert_eq!(out["permissions"]["deny"], serde_json::json!(["command(rm)"]));
+        assert!(out.get("model").is_none(), "nothing else is overridden");
+        std::fs::write(&theirs, "{ // a comment\n}").unwrap();
+        assert!(write_agy_settings(&theirs, &dir).is_none(), "rules that cannot be read are not replaced");
+        assert!(write_agy_settings(&dir.join("none.json"), &dir).is_some());
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn the_installed_cache_serves_a_minute_and_refreshes_after() {

@@ -844,6 +844,9 @@ impl Session {
             let now = Instant::now();
             g.typed_count += 1;
             g.activity.last_typed = Some(now);
+            if bytes == b"\x1b" || bytes == b"\x03" {
+                g.activity.last_stop_key = Some(now);
+            }
             // Keys that answer a permission prompt or a question go to that dialog, not to the prompt line.
             if !matches!(g.activity.hook, Some((Status::Waiting, _))) {
                 g.activity.last_draft = Some(now);
@@ -1050,8 +1053,24 @@ impl Session {
         self.type_idle(text, quiet, false)
     }
 
+    /// The agent can take mail through a channel of its own (`mail_channel`): idle, no turn under way, its first prompt given.
+    /// A draft in the prompt, or somebody typing it, is no reason to wait: that channel does not touch the prompt.
+    pub fn ready_for_mail(&self) -> bool {
+        let g = self.inner.lock();
+        let now = Instant::now();
+        g.pty.is_some() && g.pending_prompt.is_none() && g.activity.status(now) == Status::Idle && !g.activity.hook_turn_in_progress(now)
+    }
+
+    /// Mail was handed to the agent without typing: a turn begins as with an Enter, but a draft in the prompt is still there.
+    pub fn mail_handed_over(&self) {
+        let mut g = self.inner.lock();
+        let now = Instant::now();
+        g.activity.keeping_draft(|a| a.on_submit(now));
+    }
+
     /// [`Self::type_when_idle`] for mail from another session, which also waits while the user has a draft in the prompt
-    /// (Enter would send it together with the mail) and while the first prompt is still to be typed.
+    /// (Enter would send it together with the mail), while the first prompt is still to be typed, and while the user reads
+    /// further up in a full-screen Claude (an Enter takes them back to the bottom).
     pub fn type_mail_when_idle(&self, text: &str, quiet: Duration) -> Option<Instant> {
         self.type_idle(text, quiet, true)
     }
@@ -1059,6 +1078,9 @@ impl Session {
     fn type_idle(&self, text: &str, quiet: Duration, mail: bool) -> Option<Instant> {
         let mut g = self.inner.lock();
         if mail && (g.pending_prompt.is_some() || g.activity.draft_waiting() || g.activity.hook_turn_in_progress(Instant::now())) {
+            return None;
+        }
+        if mail && g.activity.last_input.is_some_and(|t| t.elapsed() < READING_CAP) && scrolled_up(&g.vt.screen_text()) {
             return None;
         }
         if g.pty.is_none() || g.activity.status(Instant::now()) != Status::Idle || g.activity.last_typed.is_some_and(|t| t.elapsed() < quiet) {
@@ -1240,9 +1262,20 @@ impl Session {
         self.inner.lock().activity.last_output.is_some_and(|o| now.duration_since(o) < within)
     }
 
+    #[cfg(test)]
     pub fn set_hook_status(&self, status: Status, failed: bool) {
+        self.set_hook_status_by(status, failed, false);
+    }
+
+    /// The state the agent's hooks report. `woken`: the turn was begun by a message that did not come through the prompt, so a draft there is still one.
+    pub fn set_hook_status_by(&self, status: Status, failed: bool, woken: bool) {
         let mut g = self.inner.lock();
-        g.activity.on_hook(status, failed, Instant::now());
+        let now = Instant::now();
+        if woken {
+            g.activity.keeping_draft(|a| a.on_hook(status, failed, now));
+        } else {
+            g.activity.on_hook(status, failed, now);
+        }
         // The agent moved on: whatever it asks next is a new wait, even within one tick. A repeated
         // `waiting` (a second notice of the same request) is not.
         if status != Status::Waiting {
@@ -1660,6 +1693,9 @@ impl Session {
         Self::look_for_prompt(&mut g, now);
         Self::read_bell(&mut g, now);
         Self::look_for_limit(&kind, remote, conv.as_deref(), &mut g, now);
+        if kind == "claude" {
+            g.activity.end_stopped_turn(now);
+        }
         let status = g.activity.status(now);
         g.waiting_since = match (status, g.waiting_since) {
             (Status::Waiting, Some(t)) => Some(t),
@@ -1781,6 +1817,14 @@ fn report_len(b: &[u8]) -> Option<usize> {
         _ => None,
     }
 }
+
+/// Claude Code's full-screen view says how to get back to the bottom while the user is scrolled up.
+fn scrolled_up(screen: &str) -> bool {
+    screen.to_ascii_lowercase().contains("(ctrl+end)")
+}
+
+/// Mail is not typed under somebody who reads further up, for at most this long after they last did something.
+const READING_CAP: Duration = Duration::from_secs(600);
 
 /// Text to type or paste as a prompt: line breaks become `\n`, tabs stay, every other control
 /// character goes (ESC above all). Prompts quote files, diffs and other sessions' output; an ESC

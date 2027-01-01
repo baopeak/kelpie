@@ -568,8 +568,17 @@ impl Daemon {
             Some(r) => agents::build_remote_launch(&spec.kind, &spec.args, resume, prompt, r, &spec.cwd, &spec.id),
             None => {
                 // The command gate's hooks for agents that read them only from their own files (Gemini, Devin).
-                crate::gate_hooks::ensure(&spec.kind, exe, &|k| spec.env.get(k).cloned());
-                agents::build_launch(&spec.kind, &spec.args, resume, prompt, exe, data_dir, sub_tools)
+                crate::gate_hooks::ensure(&spec.kind, exe, &|k| spec.env.get(k).cloned(), sub_tools);
+                let mut args = spec.args.clone();
+                // Another home has other rules of the person's; theirs are then left to Antigravity alone, and it asks.
+                let own_home = spec.env.contains_key("GEMINI_CLI_HOME") || std::env::var_os("GEMINI_CLI_HOME").is_some();
+                if spec.kind == "agy" && sub_tools && !own_home && !args.iter().any(|a| a == "--settings" || a.starts_with("--settings=")) {
+                    let theirs = dirs::home_dir().map(|h| h.join(".gemini").join("antigravity-cli").join("settings.json"));
+                    if let Some(file) = theirs.and_then(|t| agents::write_agy_settings(&t, data_dir)) {
+                        args.extend(["--settings".to_string(), file.to_string_lossy().into_owned()]);
+                    }
+                }
+                agents::build_launch(&spec.kind, &args, resume, prompt, exe, data_dir, sub_tools)
             }
         }
     }
@@ -1266,6 +1275,7 @@ impl Daemon {
                 self.policy_json()
             }
             "sub.spawn" => return self.sub_spawn(tx, id, &params),
+            "sub.mail_wait" => return self.sub_mail_wait(client, tx, id, &params),
             m if m.starts_with("sub.") => self.sub_rpc(m, &params)?,
             "page.open" => self.page_open(&params)?,
             "browser.call" => return self.browser_call(tx, id, &params),

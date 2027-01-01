@@ -83,6 +83,10 @@ impl Backend for Live {
 pub trait Connector {
     type B: Backend;
     async fn connect(&self) -> Result<Self::B>;
+    /// False outside a session of Kelpie's: an agent that keeps the server in its own settings (Antigravity) is then offered nothing.
+    fn in_session(&self) -> bool {
+        true
+    }
 }
 
 struct InSession;
@@ -92,6 +96,10 @@ impl Connector for InSession {
 
     async fn connect(&self) -> Result<Live> {
         Live::connect(true).await
+    }
+
+    fn in_session(&self) -> bool {
+        std::env::var_os("KELPIE_SESSION_ID").is_some_and(|v| !v.is_empty())
     }
 }
 
@@ -272,6 +280,9 @@ struct Offered {
 /// and no browser tools; one that does not say whether sub-sessions are allowed offers them too. The window tools are offered only when
 /// `window.policy` says so: a daemon without it, or a session it refuses (a restricted one), gets none.
 async fn offered<C: Connector>(connector: &C) -> Offered {
+    if !connector.in_session() {
+        return Offered { subs: false, browser: false, window: false };
+    }
     let asked = async {
         let mut b = connector.connect().await.ok()?;
         let browser = ask(&mut b, "browser.policy", json!({})).await.ok();
@@ -314,7 +325,7 @@ fn instructions(offered: Offered) -> String {
         parts.push(window::GUIDE);
     }
     if parts.is_empty() {
-        return "Kelpie's tools are turned off in Kelpie's settings (Agents).".into();
+        return "No Kelpie tools here: they are for agents started in Kelpie, and can be turned off in its settings (Agents).".into();
     }
     parts.join("\n\n")
 }
@@ -369,7 +380,7 @@ pub fn tool_list() -> Vec<Value> {
             "Send text to another session's agent: steer a sub-session, or message a session of another project. It is delivered as a new turn when that session is idle, labelled as coming from you, not from the user. Refused if the target runs with permission checks off and you do not (a message could make it act with nobody asked): ask the user to tell it instead.",
             json!({
                 "to": {"type": "string", "description": "A handle (number), id or name from kelpie_sessions."},
-                "text": {"type": "string", "description": "What to tell it."},
+                "text": {"type": "string", "description": "What to tell it, in a few lines; a file path instead of long content (2000 characters at most)."},
                 "now": {"type": "boolean", "description": "Deliver even if that session has been idle past its prompt cache (an hour for Claude, five minutes for others): it then re-reads its whole conversation at full price. Default: such a message waits until that session next works."},
             }),
             &["to", "text"],
@@ -400,7 +411,7 @@ pub fn tool_list() -> Vec<Value> {
             "Report to the session that opened you: use it when you are done, blocked, need a decision or have progress worth knowing. Say what you did, what proves it and what is left. The summary reaches your parent as a new message.",
             json!({
                 "status": {"type": "string", "enum": ["progress", "done", "failed", "blocked", "needs_user"], "description": "How things stand."},
-                "summary": {"type": "string", "description": "What you did, the evidence, what is left."},
+                "summary": {"type": "string", "description": "Outcome, evidence, what is left, in a few lines; a file path for details (2000 characters at most)."},
                 "owes": {
                     "type": "array",
                     "maxItems": 4,

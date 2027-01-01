@@ -57,6 +57,7 @@ mod procs;
 mod resource_policy;
 mod resources;
 mod provider;
+mod mail_channel;
 mod pulls;
 mod runtimes;
 mod runs;
@@ -540,6 +541,50 @@ fn gate_hook_output(payload: &serde_json::Value, a: &serde_json::Value) -> Optio
     Some(serde_json::json!({"hookSpecificOutput": out}))
 }
 
+/// Claude Code's mail hook (`asyncRewake`, in the background): waits until another session has written, then hands the text over
+/// on stderr and exits with 2, which wakes the session without touching its prompt. Let go by the daemon (a later turn's hook
+/// waits instead, the session ended) or cut off from it, it ends with 0 and Claude says nothing.
+fn claude_mail_hook(session_id: &str) {
+    let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+    let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else { return };
+    let text = rt.block_on(async {
+        let mut c = client::Client::connect().await.ok()?;
+        let answer = c.call("sub.mail_wait", serde_json::json!({"session_id": session_id})).await.ok()?;
+        answer.get("text").and_then(|t| t.as_str()).map(str::to_string)
+    });
+    if let Some(text) = text {
+        eprintln!("{text}");
+        std::process::exit(2);
+    }
+}
+
+/// Antigravity's `SessionStart` and `Stop` hooks: which conversation this window shows. A subagent's hooks name a root other than
+/// themselves and say nothing here. Antigravity reads a JSON object as the answer: an empty one changes nothing.
+fn agy_session_hook(session_id: &str) {
+    use std::io::Read;
+    println!("{{}}");
+    let mut buf = String::new();
+    let _ = std::io::stdin().take(1 << 20).read_to_string(&mut buf);
+    let payload = serde_json::from_str::<serde_json::Value>(&buf).unwrap_or_default();
+    let id = |k: &str| payload.get(k).and_then(|v| v.as_str()).filter(|s| !s.is_empty());
+    let (Some(conversation), root) = (id("conversationId"), id("rootConversationId")) else { return };
+    if root.is_some_and(|r| r != conversation) {
+        return;
+    }
+    let params = serde_json::json!({
+        "session_id": session_id, "call": "", "command": "", "root": true,
+        "conversation_id": conversation, "transcript_path": payload.get("transcriptPath"), "model": payload.get("modelName"),
+    });
+    let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else { return };
+    rt.block_on(async {
+        let send = async {
+            let mut c = client::Client::connect().await?;
+            c.call("gate.acquire", params).await
+        };
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(2), send).await;
+    });
+}
+
 /// Called by agents' hook machinery. Must be fast, print nothing to stdout (Claude feeds
 /// SessionStart stdout into the model context) and never fail the agent.
 fn hook(args: &[String]) {
@@ -552,11 +597,18 @@ fn hook(args: &[String]) {
         // Antigravity reads a required `decision` even from a hook that has nothing to say (a run outside Kelpie).
         if agent == "agy-gate" {
             println!("{}", serde_json::json!({"decision": "allow"}));
-        } else if agent == "agy-gate-end" {
+        } else if matches!(agent.as_str(), "agy-gate-end" | "agy-session") {
             println!("{{}}");
         }
         return;
     };
+    if agent == "claude-mail" {
+        return claude_mail_hook(&session_id);
+    }
+    // Antigravity's start and end of a turn: they name the conversation, which its message command needs.
+    if agent == "agy-session" {
+        return agy_session_hook(&session_id);
+    }
     // The command gate's own hooks: `claude-gate`, `codex-gate`, `gemini-gate`, `devin-gate`, and their `-gate-end`.
     if let Some(cli) = agent.strip_suffix("-gate-end") {
         return gate_end_hook(&session_id, cli);

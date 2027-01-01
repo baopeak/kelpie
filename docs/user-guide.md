@@ -247,15 +247,15 @@ exportable: other ACP agents keep their history where Kelpie cannot read it.
 The status bar shows one usage chip per agent, so that you can pace your work across agents. After the agent's
 icon come two thin rows: the plan's shortest window on top (normally the 5-hour one, `5h`) and the weekly one below
 (`W`; an agent with other windows shows their own short labels, such as `D` for a daily quota). Each row has a small
-bar, the percent used and the time until that window resets (`2h10`, `4d21h`, `45m`). An agent with a single window
+bar, the percent left and the time until that window resets (`2h10`, `4d21h`, `45m`). An agent with a single window
 shows one row; per-model limits stay in the card. A thin mark on each bar shows the even pace: where usage would
-stand now if the window were spent evenly until its reset. A bar that reaches past the mark is being spent faster
-than that, and when it is ahead by 10 points or more the mark turns amber. From 80 % a row turns amber and the chip
-gets a triangle; from 95 % it turns red with an octagon, and at 100 % a notice says so. Hover or click a chip for
-its card: every window as a bar with its pace mark and reset time, the even pace next to your own share ("Even pace
-now: 46 % · you: 34 %"), and for a window spent faster than even pace how long before the reset it would run out
+stand now if the window were spent evenly until its reset. The bar shows what is left too, so one that ends short of
+the mark is being spent faster than that, and at 10 points or more the mark turns amber. With 20 % or less left a row
+turns amber and the chip gets a triangle; with 5 % or less it turns red with an octagon, and at 0 % a notice says so. Hover or click a chip for
+its card: every window as a bar with its pace mark and reset time, what would be left at an even pace next to what you have ("Even pace
+now: 54% left · you: 66% left"), and for a window spent faster than even pace how long before the reset it would run out
 at that rate. The card also lists per-model limits where the provider has them (Claude's weekly model limits, Codex's extra limits), the plan, the account in use (a picker
-when you have several; right-click the chip for the account menu as before), what Kelpie measured from the
+when you have several, in which sign-ins to one Claude subscription always show the same numbers; right-click the chip for the account menu as before), what Kelpie measured from the
 agent's transcripts today and over the last 7 days, where the numbers come from and how fresh they are, and a
 Refresh button. Agents with no limit Kelpie can read (OMP, or an agent whose source answered nothing it understands)
 show what Kelpie measured instead, labelled as such: it is not a limit. When the bar is narrow, the chips that do not fit fold
@@ -263,7 +263,7 @@ into a "+N" chip, coloured by the worst of what it hides.
 
 Where the numbers come from:
 
-- **Claude Code**: hybrid status line and Anthropic OAuth usage endpoint per config home. When a Kelpie Claude session recently reported limits through its status line, Kelpie uses those numbers without extra requests; otherwise (including for inactive accounts or freshly reset windows) it queries Anthropic's OAuth usage endpoint with that account's own token, refreshes an expired file-backed token under a per-directory lock, and backs off automatically on rate limits.
+- **Claude Code**: hybrid status line and Anthropic OAuth usage endpoint per config home. When a Kelpie Claude session recently reported limits through its status line, Kelpie uses those numbers without extra requests (only a session that has just had an answer counts, so an idle one cannot bring old numbers back); otherwise (including for inactive accounts or freshly reset windows) it queries Anthropic's OAuth usage endpoint with that account's own token, refreshes an expired file-backed token under a per-directory lock, and backs off automatically on rate limits.
 - **Antigravity**: per-account quota via the Code Assist quota API using each account's stored OAuth token, falling back to `agy usage --json --no-server` in a temporary home with file-backed token storage (`AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true`) when an access token needs refreshing. Every configured account is queried in parallel without borrowing the system credential store, closing running `agy` processes or changing the active sign-in.
 - **Codex, Gemini CLI, Devin, GitHub Copilot, Cursor and Kimi**: the agent's own sign-in (`~/.codex/auth.json`,
   `~/.gemini/oauth_creds.json`, the Devin CLI's `credentials.toml`, the Copilot CLI's credential, the Cursor CLI's
@@ -1193,14 +1193,20 @@ keeps running with the window closed. Nothing to install: agents Kelpie starts g
 
 **Ask in plain words**, in a session that is Claude, Codex or another agent Kelpie started: *"open
 sub-sessions to fix #1 #2 #3 with Codex"*. The agent opens one child per task, ends its turn, and
-each child's result arrives as a new message in the parent when the parent is idle: done, blocked,
-needs you, or exited. It does not have to poll. A child that stops at a prompt is reported anyway. One that
-stops without reporting gets a hint from what Kelpie sees (the end of its screen, redacted), at the
-agent's turn end (Claude, Codex) or after a stretch of quiet (about 30 s; 2 min for a Codex child without hooks); the child may still be
+each child's result reaches the parent when the parent is idle: done, blocked,
+needs you, or exited. It does not have to poll. A child that stops at a prompt is reported anyway. When a child
+ends a turn and says nothing for a minute, the parent gets a one-line notice, at most every ten minutes per child; the child may still be
 working, and only its own *done* report means done. The parent can
 also message a child, or a session in another project (delivered when that session is idle, never
 into a prompt waiting on you). A message from another session is never you: it cannot approve
 anything.
+
+**Messages travel in the background.** In Claude Code, Codex and Antigravity, a message from another session does not go
+through your input box: what you are typing stays there, and while you read further up, Claude Code stays where you are. The agent
+simply starts a turn with the message. Claude Code sessions that were open before you updated Kelpie get this after you restart
+them. Other agents have no such way in, so Kelpie types the message for them, and only after 30 seconds without typing and with an empty
+input box. Messages are kept short to save tokens: an agent is asked for a few lines and a file name instead of long content, and a
+message over 2,000 characters is refused. In Codex, a message waits in its queue if you interrupted the last turn with Esc.
 
 **The shared board.** A parent and its children also share one small memory-only board. Agents post
 short notes there and can claim the paths they are editing; claims are advisory, not locks. When a
@@ -1265,8 +1271,9 @@ Agents → Permissions: Yolo, or a session started that way); a request from suc
 so on its card. A session that asks before it acts cannot message one that does not. Agents can only
 choose a model for a child, not other arguments, and not start plain terminals this way.
 
-**Agents without the tools.** Claude and Codex (terminal and chat) and ACP chats get the tools
-automatically. Other agents see a short brief in the child's prompt and `$KELPIE_CLI` in their
+**Agents without the tools.** Claude and Codex (terminal and chat), Antigravity and ACP chats get the tools
+automatically, so each of them can message the others. Antigravity has no setting for a single session, so Kelpie adds a server named `kelpie` to its
+`~/.gemini/config/mcp_config.json`; outside Kelpie it offers nothing. Antigravity does not ask before it messages a session or opens one, because Kelpie's own rules for sub-sessions apply; your other permission rules stay as they are. Other agents are told the command to answer with in each message, see a short brief in the child's prompt and `$KELPIE_CLI` in their
 environment; the same operations are a command, in bash `"$KELPIE_CLI" sub spawn codex "fix #1"
 --worktree` and in PowerShell `& $env:KELPIE_CLI sub spawn codex "fix #1" --worktree`.
 `kelpied sub --help` lists them (`agents`, `spawn`, `list`, `send`, `read`, `wait`, `report`,

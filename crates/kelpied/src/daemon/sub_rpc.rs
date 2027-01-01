@@ -10,6 +10,7 @@
 use super::*;
 use crate::chat::{MessageOrigin, NewMessage};
 use crate::session::{By, SubReport};
+use crate::mail_channel::Taken;
 use crate::subs::{self, Added, Auto, CapsInput, Decision, MailKind, Mode, NewMail, Named, Request, SubPolicy, Waited};
 
 /// Which call opened the child, and so how it is answered and what it is started with.
@@ -42,6 +43,13 @@ struct SpawnPlan {
 
 #[cfg(test)]
 mod tests;
+
+/// What a program in a session writes to another lands in that session's context, and is paid for there.
+fn short_enough(text: &str) -> Result<()> {
+    let n = text.chars().count();
+    anyhow::ensure!(n <= subs::MAX_SENT_TEXT, "{n} characters is too long (at most {}): say the outcome, the proof and what is left, and name a file for the details", subs::MAX_SENT_TEXT);
+    Ok(())
+}
 
 /// `session_id` as `auth::authorize` sets it: the calling session.
 fn caller_of(method: &str, params: &Value) -> Result<String> {
@@ -717,6 +725,9 @@ impl Daemon {
         // A shell would run the text as a command; only an agent reads it as a message.
         anyhow::ensure!(agents::preset_for(&target.spec.kind).is_some(), "{} is not an agent; messages are for agent sessions", self.session_tag(&target));
         let text = param(params, "text")?.as_str().unwrap_or_default();
+        if params.get("session_id").is_some() {
+            short_enough(text)?;
+        }
         // A session's message may wait for a recipient idle past its cache, unless its sender is critical or boosted, or says now.
         let now_asked = params.get("now").and_then(Value::as_bool).unwrap_or(false);
         let mut may_wait = false;
@@ -758,6 +769,7 @@ impl Daemon {
         let sid = caller_of("sub.report", params)?;
         let status = param(params, "status")?.as_str().unwrap_or_default();
         anyhow::ensure!(matches!(status, "progress" | "blocked" | "needs_user" | "done" | "failed"), "status must be progress, blocked, needs_user, done or failed");
+        short_enough(params.get("summary").and_then(Value::as_str).unwrap_or_default())?;
         let summary = subs::clean_text(params.get("summary").and_then(Value::as_str).unwrap_or_default(), subs::MAX_MAIL_TEXT);
         let entry = self.by_id(&sid).ok_or_else(|| anyhow!("the calling session no longer exists"))?;
         let info = entry.info();
@@ -815,6 +827,17 @@ impl Daemon {
         }
         let (mails, dropped) = mail.peek(&sid);
         Ok(json!({"mails": mails, "dropped": dropped}))
+    }
+
+    /// `sub.mail_wait`: the caller's agent waits for its mail in the background (`kelpied hook claude-mail`). Answered when there is
+    /// some, `{text}`, or with `{}` when nothing will come this way: a later wait took its place, the session ended or is a chat.
+    pub(super) fn sub_mail_wait(&self, client: u64, tx: &ClientTx, id: &Value, params: &Value) -> Result<Option<Value>> {
+        let sid = caller_of("sub.mail_wait", params)?;
+        let Some(Entry::Term(_)) = self.by_id(&sid) else { return Ok(Some(json!({}))) };
+        // It may wait for days and reads nothing but its answer: no events for it.
+        self.client_roles.lock().remove(&client);
+        self.subs.silent.lock().wait(&sid, tx.clone(), id.clone());
+        Ok(None)
     }
 
     /// Which board the caller means: its lead's (`parent`) or the one its own children share (`own`). The default is
@@ -1056,6 +1079,9 @@ impl Daemon {
             Entry::Chat(c) => (None, c.turn_count()),
         };
         let began = self.subs.watch.lock().sync_turn(&entry.spec().id, input, turns, now);
+        if began {
+            self.subs.mail.lock().drop_hints(&entry.spec().id);
+        }
         // A question the session put to its parent (blocked, needs_user) was answered, or at least a new turn is under way: that is no
         // longer news. A verdict (done, failed) stays until it is replaced.
         if began {
@@ -1125,7 +1151,6 @@ impl Daemon {
         let sid = &info.spec.id;
         let detail = match (&auto, entry) {
             (Auto::NeedsUser, Entry::Term(s)) => s.screen_prompt().and_then(|p| p.question).filter(|q| !q.trim().is_empty()).unwrap_or_else(|| subs::tail_lines(&s.text_tail(40), 3)),
-            (Auto::Idle, Entry::Term(s)) => subs::tail_lines(&s.text_tail(40), subs::TAIL_LINES),
             _ => String::new(),
         };
         let text = subs::clean_text(&subs::auto_text(&auto, &detail, info.exit_code), subs::MAX_MAIL_TEXT);
@@ -1283,9 +1308,74 @@ impl Daemon {
 
     // ---------- delivery ----------
 
-    /// Types the waiting mail into the sessions that sit idle (called every second by the ticker). A recipient that
-    /// waits on a prompt, works, was typed in lately or is gone is left alone: the mail stays queued.
-    pub(super) fn deliver_mail(&self) {
+    /// Whether the agent of a session has Kelpie's tools, and with them the guide that says how to answer a message.
+    fn has_tools(spec: &SessionSpec) -> bool {
+        spec.remote.is_none() && matches!(spec.kind.as_str(), "claude" | "codex" | "agy")
+    }
+
+    /// Hands `delivery` to a terminal session in the background, without its prompt line. True when there is nothing more to do
+    /// now: it was handed over (and committed), is being sent, or a way for it is about to be there. False: it has to be typed.
+    fn hand_over(self: &Arc<Self>, s: &Arc<Session>, delivery: &subs::Delivery) -> bool {
+        let spec = s.spec.lock().clone();
+        let now = Instant::now();
+        let mut silent = self.subs.silent.lock();
+        if spec.kind == "claude" {
+            // Mail handed over leaves the mailbox once the session began a turn with it, and not before.
+            match silent.taken(&spec.id, s.turn_seq(), now) {
+                Taken::Yes(mail) => {
+                    drop(silent);
+                    self.subs.mail.lock().commit(&spec.id, &mail, now);
+                    return true;
+                }
+                Taken::Pending => return true,
+                Taken::No => tracing::warn!("a Claude session did not take its mail; it is tried again"),
+                Taken::Nothing => {}
+            }
+            if !silent.has_waiter(&spec.id) {
+                return silent.just_woken(&spec.id, now);
+            }
+            if s.ready_for_mail() {
+                silent.wake(&spec.id, delivery, s.turn_seq(), now);
+            }
+            return true;
+        }
+        let Some(conversation) = spec.agent_session_id.filter(|c| !c.is_empty() && spec.remote.is_none() && crate::mail_channel::has_command(&spec.kind)) else { return false };
+        if !silent.may_send(&spec.id, now) {
+            return silent.is_sending(&spec.id);
+        }
+        if !s.ready_for_mail() {
+            return true;
+        }
+        silent.sending(&spec.id);
+        drop(silent);
+        let message = crate::mail_channel::Send { kind: spec.kind, conversation, text: delivery.text.clone(), env: spec.env.into_iter().collect(), cwd: spec.cwd, pids: s.active_or_last_pids() };
+        let (me, session, sid, sent) = (self.clone(), s.clone(), spec.id.clone(), subs::Delivery { text: String::new(), ids: delivery.ids.clone(), ..*delivery });
+        let started = std::thread::Builder::new().name("kelpie-sub-send".into()).spawn(move || {
+            let result = crate::mail_channel::send(&message);
+            if let Err(e) = &result {
+                tracing::warn!(agent = message.kind, "mail is typed for a while instead: {e:#}");
+            } else {
+                me.subs.mail.lock().commit(&sid, &sent, Instant::now());
+                session.mail_handed_over();
+            }
+            me.subs.silent.lock().sent(&sid, result.is_ok(), Instant::now());
+        });
+        if started.is_err() {
+            self.subs.silent.lock().sent(&spec.id, false, now);
+        }
+        started.is_ok()
+    }
+
+    /// Gives the waiting mail to the sessions that sit idle (called every second by the ticker): in the background where the agent
+    /// has a way for it, else typed. A recipient that waits on a prompt, works or is gone is left alone, and so is one that would
+    /// have to be typed into while somebody uses it: the mail stays queued.
+    pub(super) fn deliver_mail(self: &Arc<Self>) {
+        // Looked up without the lock: closing a session takes the two in the other order.
+        let waiting = self.subs.silent.lock().waiting();
+        if !waiting.is_empty() {
+            let gone: Vec<String> = waiting.into_iter().filter(|id| !matches!(self.by_id(id), Some(Entry::Term(s)) if s.is_alive())).collect();
+            self.subs.silent.lock().sweep(&gone);
+        }
         let recipients = self.subs.mail.lock().recipients();
         for to in recipients {
             let Some(entry) = self.by_id(&to) else {
@@ -1293,6 +1383,13 @@ impl Daemon {
                 continue;
             };
             let info = entry.info();
+            // A Claude that works now may be at the turn its mail began: that mail is delivered.
+            if let (Entry::Term(s), Status::Working) = (&entry, info.status) {
+                let taken = self.subs.silent.lock().taken(&to, s.turn_seq(), Instant::now());
+                if let Taken::Yes(mail) = taken {
+                    self.subs.mail.lock().commit(&to, &mail, Instant::now());
+                }
+            }
             // Only an agent reads a paste as a message: a shell would run it. Its mail waits for `sub.inbox`.
             if !info.alive || info.status != Status::Idle || agents::preset_for(&info.spec.kind).is_none() {
                 continue;
@@ -1301,8 +1398,9 @@ impl Daemon {
             if Self::cache_cold(&info, now_millis()) && self.subs.mail.lock().all_may_wait(&to) {
                 continue;
             }
-            let Some(delivery) = self.subs.mail.lock().plan_delivery(&to) else { continue };
+            let Some(delivery) = self.subs.mail.lock().plan_delivery(&to, Instant::now(), Self::has_tools(&info.spec)) else { continue };
             let delivered = match &entry {
+                Entry::Term(s) if self.hand_over(s, &delivery) => continue,
                 Entry::Term(s) => match s.type_mail_when_idle(&delivery.text, subs::QUIET) {
                     Some(written) => {
                         // Enter is a separate write, and only if nothing was typed in between (as for a continue timer).
@@ -1320,7 +1418,7 @@ impl Daemon {
                 // paused), is not a phone's, and is not dropped when phone access goes off.
                 Entry::Chat(c) => c
                     .enqueue(NewMessage {
-                        cid: format!("kelpie-mail-{}", delivery.through),
+                        cid: format!("kelpie-mail-{}", delivery.ids.last().copied().unwrap_or_default()),
                         by: By::kelpie(),
                         text: delivery.text.clone(),
                         images: Vec::new(),
@@ -1329,7 +1427,7 @@ impl Daemon {
                     .is_ok(),
             };
             if delivered {
-                self.subs.mail.lock().commit(&to, &delivery);
+                self.subs.mail.lock().commit(&to, &delivery, Instant::now());
             }
         }
     }

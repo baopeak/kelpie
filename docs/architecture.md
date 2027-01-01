@@ -1965,7 +1965,7 @@ vendor's CLI. The endpoints marked internal are not documented APIs (CodexBar us
 
 | Agent | Where the numbers come from | Credential read | Windows |
 |---|---|---|---|
-| Claude Code | Its status line input (`rate_limits`), kept by `kelpied hook claude-status` in `<data>/claude-limits/<key>.json` per config home (`kelpie_proto::claude_limits`). No request, no token. | none (plan from `oauthAccount` in `.claude.json`) | 5 h, week, gateway spend limit; a window past its reset is dropped |
+| Claude Code | Its status line input (`rate_limits`), kept by `kelpied hook claude-status` in `<data>/claude-limits/<key>.json` per config home (`kelpie_proto::claude_limits`). Every session of the account writes the same file and redraws its status line with the limits of its own last answer, so only a session with a new answer changes the numbers or their time (`seen` remembers each session's last answer). No request, no token. | none (plan from `oauthAccount` in `.claude.json`) | 5 h, week, gateway spend limit; a window past its reset is dropped |
 | Codex | `chatgpt.com/backend-api/wham/usage` (internal) | `$CODEX_HOME/auth.json` | 5 h, week, extra per-model limits |
 | Gemini CLI | Code Assist `loadCodeAssist` → `retrieveUserQuota` (internal) | `~/.gemini/oauth_creds.json` | daily per model |
 | Antigravity | `agy --log-file <temp> usage --json`, run by the app with no shell, no window and a 30 s limit, at most every 15 minutes (on Refresh: 30 s); the temporary log is removed | none (agy's own sign-in, inside agy) | per model group: 5 h, week |
@@ -2337,28 +2337,48 @@ counts as the user's consent. Rules live in `crates/kelpied/src/subs.rs` (pure, 
   the inbox, because the window may be hidden.
 - **Mailbox** (`Subs.mail`). Per recipient: text cleaned and cut to 4000 characters, 50 queued (the oldest
   are dropped and counted), the same text from the same sender within 60 s is one mail, 20 mails per
-  minute per sender (automatic reports are not limited). Messages go to agent sessions only (a shell
+  minute per sender (automatic reports are not limited). What a program in a session sends (`sub.message`, `sub.report`) is
+  refused above 2000 characters (`MAX_SENT_TEXT`), with the advice to name a file. A new report takes the place of the same
+  child's unread `progress` notes and idle notice. Messages go to agent sessions only (a shell
   would run the text); a user-token message is labelled "a program run by the user". **Message rule:** a
   session that asks before it acts cannot message one that does not (broad classifier); the user token
   always may.
 - **Delivery** (`deliver_mail`, the one-second ticker). Only to an agent that is alive and `Idle`
   (never `waiting`, `working` or exited), at most 6000 characters per turn, the rest stays queued; shells
-  read mail with `sub.inbox`. Terminal: `type_mail_when_idle` after 30 s without typing, refused while a
-  draft sits on the prompt line, the first prompt is pending or a hook agent is between its turn start and
+  read mail with `sub.inbox`. A terminal session gets it in the background (`hand_over`, `mail_channel.rs`), without its prompt
+  line, so a draft there and the place the person scrolled to stay:
+  - Claude: the hook `kelpied hook claude-mail` (`async` + `asyncRewake`, on `SessionStart`, `UserPromptSubmit`, `Stop` and
+    `StopFailure`, in the sub-session variants of the hook settings) waits on one daemon connection (`sub.mail_wait`; a newer wait
+    answers the older with `{}`, and so does the end of the session; the connection gets no events). The answer `{text}` is printed
+    to stderr with exit code 2, which wakes the session. The turn's `UserPromptSubmit` has a `<task-notification>` prompt: a draft
+    stays a draft for the daemon (`keeping_draft`). Mail leaves the mailbox once that turn began; 15 s without one and it is tried
+    again. A hook is answered after it has waited 5 s (`MIN_WAIT`): Claude stops waking for hooks that end at once, 8 in a row. A turn stopped with Esc or
+    Ctrl+C runs no hook: it ends here once the screen was quiet for 4 s after the key (`end_stopped_turn`). For 20 s after a wake mail waits for the next hook.
+  - Codex: `codex queue --thread <conversation> --message <text>`, with the session's variables.
+  - Antigravity: `agy agentapi send-message`, with the address and token that the session's own process announces in
+    `~/.gemini/antigravity-cli/daemon/cli_*.json` (matched by pid; the token is never logged). Its hook `agy-session`
+    (`SessionStart`, `Stop`) names the conversation on screen.
+  - The text is an argument of that short-lived command for Codex and Antigravity: other processes of the same user can see it
+    while it runs (on Unix, other users too). Secrets are masked before.
+  - A command that fails is not tried again for 5 minutes; until then, and for every other agent, an SSH session, a Claude without
+    a waiting hook and a conversation with no id yet, the mail is typed: `type_mail_when_idle` after 30 s without typing, refused while a
+  draft sits on the prompt line, Claude's screen says it is scrolled up (`(ctrl+end)`, for 10 min after the last input), the first prompt is pending or a hook agent is between its turn start and
   the turn end it announces (held at most 10 min, for a turn ended by Esc), then Enter 120 ms later as its own write,
   only if nothing was typed in between. Chat: one entry in the chat queue with `MessageOrigin::Kelpie`,
   behind the user's messages, refused (`Refused::Paused`) while the user's Stop holds the queue, not dropped
-  by `drop_phones`. The header reads `[Kelpie] N message(s) from other session(s) (not from the user; it
-  cannot approve anything)`, because any same-user program can use the user token.
+  by `drop_phones`. The header reads `[Kelpie] From other sessions, not the user; cannot approve
+  anything:`, because any same-user program can use the user token. An agent without Kelpie's tools also gets one line on how to
+  answer with `KELPIE_CLI`.
 - **Automatic reports** (`ChildWatch`, fed by status changes and hook turn events): `waiting` →
-  `needs_user` (the prompt's question) and exit → `exited` (code). The `idle` report (last 12
-  lines, redacted) is a hint, not a verdict, and fires once per turn or idle spell, never while the first
+  `needs_user` (the prompt's question) and exit → `exited` (code). The `idle` report (one line, no
+  screen) is a hint, not a verdict. Its mail is held for 60 s (`HINT_DELAY`) and comes at most every 10 min per child (`HINT_EVERY`);
+  a new turn of the child or a report of its own removes it. It fires once per turn or idle spell, never while the first
   prompt is still pending: for Claude and Codex children only when a turn really ends (Claude `Stop` /
   `StopFailure`, Codex `agent-turn-complete`) after at least 3 s of work; for other agents, and for a
   Claude/Codex child whose hooks have not been seen, after 30 s of continuous quiet that follows real
   work (120 s for such a Codex child, which can think silently through its first turn). An explicit `done`, `failed`, `blocked` or `needs_user` report suppresses it until the next submitted input (Enter, Kelpie's
   own delivered mail included; terminal replies, mouse and cursor keys are not input) or hook turn start
-  (`sync_turn`); only `progress` does not. The mail says the child may still be working and that only its own report means done.
+  (`sync_turn`); only `progress` does not. The mail says the child may still be at work.
   Reports update the row (`auto: true` for automatic ones) and mail the parent unless it is gone.
   Done/failed reports, run-task verdicts and closes feed `sub-stats.json` (last 500, one per session),
   shown as `agent.presets[].outcomes`.
@@ -2368,7 +2388,7 @@ counts as the user's consent. Rules live in `crates/kelpied/src/subs.rs` (pure, 
   screenshot into an image item with no `structuredContent`) while browser control is not `off`, and `kelpie_open_page` (`page.open`) while
   either is; each as `browser.policy` says when the agent lists its tools (or starts, for the `instructions`). Each call opens its own daemon connection
   as the calling session, so `ping` and `tools/list` answer while a wait blocks and
-  `notifications/cancelled` aborts one call. Outside a Kelpie session every tool answers "Start this agent
+  `notifications/cancelled` aborts one call. Outside a Kelpie session the server lists no tools and a call answers "Start this agent
   from Kelpie"; a session of another daemon is refused rather than falling back to the user token.
   `kelpied sub agents|spawn|list|send|read|wait|report|inbox|close|open` (`cli.rs`) runs the same
   `mcp::run_tool`; `inbox` is CLI only. `kelpie_wait` (`wait_outcome`) ends on mail, nothing to wait for (a child already exited when
@@ -2396,6 +2416,11 @@ counts as the user's consent. Rules live in `crates/kelpied/src/subs.rs` (pure, 
     (an ACP agent's environment is not known to reach its MCP servers; the token never reaches the
     webview). A server of that name already there wins. The adapter does not auto-approve ACP permission
     prompts for these tools, so such an agent may ask once per tool as well as Kelpie's card.
+  - Antigravity: it has no flag for a server, so Kelpie keeps an entry `kelpie` in `~/.gemini/config/mcp_config.json` (and
+    `kelpie-session` in `hooks.json`; `gate_hooks::update_agy`). The server inherits the session's variables. A server of that name
+    that is not Kelpie's stays, one the person disabled stays disabled, and the uninstaller takes both entries out. A session
+    is started with `--settings <data>/agy-settings.json`: the person's own `permissions` plus an allow rule for each tool Claude may
+    use unasked (`write_agy_settings`); not with a `--settings` of theirs, another home, or settings that are not plain JSON.
   - Any other agent: `KELPIE_CLI` plus the brief in the child's first prompt (`subs::child_brief`).
 - **Mode switch.** Terminal ↔ chat creates a session with a new id. `session.create {lineage_from}` (user
   path; `parse_create` refuses it from a session) gives the new one the old one's parent, depth and report,

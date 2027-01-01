@@ -122,7 +122,9 @@ impl Daemon {
             let mut dirty = false;
             if let Some(conv) = params.get("conversation_id").and_then(Value::as_str).filter(|c| !c.is_empty() && c.len() <= 200 && c.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')) {
                 let mut spec = spec_lock.lock();
-                if spec.agent_session_id.is_none() {
+                // Antigravity's own start and end of a turn (`root`) name the conversation on screen, also after `/clear`.
+                let root = params.get("root").and_then(Value::as_bool) == Some(true) && spec.kind == "agy";
+                if spec.agent_session_id.is_none() || (root && spec.agent_session_id.as_deref() != Some(conv)) {
                     spec.agent_session_id = Some(conv.to_string());
                     dirty = true;
                 }

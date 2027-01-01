@@ -225,12 +225,18 @@ fn apply_named(doc: &mut Value, t: &Target, cli: &str, exe: Option<&str>, window
 /// Puts Kelpie's gate entries for `cli` into `file` (or takes them out), as [`apply`] does. A file that does not exist is
 /// made only to add entries.
 fn update(file: &Path, t: &Target, cli: &str, exe: Option<&str>, windows: bool) -> std::io::Result<bool> {
+    edit(file, exe.is_some(), |doc| if cli == "agy" { apply_named(doc, t, cli, exe, windows) } else { apply(doc, t, cli, exe, windows) })
+}
+
+/// Changes an agent's own JSON file with `change` (which says whether it did), keeping a copy of it as it was the first time. A file
+/// that does not exist is made only when `create`; one that is not plain JSON is left alone.
+fn edit(file: &Path, create: bool, change: impl FnOnce(&mut Value) -> bool) -> std::io::Result<bool> {
     let text = match std::fs::read_to_string(file) {
         Ok(text) => Some(text),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => return Err(e),
     };
-    if text.is_none() && exe.is_none() {
+    if text.is_none() && !create {
         return Ok(false);
     }
     let mut doc = match text.as_deref().map(str::trim) {
@@ -238,13 +244,12 @@ fn update(file: &Path, t: &Target, cli: &str, exe: Option<&str>, windows: bool) 
         Some(t) => match serde_json::from_str::<Value>(t) {
             Ok(v) => v,
             Err(e) => {
-                tracing::info!(file = %file.display(), "command gate hooks not written: not plain JSON ({e})");
+                tracing::info!(file = %file.display(), "Kelpie's entry not written: not plain JSON ({e})");
                 return Ok(false);
             }
         },
     };
-    let changed = if cli == "agy" { apply_named(&mut doc, t, cli, exe, windows) } else { apply(&mut doc, t, cli, exe, windows) };
-    if !changed {
+    if !change(&mut doc) {
         return Ok(false);
     }
     if let Some(text) = &text {
@@ -258,6 +263,41 @@ fn update(file: &Path, t: &Target, cli: &str, exe: Option<&str>, windows: bool) 
     }
     kelpie_proto::durable::write(file, serde_json::to_string_pretty(&doc)?.as_bytes())?;
     Ok(true)
+}
+
+/// The name of Kelpie's own entry in Antigravity's `hooks.json` that reports which conversation a window shows.
+const AGY_SESSION: &str = "kelpie-session";
+
+/// Antigravity's entries beside the gate's, in (`exe`) or out: the hooks that name the conversation (its message command needs the
+/// id, `mail_channel`), and Kelpie's MCP server, with which it can write to other sessions. Antigravity has no way to add a server
+/// for one run. The server gets the session's variables from Antigravity; outside Kelpie it offers no tools.
+fn update_agy(hooks_file: &Path, exe: Option<&str>, windows: bool) -> std::io::Result<bool> {
+    let hooks = edit(hooks_file, exe.is_some(), |doc| {
+        let Some(root) = doc.as_object_mut() else { return false };
+        let Some(exe) = exe else { return root.remove(AGY_SESSION).is_some() };
+        let entry = json!([{ "type": "command", "command": command_for("agy", exe, "hook agy-session", windows), "timeout": 10 }]);
+        let owned = json!({ "SessionStart": entry, "Stop": entry });
+        root.insert(AGY_SESSION.into(), owned.clone()) != Some(owned)
+    })?;
+    let server = edit(&hooks_file.with_file_name("mcp_config.json"), exe.is_some(), |doc| {
+        let Some(root) = doc.as_object_mut() else { return false };
+        let ours = |v: &Value| v["command"].as_str().is_some_and(|c| c.contains("kelpied"));
+        // A server of the person's own that happens to have the name stays.
+        if root.get("mcpServers").and_then(|s| s.get("kelpie")).is_some_and(|v| !ours(v)) {
+            return false;
+        }
+        let Some(exe) = exe else {
+            return root.get_mut("mcpServers").and_then(Value::as_object_mut).is_some_and(|s| s.remove("kelpie").is_some());
+        };
+        let Some(servers) = root.entry("mcpServers").or_insert_with(|| json!({})).as_object_mut() else { return false };
+        // Turned off by the person in Antigravity: it stays off.
+        let mut entry = json!({ "command": exe, "args": ["mcp"] });
+        if let Some(off) = servers.get("kelpie").and_then(|v| v.get("disabled")) {
+            entry["disabled"] = off.clone();
+        }
+        servers.insert("kelpie".into(), entry.clone()) != Some(entry)
+    })?;
+    Ok(hooks || server)
 }
 
 /// The `kelpied` the agents' hooks run: the installed one, which keeps its path across updates (the daemon runs from a copy in
@@ -279,8 +319,8 @@ fn writes_files() -> bool {
 }
 
 /// Before a local session of `kind` starts: its agent's gate hooks are in place (or out, with the gate off). `env` is the
-/// session's own variables. Failures are logged and never stop the session.
-pub fn ensure(kind: &str, hook_exe: &Path, env: &dyn Fn(&str) -> Option<String>) {
+/// session's own variables; `tools`: new sessions get Kelpie's tools. Failures are logged and never stop the session.
+pub fn ensure(kind: &str, hook_exe: &Path, env: &dyn Fn(&str) -> Option<String>, tools: bool) {
     if cfg!(test) || !writes_files() || !hook_exe.exists() {
         return;
     }
@@ -293,6 +333,13 @@ pub fn ensure(kind: &str, hook_exe: &Path, env: &dyn Fn(&str) -> Option<String>)
         Ok(false) => {}
         Err(e) => tracing::warn!(file = %t.file.display(), "command gate hooks not written: {e}"),
     }
+    if kind == "agy" {
+        match update_agy(&t.file, tools.then_some(exe.as_str()), cfg!(windows)) {
+            Ok(true) => tracing::info!(file = %t.file.display(), on = tools, "Antigravity's session entries updated"),
+            Ok(false) => {}
+            Err(e) => tracing::warn!(file = %t.file.display(), "Antigravity's session entries not written: {e}"),
+        }
+    }
 }
 
 /// Takes Kelpie's entries out of every agent's file (`kelpied gate-hooks off`, run when Kelpie is uninstalled). Returns the
@@ -302,7 +349,11 @@ pub fn remove_all() -> Vec<PathBuf> {
     FILE_AGENTS
         .iter()
         .filter_map(|cli| target(cli, &env).map(|t| (cli, t)))
-        .filter(|(cli, t)| update(&t.file, t, cli, None, cfg!(windows)).unwrap_or(false))
+        .filter(|(cli, t)| {
+            let gate = update(&t.file, t, cli, None, cfg!(windows)).unwrap_or(false);
+            let session = **cli == "agy" && update_agy(&t.file, None, cfg!(windows)).unwrap_or(false);
+            gate || session
+        })
         .map(|(_, t)| t.file)
         .collect()
 }
@@ -313,6 +364,35 @@ mod tests {
 
     fn t(file: PathBuf) -> Target {
         Target { file, before: "PreToolUse", after: "PostToolUse", matcher: "^exec$", timeout: 120 }
+    }
+
+    #[test]
+    fn antigravity_gets_the_tools_and_the_persons_servers_and_hooks_stay() {
+        let dir = std::env::temp_dir().join(format!("kelpie-agy-hooks-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (hooks, mcp) = (dir.join("hooks.json"), dir.join("mcp_config.json"));
+        let read = |f: &Path| serde_json::from_str::<Value>(&std::fs::read_to_string(f).unwrap()).unwrap();
+        std::fs::write(&mcp, r#"{"mcpServers":{"theirs":{"serverUrl":"https://x"}}}"#).unwrap();
+        std::fs::write(&hooks, r#"{"mine":{"Stop":[]}}"#).unwrap();
+        assert!(!update_agy(&hooks, None, true).unwrap(), "nothing of ours to take out");
+        assert!(update_agy(&hooks, Some("C:/k/kelpied.exe"), true).unwrap());
+        assert_eq!(read(&mcp)["mcpServers"]["kelpie"], json!({"command": "C:/k/kelpied.exe", "args": ["mcp"]}));
+        assert!(read(&hooks)[AGY_SESSION]["SessionStart"][0]["command"].as_str().unwrap().ends_with("hook agy-session"));
+        assert!(!update_agy(&hooks, Some("C:/k/kelpied.exe"), true).unwrap(), "written once");
+        // Turned off in Antigravity: stays off.
+        let mut doc = read(&mcp);
+        doc["mcpServers"]["kelpie"]["disabled"] = json!(true);
+        std::fs::write(&mcp, doc.to_string()).unwrap();
+        update_agy(&hooks, Some("D:/new/kelpied.exe"), true).unwrap();
+        assert_eq!(read(&mcp)["mcpServers"]["kelpie"]["disabled"], true);
+        assert!(update_agy(&hooks, None, true).unwrap());
+        assert_eq!(read(&mcp), json!({"mcpServers": {"theirs": {"serverUrl": "https://x"}}}));
+        assert_eq!(read(&hooks), json!({"mine": {"Stop": []}}));
+        // A server of the person's own under that name is theirs.
+        std::fs::write(&mcp, r#"{"mcpServers":{"kelpie":{"command":"other"}}}"#).unwrap();
+        update_agy(&hooks, Some("C:/k/kelpied.exe"), true).unwrap();
+        assert_eq!(read(&mcp)["mcpServers"]["kelpie"]["command"], "other");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     fn pre_commands(file: &Path) -> Vec<String> {
